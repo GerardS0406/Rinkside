@@ -1,6 +1,17 @@
 cmake_minimum_required(VERSION 3.21)
 project(nhl_probe LANGUAGES C CXX)
 # Mesa-switch installs a loaderless static target with its transitive closure.
+# Its VulkanConfig.cmake requires libelf and libzstd, but this NVK build uses
+# neither (Meson found neither; libvulkan.a has no ZSTD_/elf_ references), so
+# satisfy those lookups with an empty library target instead of real portlibs
+# (an archive with no members is misread by ld as a linker script).
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/probe_empty.c" "/* intentionally empty */\n")
+add_library(probe_empty STATIC "${CMAKE_CURRENT_BINARY_DIR}/probe_empty.c")
+foreach(_lib ELF ZSTD)
+  if(NOT _VULKAN_SWITCH_${_lib}_LIBRARY)
+    set(_VULKAN_SWITCH_${_lib}_LIBRARY probe_empty CACHE STRING "" FORCE)
+  endif()
+endforeach()
 find_package(Vulkan CONFIG REQUIRED)
 if(NOT TARGET Vulkan::Vulkan)
   message(FATAL_ERROR "Install mesa-switch's Vulkan::Vulkan CMake package in portlibs/switch")
