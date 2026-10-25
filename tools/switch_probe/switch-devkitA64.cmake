@@ -1,0 +1,23 @@
+# Settings modeled on NaGaa95/UnleashedRecomp-NX's toolchains/switch-devkitA64.cmake:
+# https://github.com/NaGaa95/UnleashedRecomp-NX/blob/main/toolchains/switch-devkitA64.cmake
+set(CMAKE_SYSTEM_NAME Generic)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(DEVKITPRO "C:/devkitPro" CACHE PATH "devkitPro root")
+set(CMAKE_C_COMPILER "${DEVKITPRO}/devkitA64/bin/aarch64-none-elf-gcc.exe")
+set(CMAKE_CXX_COMPILER "${DEVKITPRO}/devkitA64/bin/aarch64-none-elf-g++.exe")
+set(CMAKE_AR "${DEVKITPRO}/devkitA64/bin/aarch64-none-elf-gcc-ar.exe")
+set(CMAKE_RANLIB "${DEVKITPRO}/devkitA64/bin/aarch64-none-elf-gcc-ranlib.exe")
+set(_arch "-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -D__SWITCH__ -DNX -ffunction-sections -fdata-sections")
+set(CMAKE_C_FLAGS_INIT "${_arch}")
+set(CMAKE_CXX_FLAGS_INIT "${_arch}")
+# NVK's Rust archives each contain runtime definitions.
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-specs=${DEVKITPRO}/libnx/switch.specs -Wl,--gc-sections -Wl,--allow-multiple-definition")
+include_directories(SYSTEM "${DEVKITPRO}/libnx/include" "${DEVKITPRO}/portlibs/switch/include")
+link_directories("${DEVKITPRO}/libnx/lib" "${DEVKITPRO}/portlibs/switch/lib")
+set(CMAKE_FIND_ROOT_PATH "${DEVKITPRO}/devkitA64" "${DEVKITPRO}/libnx" "${DEVKITPRO}/portlibs/switch")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(CMAKE_DL_LIBS "")
