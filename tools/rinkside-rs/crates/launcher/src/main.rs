@@ -151,3 +151,72 @@ fn main() {
     let _shot = screenshot_hook(&ui);
     let _ = ui.run();
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use super::*;
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::PointerEventButton;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn art_checkbox_unticks_and_ticks() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        // Tall enough that the Rosters section is on screen without scrolling.
+        ui.window().set_size(slint::LogicalSize::new(1200.0, 2400.0));
+        ui.show().unwrap();
+        let state = ui.global::<LauncherState>();
+        state.set_installed(true);
+        state.set_latest_art(true);
+        state.set_page("Install".into());
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        {
+            let (calls, weak) = (Rc::clone(&calls), ui.as_weak());
+            state.on_set_latest_art(move |on| {
+                calls.borrow_mut().push(on);
+                weak.unwrap().global::<LauncherState>().set_latest_art(on);
+            });
+        }
+        let boxes: Vec<_> = ElementHandle::find_by_element_type_name(&ui, "Checkbox").collect();
+        // The two roster choices, then the pictures and uniforms box.
+        assert_eq!(boxes.len(), 3);
+        boxes[2].mock_single_click(PointerEventButton::Left);
+        boxes[2].mock_single_click(PointerEventButton::Left);
+        assert_eq!(*calls.borrow(), vec![false, true]);
+    }
+
+    #[test]
+    fn art_checkbox_works_after_scrolling() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        ui.window().set_size(slint::LogicalSize::new(1200.0, 740.0));
+        ui.show().unwrap();
+        let state = ui.global::<LauncherState>();
+        state.set_installed(true);
+        state.set_latest_art(true);
+        state.set_page("Install".into());
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        {
+            let (calls, weak) = (Rc::clone(&calls), ui.as_weak());
+            state.on_set_latest_art(move |on| {
+                calls.borrow_mut().push(on);
+                weak.unwrap().global::<LauncherState>().set_latest_art(on);
+            });
+        }
+        // Scroll the page to the bottom with the wheel.
+        let position = slint::LogicalPosition::new(400.0, 400.0);
+        for _ in 0..20 {
+            ui.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -200.0 });
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+        }
+        let boxes: Vec<_> = ElementHandle::find_by_element_type_name(&ui, "Checkbox").collect();
+        let art = &boxes[2];
+        let (p, size) = (art.absolute_position(), art.size());
+        eprintln!("art checkbox at {p:?} size {size:?}");
+        assert!(p.y >= 56.0 && p.y + size.height <= 740.0, "not on screen after scrolling");
+        art.mock_single_click(PointerEventButton::Left);
+        assert_eq!(*calls.borrow(), vec![false]);
+    }
+}
