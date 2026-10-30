@@ -4024,6 +4024,7 @@ version = "0.9.0"
 dependencies = [
  "dirs",
  "flate2",
+ "i-slint-backend-testing",
  "i-slint-common",
  "mslnk",
  "png 0.17.16",

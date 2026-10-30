@@ -123,8 +123,8 @@ export component SetupWindow inherits Window {
                     VerticalLayout {
                         spacing: 10px;
                         padding-top: 2px;
-                        Checkbox { text: "Desktop shortcut"; checked <=> SetupState.desktop-shortcut; enabled: SetupState.screen == "form"; }
-                        Checkbox { text: SetupState.menu-label; checked <=> SetupState.menu-shortcut; enabled: SetupState.screen == "form"; }
+                        Checkbox { text: "Desktop shortcut"; checked: SetupState.desktop-shortcut; enabled: SetupState.screen == "form"; toggled(on) => { SetupState.desktop-shortcut = on; } }
+                        Checkbox { text: SetupState.menu-label; checked: SetupState.menu-shortcut; enabled: SetupState.screen == "form"; toggled(on) => { SetupState.menu-shortcut = on; } }
                     }
                     if SetupState.screen == "form" && SetupState.error != "": Banner { title: SetupState.error; }
                     Rectangle { vertical-stretch: 1; }

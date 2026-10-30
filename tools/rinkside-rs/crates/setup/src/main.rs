@@ -155,3 +155,26 @@ fn save_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> Result<(), Stri
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
     writer.write_image_data(rgba).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use super::*;
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::PointerEventButton;
+
+    #[test]
+    fn shortcut_checkboxes_untick_and_tick() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = SetupWindow::new().unwrap();
+        ui.show().unwrap();
+        let boxes: Vec<_> = ElementHandle::find_by_element_type_name(&ui, "Checkbox").collect();
+        assert_eq!(boxes.len(), 2);
+        let state = ui.global::<SetupState>();
+        boxes[0].mock_single_click(PointerEventButton::Left);
+        assert!(!state.get_desktop_shortcut(), "desktop shortcut box didn't untick");
+        boxes[1].mock_single_click(PointerEventButton::Left);
+        assert!(!state.get_menu_shortcut(), "menu shortcut box didn't untick");
+        boxes[0].mock_single_click(PointerEventButton::Left);
+        assert!(state.get_desktop_shortcut(), "desktop shortcut box didn't tick again");
+    }
+}
