@@ -32,6 +32,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/midjoin.h"
 #include "src/online/observer.h"
 #include "src/online/online.h"
 
@@ -101,6 +102,8 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
                        std::memory_order_relaxed);
   // Spectating (C8/C9): the game's RSOBS/RSREL/RSDLY/RSMODE/RSWCH attributes.
   nhl::observer::OnGame(game, [&](const char *name) { return Attribute(base, game, name); });
+  // Joining the match in progress: who takes which position next (RSJOIN, src/online/midjoin.h).
+  nhl::midjoin::Announce(game ? Attribute(base, game, "RSJOIN") : std::string());
 }
 
 bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }

@@ -19,6 +19,7 @@
 // runs the intermission with A taps (SpectatorATick) and resumes with the players
 // (observer_alias.cpp, sub_8360C910).
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -37,6 +38,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/c1.h"
+#include "src/online/midjoin.h"
 #include "src/online/observer.h"
 #include "src/online/probe.h"
 
@@ -244,7 +246,13 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
   }
   const uint32_t at = n - g_n_first;  // this record's index on the players' copies
   if (!g_c1) {
-    g_c1 = NewestC1(at > kXWindow ? at - kXWindow : 0);
+    // NHL_JOIN_MIN_X (tests): no checkpoint before that record, so a copy that joins early still
+    // starts from a later faceoff's (mid-match-join.md, run 35).
+    static const uint32_t min_x = [] {
+      const char* v = std::getenv("NHL_JOIN_MIN_X");
+      return v ? uint32_t(std::strtoul(v, nullptr, 10)) : 0u;
+    }();
+    g_c1 = NewestC1(std::max(at > kXWindow ? at - kXWindow : 0, min_x));
     if (!g_c1) {
       if (g_hold_logged++ % 600 == 0) REXLOG_INFO("[join] no checkpoint for a faceoff at or after record {} yet", at);
       return JoinAct::kHold;
@@ -294,6 +302,8 @@ void SpectatorATick(uint8_t* base) {
 }
 
 bool AutoConfirm() {
+  // A spectator who took a position plays with their pad: no taps in their input.
+  if (nhl::midjoin::Playing()) return false;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::steady_clock::now().time_since_epoch()).count();
   return now < g_confirm_until.load(std::memory_order_relaxed);

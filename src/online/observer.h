@@ -35,6 +35,10 @@ bool Active();
 // is, in seconds (0 when unknown); the game's spectator delay from RSDLY (-1 when unknown,
 // as on the NHL_OBSERVER=1 path).
 bool CatchingUp();
+// Mid-match join (midjoin.cpp): one 'J' on the relay stream, which otherwise hears nothing after
+// the hello, says this copy is live and may take its position at the next faceoff. False when no
+// stream is open.
+bool SendJoinReady();
 int SecondsBehindLive();
 int DelaySeconds();
 // Leaves the game by a stock path, then the role resets (observer_session.cpp).

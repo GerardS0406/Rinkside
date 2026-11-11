@@ -149,10 +149,11 @@ public static class Observers
         bool was = game?.Observers.TryRemove(observer.UserIdentification.mAccountId, out _) == true;
         if (was) game!.WatchCountChanged();
         // A player waiting for a position (MidMatch.cs) who left or dropped before the faceoff:
-        // the position is open again.
-        if (game?.MidMatch.QueuedSeat(observer.UserIdentification.mAccountId) != null)
+        // the position is open again, and the next join goes out. One who took a position at a
+        // faceoff is still a spectator to Blaze: leaving now is leaving the match.
+        if (game != null && game.MidMatch.Leave(observer.UserIdentification.mAccountId) is var left && left != LeaveKind.None)
         {
-            game.MidMatch.Leave(observer.UserIdentification.mAccountId);
+            if (left == LeaveKind.CancelledQueue) game.MidMatchFlow.Cancelled(game, observer.UserIdentification.mAccountId);
             Components.Blaze.GameManager.UpdateGameLobbies();
         }
         ObserverStream.Revoke(ticket.GameId, ticket.Name);

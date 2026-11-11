@@ -137,6 +137,13 @@ fn dispatch(node: &Arc<Node>, v: Value) {
             }
             return;
         }
+        // Mid-match join: the relay places this spectator at a faceoff once its game is live, or forgets it.
+        Some(t @ ("promote" | "cancel_promote")) => {
+            if let (Ok(guid), Some(name)) = (uuid(&v), v["name"].as_str()) {
+                node.relay_cmd(&guid, json!({"cmd": t, "name": name}));
+            }
+            return;
+        }
         // heartbeat, and types a later Blaze adds: ignored.
         _ => return,
     };

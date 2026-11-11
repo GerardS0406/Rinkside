@@ -66,6 +66,13 @@ internal static class ObserverRelayTests
               ManagedCommand.Parse("""{"cmd":"revoke"}""").Kind == ManagedCommandKind.Invalid &&
               ManagedEvent.Revoked("@Observer1") == """{"ev":"revoked","name":"@Observer1"}""",
               "managed revoke command and its reply (C11)");
+        Check(ManagedCommand.Parse("""{"cmd":"promote","name":"@Observer1"}""") is { Kind: ManagedCommandKind.Promote, Name: "@Observer1" } &&
+              ManagedCommand.Parse("""{"cmd":"cancel_promote","name":"@Observer1"}""").Kind == ManagedCommandKind.CancelPromote &&
+              ManagedCommand.Parse("""{"cmd":"promote"}""").Kind == ManagedCommandKind.Invalid &&
+              ManagedEvent.Joined("@Observer1", 3) == """{"ev":"joined","name":"@Observer1","slot":3}""" &&
+              ManagedEvent.Joined("@Observer1", null) == """{"ev":"joined","name":"@Observer1","slot":null}""" &&
+              ManagedEvent.Lineup("0:0:Player2") == """{"ev":"lineup","text":"0:0:Player2"}""",
+              "managed mid-match join commands and events");
         Check(Convert.ToHexString(ObserverStream.LobbyFrame(7, 1, [0xAA, 0xBB])) == "0A00000003070000000102" + "00AABB", "LOBBY vector");
 
         // C3b payload: the header before "gamedata" goes, from the first fragment and as many
@@ -379,6 +386,26 @@ internal static class ObserverRelayTests
         lock (got)
             Check(answer == "OK" && string.Join(",", got.Where(f => f.Type != ObserverStream.LiveType).Select(f => $"{f.Type}:{f.N}")) == "4:40,1:1,4:10,1:2,4:40",
                   "the newest checkpoint first, then the log with one per faceoff: " + string.Join(",", got.Select(f => $"{f.Type}:{f.N}")));
+
+        // Mid-match join: a player's lineup goes to Blaze (once per change); an observer's one 'J'
+        // marks its game live and keeps its stream, any other byte ends it.
+        var lineups = new List<(ulong, string)>();
+        Action<ulong, string> onLineup = (g, t) => { lock (lineups) lineups.Add((g, t)); };
+        ObserverStream.Lineup += onLineup;
+        Check(SendLineup(port, "127.0.0.3", "0:0:Player2") == "NO not-a-player", "a lineup from an address no player has is refused");
+        Check(SendLineup(port, "127.0.0.2", "0:0:Player2,1:0:Player1") == "OK" && SendLineup(port, "127.0.0.2", "0:0:Player2,1:0:Player1") == "OK" &&
+              SendLineup(port, "127.0.0.2", "") == "OK", "a player's lineups are taken");
+        lock (lineups) Check(lineups.SequenceEqual(new[] { (Game, "0:0:Player2,1:0:Player1"), (Game, "") }), "and passed on once per change: " +
+                                                   string.Join(" | ", lineups));
+        ObserverStream.Lineup -= onLineup;
+        var watcher = Open(port, "@Observer2", out _);
+        Thread.Sleep(200);
+        watcher.WriteByte((byte)'J');
+        Thread.Sleep(300);
+        Check(stream.Live().Any(o => o.Name == "@Observer2" && o.JoinReady), "'J': its game is live, its stream stays");
+        watcher.WriteByte((byte)'x');
+        Thread.Sleep(300);
+        Check(stream.Live().All(o => o.Name != "@Observer2"), "another byte ends it");
         stream.Close();
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
     }
@@ -477,6 +504,39 @@ internal static class ObserverRelayTests
         for (int i = 0; i < 20; i++) { foreach (var p in players) p.Step(); game.Pump(); Thread.Sleep(33); }
         lock (promoted) Check(promoted.Count == 2 && promoted[1] == ("@Ghost", (byte?)null), "a joiner who is not there: given up, and said so");
 
+        // Blaze's claim (RequestJoin): the spectator is placed only at a faceoff after its game said
+        // it plays live (its one 'J' on the stream), and Blaze hears of it by game id (Joined).
+        var joined = new List<(ulong Game, string Name, byte? Slot)>();
+        Action<ulong, string, byte?> onJoined = (g, n, s) => { lock (joined) joined.Add((g, n, s)); };
+        Dedicated.Joined += onJoined;
+        var stream2 = Open(port, "@Observer2", out var answer2, IPAddress.Parse("127.0.0.5"));
+        var game2 = new RawGame(IPAddress.Parse("127.0.0.5"), server);
+        game2.Connect();
+        void Play(int rounds)
+        {
+            for (int i = 0; i < rounds; i++) { foreach (var p in players) p.Step(); game.Pump(); game2.Pump(); Thread.Sleep(33); }
+        }
+        Play(20);
+        if (!game2.ReadySent) game2.Ready();
+        Play(20);
+        Check(answer2 == "OK" && Dedicated.RequestJoin(Game, "@Observer2"), "Blaze asks for a join by game id");
+        Check(!Dedicated.RequestJoin(Game, "@Observer3"), "one asked-for join at a time");
+        SendSnap(port, "127.0.0.1", 1000);
+        Play(20);
+        lock (joined) Check(joined.Count == 0 && promoted.Count == 2, "a faceoff before its game is live: still a spectator");
+        stream2.WriteByte((byte)'J');
+        stream2.Flush();
+        Play(10);
+        SendSnap(port, "127.0.0.1", 1100);   // the first faceoff since its game is live: the join
+        Play(20);
+        byte? got2;
+        lock (joined) got2 = joined.Count == 1 && joined[0].Game == Game && joined[0].Name == "@Observer2" ? joined[0].Slot : null;
+        lock (joined) Check(got2 is >= 2 and < 4, "live, then a faceoff: it plays in the first free slot and Blaze hears it: " + string.Join(",", joined));
+        Check(got2 is { } s2 && (game2.Mask & (1 << s2)) != 0, "its game hears the roster with its own slot");
+        Dedicated.Joined -= onJoined;
+        game2.Close();
+        stream2.Close();
+
         foreach (var p in players) p.Close();
         game.Close();
         stream.Close();
@@ -499,6 +559,22 @@ internal static class ObserverRelayTests
         stream.Write(Encoding.ASCII.GetBytes("RSC1 1\n"));
         stream.Write(head);
         stream.Write(checkpoint);
+        stream.ReadTimeout = 3000;
+        return ReadLine(stream);
+    }
+
+    // A player's game sending its lineup (src/online/midjoin.h LineupText).
+    private static string SendLineup(int port, string from, string text)
+    {
+        using var tcp = new TcpClient(new IPEndPoint(IPAddress.Parse(from), 0));
+        tcp.Connect(IPAddress.Loopback, port);
+        var stream = tcp.GetStream();
+        var body = Encoding.UTF8.GetBytes(text);
+        var head = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(head, (uint)body.Length);
+        stream.Write(Encoding.ASCII.GetBytes("RSLU 1\n"));
+        stream.Write(head);
+        stream.Write(body);
         stream.ReadTimeout = 3000;
         return ReadLine(stream);
     }

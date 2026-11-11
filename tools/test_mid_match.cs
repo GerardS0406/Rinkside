@@ -53,6 +53,9 @@ internal static class MidMatchTests
         Check(H(Seat.G).Post == 0 && H(Seat.LD).Post == 1 && H(Seat.RD).Post == 1 && H(Seat.LW).Post == 3 &&
               H(Seat.C).Post == 4 && H(Seat.RW).Post == 5, "report positions");
         Check(SeatId.All().Count() == 12, "12 seats");
+        Check(SeatId.FromEntry(0, 1, out var e1) && e1 == H(Seat.RW) && SeatId.FromEntry(1, 5, out var e5) && e5 == A(Seat.G) &&
+              SeatId.All().All(x => SeatId.FromEntry(x.Team, x.Entry, out var back) && back == x) && !SeatId.FromEntry(2, 0, out _) && !SeatId.FromEntry(0, 6, out _),
+              "lineup entries (the game's C, RW, LW, RD, LD, G) map to seats and back");
     }
 
     private static void Listing()

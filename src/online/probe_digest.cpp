@@ -28,7 +28,9 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
+#include <vector>
 #include <process.h>
 #include <mutex>
 #include <utility>
@@ -68,6 +70,42 @@ nhl::probe::DigestSummary g_summary;
 uint32_t g_index = ~0u, g_sub = 0;
 FILE* g_file = nullptr;
 
+// NHL_PROBE_DUMP=<object>[,<object>...] (mid-match-join.md, run 42): every 32nd record, the raw
+// bytes of those player objects (kObjectDumpBytes from the object, and its trajectory body) go to
+// probe_dump_<pid>.bin as {u32 index, u32 object, u32 address, u32 n, bytes} blocks, so copies
+// can be compared field by field (heap pointers differ between copies; the reader skips them).
+constexpr uint32_t kObjectDumpBytes = 0x2000, kBodyDumpBytes = 0x200;
+const std::vector<uint32_t> g_dump_objects = [] {
+  std::vector<uint32_t> out;
+  if (const char* v = std::getenv("NHL_PROBE_DUMP"))
+    for (const char* p = v; *p;) {
+      char* end = nullptr;
+      const unsigned long n = std::strtoul(p, &end, 10);
+      if (end == p) break;
+      if (n < 40) out.push_back(uint32_t(n));
+      p = *end ? end + 1 : end;
+    }
+  return out;
+}();
+FILE* g_dump = nullptr;
+
+void DumpObjects(uint8_t* base, uint32_t stream_index, uint32_t sub) {
+  if (g_dump_objects.empty() || stream_index % 32 != 0 || sub != 0) return;
+  if (!g_dump && !(g_dump = std::fopen(fmt::format("probe_dump_{}.bin", _getpid()).c_str(), "wb"))) return;
+  auto block = [&](uint32_t tag, uint32_t va, uint32_t n) {
+    if (!Guest(va, n)) return;
+    const uint32_t head[4] = {stream_index, tag, va, n};
+    std::fwrite(head, sizeof head, 1, g_dump);
+    std::fwrite(REX_RAW_ADDR(va), 1, n, g_dump);
+  };
+  for (uint32_t i : g_dump_objects) {
+    const uint32_t object = REX_LOAD_U32(kObjects + 4 * i);
+    block(i, object, kObjectDumpBytes);
+    if (Guest(object, 0x40)) block(0x100 | i, REX_LOAD_U32(object + 0x20), kBodyDumpBytes);
+  }
+  std::fflush(g_dump);
+}
+
 }  // namespace
 
 namespace nhl::probe {
@@ -83,7 +121,15 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
     bytes(f, b + trajectory::kPosition, trajectory::kVectorBytes);
     bytes(f, b + trajectory::kVelocity, trajectory::kVectorBytes);
   };
-  auto player = [&](Fnv& f, uint32_t index) { body(f, REX_LOAD_U32(kObjects + 4 * index)); };
+  // Each object's own hash too (low 32 bits, columns o0..o39), so a group's first difference
+  // names the skater: the joiner's own (its control) or another (state a checkpoint lacks).
+  uint32_t objects[40] = {};
+  auto player = [&](Fnv& f, uint32_t index) {
+    Fnv one;
+    body(one, REX_LOAD_U32(kObjects + 4 * index));
+    objects[index] = uint32_t(one.h);
+    body(f, REX_LOAD_U32(kObjects + 4 * index));
+  };
 
   Fnv puck, home, away, goalies, state;
   const uint32_t tpuck = REX_LOAD_U32(kPuck);
@@ -111,6 +157,7 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
   for (const Fnv* g : {&puck, &home, &away, &goalies, &state}) all.Add(g->h);
 
   std::lock_guard lock(g_mutex);
+  DumpObjects(base, stream_index, stream_index == g_index ? g_sub + 1 : 0);
   // Two A ticks under one record (a pass that added an alignment frame) are told apart by sub.
   g_sub = stream_index == g_index ? g_sub + 1 : 0;
   g_index = stream_index;
@@ -120,15 +167,21 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
   ++g_summary.ticks;
   g_summary.last_index = stream_index;
   // One file per process, so two copies of a match can be compared.
-  if (!g_file && (g_file = std::fopen(fmt::format("probe_digest_{}.csv", _getpid()).c_str(), "w")))
+  // a_us and live stay last (tools/digest_compare.py drops them by position).
+  if (!g_file && (g_file = std::fopen(fmt::format("probe_digest_{}.csv", _getpid()).c_str(), "w"))) {
     std::fputs("index,sub,frame,all,puck,home,away,goalies,state,"
-               "ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats,a_us,live\n", g_file);
+               "ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats", g_file);
+    for (int i = 0; i < 40; ++i) std::fprintf(g_file, ",o%d", i);
+    std::fputs(",a_us,live\n", g_file);
+  }
   if (!g_file) return;
-  std::fprintf(g_file, "%u,%u,%u,%016llx,%016llx,%016llx,%016llx,%016llx,%016llx,%x,%x,%x,%x,%x,%x,%016llx,%u,%d\n",
+  std::fprintf(g_file, "%u,%u,%u,%016llx,%016llx,%016llx,%016llx,%016llx,%016llx,%x,%x,%x,%x,%x,%x,%016llx",
                stream_index, g_sub, frame, (unsigned long long)all.h, (unsigned long long)puck.h,
                (unsigned long long)home.h, (unsigned long long)away.h, (unsigned long long)goalies.h,
                (unsigned long long)state.h, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5],
-               (unsigned long long)stats.h, unsigned(a_ms * 1000.0f), int(live));
+               (unsigned long long)stats.h);
+  for (uint32_t h : objects) std::fprintf(g_file, ",%x", h);
+  std::fprintf(g_file, ",%u,%d\n", unsigned(a_ms * 1000.0f), int(live));
   if (g_summary.ticks % 30 == 0) std::fflush(g_file);
 }
 

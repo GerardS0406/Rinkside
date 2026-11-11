@@ -42,7 +42,7 @@ public sealed record ManagedArgs(int Port, int MaxPlayers, int TicksPerSecond, i
     }
 }
 
-public enum ManagedCommandKind { Join, Stop, Revoke, Invalid }
+public enum ManagedCommandKind { Join, Stop, Revoke, Promote, CancelPromote, Invalid }
 
 public sealed record ManagedCommand(ManagedCommandKind Kind, uint Id = 0, byte Slot = 0, string Ip = "", string Error = "", string Name = "")
 {
@@ -64,6 +64,12 @@ public sealed record ManagedCommand(ManagedCommandKind Kind, uint Id = 0, byte S
                     if (root.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String && name.GetString() is { Length: > 0 } nameValue)
                         return new ManagedCommand(ManagedCommandKind.Revoke, Name: nameValue);
                     return Invalid("revoke needs name (string)");
+                // Mid-match join: the spectator takes a position at a faceoff once its game is live, or not.
+                case "promote":
+                case "cancel_promote":
+                    if (root.TryGetProperty("name", out var who) && who.ValueKind == JsonValueKind.String && who.GetString() is { Length: > 0 } whoValue)
+                        return new ManagedCommand(cmd.GetString() == "promote" ? ManagedCommandKind.Promote : ManagedCommandKind.CancelPromote, Name: whoValue);
+                    return Invalid(cmd.GetString() + " needs name (string)");
                 case "join":
                     if (root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetUInt32(out var idValue) &&
                         root.TryGetProperty("slot", out var slot) && slot.ValueKind == JsonValueKind.Number && slot.TryGetByte(out var slotValue) &&
@@ -94,5 +100,10 @@ public static class ManagedEvent
     // A good observer hello: Blaze takes that observer's sign-in only from this address.
     public static string ObserverHello(string name, string ip) =>
         $"{{\"ev\":\"observer_hello\",\"name\":{JsonSerializer.Serialize(name)},\"ip\":{JsonSerializer.Serialize(ip)}}}";
+    // Mid-match join: a player's lineup at a faceoff ("<team>:<entry>:<gamertag>,..."), and a
+    // spectator who took a slot (null: the join was given up).
+    public static string Lineup(string text) => $"{{\"ev\":\"lineup\",\"text\":{JsonSerializer.Serialize(text)}}}";
+    public static string Joined(string name, byte? slot) =>
+        $"{{\"ev\":\"joined\",\"name\":{JsonSerializer.Serialize(name)},\"slot\":{(slot is { } s ? s.ToString() : "null")}}}";
     public static string Error(string msg) => $"{{\"ev\":\"error\",\"msg\":{JsonSerializer.Serialize(msg)}}}";
 }

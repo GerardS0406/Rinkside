@@ -62,12 +62,19 @@ for ($i = 1; $i -le $Count; $i++) {
     } else {
         Remove-Item Env:NHL_DEV_PAD -ErrorAction SilentlyContinue
     }
-    Start-Process -FilePath $exePath -WorkingDirectory $dir -ArgumentList @(
+    # $env:RINKSIDE_RIG_ARGS: extra settings for every copy, space-separated (e.g. a small window
+    # and no sound for long unattended runs: "--window_width 640 --window_height 360 --audio_mute");
+    # $env:RINKSIDE_RIG_LOW_PRIORITY=1 starts the copies below normal priority.
+    $extra = if ($env:RINKSIDE_RIG_ARGS) { @($env:RINKSIDE_RIG_ARGS -split '\s+' | Where-Object { $_ }) } else { @() }
+    $proc = Start-Process -FilePath $exePath -WorkingDirectory $dir -PassThru -ArgumentList (@(
         "--game_data_root", "`"$GameRoot`"",
         "--user_data_root", "`"$(Join-Path $dir 'user')`"",
         "--cache_root", "`"$(Join-Path $dir 'cache')`"",
         "--log_file", "`"$(Join-Path $dir "nhllegacy_p$i.log")`""
-    )
+    ) + $extra)
+    if ($env:RINKSIDE_RIG_LOW_PRIORITY -eq "1") {
+        try { $proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch {}
+    }
     Write-Host "[online-local] started Player$i at 127.0.0.$($i + 1) (cwd $dir)"
 }
 Write-Host "Logs land in $runRoot\p<N>\nhllegacy_p<N>.log"

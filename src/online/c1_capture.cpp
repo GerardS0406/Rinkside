@@ -24,6 +24,7 @@
 #include <string>
 #include <thread>
 
+#include <fmt/format.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/types.h>
@@ -67,7 +68,8 @@ bool Capturing() { return (!g_dir.empty() || nhl::observer::RelayPort()) && !nhl
 // One checkpoint to the relay's observer port, at the address this copy's game reaches the relay
 // on (XNetServerToInAddr: the Blaze server's), from the address it plays from (the relay takes
 // checkpoints from players' addresses only). Its own thread; 5 s limits; never retried.
-void SendToRelay(uint16_t port, std::vector<uint8_t> body, uint32_t x) {
+// `hello`: "RSC1 1" (a checkpoint) or "RSLU 1" (the lineup, src/online/midjoin.h LineupText).
+void SendToRelay(uint16_t port, std::string hello, std::vector<uint8_t> body, std::string what) {
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return;
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -80,7 +82,7 @@ void SendToRelay(uint16_t port, std::vector<uint8_t> body, uint32_t x) {
   relay.sin_addr.s_addr = nhl::online::ServerAddr();
   const char* local_ip = std::getenv("NHL_ONLINE_IP");
   const bool bind_local = local_ip && inet_pton(AF_INET, local_ip, &local.sin_addr) == 1;
-  std::string head = "RSC1 1\n";
+  std::string head = hello + "\n";
   for (int i = 0; i < 4; ++i) head += char(uint8_t(body.size() >> (8 * i)));
   auto send_all = [&](const char* p, size_t n) {
     for (int k; n; p += k, n -= size_t(k))
@@ -97,10 +99,9 @@ void SendToRelay(uint16_t port, std::vector<uint8_t> body, uint32_t x) {
   closesocket(s);
   WSACleanup();
   if (answer == "OK")
-    REXLOG_INFO("[c1] checkpoint X {} sent to the relay ({} bytes)", x, body.size());
+    REXLOG_INFO("[c1] {} sent to the relay ({} bytes)", what, body.size());
   else
-    REXLOG_WARN("[c1] checkpoint X {} not taken by the relay (port {}): {}", x, port,
-                answer.empty() ? "no answer" : answer);
+    REXLOG_WARN("[c1] {} not taken by the relay (port {}): {}", what, port, answer.empty() ? "no answer" : answer);
 }
 
 uint64_t Fnv(const uint8_t* p, size_t n) {
@@ -257,7 +258,14 @@ extern "C" REX_FUNC(sub_8341C8C8) {
               c.x, c.seq_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
               c.controllers.size());
   std::vector<uint8_t> out = nhl::c1::Serialize(c);
-  if (const uint16_t port = nhl::observer::RelayPort()) std::thread(SendToRelay, port, out, c.x).detach();
+  if (const uint16_t port = nhl::observer::RelayPort()) {
+    std::thread(SendToRelay, port, std::string("RSC1 1"), out, fmt::format("checkpoint X {}", c.x)).detach();
+    // Who plays where, for the server's open positions (mid-match join, src/online/midjoin.h).
+    const std::string lineup = nhl::midjoin::LineupText(base);
+    std::thread(SendToRelay, port, std::string("RSLU 1"), std::vector<uint8_t>(lineup.begin(), lineup.end()),
+                fmt::format("lineup at X {} ({})", c.x, lineup.empty() ? "no humans" : lineup))
+        .detach();
+  }
   if (!g_dir.empty()) {
     const std::string path = g_dir + "\\c1_" + std::to_string(c.x) + "_s" + std::to_string(slot) + ".bin";
     std::thread([path, out = std::move(out)] {

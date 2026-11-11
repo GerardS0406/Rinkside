@@ -26,6 +26,10 @@ public sealed class NodeLinkServer
     // An observer's relay hello (game, observer name, its address): Blaze takes that observer's
     // sign-in only from there. The node forwards the relay's observer_hello event.
     public Action<Guid, string, string>? ObserverHello;
+    // Mid-match join: a player's lineup at a faceoff (the relay's lineup event), and a spectator
+    // who took a slot or whose join was given up (joined; slot null).
+    public Action<Guid, string>? Lineup;
+    public Action<Guid, string, byte?>? Joined;
     public Action<Guid, string>? ServerFailure;
     public Action<string> Log = _ => { };
 
@@ -238,6 +242,14 @@ public sealed class NodeLinkServer
                     if (Owns(node, frame, out var watched))
                         ObserverHello?.Invoke(watched, frame.GetProperty("name").GetString()!, frame.GetProperty("ip").GetString()!);
                     break;
+                case "lineup":
+                    if (Owns(node, frame, out var lined)) Lineup?.Invoke(lined, frame.GetProperty("text").GetString() ?? "");
+                    break;
+                case "joined":
+                    if (Owns(node, frame, out var joined))
+                        Joined?.Invoke(joined, frame.GetProperty("name").GetString() ?? "",
+                                       frame.GetProperty("slot").ValueKind == JsonValueKind.Number ? frame.GetProperty("slot").GetByte() : null);
+                    break;
                 case "instance_ended":
                     // Still mapped: the node holds the crashed instance's port until Blaze destroys it.
                     if (Owns(node, frame, out var ended) && frame.GetProperty("abnormal").GetBoolean())
@@ -344,6 +356,15 @@ public sealed class NodeLinkServer
     {
         if (!_games.TryGetValue(uuid, out var id) || !_nodes.TryGetValue(id, out var node)) return;
         try { await Send(node, new { t = "revoke", uuid, name }); }
+        catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { }
+    }
+
+    // Mid-match join: the node's relay places this spectator at a faceoff once its game is live
+    // (request), or forgets it. Fire and forget, as Revoke; the relay answers with a joined event.
+    public async Task Promote(Guid uuid, string name, bool request)
+    {
+        if (!_games.TryGetValue(uuid, out var id) || !_nodes.TryGetValue(id, out var node)) return;
+        try { await Send(node, new { t = request ? "promote" : "cancel_promote", uuid, name }); }
         catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { }
     }
 

@@ -284,3 +284,195 @@ while its builder still sends its pads.
   carries no stick. The pad sampling path for local controllers needs a trace (which function
   reads XInput into a controller, and what selects the controller per signed-in user), not more
   field guesses.
+
+## Rig runs 29-30 (2026-11-11): the joiner's stick reaches its input
+
+- The local pad path (static trace, then run 29's probe): a reader object per connected pad
+  (NhlLocal `*0x83D18BEC` +752, made by `sub_8360EC30`, +20 its code) is sampled on the sampler
+  thread (`sub_8360F3F0` -> `sub_8360EFA0`) into a buffer per code (NhlLocal +800). Each frame
+  `sub_8360F950` pops code N's pad into a local controller (+0x24, the +0x10 toggle set to 1),
+  but zeroes it when NhlLocal +432 ("pad input on") is 0. Staging (`sub_8360E7D8`) then fills
+  every controller from the received record, so a joiner's controller only echoes what it sent.
+- Run 29: on the joiner's copy NhlLocal +432 was 0 (Player1's: 1). The spectator path turns it
+  off: `sub_8314DAE0` (from a countdown in `sub_8314E1A0`) stores 0; only the constructor
+  (`sub_8360F1E0`) stores 1.
+- Fix (`Give`, own copy): NhlLocal +432 = 1 at the hand-over. Run 28's clearing of the code-0 input
+  flags (NHLInputSystem +140) is reverted: it was a guess and the joiner now matches a player.
+- Run 30: the joiner's sent pad follows the scripted stick (LX full right/left, `7f`/`81`, with the
+  0x1000 button bit and the heading byte as a player's carry), and all three copies stay
+  identical from the join to the end of the match.
+
+## Rig run 31 (2026-11-11): the joiner's copy plays as a player
+
+- Once joined (`midjoin::Playing()`), the joiner's copy drops the spectator extras: the menus are
+  told it is not spectating (no SPECTATING LIVE tag, a player's pause menu), the intermission
+  A taps stop (they would now be passes and shots), and the camera goes back to the profile's,
+  with the bumpers and Y left to play. `g_playing` is atomic (read by render and input threads).
+- Run 31: the joiner's screen shows the normal scorebug and game camera, no tag; its stick still
+  reaches its sent pad (`7f`/`81`). p1/p3 identical throughout. p2 alone differed for 22 records
+  inside the faceoff barrier before X 9202 (a 33 ms hitch; it stepped one frame while the others
+  waited) and was put back by that faceoff's restore: the stock recovery at work, on a player's
+  copy none of these changes touch.
+
+## The join through Blaze (2026-11-11): RSJOIN, the live byte, the lineup feed
+
+What replaces the rig's `NHL_TEST_JOIN` / `NHL_DEDICATED_TEST_PROMOTE`:
+
+1. **Lineup feed.** At each faceoff a player's copy sends, beside its checkpoint, its humans'
+   positions: hello `RSLU 1`, u32 length, `"<team>:<entry>:<gamertag>,..."` (team 0 home; entries
+   in the side select's order C, RW, LW, RD, LD, G: `SeatId.FromEntry`). The relay takes it from
+   players' addresses only and passes each change on (`ObserverStream.Lineup`; managed event
+   `lineup`; node link `lineup`); Blaze calls `MidMatch.Lineup` (`MidMatchFlow.Lineup`), which opens
+   the CPU's positions in `RSOPEN`.
+2. **Claim.** `JoinSeat` queues the position and, before the spectate answer is built,
+   `MidMatchFlow.Next` sets the game attribute `RSJOIN = "<team>:<entry>:<gamertag>"` (one join at a
+   time; the next goes out when this one ends) and asks the relay (`Dedicated.RequestJoin` in
+   process; managed `{"cmd":"promote","name":"@<gamertag>"}`; node link `promote`). Pushed after the
+   answer, the joiner's own copy never had it (run 32).
+3. **Live.** Every copy takes RSJOIN up between joins (`midjoin::Announce` from the network pump,
+   adopted on the game thread). The joiner's copy, once it plays within a second of live at x1,
+   sends one `J` on its relay stream (the stream took no bytes before; any other byte still ends
+   it). The relay marks the observer `JoinReady`.
+4. **Faceoff.** The relay places a `JoinReady` spectator in the first free slot and promotes it at
+   the next faceoff checkpoint, then tells Blaze (`Dedicated.Joined`; managed/node `joined` with
+   `slot` or null), which calls `MidMatch.Enter` and sends the next join or clears RSJOIN.
+5. **Leaving.** A promoted joiner is still a spectator to Blaze. The relay's player-leaving for its
+   slot reaches `MidMatchFlow.SlotLeft` (a loss); leaving through Blaze reaches `Observers.Leave`.
+   A waiting joiner who leaves, or whose position a human took (`Lineup`), is cancelled at the
+   relay (`cancel_promote`) and the next join goes out.
+
+Rig: `RINKSIDE_TEST_SEAT=<gamertag>:<position>` (Blaze) turns joins on in any relay mode and makes
+that player's Watch a claim: `otp_match.ps1 ... -Env "NHL_PROBE=1,RINKSIDE_TEST_SEAT=Player3:H:RW"`.
+The ZProtocol game server provider path has no channel for these (as for observer revokes).
+Tests: `test_mid_match` (entry mapping), `test_observer_relay` (RSLU, `J`, RequestJoin by game id,
+the managed commands and events). One older check there ("the players' rounds carry one more
+entry") fails now and then on timing.
+
+### Rig runs 32-34 (2026-11-11): the Blaze path end to end
+
+- Run 32: lineup, claim, RSJOIN and the relay request all worked, but the joiner's copy never had
+  RSJOIN (pushed after its spectate answer): fixed by announcing first.
+- Run 33: every step ran (Watch -> claim -> RSJOIN -> `J` after a ~95 s catch-up -> promotion
+  -> `MidMatch.Enter`), but Blaze cleared RSJOIN 6 ms after the promotion, before the slot's first
+  input: the players' copies took it as a cancel and gave the relay row up, so nobody admitted
+  the slot. Fixed: RSJOIN stays until a faceoff lineup shows the joiner in their seat
+  (`MidMatchFlow._entered`; meanwhile their seat counts as held).
+- Run 34 (stopped early by the session's memory guard; partial logs): all three copies handed
+  team 0 entry 1 to Player3 on record 1934, then RSJOIN was cleared after the next lineup. The
+  joiner's copy then split from both players at record 4117 (home team only, a float a bit off,
+  ~2,200 records after the hand-over, no faceoff in between); p1 and p2 stayed identical. Suspect:
+  clearing RSJOIN also reset the players' join state, which stopped their upkeep of DirtySDK's
+  player count for the joiner's row (under `NHL_TEST_JOIN` it never reset). That upkeep now lasts
+  the match (`g_count_floor`), and logs if it ever finds the count lowered.
+- Run 35 (the same rig, with `g_count_floor`): every step ran again; all three copies handed team
+  0 entry 1 to Player3 on record 3310, and Blaze saw the joiner in the lineup at X 4718. The
+  joiner's copy split from both players at record 3610 (home skaters first, then puck, away,
+  goalies; it never re-converged; its own sync check logged 1-2 ulp state differences), while
+  RSJOIN was still out and no count was found lowered, so the count suspicion is ruled out. p1 and
+  p2 stayed identical apart from the usual pre-game artifact.
+- What differs from the runs that held (29-31, and 33 up to its missing hand-over): there the
+  joiner's copy started from the match's first checkpoint (X 192-205, the opening faceoff); in
+  run 35 it started from a later one (X 1135). So the lead is state a mid-match checkpoint does not
+  carry (spectating-live-join.md section 2: event history older than the take, physics counters,
+  OnIceSkater indices), which is harmless while the copy only replays (it matched to 3609) but
+  matters once its own skater plays. Next: the probe digest now also hashes each object (columns
+  `o0`..`o39`), so the next run names the first skater that differs: the joiner's (team 0 entry 1;
+  a control-path difference) or another (missing state).
+- Run 36 (the same rig, per-object columns): the joiner's copy started from the opening faceoff's
+  checkpoint (X 207) this time, took team 0 entry 1 on record 6959 with the players, and matched
+  p2 on every common tick to the end (about 3,800 records as a player). p1 alone differed on
+  4 records (10624-10627) in a faceoff wait and re-converged: the stock recovery, as in run 31.
+  So the Blaze path holds when the copy starts from the opening checkpoint; the mid-match
+  checkpoint lead (run 35) is untested. To test it, Watch after a later faceoff (a larger
+  `-WatchAt`), so the joiner's copy starts from a later checkpoint.
+- Run 37 (`-WatchAt 90`): the match had no stoppage in its first 89 s, so the joiner's copy again
+  started from the opening checkpoint (X 200). It took the seat on record 7431 with the players and
+  matched both to the end (about 3,300 records). While it only watched, it drifted twice
+  (records 3856-3991: puck and AD tick fields; 7361-7424: home skaters o0 and o12) and each time
+  the next faceoff's checkpoint put it right, the spectator's stock repair. Which checkpoint a
+  joiner starts from depends on the match's stoppages, so `-WatchAt` cannot force a later one. The
+  test switch `NHL_JOIN_MIN_X=<record>` (observer_join.cpp) makes a joining copy skip checkpoints
+  before that record, e.g. `NHL_JOIN_MIN_X=400` to wait past the opening faceoff.
+- Run 38 (`NHL_JOIN_MIN_X=400`): no stoppage from the opening faceoff to record 7393, so the
+  joiner waited about 4 minutes and no faceoff came after it: no hand-over. Faceoffs on demand
+  come from period starts: `-PeriodMinutes 2 -Seconds 480 -Budget 900`.
+- Run 39 (2-minute periods): the joiner's copy started from X 1682, took the seat on record 2647
+  and split at 4564. The first column to differ is `ad_ac`, the gameplay LCG (AD+0xAC); home
+  object o1 follows 3 records later. Stepping the LCG (seed*0xBB40E62D+1) between the copies'
+  values: on record 4564 the players drew it 11 times and the joiner's copy 12. One extra draw,
+  then everything after follows.
+- Run 40 (the same, LCG probe on): the joiner's copy started from X 4212, took the seat on record
+  8506 and matched both players to the end. So a mid-match start does not always bring the extra
+  draw: it waits for some situation in play.
+- The LCG is drawn by `sub_8330C2C0` and inline in 16 more functions (the multiplier built by
+  `ori rX,rY,58925`); run 40's log of `sub_8330C2C0` alone saw about 1.4 of the ~12 draws per
+  record. `src/online/probe_lcg.cpp` (`NHL_PROBE_LCG=1`) now wraps all 17 and logs each call that
+  moved the state: "<record> <function> <caller LR> <before> <after>". Run 41 was stopped by the
+  session's memory guard before its hand-over.
+- Run 42 (the same, all 17 LCG functions logged): the joiner's copy started from X 4201, took the
+  seat on record 7207 and split at 7395. This time the first and only column to differ there is
+  home object o1 (body position/velocity); the LCG draws matched draw for draw until record 7410.
+  So the extra draw in run 39 was a consequence: the root is object o1 moving differently on the
+  joiner's copy (likely the joiner's own skater, team 0 entry 1).
+- Lighter rig copies: `scripts/online_local.ps1` takes `$env:RINKSIDE_RIG_ARGS` (extra settings
+  for every copy, e.g. `--audio_mute`) and `$env:RINKSIDE_RIG_LOW_PRIORITY=1` (below-normal
+  priority). The window size comes from `nhl_enhancements.ini` beside the exe (the build's own
+  settings; it was borderless fullscreen at 1920x1080), not the command line: the worktree build's
+  ini is now windowed 640x360 (`.bak` beside it).
+- Next probe: `NHL_PROBE_DUMP=<object>/<object>` writes the raw bytes of those player objects
+  (0x2000 from the object, 0x200 of its trajectory body) every 32nd record to
+  probe_dump_<pid>.bin; `tools/dump_compare.py p1 p2 p3` lists the words where the two players
+  agree and the third copy does not, and the first record each offset differed, to find the
+  field that already differs at the hand-over.
+- Run 43 (dumps of objects 1 and 0): the joiner's copy started from X 1136, took the seat on
+  record 6426 and split at 6616 (190 records after, as in run 42; run 18's controller drift came
+  160 records after). Most dump differences are noise (heap pointers, and 0x2000 bytes reach past
+  the object: o0, in sync throughout, shows ~750). In o1, two things first differ at the
+  hand-over and stay until the split:
+  - byte +0x22C: 01 on the players' copies, 00 on the joiner's;
+  - +0x1810..+0x1834, two 5-word records: (5, 1, 0x3E0, 5, 3) and (5, 0, 0x3D0, 4, 3) on the
+    players' copies, still the reset form (-1, 0x80000000, -1, 0x80000000, 0) on the joiner's.
+  At the split, o1's position, velocity and more fields follow. Next: `SkaterWatch` in
+  midjoin.cpp logs those fields of all home skaters before and after each step of the hand-over
+  (`sub_82C37508`, `sub_8313D6F0`, the joiner's controller reset) and for 512 stagings after, to
+  find which step sets them on the players' copies and not on the joiner's.
+- Run 44: none of the hand-over steps touches them; the first staging after the hand-over sets
+  o1 +0x22C to 01 on the players' copies and 00 on the joiner's (the other home skaters: FF).
+- Run 45 (`NHL_PROBE_WATCH=1`: the functions that store a byte at a player object's +0x22C,
+  logged with caller and arguments when they change one): at the hand-over's faceoff (record 9850)
+  every copy clears the skater bindings (`sub_83513DD0`) and rebinds them from `sub_83524C68`
+  (LR 0x83524D8C) through `sub_83521318(record, skater)`. The records are a table of 0xA0 bytes at
+  0x83C86230: +0 team, +1 index (copied into the skater's +0x22C), +148 the skater's index in its
+  team (`sub_8299F628(team, i)` = `*(0x83C1D080 + 4 (team*20 + i))`). Player1's skater (o21) goes
+  to record 6 on every copy; the joined skater (o1) goes to record 1 on the players' copies and to
+  record 0 on the joiner's. This matches run 17 (the joiner's entry held in the remote form, 0x300,
+  stayed in sync): the joiner's copy, with its own entry's owner code 0, orders that team's humans
+  differently. Next: log the whole table at each step (run 46) to see how records are assigned.
+- Run 46 (stopped by Claude Code's memory guard after the hand-over, record 2521): before it,
+  record 0 (Player2, team 0 entry 0) holds o1 and record 6 (Player1) o21. The first staging after
+  makes record 1 (the joiner; a record's index is team*6 + lineup entry, `sub_8351E500`) with
+  +148 = 1: the same skater as record 0. The players' copies move o1 to record 1 (record 0 is left
+  with no skater); the joiner's leaves it on record 0. The binding needs the skater's +0x22C
+  (+556) to be the record's index or unset (`sub_83521318`), so whichever record binds first wins.
+  The bind order comes from a per-copy list (`sub_83521220`: 0x83C85EE0 +2912/+2916, each node -> a
+  record), so two records asking for one skater are settled differently on different copies.
+- Run 47 (the same, again): the joiner's copy started from X 4230, took the seat on record 8284,
+  and every copy moved o1 to record 1: in sync to the end (one differing record, the joiner's first
+  before its load). Runs 40 and 47 passed from mid-match checkpoints too: the checkpoint kind is
+  not the cause; the conflict is settled the same way only by chance.
+- Also a gameplay bug on every copy: every human record asks for team skater 1 (the C; Player1's
+  record 6 too), so the joiner at RW takes Player2's C instead of the RW. The fix is to give the
+  joiner's record the RW's skater, which also removes the conflict. Run 48 logs each record's +3
+  (the on-ice slot `sub_83524C68` falls back to: team object +424 + 4 slot), the on-ice slots, the
+  home skaters' +556 and the bind order, to find how a record's skater is chosen.
+- Run 48: the bind order differs (players' copies `0 11 10 ... 1`, the joiner's `11 10 ... 1 0`),
+  and with it who wins o1: split. Team 1's on-ice slots at a faceoff (team object +424 + 4 slot):
+  G 38, LD 32, RD 33, LW 20, C 21 (Player1), RW 22, so the roster holds forward lines as LW, C, RW
+  from 0, defence pairs from 12, goalies from 18.
+- Run 49 (`NHL_JOIN_SKATER=2`: the joiner's entry +0x28 = 2; stopped by the memory guard at record
+  6649): +0x28 is the human's roster skater (its record's +148). Every copy left o1 on record 0
+  and bound o2 to the joiner's record 1, whatever its bind order: in sync from the hand-over
+  (record 3216) to the stop, 3400 records (the earlier splits came about 190 after).
+- The fix (built): `Give` sets the joiner's entry +0x28 to its position's first-line roster index
+  (entries C, RW, LW, RD, LD, G -> 1, 2, 0, 13, 12, 18); `NHL_JOIN_SKATER` still overrides it.
+  Not yet confirmed in a full run without the switch.

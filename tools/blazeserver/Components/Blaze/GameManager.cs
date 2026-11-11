@@ -288,6 +288,11 @@ internal class GameManager : GameManagerBase.Server
         // player now, played from the next faceoff (MidMatch.cs). Until then they watch the match.
         if (joiner != null && request.mPlayerAttribs?.GetValueOrDefault("RSSEAT") is { } asked)
             return JoinSeat(serverGame, joiner, asked, request);
+        // Rigs (scripts/otp_match.ps1; the lobby screens are not built): that player's Watch asks
+        // for the position instead.
+        if (joiner != null && ServerGame.TestSeat is { } test && test.Name == joiner.UserIdentification.mName &&
+            serverGame.ReplicatedGameData.mGameState == GameState.IN_GAME)
+            return JoinSeat(serverGame, joiner, test.Seat, request);
         if (joiner != null && ServerManager.GetServerGame(joiner) == null &&
             request.mGameProtocolVersionString == serverGame.ReplicatedGameData.mGameProtocolVersionString &&
             Observers.Spectatable(serverGame, Program.ZamboniConfig, DateTimeOffset.UtcNow))
@@ -833,6 +838,9 @@ internal class GameManager : GameManagerBase.Server
         if (result != ClaimResult.Queued) throw new BlazeRpcException(SeatRefusal(result));
         try
         {
+            // RSJOIN and the relay, unless another join is out; before the spectate answer, which
+            // carries the game's attributes to the joiner's copy.
+            game.MidMatchFlow.Next(game);
             var answer = Spectate(game, player, seat);
             UpdateGameLobbies();
             return answer;
@@ -840,6 +848,7 @@ internal class GameManager : GameManagerBase.Server
         catch
         {
             game.MidMatch.Leave(id);
+            game.MidMatchFlow.Cancelled(game, id);
             throw;
         }
     }
@@ -870,6 +879,8 @@ internal class GameManager : GameManagerBase.Server
             };
             // The position that is theirs at the next faceoff (src/online: the join's role).
             if (seat != null) connection["RSSEAT"] = seat.Value.ToString();
+            // Who joins next (MidMatchFlow): a change pushed while this copy still joins is lost.
+            if (game.ReplicatedGameData.mGameAttribs?.GetValueOrDefault("RSJOIN") is { Length: > 0 } join) connection["RSJOIN"] = join;
             game.AddObserver(player, config.ObserverAliasSlot, connection);
         }
         catch (BlazeRpcException)

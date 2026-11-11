@@ -163,6 +163,8 @@ public sealed class Dedicated
         _observerStream = ObserverStream.Open(bindAddress, port, gameId, _clock, _tickLog, _logScope);
         if (_observerStream is not null)
             _observerStream.IsPlayer = address => Array.Exists(_players, p => p is not null && p.IpEndpoint.Address.Equals(address));
+        _gameId = gameId;
+        if (gameId != 0) Relays[gameId] = this;
     }
 
     public void Start()
@@ -283,6 +285,39 @@ public sealed class Dedicated
     private bool _testPromoted;
     // (the observer's name, its slot): the join happened, or (no slot) was given up.
     public Action<string, byte?>? PromotionAction;
+    // The same for every relay of this process, by game id (Blaze's in-process relays).
+    public static event Action<ulong, string, byte?>? Joined;
+    // Blaze's MidMatch claim (RequestJoin): this spectator takes the first free slot at the first
+    // faceoff after its game said it plays live (Observer.JoinReady).
+    private string? _joinWanted;
+    private static readonly ConcurrentDictionary<ulong, Dedicated> Relays = new();
+    private readonly ulong _gameId;
+
+    // Blaze, a relay in its process (a managed relay gets the node's stdin command).
+    public static bool RequestJoin(ulong gameId, string name) => Relays.TryGetValue(gameId, out var r) && r.RequestJoin(name);
+    public static void CancelJoin(ulong gameId, string name)
+    {
+        if (Relays.TryGetValue(gameId, out var r)) r.CancelJoin(name);
+    }
+
+    public bool RequestJoin(string name)
+    {
+        if (_observerStream is null) return false;
+        lock (_promotionLock)
+        {
+            if (_joinWanted is not null && _joinWanted != name) return false;
+            _joinWanted = name;
+        }
+        Logger.Info($"Observer {name} takes a position at the first faceoff once its game plays live");
+        return true;
+    }
+
+    public void CancelJoin(string name)
+    {
+        lock (_promotionLock)
+            if (_joinWanted == name) _joinWanted = null;
+        CancelPromotion(name);
+    }
 
     public bool PromoteAtFaceoff(string name, byte slot)
     {
@@ -316,6 +351,17 @@ public sealed class Dedicated
         (string Name, byte Slot, int Snaps) wanted;
         lock (_promotionLock)
         {
+            if (_promotion is null && _joinWanted is { } name)
+                foreach (var o in _observerStream.Live())
+                    if (o.Name == name && o.JoinReady && o.ReadySent && !o.Promoted)
+                    {
+                        int free = Array.IndexOf(_players, null);
+                        if (free < 0) break;
+                        _promotion = (name, (byte)free, -1);
+                        _joinWanted = null;
+                        Logger.Info($"Observer {o} takes slot {free} at the next faceoff");
+                        break;
+                    }
             if (_promotion is not { } p) return;
             // From the request on: the next checkpoint is a faceoff under way now.
             if (p.Snaps < 0) { _promotion = (p.Name, p.Slot, _observerStream.Snaps); return; }
@@ -329,6 +375,8 @@ public sealed class Dedicated
         bool done = observer is not null && Promote(observer, wanted.Slot);
         if (!done) Logger.Warn($"Observer {wanted.Name} could not take slot {wanted.Slot}: the join is given up");
         PromotionAction?.Invoke(wanted.Name, done ? wanted.Slot : null);
+        try { Joined?.Invoke(_gameId, wanted.Name, done ? wanted.Slot : null); }
+        catch (Exception e) { Logger.Warn($"join handler: {e.Message}"); }
     }
 
     // Tick thread. The observer's game connection becomes the player's in `slot`: every game
@@ -519,6 +567,7 @@ public sealed class Dedicated
         if (_tickLog?.Error is { } tickLogError) Logger.Warn($"Tick log {_tickLog.Path} failed: {tickLogError}");
 
         _networkThread?.Join(TimeSpan.FromSeconds(1));
+        if (_gameId != 0) Relays.TryRemove(new KeyValuePair<ulong, Dedicated>(_gameId, this));
         Stopped?.Invoke(this);
         Logger.Info("Server stopped");
     }

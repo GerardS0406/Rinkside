@@ -27,6 +27,9 @@ public sealed class Observer
     // Took a position in the match (Dedicated.Promote): its game's connection is a player's now;
     // its stream goes on.
     public bool Promoted { get; set; }
+    // Its game plays live and may take a position (its one 'J' byte; a mid-match join).
+    public volatile bool JoinReady;
+    public long JoinReadyMs { get; set; }
     // Lobby messages and inputs it sent, which nobody gets.
     public int Ignored { get; set; }
     // Its game sent a lobby message, so its lobby streams are up: the pre-match lobby may go.
@@ -507,6 +510,11 @@ public sealed class ObserverStream
                 await TakeSnap(tcp, stream, peer, buffer.AsMemory(end + 1, length - end - 1));
                 return;
             }
+            if (hello == "RSLU 1")
+            {
+                await TakeLineup(tcp, stream, peer, buffer.AsMemory(end + 1, length - end - 1));
+                return;
+            }
             string name = "";
             var why = !hello.StartsWith("RSOBS 1 ") ? "bad-token"
                 : ObserverToken.Check(_key, hello["RSOBS 1 ".Length..], _gameId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out name);
@@ -536,10 +544,26 @@ public sealed class ObserverStream
             catch (Exception e) { Logger.Warn($"observer hello handler: {e.Message}"); }
             _wake.Set();
 
-            // It sends nothing after the hello: a byte or its close ends it.
-            if (length > end + 1) { Drop(observer, "sent bytes after its hello"); return; }
-            int more = await socket.ReceiveAsync(new Memory<byte>(new byte[1]), SocketFlags.None);
-            Drop(observer, more == 0 ? "closed its stream" : "sent bytes after its hello");
+            // It sends nothing after the hello but, once, 'J' (mid-match join: its game plays live and
+            // may take its position, Dedicated.RequestJoin); any other byte or its close ends it.
+            if (length > end + 2 || (length == end + 2 && buffer[end + 1] != (byte)'J'))
+            {
+                Drop(observer, "sent bytes after its hello");
+                return;
+            }
+            if (length == end + 2) MarkJoinReady(observer);
+            var one = new byte[1];
+            while (true)
+            {
+                int more = await socket.ReceiveAsync(new Memory<byte>(one), SocketFlags.None);
+                if (more == 1 && one[0] == (byte)'J' && !observer.JoinReady)
+                {
+                    MarkJoinReady(observer);
+                    continue;
+                }
+                Drop(observer, more == 0 ? "closed its stream" : "sent bytes after its hello");
+                return;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -576,6 +600,45 @@ public sealed class ObserverStream
         await stream.WriteAsync("OK\n"u8.ToArray());
         tcp.Close();
     }
+
+    private void MarkJoinReady(Observer observer)
+    {
+        observer.JoinReadyMs = _clock.ElapsedMilliseconds;
+        observer.JoinReady = true;
+        Logger.Info($"Observer {observer} is live and may take a position");
+    }
+
+    // A player's lineup at a faceoff, after its hello ("RSLU 1"): u32 length, then
+    // "<team>:<lineup entry>:<gamertag>,..." for the humans (src/online/midjoin.h LineupText).
+    // Passed to Blaze (Lineup) for the open positions of a mid-match join.
+    private const int LineupLimit = 1024;
+    public static event Action<ulong, string>? Lineup;
+
+    private async Task TakeLineup(TcpClient tcp, NetworkStream stream, IPAddress peer, Memory<byte> early)
+    {
+        if (IsPlayer?.Invoke(peer) != true) { await Refuse(tcp, peer, "not-a-player"); return; }
+        using var timeout = new CancellationTokenSource(HelloTimeoutMs);
+        var head = new byte[4];
+        int got = Math.Min(4, early.Length);
+        early[..got].CopyTo(head);
+        await stream.ReadExactlyAsync(head.AsMemory(got), timeout.Token);
+        int size = BinaryPrimitives.ReadInt32LittleEndian(head);
+        if (size < 0 || size > LineupLimit) { await Refuse(tcp, peer, "bad-size"); return; }
+        var text = new byte[size];
+        int have = Math.Min(size, early.Length - got);
+        early.Slice(got, have).CopyTo(text);
+        await stream.ReadExactlyAsync(text.AsMemory(have), timeout.Token);
+        await stream.WriteAsync("OK\n"u8.ToArray());
+        tcp.Close();
+        var lineup = Encoding.UTF8.GetString(text);
+        if (lineup == _lastLineup) return;
+        _lastLineup = lineup;
+        Logger.Info($"Lineup from {peer}: {(lineup.Length == 0 ? "no humans" : lineup)}");
+        try { Lineup?.Invoke(_gameId, lineup); }
+        catch (Exception e) { Logger.Warn($"lineup handler: {e.Message}"); }
+    }
+
+    private volatile string? _lastLineup;
 
     private static async Task Refuse(TcpClient tcp, IPAddress peer, string why)
     {

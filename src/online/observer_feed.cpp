@@ -455,6 +455,13 @@ void NormalSpeed() { SetFast(false); }
 
 bool CatchingUp() { return g_fast.load(std::memory_order_relaxed); }
 
+bool SendJoinReady() {
+  std::lock_guard lock(g_socket_mutex);
+  if (g_socket == INVALID_SOCKET) return false;
+  const char j = 'J';
+  return send(g_socket, &j, 1, 0) == 1;
+}
+
 void ResetFeed() {
   g_rules.Reset();
   ResetPair();  // G2: Versus/HUT rules (observer_versus.cpp)
@@ -559,6 +566,9 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   if (g_pushed_n) ReleaseLobby(sim, false);
   NoteBehind(g_live.load(std::memory_order_relaxed) > sim ? g_live.load(std::memory_order_relaxed) - sim : 0);
   SetFast(!g_over && FastForward(g_fast.load(), g_live.load(std::memory_order_relaxed), sim));
+  // Live: the sim within a second of the newest tick the relay may send, at x1.
+  const uint32_t live = g_live.load(std::memory_order_relaxed);
+  nhl::midjoin::OnFeed(base, g_pushed_n > 0 && !g_over && !g_fast.load() && live <= sim + 30);
 }
 
 void FeedIdle(PPCContext& ctx, uint8_t* base) {

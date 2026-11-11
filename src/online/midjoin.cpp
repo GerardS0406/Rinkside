@@ -25,6 +25,9 @@
 //   NHL_PROFILE_NAME is the gamertag is the joiner
 #include "src/online/midjoin.h"
 
+#include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -57,14 +60,16 @@ struct Join {
   bool set = false, self = false;
   uint32_t team = 0, entry = 0;
   std::string name;
+  std::string text;  // as announced
 };
 
-const Join g_join = [] {
+// "<team>:<lineup entry>:<gamertag>" (RSJOIN, NHL_TEST_JOIN); anything else is nobody.
+Join Parse(const std::string& v) {
   Join j;
-  const char* v = std::getenv("NHL_TEST_JOIN");
+  j.text = v;
   unsigned team = 0, entry = 0;
   char name[17] = {};
-  if (v && std::sscanf(v, "%u:%u:%16s", &team, &entry, name) == 3 && team < 2 && entry < 6) {
+  if (std::sscanf(v.c_str(), "%u:%u:%16s", &team, &entry, name) == 3 && team < 2 && entry < 6) {
     j.set = true;
     j.team = team;
     j.entry = entry;
@@ -73,15 +78,22 @@ const Join g_join = [] {
     j.self = self && j.name == self;
   }
   return j;
-}();
+}
+
+const char* const g_env_join = std::getenv("NHL_TEST_JOIN");  // rigs: overrides RSJOIN
+std::mutex g_announced_mutex;
+std::string g_announced;  // under the mutex: the latest RSJOIN
 
 // Sim / game thread (one thread: the net pump runs on the sim thread).
+Join g_join = Parse(g_env_join ? g_env_join : "");
+bool g_ready_sent = false;  // the joiner's copy told the relay it is live
+uint32_t g_count_floor = 0;  // a player's copy: DirtySDK's player count this match's joiners need (BeforeReceive)
 uint32_t g_comm = 0;      // the multi comm (sub_83210B60's r3)
 bool g_row_set = false;   // a player's copy: the comm row for the relay slot is ours
 uint32_t g_row = 0;     // that row (the relay slot)
 int32_t g_slot = -1;      // the new slot's game index, once it is live in this copy's merge
 bool g_given = false;     // the lineup entry is the slot's
-bool g_playing = false;   // the joiner's copy: in
+std::atomic<bool> g_playing{false};  // the joiner's copy: in (read by the render and input threads too)
 int32_t g_frozen = -1;    // the joiner's copy: the feeder's live count until its own input comes
 int32_t g_after_give = -1;  // stagings since the hand-over (the controller dump)
 uint32_t g_seen_type = 0;  // the last message type logged for the slot that is not live
@@ -111,8 +123,57 @@ uint32_t Depth(uint8_t* base, uint32_t queue) {
   return size ? (write + size - read) % size : 0;
 }
 
+// The skater bindings (run 45): a table of 0xA0-byte records at 0x83C86230, each a human's hold on
+// a skater; sub_83521318 binds one (skater +0x22C = record +1). On the joiner's copy the joined
+// skater went to record 0, on the players' to record 1. Logged with each record's team (+0), index
+// (+1), +2, +3 and skater index in its team (+148, sub_8299F628: *(0x83C1D080 + 4 (team*20 + i))).
+void SkaterWatch(uint8_t* base, const char* when) {
+  std::string s;
+  for (uint32_t k = 0; k < 12; ++k) {
+    const uint32_t x = 0x83C86230 + 0xA0 * k;
+    const int8_t team = int8_t(REX_LOAD_U8(x));
+    const int32_t idx = int32_t(REX_LOAD_U32(x + 148));
+    if (team < 0 && idx < 0) continue;
+    int object = -1;
+    if (team >= 0 && team < 2 && idx >= 0 && idx < 20) {
+      const uint32_t p = REX_LOAD_U32(0x83C1D080 + 4 * (team * 20 + idx));
+      for (int i = 0; i < 40 && p; ++i)
+        if (REX_LOAD_U32(0x83C1D318 + 4 * i) == p) object = i;
+    }
+    s += fmt::format(" X{}:t{} i{} {} {} skater {} (o{})", k, team, int8_t(REX_LOAD_U8(x + 1)), int8_t(REX_LOAD_U8(x + 2)),
+                     int8_t(REX_LOAD_U8(x + 3)), idx, object);
+  }
+  // The bind order (sub_83521220: the list at 0x83C85EE0 +2912 count, +2916 head, each node +8 ->
+  // a record whose +1 is its index), each team's on-ice slots (team object +424 + 4 slot, the
+  // skaters sub_83524C68 binds a record's +3 to) as object indices, and the home skaters' +556 owner.
+  auto object_of = [&](uint32_t p) {
+    for (int i = 0; i < 40 && p; ++i)
+      if (REX_LOAD_U32(0x83C1D318 + 4 * i) == p) return i;
+    return -1;
+  };
+  std::string order;
+  if (const uint32_t n = REX_LOAD_U32(0x83C85EE0 + 2912); n && n <= 12)
+    for (uint32_t node = REX_LOAD_U32(0x83C85EE0 + 2916), i = 0; node && i < 12; node = REX_LOAD_U32(node), ++i) {
+      const uint32_t rec = REX_LOAD_U32(node + 8);
+      order += fmt::format(" {}", rec ? int(int8_t(REX_LOAD_U8(rec + 1))) : -9);
+    }
+  std::string slots;
+  for (uint32_t team = 0; team < 2; ++team) {
+    const uint32_t t = REX_LOAD_U32(0x83C1D26C + 4 * team);
+    slots += fmt::format(" t{}:", team);
+    for (uint32_t k = 0; t && k < 7; ++k) slots += fmt::format(" {}", object_of(REX_LOAD_U32(t + 424 + 4 * k)));
+  }
+  std::string owners;
+  for (uint32_t i = 0; i < 6; ++i)
+    if (const uint32_t o = REX_LOAD_U32(0x83C1D318 + 4 * i))
+      owners += fmt::format(" o{}:{}/{}", i, int8_t(REX_LOAD_U8(o + 556)), int32_t(REX_LOAD_U32(o + 144)));
+  REXLOG_INFO("[midjoin] record {} bindings {}:{} | order{} | slots{} | owners{}", nhl::probe::StreamIndex(), when, s,
+              order, slots, owners);
+}
+
 // The position's lineup entry becomes the slot's, on the record every copy does it on.
 void Give(PPCContext& ctx, uint8_t* base) {
+  SkaterWatch(base, "before the hand-over");
   g_given = true;
   g_after_give = 0;
   const uint32_t gd = REX_LOAD_U32(kGameData);
@@ -148,6 +209,20 @@ void Give(PPCContext& ctx, uint8_t* base) {
   std::memcpy(REX_RAW_ADDR(at + 4), g_join.name.data(), g_join.name.size());
   REX_STORE_U8(at + 0x1C, 1);
   if (own) REX_STORE_U8(at + 0x1D, 0);
+  // +0x28: the roster index (in its team) of the skater the human controls; its skater record's
+  // +148 comes from it (run 49). Copied from the model entry it was Player2's, so the joiner's record
+  // asked for Player2's skater, and each copy settled the two records in its own bind order (runs
+  // 46-48: a split). The position's first-line player instead: the roster holds the forward lines as
+  // LW, C, RW triples from 0, the defence pairs LD, RD from 12 and the goalies from 18 (the on-ice
+  // slots at a faceoff, run 48); the lineup entries are C, RW, LW, RD, LD, G.
+  // NHL_JOIN_SKATER=<n> (rig test) overrides it.
+  {
+    static constexpr uint32_t kEntryRoster[6] = {1, 2, 0, 13, 12, 18};
+    uint32_t roster = g_join.entry < 6 ? kEntryRoster[g_join.entry] : 1;
+    if (const char* v = std::getenv("NHL_JOIN_SKATER")) roster = uint32_t(std::atoi(v));
+    REX_STORE_U32(at + 0x28, roster);
+    REXLOG_INFO("[midjoin] the joiner's entry controls roster skater {}", roster);
+  }
   // +288: the team's entries with an owner (sub_82C362D8 keeps it).
   uint32_t owned = 0;
   for (uint32_t e = 0; e < 6; ++e) owned += REX_LOAD_U32(buf + kEntry * e) != 0xFFFFFFFF;
@@ -158,18 +233,19 @@ void Give(PPCContext& ctx, uint8_t* base) {
   c.r6.u64 = buf;
   c.r7.u64 = kLineup;
   sub_82C37508(c, base);
-  // The joiner's local code's input flags (NHLInputSystem + 140, a u16 for code 0): flags 1 and 2
-  // are set since its spectator setup, so the controller pass below would not bind its pad again
-  // (sub_8360E9F0 binds on setting flag 1). Cleared, the pass sets them anew.
+  SkaterWatch(base, "after the lineup change");
+  // The joiner's pad input (NhlLocal + 432): a spectator's copy turns it off (sub_8314DAE0), and
+  // with it off each frame's local pad read (sub_8360F950) gives a local controller a blank pad,
+  // so the joiner's input carried no stick (runs 22-29). A player's copy has it on.
   if (own) {
-    if (const uint32_t input = REX_LOAD_U32(kInputSystem)) {
-      const uint16_t flags = REX_LOAD_U16(input + 140);
-      REX_STORE_U16(input + 140, uint16_t(flags & ~3u));
-      REXLOG_INFO("[midjoin] own input flags {:04X} -> {:04X}", flags, flags & ~3u);
+    if (const uint32_t local = REX_LOAD_U32(kNhlLocal)) {
+      REXLOG_INFO("[midjoin] own pad input was {}: on", REX_LOAD_U8(local + 432));
+      REX_STORE_U8(local + 432, 1);
     }
   }
   c = Frame(ctx, base, 0x400);
   sub_8313D6F0(c, base);
+  SkaterWatch(base, "after sub_8313D6F0");
   // The joiner's own controller is the one its copy has had since its spectator setup: it holds
   // that time's pads, heading (+0x58) and +0x61, where the other copies make a fresh one for the
   // position (run 18: those fields differed, and the copies drifted 160 records later). Start it
@@ -191,6 +267,7 @@ void Give(PPCContext& ctx, uint8_t* base) {
   REXLOG_INFO("[midjoin] record {}: team {} entry {} is {}'s (slot {}{})", nhl::probe::StreamIndex(), g_join.team, g_join.entry, g_join.name, g_slot,
               own ? ", this copy" : "");
   nhl::midjoin::Dump(base, "given");
+  SkaterWatch(base, "at the end of the hand-over");
 }
 
 // The joined position's controller, whole, every 30 stagings after the hand-over (rig diagnosis).
@@ -205,6 +282,28 @@ void ControllerDump(uint8_t* base) {
     std::string s;
     for (uint32_t at = 0; at < 0x100; ++at) s += fmt::format("{:02x}", REX_LOAD_U8(c + at));
     REXLOG_INFO("[midjoin] record {}: controller {:08X} for {:08X}: {}", nhl::probe::StreamIndex(), c, code, s);
+  }
+  // The local pad path (rig diagnosis): NhlLocal's pad readers (+752, 8 x {+16 device, +20 code}),
+  // the codes in use (+788), input on (+432), and the sampler's buffer for code 0 (+800: +8 count,
+  // +12 the buffers, 124 bytes per code, +120 queued pads), which sub_8360F950 pops into a local
+  // controller each frame.
+  if (const uint32_t local = REX_LOAD_U32(kNhlLocal)) {
+    std::string s = fmt::format("on {} +804 {} codes", REX_LOAD_U8(local + 432), REX_LOAD_U8(local + 804));
+    for (uint32_t i = 0; i < 8; ++i) s += fmt::format(" {}", REX_LOAD_U8(local + 788 + i));
+    s += " readers";
+    for (uint32_t i = 0; i < 8; ++i)
+      if (const uint32_t r = REX_LOAD_U32(local + 752 + 4 * i))
+        s += fmt::format(" [{} {:08X} dev {} code {}]", i, REX_LOAD_U32(r), REX_LOAD_U32(r + 16), REX_LOAD_U32(r + 20));
+    const uint32_t sampler = local + 800, buffers = REX_LOAD_U32(sampler + 8);
+    s += fmt::format(" sampler started {} buffers {}", REX_LOAD_U8(sampler + 4), buffers);
+    for (uint32_t b = 0; b < buffers && b < 4; ++b) {
+      const uint32_t at = REX_LOAD_U32(sampler + 12 + 4 * b);
+      if (!at) continue;
+      s += fmt::format(" [{} queued {} pad ", b, REX_LOAD_U32(at + 120));
+      for (uint32_t k = 0; k < 12; ++k) s += fmt::format("{:02x}", REX_LOAD_U8(at + k));
+      s += "]";
+    }
+    REXLOG_INFO("[midjoin] record {}: local pads: {}", nhl::probe::StreamIndex(), s);
   }
 }
 
@@ -233,27 +332,92 @@ void SkipGateLog(PPCContext& ctx, uint8_t* base) {
               flags, own, local ? REX_LOAD_U32(local + 0x1C0 + 8 * own) : 0, local ? REX_LOAD_U8(local + 0x1C4 + 8 * own) : 0);
 }
 
+// Takes up the latest RSJOIN (game thread). A join whose slot is live here finishes first (its
+// hand-over comes with the records); one that was only announced is dropped, and on a player's
+// copy the comm row it had taken for the relay slot is let go.
+void Adopt(uint8_t* base) {
+  if (g_env_join) return;
+  std::string announced;
+  {
+    std::lock_guard lock(g_announced_mutex);
+    announced = g_announced;
+  }
+  if (announced == g_join.text) return;
+  if (g_slot >= 0 && !g_given) return;
+  if (g_row_set && g_slot < 0 && g_comm) {
+    REX_STORE_U8(g_comm + kCommRows + 8 * g_row + 4, 0);
+    REXLOG_INFO("[midjoin] {}'s join was called off: relay slot {} has no row again", g_join.name, g_row);
+  }
+  g_join = Parse(announced);
+  g_row_set = g_given = g_ready_sent = false;
+  g_slot = g_after_give = -1;
+  g_seen_type = 0;
+  if (g_join.set)
+    REXLOG_INFO("[midjoin] next join: team {} entry {} for {}{}", g_join.team, g_join.entry, g_join.name,
+                g_join.self ? " (this copy)" : "");
+}
+
 }  // namespace
 
 namespace nhl::midjoin {
+
+void Announce(const std::string& rsjoin) {
+  if (g_env_join) return;
+  std::lock_guard lock(g_announced_mutex);
+  if (g_announced != rsjoin) REXLOG_INFO("[midjoin] RSJOIN '{}'", rsjoin);
+  g_announced = rsjoin;
+}
+
+void OnFeed(uint8_t* base, bool live) {
+  Adopt(base);
+  if (!g_join.self || g_playing || g_ready_sent || !live) return;
+  g_ready_sent = nhl::observer::SendJoinReady();
+  if (g_ready_sent) REXLOG_INFO("[midjoin] live: told the relay this copy may take its position");
+}
+
+std::string LineupText(uint8_t* base) {
+  const uint32_t gd = REX_LOAD_U32(kGameData);
+  std::string out;
+  for (uint32_t team = 0; gd && team < 2; ++team) {
+    const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team);
+    for (uint32_t e = 0; lineup && e < 6; ++e) {
+      const uint32_t at = lineup + kEntry * e;
+      if (REX_LOAD_U32(at) == 0xFFFFFFFF) continue;  // the CPU's
+      std::string name;
+      for (uint32_t i = 0; i < 16; ++i) {
+        const char c = char(REX_LOAD_U8(at + 4 + i));
+        if (!c) break;
+        if (c == ',' || c == ':' || uint8_t(c) < 0x20) { name.clear(); break; }
+        name += c;
+      }
+      if (name.empty()) continue;
+      out += fmt::format("{}{}:{}:{}", out.empty() ? "" : ",", team, e, name);
+    }
+  }
+  return out;
+}
 
 bool Playing() { return g_playing; }
 uint32_t Comm() { return g_comm; }
 
 void BeforeReceive(uint8_t* base, uint32_t comm) {
   g_comm = comm;
-  if (!g_join.set || nhl::observer::On() || !REX_LOAD_U8(comm + kCommStarted)) return;
-  if (g_row_set) {
-    // DirtySDK's input queue (comm+12) reads a round's entries for the indices below its player
-    // count (+1500) only, and gives kind 5 for one the round's roster does not name (+6799: it
-    // goes by roster versions). The joiner's index is past the count the match began with.
+  Adopt(base);
+  if (nhl::observer::On() || !REX_LOAD_U8(comm + kCommStarted)) return;
+  // DirtySDK's input queue (comm+12) reads a round's entries for the indices below its player
+  // count (+1500) only, and gives kind 5 for one the round's roster does not name (+6799: it goes
+  // by roster versions). A joiner's index is past the count the match began with. Kept for the
+  // whole match, not only while its join is the announced one (RSJOIN moves on once the copies
+  // made the hand-over).
+  if (g_row_set) g_count_floor = std::max(g_count_floor, g_row + 1);
+  if (g_count_floor) {
     const uint32_t dist = REX_LOAD_U32(comm + 12);
-    if (dist && REX_LOAD_U8(dist + 6799) && REX_LOAD_U32(dist + 1500) <= g_row) {
-      REXLOG_INFO("[midjoin] input queue: {} players, was {}", g_row + 1, REX_LOAD_U32(dist + 1500));
-      REX_STORE_U32(dist + 1500, g_row + 1);
+    if (dist && REX_LOAD_U8(dist + 6799) && REX_LOAD_U32(dist + 1500) < g_count_floor) {
+      REXLOG_INFO("[midjoin] input queue: {} players, was {}", g_count_floor, REX_LOAD_U32(dist + 1500));
+      REX_STORE_U32(dist + 1500, g_count_floor);
     }
-    return;
   }
+  if (!g_join.set || g_row_set) return;
   const uint32_t qm = Qm(base);
   if (!qm) return;
   // The relay gives the joiner its lowest free slot, which is the comm's lowest unused row.
@@ -292,7 +456,9 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
   const uint32_t qm = Qm(base);
   if (!qm) return -1;
   uint32_t index = REX_LOAD_U32(qm + kQmCount);
-  if (g_playing) {
+  // The joiner's own copy already made its slot (JoinerStart); a copy that joined earlier admits
+  // a later joiner's slot as any spectator does.
+  if (g_join.self && g_frozen >= 0) {
     index = uint32_t(g_frozen);
     g_frozen = -1;
   } else {
@@ -304,8 +470,11 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
 }
 
 void Reset() {
-  g_row_set = g_given = g_playing = false;
-  g_slot = g_frozen = -1;
+  g_row_set = g_given = g_ready_sent = false;
+  g_playing = false;
+  g_slot = g_frozen = g_after_give = -1;
+  g_count_floor = 0;
+  if (!g_env_join) g_join = Join{};  // the next match's RSJOIN, when it has one
 }
 
 }  // namespace nhl::midjoin
@@ -314,12 +483,13 @@ void Reset() {
 extern "C" REX_FUNC(sub_8313E540) {
   const uint32_t qm = ctx.r3.u32, msg = ctx.r4.u32, slot = ctx.r5.u32;
   const uint32_t type = REX_LOAD_U32(msg);
-  if (!g_join.set || (type != 3 && type != 4 && type != 6)) return __imp__sub_8313E540(ctx, base);
-  // The joiner's copy, once in: its merge is its feeder's (the relay's stream). Its own receive runs
-  // only for the link and its own consumed count; its rows include its old spectator row (game
-  // index -1, which the handler would index with). A spectator that has not joined: stock (run 11;
-  // dropping these made it drift at its live join, runs 8 and 9).
+  if (type != 3 && type != 4 && type != 6) return __imp__sub_8313E540(ctx, base);
+  // The joiner's copy, once in (whatever RSJOIN says since): its merge is its feeder's (the relay's
+  // stream). Its own receive runs only for the link and its own consumed count; its rows include
+  // its old spectator row (game index -1, which the handler would index with). A spectator that
+  // has not joined: stock (run 11; dropping these made it drift at its live join, runs 8 and 9).
   if (g_playing) return;
+  if (!g_join.set) return __imp__sub_8313E540(ctx, base);
   const uint32_t count = REX_LOAD_U32(qm + kQmCount);
   if (slot < count || slot >= 12) return __imp__sub_8313E540(ctx, base);
   if (nhl::observer::On()) return;  // a spectator admits a slot in its feeder (FeedAdmit)
@@ -380,8 +550,11 @@ extern "C" REX_FUNC(sub_8313E540) {
 // Staging: the next record's flags and pads go to the input system.
 extern "C" REX_FUNC(sub_8360E7D8) {
   __imp__sub_8360E7D8(ctx, base);
+  Adopt(base);
   if (g_join.set && (g_slot >= 0 || g_row_set) && REX_LOAD_U32(0x83C1D220) == 2) SkipGateLog(ctx, base);
   if (g_given && g_after_give >= 0 && ++g_after_give % 600 == 0) ControllerDump(base);
+  if (g_given && g_after_give > 0 && (g_after_give <= 8 || g_after_give % 64 == 0) && g_after_give <= 512)
+    SkaterWatch(base, fmt::format("{} stagings after", g_after_give).c_str());
   if (!g_join.set || g_given || g_slot < 0) return;
   const uint32_t input = REX_LOAD_U32(kInputSystem);
   if (input && REX_LOAD_U8(input + 0x14 + 8 * uint32_t(g_slot) + 4)) Give(ctx, base);

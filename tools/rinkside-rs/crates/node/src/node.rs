@@ -538,6 +538,30 @@ impl Node {
         emit("info", "observer_hello", ev);
     }
 
+    /// A relay event Blaze takes as it is (mid-match join: `lineup`, `joined`), tagged with the game.
+    pub fn forward(&self, port: u16, t: &str, mut frame: Value) {
+        let Some((uuid, tags)) = lock(&self.state).instances.get(&port).map(|i| (i.uuid.clone(), i.tags(port, json!({})))) else {
+            return;
+        };
+        frame["t"] = json!(t);
+        frame["uuid"] = json!(uuid);
+        if let Some(o) = frame.as_object_mut() {
+            o.remove("ev");
+        }
+        let mut ev = tags;
+        ev["delivered"] = json!(self.tell(frame));
+        emit("info", t, ev);
+    }
+
+    /// A command for a game's relay, on its stdin. No reply.
+    pub fn relay_cmd(&self, uuid: &str, cmd: Value) {
+        let ctl = match lock(&self.state).live(uuid) {
+            Some((_, Instance { run: Run::Relay(r), .. })) => r.ctl.clone(),
+            _ => return,
+        };
+        relay::send(&ctl, &cmd);
+    }
+
     /// Blaze took an observer out of the game: the game's relay closes its stream. No reply.
     pub fn revoke(&self, uuid: &str, name: &str) {
         let ctl = match lock(&self.state).live(uuid) {

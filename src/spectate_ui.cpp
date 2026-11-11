@@ -11,6 +11,7 @@
 #include <rex/logging.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/midjoin.h"
 #include "src/online/observer.h"
 #include "src/spectate_ui_assets.h"
 
@@ -26,7 +27,8 @@ std::shared_ptr<const std::vector<uint8_t>> g_last_movie;
 
 nhl::branding::SpectateState Current() {
   nhl::branding::SpectateState s;
-  s.on = nhl::observer::Active();
+  // A spectator who took a position (midjoin) is a player: no spectating tag or menus.
+  s.on = nhl::observer::Active() && !nhl::midjoin::Playing();
   s.catching = s.on && nhl::observer::CatchingUp();
   s.camera = s.on ? nhl::observer::CameraPreset() : 0;
   // Players see their watchers; a spectator's own menu shows none.

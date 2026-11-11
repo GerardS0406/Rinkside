@@ -64,6 +64,7 @@ public class ServerGame
         if (to == GameState.IN_GAME && from != GameState.IN_GAME)
         {
             MidMatch = new MidMatch();
+            MidMatchFlow = new MidMatchFlow();
             if (TakesMidMatchJoins()) MidMatch.Begin(ServerPlayers.Keys.ToList());
         }
         else if (from == GameState.IN_GAME && to != GameState.IN_GAME) EndMatch();
@@ -73,9 +74,18 @@ public class ServerGame
 
     // Joining the match in progress (MidMatch.cs): an EASHL game on a relay with an input stream.
     public MidMatch MidMatch { get; private set; } = new();
+    // Its joins' way to the copies and the relay (MidMatchFlow.cs).
+    public MidMatchFlow MidMatchFlow { get; private set; } = new();
 
     public bool TakesMidMatchJoins() =>
-        Program.ZamboniConfig is { MidMatchJoins: true, ObserverKey.Length: > 0 } && ResultForwarder.IsEashl(this) && ObserverRelay(out _);
+        Program.ZamboniConfig is { ObserverKey.Length: > 0 } && (Program.ZamboniConfig.MidMatchJoins || TestSeat != null) &&
+        (ResultForwarder.IsEashl(this) || TestSeat != null) && ObserverRelay(out _);
+
+    // RINKSIDE_TEST_SEAT=<gamertag>:<position> (rigs, e.g. "Player3:H:RW"): mid-match joins on in any
+    // relay mode, and that player's Watch asks for the position (GameManager.JoinGame).
+    public static readonly (string Name, string Seat)? TestSeat =
+        Environment.GetEnvironmentVariable("RINKSIDE_TEST_SEAT")?.Split(':', 2) is [{ Length: > 0 } name, { Length: > 0 } seat]
+            ? (name, seat) : null;
 
     // The match is over (it left IN_GAME, or the game is gone): waiting joins are cancelled and
     // each player's part is stored, once (MidMatchResults).

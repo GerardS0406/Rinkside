@@ -16,6 +16,18 @@ public readonly record struct SeatId(byte Team, Seat Seat)
 
     public override string ToString() => (Team == 0 ? "H" : "A") + ":" + Seat;
 
+    // The game's lineup entries (6 a team; src/online/midjoin.h LineupText) in the side select's
+    // order: C, RW, LW, RD, LD, G. Its lineup 0 is the home team.
+    private static readonly Seat[] EntrySeats = { Seat.C, Seat.RW, Seat.LW, Seat.RD, Seat.LD, Seat.G };
+    public int Entry => Array.IndexOf(EntrySeats, Seat);
+    public static bool FromEntry(int team, int entry, out SeatId seat)
+    {
+        seat = default;
+        if (team is < 0 or > 1 || entry < 0 || entry >= EntrySeats.Length) return false;
+        seat = new SeatId((byte)team, EntrySeats[entry]);
+        return true;
+    }
+
     public static bool TryParse(string? text, out SeatId seat)
     {
         seat = default;

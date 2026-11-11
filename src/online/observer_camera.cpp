@@ -39,6 +39,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/midjoin.h"
 #include "src/online/observer.h"
 
 REX_EXTERN(__imp__sub_834665C0);
@@ -85,7 +86,7 @@ void InputThread() {
     const bool prev = (b & rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER) || (focused && Key('Q'));
     const bool next = (b & rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER) || (focused && Key('E'));
     const bool player = (b & rex::input::X_INPUT_GAMEPAD_Y) || (focused && Key(VK_TAB));
-    const bool on = nhl::observer::On();
+    const bool on = nhl::observer::On() && !nhl::midjoin::Playing();  // a joiner's buttons are play
     if (on && ((prev && !was_prev) || (next && !was_next)))
       nhl::observer::SetCameraPreset((g_preset.load() + (next && !was_next ? 1 : kPresets - 1)) % kPresets);
     if (on && player && !was_player) nhl::observer::NextFollowPlayer(1);
@@ -127,7 +128,8 @@ void NextFollowPlayer(int dir) {
 void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
   const uint32_t state = ctx.r3.u32;
   __imp__sub_834665C0(ctx, base);
-  if (!nhl::observer::On()) {
+  // A spectator who took a position (midjoin) gets the profile's camera back, as a player has.
+  if (!nhl::observer::On() || nhl::midjoin::Playing()) {
     if (const int64_t saved = g_saved.exchange(-1); saved >= 0)
       if (const uint32_t cams = REX_LOAD_U32(kCameras)) {
         REX_STORE_U32(cams + kRequested, uint32_t(saved));
