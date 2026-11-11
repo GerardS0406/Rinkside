@@ -39,6 +39,8 @@
 #                      server's game tunnel, as online (online_test.ps1 -Tunnel)
 #   -ClassicMenu       the game files have the menus from before the revamp (#95): the lobby
 #                      is Community > Lobby
+#   -JoinerStick       with -WatchAt and a mid-match join (docs/mid-match-join.md): once the relay
+#                      makes Player3 a player, Player3's pad skates the left stick around (~40 s)
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
@@ -61,7 +63,8 @@ param(
     [int]$WatchAt = -1,
     [int]$PeriodMinutes = 0,
     [switch]$Tunnel,
-    [switch]$ClassicMenu
+    [switch]$ClassicMenu,
+    [switch]$JoinerStick
 )
 $ErrorActionPreference = "Stop"
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
@@ -143,6 +146,7 @@ function ObserverShot {
     Send 3 @("shot p3_obs_$([int]$clock.Elapsed.TotalSeconds)")
 }
 $obsStarted = $false
+$stickSent = $false
 # -WatchAt: once signed in (it may be late, after the first-run prompts), Player3 goes past the
 # welcome message and idles in the main menu, where the game takes an accepted invite.
 $p3MenuAt = -1
@@ -322,6 +326,13 @@ try {
         if ($watch -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and
             $p3MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10) { Watch }
         ObserverShot
+        if ($JoinerStick -and -not $stickSent -and (Blaze "plays in slot")) {
+            $moves = foreach ($k in 1..5) { "LX 32767 2000"; "LY 32767 2000"; "LX -32767 2000"; "LY -32767 2000" }
+            Send 3 $moves
+            Send 1 $moves   # the same on a player who was there from the start, for comparison
+            $script:stickSent = $true
+            Say "Player3 is a player: skating"
+        }
         Marked 1 "done"
     }
     # The observer runs behind by the delay (and a late joiner by its fast-forward): let it catch up.

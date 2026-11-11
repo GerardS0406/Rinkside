@@ -90,6 +90,9 @@ public class ZamboniConfig
     // Joining a match in progress (IN_GAME) is refused. Off: allowed, as the relay admits such
     // a joiner; every attempt is logged either way ("ingame-join ... outcome=...").
     public bool RefuseInGameJoins { get; set; } = false;
+    // Joining an EASHL match in progress by taking an open position, in at the next faceoff
+    // (MidMatch.cs; docs/mid-match-join.md). Off: such a match can only be watched.
+    public bool MidMatchJoins { get; set; } = false;
     // A join that fails (no free slot, the game server refusing it) takes the player back out
     // of the game. Off: the player stays half in the game, as before.
     public bool RollBackFailedJoins { get; set; } = true;

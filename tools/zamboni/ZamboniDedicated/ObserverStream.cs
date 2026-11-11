@@ -23,6 +23,10 @@ public sealed class Observer
     public IPEndPoint? Endpoint { get; set; }
     public bool Ready { get; set; }
     public bool ReadySent { get; set; }
+    public long ReadySentMs { get; set; }
+    // Took a position in the match (Dedicated.Promote): its game's connection is a player's now;
+    // its stream goes on.
+    public bool Promoted { get; set; }
     // Lobby messages and inputs it sent, which nobody gets.
     public int Ignored { get; set; }
     // Its game sent a lobby message, so its lobby streams are up: the pre-match lobby may go.
@@ -169,6 +173,8 @@ public sealed class ObserverStream
     // and its faceoff's record index.
     private readonly ConcurrentQueue<byte[]> _snaps = new();
     private volatile byte[]? _latestSnap;
+    // Faceoff checkpoints kept so far (tick thread): one per faceoff of the match.
+    public int Snaps { get; private set; }
     private uint _latestSnapX;
     private Thread? _fanOut;
     private volatile bool _closed, _closing;
@@ -252,6 +258,7 @@ public sealed class ObserverStream
         Append(frame);
         _latestSnapX = x;
         _latestSnap = frame;
+        Snaps++;
         Logger.Info($"Observers: faceoff checkpoint for record {x} ({checkpoint.Length} bytes)");
         _tickLog?.Write(new { k = "observer", ev = "snap", x, bytes = checkpoint.Length });
     }

@@ -29,6 +29,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/midjoin.h"
 #include "src/online/observer.h"
 #include "src/online/online.h"
 #include "src/online/probe.h"
@@ -205,6 +206,7 @@ void OnSkipCheck(PPCContext& ctx, uint8_t* base) {
 
 // FACEOFF enter (on X's A tick): X's record index, sequence byte and first-frame inputs.
 extern "C" REX_FUNC(sub_8331E8A8) {
+  nhl::midjoin::OnFaceoff(ctx, base);
   if (Capturing()) {
     g_x = nhl::probe::StreamIndex();
     g_at_x = g_last;

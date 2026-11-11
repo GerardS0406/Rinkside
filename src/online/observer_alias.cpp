@@ -32,6 +32,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/midjoin.h"
 #include "src/online/observer_modes.h"
 
 REX_EXTERN(__imp__sub_832122C8);
@@ -99,7 +100,12 @@ extern "C" REX_FUNC(sub_832170E0) {
 // Drop handler (r3 QueueManager, r4 dropped slot).
 extern "C" REX_FUNC(sub_831423E0) {
   const uint32_t gd = REX_LOAD_U32(kGameData);
-  if (!Aliased() || !gd) return __imp__sub_831423E0(ctx, base);
+  nhl::midjoin::Dump(base, "before drop");
+  if (!Aliased() || !gd) {
+    __imp__sub_831423E0(ctx, base);
+    nhl::midjoin::Dump(base, "after drop");
+    return;
+  }
   WithFreeIndex(base, gd, [&] { __imp__sub_831423E0(ctx, base); });
 }
 

@@ -60,8 +60,39 @@ public class ServerGame
             Add(new StateChanged(from, to, roster));
         }
         var id = ReplicatedGameData.mGameId;
+        // Each match its own record: a game that plays again starts afresh.
+        if (to == GameState.IN_GAME && from != GameState.IN_GAME)
+        {
+            MidMatch = new MidMatch();
+            if (TakesMidMatchJoins()) MidMatch.Begin(ServerPlayers.Keys.ToList());
+        }
+        else if (from == GameState.IN_GAME && to != GameState.IN_GAME) EndMatch();
         if (to == GameState.IN_GAME && ObserverRelay(out _)) Zamboni3.Observers.InPlay[id] = this;
         else Zamboni3.Observers.InPlay.TryRemove(id, out _);
+    }
+
+    // Joining the match in progress (MidMatch.cs): an EASHL game on a relay with an input stream.
+    public MidMatch MidMatch { get; private set; } = new();
+
+    public bool TakesMidMatchJoins() =>
+        Program.ZamboniConfig is { MidMatchJoins: true, ObserverKey.Length: > 0 } && ResultForwarder.IsEashl(this) && ObserverRelay(out _);
+
+    // The match is over (it left IN_GAME, or the game is gone): waiting joins are cancelled and
+    // each player's part is stored, once (MidMatchResults).
+    private void EndMatch()
+    {
+        var waiting = MidMatch.End();
+        if (waiting.Count > 0)
+            Logger.Info($"game {ReplicatedGameData.mGameId}: the match ended with {waiting.Count} joins waiting; cancelled");
+        if (MidMatch.TrySettle(out var outcomes)) MidMatchResults.Save(ReplicatedGameData.mGameId, outcomes);
+    }
+
+    // A club game: only a member of the club that plays for the team may take a seat on it.
+    public bool MayPlayFor(long player, byte team)
+    {
+        if (ReplicatedGameData.mGameAttribs?.GetValueOrDefault("OSDK_gameMode") != "5") return true;
+        var club = Clubs.MemberOf(player)?.ClubId;
+        return club != null && MidMatch.PlayersOf(team).Any(p => Clubs.MemberOf(p)?.ClubId == club);
     }
 
     private void Note(GameEvent e)
@@ -580,6 +611,10 @@ public class ServerGame
             MatchStartedAt = null;
         }
 
+        var left = MidMatch.Leave(leaver.UserIdentification.mAccountId);
+        if (left != LeaveKind.None)
+            Logger.Info($"game {ReplicatedGameData.mGameId}: {leaver.UserIdentification.mName} " +
+                        (left == LeaveKind.CancelledQueue ? "left before entering; the join is cancelled" : "left the match in progress"));
         Note(new PlayerLeft(leaver.UserIdentification.mBlazeId, reason));
         Watchers().ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
         {
@@ -655,6 +690,7 @@ public class ServerGame
 
     private void RemoveGame()
     {
+        EndMatch();
         TelemetryForwarder.Ended(this);
         _ = GameServerCommunicator.Link.DestroyInstance(this);
 

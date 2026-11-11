@@ -284,6 +284,10 @@ internal class GameManager : GameManagerBase.Server
 
         // C8: a player joining a match in progress that takes spectators watches it instead.
         var joiner = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        // A position asked for in an EASHL match in progress (RSSEAT, e.g. "H:LW"): held for the
+        // player now, played from the next faceoff (MidMatch.cs). Until then they watch the match.
+        if (joiner != null && request.mPlayerAttribs?.GetValueOrDefault("RSSEAT") is { } asked)
+            return JoinSeat(serverGame, joiner, asked, request);
         if (joiner != null && ServerManager.GetServerGame(joiner) == null &&
             request.mGameProtocolVersionString == serverGame.ReplicatedGameData.mGameProtocolVersionString &&
             Observers.Spectatable(serverGame, Program.ZamboniConfig, DateTimeOffset.UtcNow))
@@ -802,7 +806,45 @@ internal class GameManager : GameManagerBase.Server
 
     // C8: the player watches the match from its own game as an observer: '@'+gamertag in its own
     // setup, which alone carries its relay stream (RSOBS token, RSREL address, RSDLY delay, RSMODE).
-    private static JoinGameResponse Spectate(ServerGame game, ServerPlayer player)
+    // The answers a refused seat gets, for the lobby's message: the match ended, the position was
+    // taken first, or the player may not play there.
+    public static Blaze3RpcError SeatRefusal(ClaimResult result) => result switch
+    {
+        ClaimResult.MatchOver => Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_STATE_ACTION,
+        ClaimResult.Taken => Blaze3RpcError.GAMEMANAGER_ERR_SLOT_OCCUPIED,
+        ClaimResult.AlreadyIn => Blaze3RpcError.GAMEMANAGER_ERR_ALREADY_GAME_MEMBER,
+        ClaimResult.WrongClub => Blaze3RpcError.GAMEMANAGER_ERR_GAME_ENTRY_CRITERIA_FAILED,
+        _ => Blaze3RpcError.GAMEMANAGER_ERR_JOIN_PLAYER_FAILED
+    };
+
+    private static JoinGameResponse JoinSeat(ServerGame game, ServerPlayer player, string asked, JoinGameRequest request)
+    {
+        var id = player.UserIdentification.mAccountId;
+        if (!SeatId.TryParse(asked, out var seat)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_JOIN_PLAYER_FAILED);
+        if (ServerManager.GetServerGame(player) != null || player.Observer != null)
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_ALREADY_GAME_MEMBER);
+        if (request.mGameProtocolVersionString != game.ReplicatedGameData.mGameProtocolVersionString)
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
+        // Checked again here, at the confirm: the list the player chose from may be seconds old.
+        var result = game.ReplicatedGameData.mGameState == GameState.IN_GAME && game.TakesMidMatchJoins()
+            ? game.MidMatch.Claim(id, seat, team => game.MayPlayFor(id, team))
+            : ClaimResult.MatchOver;
+        Logger.Info($"midmatch-join game={game.ReplicatedGameData.mGameId} seat={seat} outcome={result}");
+        if (result != ClaimResult.Queued) throw new BlazeRpcException(SeatRefusal(result));
+        try
+        {
+            var answer = Spectate(game, player, seat);
+            UpdateGameLobbies();
+            return answer;
+        }
+        catch
+        {
+            game.MidMatch.Leave(id);
+            throw;
+        }
+    }
+
+    private static JoinGameResponse Spectate(ServerGame game, ServerPlayer player, SeatId? seat = null)
     {
         var config = Program.ZamboniConfig;
         var gameId = game.ReplicatedGameData.mGameId;
@@ -819,13 +861,16 @@ internal class GameManager : GameManagerBase.Server
         Observers.Sessions[player.BlazeServerConnection.ProtoFireConnection.ID] = player;
         try
         {
-            game.AddObserver(player, config.ObserverAliasSlot, new Dictionary<string, string>
+            var connection = new Dictionary<string, string>
             {
                 ["RSOBS"] = ticket.Token,
                 ["RSREL"] = $"{Util.GetUIntAsIPAddress(relay.mIp)}:{relay.mPort}",
                 ["RSDLY"] = delay.ToString(),
                 ["RSMODE"] = Observers.Mode(game)
-            });
+            };
+            // The position that is theirs at the next faceoff (src/online: the join's role).
+            if (seat != null) connection["RSSEAT"] = seat.Value.ToString();
+            game.AddObserver(player, config.ObserverAliasSlot, connection);
         }
         catch (BlazeRpcException)
         {
@@ -1025,12 +1070,15 @@ internal class GameManager : GameManagerBase.Server
         var attributes = game.ReplicatedGameData.mGameAttribs;
         if (game.ReplicatedGameData.mGameState != GameState.IN_GAME ||
             !Observers.Spectatable(game, Program.ZamboniConfig, DateTimeOffset.UtcNow)) return attributes;
-        return new SortedDictionary<string, string>(attributes ?? new())
+        var listed = new SortedDictionary<string, string>(attributes ?? new())
         {
             ["RSLIVE"] = "1",
             ["RSMODE"] = Observers.Mode(game),
             ["RSWCH"] = game.Observers.Count.ToString()
         };
+        // The positions a player may take now ("H:LW,A:G"; MidMatch.cs), for the lobby's list.
+        if (game.TakesMidMatchJoins() && game.MidMatch.VacantText() is { Length: > 0 } open) listed["RSOPEN"] = open;
+        return listed;
     }
 
     private static GameBrowserMatchData BrowserData(ServerGame serverGame, ServerPlayer searcher,

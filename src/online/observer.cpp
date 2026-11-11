@@ -23,6 +23,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/midjoin.h"
 #include "src/online/observer.h"
 #include "src/online/observer_modes.h"  // G2
 #include "src/online/probe.h"
@@ -294,7 +295,7 @@ extern "C" REX_FUNC(sub_83216E30) {
 // Input driver: no build, send, direct push or checker. After the end-of-match switch the
 // feeder pushes empty records here instead (FeedIdle).
 extern "C" REX_FUNC(sub_8313A930) {
-  if (!On()) return __imp__sub_8313A930(ctx, base);
+  if (!On() || nhl::midjoin::Playing()) return __imp__sub_8313A930(ctx, base);
   nhl::observer::FeedIdle(ctx, base);
 }
 
@@ -369,7 +370,8 @@ extern "C" REX_FUNC(sub_83213C88) {
 // Multi comm receive: the observer gets no CombinedInputs, and without this every poll
 // would post drops of every player before StartMatch (r8 finding 2). The feeder replaces it.
 extern "C" REX_FUNC(sub_83210B60) {
-  if (!On()) __imp__sub_83210B60(ctx, base);
+  nhl::midjoin::BeforeReceive(base, ctx.r3.u32);
+  if (!On() || nhl::midjoin::Playing()) __imp__sub_83210B60(ctx, base);
 }
 
 // 2-player comm link-down (Versus/HUT): stock posts type-6 drops for slots 0 and 1
@@ -558,6 +560,7 @@ extern "C" REX_FUNC(sub_8331E750) {
 // StartMatch prep: the feeder starts from a clean state.
 extern "C" REX_FUNC(sub_8313E798) {
   g_camera_logged.store(false);
+  nhl::midjoin::Reset();
   if (On()) {
     nhl::observer::ResetFeed();
     nhl::observer::OnStartMatch();

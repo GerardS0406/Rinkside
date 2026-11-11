@@ -55,6 +55,8 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/midjoin.h"
+#include "src/online/probe.h"
 #include "src/online/observer.h"
 #include "src/online/observer_modes.h"  // G2
 
@@ -278,8 +280,25 @@ void CheckTail(uint8_t* base, uint8_t slot, uint32_t size) {
   }
 }
 
+// The longest slot queue before the current frame's inputs went in (ApplyFrame).
+size_t g_blanks = 0;
+int g_admit_logs = 0;  // midjoin: the first merges with a joined slot
+
 void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
-  const int32_t g = in.slot < 12 ? g_map[in.slot] : -1;
+  int32_t g = in.slot < 12 ? g_map[in.slot] : -1;
+  // A player who joined the match in progress (midjoin.cpp): live from this tick, behind one
+  // blank record for each earlier tick the other queues still hold.
+  if (g < 0 && in.slot < 12 && !in.drop) {
+    g = nhl::midjoin::FeedAdmit(ctx, base, in.slot);
+    if (g >= 0 && g < 12) {
+      g_map[in.slot] = g;
+      Queued blank{{}, 0};  // n 0: a blank (only slot 0's n is read, and the log)
+      blank.r[0] = 0xFC;
+      blank.r[3] = 2;
+      blank.r[4] = uint8_t(g);
+      for (size_t i = 0; i < g_blanks; ++i) g_queue[g].push_back(blank);
+    }
+  }
   if (g < 0 || g >= 12) {
     static bool logged = false;
     if (!logged) REXLOG_WARN("[observer] relay slot {} has no game index: its input is ignored", in.slot);
@@ -314,6 +333,13 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
     c.r5.u64 = g_mem + kOut;
     sub_83145230(c, base);
     std::memcpy(r.data(), REX_RAW_ADDR(g_mem + kOut), kRecord);
+    // midjoin (rig): what a joined slot sends, every 60 relay ticks: its position mask and pads.
+    if (nhl::midjoin::Playing() && n % 60 == 0) {
+      std::string pads;
+      for (size_t i = 0x6C; i < 0x6C + 0x30; ++i) pads += fmt::format("{:02x}", r[i]);
+      REXLOG_INFO("[midjoin] slot {} tick {}: mask {:02x}{:02x} flags {:02x}{:02x}{:02x}{:02x} pads {}", g, n, r[6], r[7], r[0xC + 8 * g],
+                  r[0xD + 8 * g], r[0xE + 8 * g], r[0xF + 8 * g], pads);
+    }
   }
   g_queue[g].push_back(q);
 }
@@ -330,6 +356,13 @@ bool ApplyFrame(PPCContext& ctx, uint8_t* base) {
   ++g_frames_done;
   // G2: Versus/HUT take the 2-player comm's rules (observer_versus.cpp).
   const bool pair = nhl::observer::PairComm(base);
+  g_blanks = 0;
+  for (const auto& q : g_queue) g_blanks = std::max(g_blanks, q.size());
+  for (const nhl::observer::TickEntry& e : f.entries)
+    if (e.slot < 12 && g_map[e.slot] < 0) {
+      nhl::midjoin::JoinerStart(ctx, base);  // the joiner's copy: the relay lists its slot
+      break;
+    }
   for (const Contribution& c : pair ? nhl::observer::ApplyPair(f) : g_rules.Apply(f)) Queue(ctx, base, c, f.n);
   return true;
 }
@@ -449,7 +482,7 @@ void ResetFeed() {
 void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   if (!g_mem) return;
   const uint32_t ocuq = REX_LOAD_U32(kOcuq);
-  const uint32_t count = std::min<uint32_t>(REX_LOAD_U32(qm + kQmCount), 12);
+  const uint32_t count = std::min<uint32_t>(nhl::midjoin::FeedCount(REX_LOAD_U32(qm + kQmCount)), 12);
   std::vector<uint32_t> slots;
   for (uint32_t i = 0; i < count; ++i)
     if (int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * i)) != -1) slots.push_back(i);
@@ -464,6 +497,9 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   for (;;) {
     while (shortest() < kDepth && ApplyFrame(ctx, base)) {
     }
+    // A slot joined in those frames (midjoin.cpp FeedAdmit): its queue was padded to the others'
+    // depth, so nothing may be merged without it. The next pass takes it in.
+    if (std::min<uint32_t>(nhl::midjoin::FeedCount(REX_LOAD_U32(qm + kQmCount)), 12) != count) break;
     if (shortest() == 0 || QueuedRecords(base, ocuq) >= kMaxAhead) break;
 
     const uint32_t merged = g_mem + kMerge, a = g_mem + kFoldA, b = g_mem + kOut;
@@ -500,6 +536,14 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
     sub_8313DA90(c, base);
     if (!(c.r3.u32 & 0xFF)) break;  // full: the same heads go next time
     g_pushed_n = g_queue[slots[0]].front().n;
+    if (slots.size() > 2 && g_admit_logs < 40) {
+      ++g_admit_logs;
+      REXLOG_INFO("[midjoin] feeder record {}: relay ticks{}", nhl::probe::StreamIndex(), [&] {
+        std::string s;
+        for (uint32_t i : slots) s += fmt::format(" {}:{}{}", i, g_queue[i].front().n, g_queue[i].front().n ? "" : "(blank)");
+        return s;
+      }());
+    }
     if (act == JoinAct::kPushAgain) continue;
     for (uint32_t i : slots) g_queue[i].pop_front();
     if (++g_records % kLogEvery == 0) {

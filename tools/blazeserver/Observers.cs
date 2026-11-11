@@ -148,6 +148,13 @@ public static class Observers
         var game = ServerManager.GetServerGame(ticket.GameId);
         bool was = game?.Observers.TryRemove(observer.UserIdentification.mAccountId, out _) == true;
         if (was) game!.WatchCountChanged();
+        // A player waiting for a position (MidMatch.cs) who left or dropped before the faceoff:
+        // the position is open again.
+        if (game?.MidMatch.QueuedSeat(observer.UserIdentification.mAccountId) != null)
+        {
+            game.MidMatch.Leave(observer.UserIdentification.mAccountId);
+            Components.Blaze.GameManager.UpdateGameLobbies();
+        }
         ObserverStream.Revoke(ticket.GameId, ticket.Name);
         // C11: a relay on a node hears it over the node link.
         if (game != null && GameServerCommunicator.Link is NodeLinkProvider nodes && Guid.TryParse(game.ReplicatedGameData.mUUID, out var uuid))

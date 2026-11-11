@@ -267,6 +267,90 @@ public sealed class Dedicated
         LogConnectionStats();
         // One wake of the observers' fan-out for everything this tick added.
         _observerStream?.Kick();
+        CheckPromotion();
+    }
+
+    // Joining the match in progress (docs/mid-match-join.md): a spectator's game becomes the
+    // player in a free slot at a faceoff. Asked for with PromoteAtFaceoff (any thread); done on
+    // the tick thread at the first faceoff checkpoint that comes after, which the players' games
+    // send as they load it, before the puck drops.
+    // NHL_DEDICATED_TEST_PROMOTE=<s> (rigs): the first spectator is promoted to the first free
+    // slot once its game has been in the match that long.
+    private static readonly int TestPromoteSeconds =
+        int.TryParse(Environment.GetEnvironmentVariable("NHL_DEDICATED_TEST_PROMOTE"), out var s) && s > 0 ? s : 0;
+    private readonly object _promotionLock = new();
+    private (string Name, byte Slot, int Snaps)? _promotion;
+    private bool _testPromoted;
+    // (the observer's name, its slot): the join happened, or (no slot) was given up.
+    public Action<string, byte?>? PromotionAction;
+
+    public bool PromoteAtFaceoff(string name, byte slot)
+    {
+        if (_observerStream is null || slot >= _players.Length) return false;
+        lock (_promotionLock)
+        {
+            if (_promotion is not null) return false;
+            _promotion = (name, slot, -1);
+        }
+        return true;
+    }
+
+    public void CancelPromotion(string name)
+    {
+        lock (_promotionLock)
+            if (_promotion is { } p && p.Name == name) _promotion = null;
+    }
+
+    private void CheckPromotion()
+    {
+        if (_observerStream is null || _matchStartedMs < 0 || _headToHeadOver) return;
+        if (TestPromoteSeconds > 0 && !_testPromoted)
+            foreach (var o in _observerStream.Live())
+                if (o.ReadySent && _clock.ElapsedMilliseconds - o.ReadySentMs >= TestPromoteSeconds * 1000L)
+                {
+                    int free = Array.IndexOf(_players, null);
+                    _testPromoted = true;
+                    if (free >= 0 && PromoteAtFaceoff(o.Name, (byte)free)) Logger.Info($"Test: {o} takes slot {free} at the next faceoff");
+                    break;
+                }
+        (string Name, byte Slot, int Snaps) wanted;
+        lock (_promotionLock)
+        {
+            if (_promotion is not { } p) return;
+            // From the request on: the next checkpoint is a faceoff under way now.
+            if (p.Snaps < 0) { _promotion = (p.Name, p.Slot, _observerStream.Snaps); return; }
+            if (_observerStream.Snaps <= p.Snaps) return;
+            wanted = p;
+            _promotion = null;
+        }
+        Observer? observer = null;
+        foreach (var o in _observerStream.Live())
+            if (o.Name == wanted.Name) observer = o;
+        bool done = observer is not null && Promote(observer, wanted.Slot);
+        if (!done) Logger.Warn($"Observer {wanted.Name} could not take slot {wanted.Slot}: the join is given up");
+        PromotionAction?.Invoke(wanted.Name, done ? wanted.Slot : null);
+    }
+
+    // Tick thread. The observer's game connection becomes the player's in `slot`: every game
+    // hears the new roster, and from the next tick its inputs are in every round (the players'
+    // CombinedInputs and the observers' stream, the joiner's own included).
+    private bool Promote(Observer observer, byte slot)
+    {
+        Player player;
+        lock (observer)
+        {
+            if (_players[slot] is not null || observer.Connection is null || observer.Endpoint is null || !observer.ReadySent) return false;
+            player = new Player(observer.Endpoint, observer.Connection) { Slot = slot, JoinedMs = _clock.ElapsedMilliseconds, Ready = true, Promoted = true };
+            player.MatchStartSequence = observer.Connection.NextOutgoingSequence;
+            observer.Connection = null;
+            observer.Promoted = true;
+        }
+        _players[slot] = player;
+        _telemetry?.Event("join", slot, detail: new { promoted = observer.Name });
+        _tickLog?.Write(new { k = "join", slot, promoted = observer.Name });
+        BroadcastRosterUpdate();
+        Logger.Info($"Observer {observer} plays in slot {slot} from tick {_ticksRun}");
+        return true;
     }
 
     private void CheckLaggingPlayers()
@@ -851,7 +935,12 @@ public sealed class Dedicated
             return true;
         }
 
-        lock (observer) return ObserverReceive(observer, packet, receivedMs, now);
+        lock (observer)
+        {
+            // A spectator who took a slot and has left since: its game's packets are a stranger's now.
+            if (observer.Promoted || observer.Connection is null) return true;
+            return ObserverReceive(observer, packet, receivedMs, now);
+        }
     }
 
     // What an admitted observer's game sent (lock (observer) held).
@@ -927,6 +1016,7 @@ public sealed class Dedicated
         {
             if (_matchStartedMs < 0 || !observer.Ready || observer.ReadySent || observer.Connection is null) return;
             observer.ReadySent = true;
+            observer.ReadySentMs = _clock.ElapsedMilliseconds;
             observer.Connection.Send([new ReadinessSubPacket(true)]);
         }
         Logger.Info($"Observer {observer} starts the match");
@@ -1058,7 +1148,7 @@ public sealed class Dedicated
     {
         var others = new List<PlayerInputSubPacket>(connected.Count);
         foreach (var p in connected)
-            if (p != recipient) others.Add(_inputs[p]);
+            if (p != recipient || recipient.Promoted) others.Add(_inputs[p]);
         return others;
     }
 
@@ -1103,7 +1193,7 @@ public sealed class Dedicated
             {
                 RecipientInputsConsumedSinceLastTick = recipient.InputsConsumedSinceLastTick,
                 RosterVersion = _roster.Version,
-                PlayerCount = Math.Max(2, connected.Count),
+                PlayerCount = Math.Max(2, connected.Count + (recipient.Promoted ? 1 : 0)),
                 OtherPlayers = others,
             };
             recipient.ReliableConnection.Send([combined]);
@@ -1139,7 +1229,7 @@ public sealed class Dedicated
             {
                 RecipientInputsConsumedSinceLastTick = recipient.InputsConsumedSinceLastTick,
                 RosterVersion = _roster.Version,
-                PlayerCount = Math.Max(2, connected.Count),
+                PlayerCount = Math.Max(2, connected.Count + (recipient.Promoted ? 1 : 0)),
                 OtherPlayers = Others(connected, recipient),
             };
             recipient.ReliableConnection.Send([combined]);
