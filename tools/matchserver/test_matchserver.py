@@ -935,6 +935,47 @@ class MatchServerTest(unittest.TestCase):
         self.server.presence.update({"Alice": "In menus", "Cara": "In menus"}, [dict(room, members=["Alice"])])
         c.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 9, xa, 0), ("127.0.0.1", port))
         self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 9, 2))
+
+        # A message (GM Connected's Invite Friends): to a friend, delivered with the league it
+        # names, and the league service is told.
+        def message(sock, message_id, to, text):
+            body = text.encode()
+            sock.sendto(b"NHLT" + bytes((14, 0, 0, 0)) + struct.pack("<IQH", message_id, to, len(body)) + body,
+                        ("127.0.0.1", port))
+
+        noted = []
+
+        class Leagues:
+            def league_mates(self, x, y):
+                return False
+
+            def note_invite(self, sender, invitee, text):
+                noted.append((sender, invitee, text))
+                return ["Pros"]
+        self.server.tunnel.gmc = Leagues()
+        try:
+            message(a, 21, xb, "Join my new league Pros.")
+            data = b.recvfrom(4096)[0]
+            self.assertEqual(data[4], 15)
+            self.assertEqual(struct.unpack_from("<IQ", data, 8), (21, xa))
+            self.assertEqual(data[20:36].rstrip(b"\0"), b"Alice")
+            n = struct.unpack_from("<H", data, 36)[0]
+            self.assertEqual(data[38:38 + n], b"Join my new league Pros.")
+            self.assertEqual(data[39 + n:39 + n + data[38 + n]], b"Pros")
+            self.assertEqual(a.recvfrom(64)[0][8:13], struct.pack("<IB", 21, 0))
+            self.assertEqual(noted, [(xa, xb, "Join my new league Pros.")])
+            # Not friends: refused, nothing kept.
+            message(c, 22, xa, "Join my new league Pros.")
+            self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 22, 2))
+            self.assertEqual(len(noted), 1)
+            # A friend who isn't in the game: kept for when they look (status 1).
+            b.close()
+            self.server.tunnel._endpoint_of.pop(xb, None)
+            message(a, 23, xb, "Join my new league Pros.")
+            self.assertEqual(a.recvfrom(64)[0][8:13], struct.pack("<IB", 23, 1))
+            self.assertEqual(len(noted), 2)
+        finally:
+            self.server.tunnel.gmc = None
         for s in (a, b, c):
             s.close()
 
@@ -1335,6 +1376,27 @@ class MatchServerTest(unittest.TestCase):
         self.assertNotEqual(body["username"].lower(), "puck_head")
         self.assertTrue(body["username"].startswith("puck_head"))
         self.assertTrue(matchserver.USERNAME_RE.match(body["username"]))
+
+    def test_discord_sign_up_drops_a_refused_name(self):
+        self.discord_on({"c1": {"id": "43", "username": "big.d1ck", "name": "x", "avatar": "x"},
+                         "c2": {"id": "44", "username": "__ab__cd__", "name": "y", "avatar": "y"}})
+        name = self.discord_flow("c1")[1][1]["username"]
+        self.assertTrue(name.startswith("player"), name)
+        self.assertIsNone(matchserver.name_problem(name))
+        self.assertEqual(self.discord_flow("c2")[1][1]["username"], "ab_cd")
+
+    def test_refused_usernames(self):
+        for name in ("f_u_c_k", "Sh1tHead", "xXbigdickXx", "has space", "name\n", "dash-name", "ab",
+                     "sixteen_chars_xx", "_lead", "two__under", "1234"):
+            with self.subTest(name=name):
+                status, body = self.call("POST", "/api/register", {"username": name, "password": "correct horse"})
+                self.assertEqual(status, 400, body)
+        token = self.register("Clean_Name")
+        for name in ("Fuuuck_U", "n1gg4", "bad name"):
+            with self.subTest(rename=name):
+                status, body = self.call("POST", "/api/account/username", {"username": name}, token=token)
+                self.assertEqual(status, 400, body)
+        self.assertEqual(self.call("GET", "/api/me", token=token)[1]["username"], "Clean_Name")
 
     def test_discord_link_existing_account(self):
         token = self.register("Erin")

@@ -9,6 +9,15 @@ project(nhllegacy LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# HTTPS downloads (FetchContent: Opus): a CMake built with GnuTLS and no trust store
+# (WinLibs/MinGW) fails every certificate check ("no trust anchors configured") and
+# leaves an empty archive. Git for Windows ships Mozilla's CA bundle; use it unless
+# the configure names one.
+file(TO_CMAKE_PATH "$ENV{ProgramFiles}/Git/mingw64/etc/ssl/certs/ca-bundle.crt" _git_ca)
+if(NOT CMAKE_TLS_CAINFO AND EXISTS "${_git_ca}")
+  set(CMAKE_TLS_CAINFO "${_git_ca}")
+endif()
+
 # Leave header mtimes out of precompiled headers (ours and glslang's), so a PCH
 # built in another checkout is byte-identical and ccache can reuse it and every
 # object compiled against it (docs/build-speed.md). Code is unaffected.
@@ -203,10 +212,15 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/fight_rules.cpp)
     # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
     target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
+    # EASHL 3 on 3: three skaters a side (docs/eashl-3v3.md).
+    target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
     # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
     target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
+    # GM Connected with 32 teams: the league code's changed functions (tools/gmc32_gen.py,
+    # docs/gmc-32-teams.md) and the switch they read.
+    target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp)
     # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # HUT: the club's starting goalie starts, never the backup (src/online/hut_goalie.cpp).
@@ -253,6 +267,12 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/sim_sync_jobs.cpp)
     # Netcode determinism: cut-in input gate on sim-only state (on online, NHL_DET_CAMGATE=0/1).
     target_sources(nhllegacy PRIVATE src/sim_camera_gate.cpp)
+    # Netcode determinism: main RNG re-seeded per A tick in online matches (NHL_DET_SIMRNG=0 off).
+    target_sources(nhllegacy PRIVATE src/sim_rng.cpp)
+    # Engine free: free(NULL) short-cut + corrupt allocator report (src/heap_guard.cpp).
+    target_sources(nhllegacy PRIVATE src/heap_guard.cpp)
+    # Front-end script value stack: skip calls through freed objects (src/script_stack_guard.cpp).
+    target_sources(nhllegacy PRIVATE src/script_stack_guard.cpp)
 
     # Launcher (account, install, play offline / online, rosters, stats). The SDK's
     # SDL3 is input-only, so this links the official prebuilt SDL3

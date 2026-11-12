@@ -53,9 +53,12 @@ void OnAssetOpen(std::string_view path);
 namespace nhl::online {
 
 // A game invite from a friend waiting for an answer (the F1 Friends tab asks): who sent it,
-// and what to, when the server knows the sender's mode ("a Versus game"; else "").
-bool PendingInvite(std::string* from, std::string* what = nullptr);
-// Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
+// and what to, when the server knows the sender's mode ("a Versus game"; else ""). `league`:
+// a GM Connected league invite (what = "their GM Connected league <name>"), which is only
+// shown: the league is joined from GM Connected > Search Leagues.
+bool PendingInvite(std::string* from, std::string* what = nullptr, bool* league = nullptr);
+// Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED); a
+// league invite is only taken off the screen.
 void AnswerInvite(bool accept);
 // The same accepted-invite flow, for Blaze game `game_id` with no inviter: the game's own
 // invite handling sends the JoinGame (src/online/observer_session.cpp, RequestSpectate).
@@ -74,6 +77,13 @@ bool InvitePickerOpen();
 // The game was handed a right-stick press (src/input_block.cpp): only a friends
 // list the game asks for right after opens.
 void NoteInviteButton();
+// The left stick in the online menus (not in gameplay) opens the invite list itself
+// instead of the game's own friends screen, whose rows draw empty
+// (src/input_block.cpp keeps the press from the game).
+bool LeftStickInvites();
+void OpenInvites();
+// Whether there is a game session to invite friends to (the list says to create one first).
+bool HasInviteSession();
 // False while the server is still sending the list.
 bool InvitePickerFriends(std::vector<InviteFriend>* out);
 void InviteToGame(uint64_t xuid);
@@ -96,6 +106,9 @@ bool EashlRules();
 bool EashlFights();
 // Online Team Play or EASHL (the dedicated relay's games, 3+ players).
 bool TeamPlayGame();
+// EASHL 3 on 3 (src/online/three_on_three.cpp): a lobby session made with Skaters 3 (NHL_3V3=1 forces it).
+bool ThreeOnThree();
+void SetThreeOnThreeSession(bool on);
 
 // Create Game Session's Ejections setting (src/online/session_settings.cpp), around each
 // online setting's registration (sub_831ECC80's hook in online.cpp).

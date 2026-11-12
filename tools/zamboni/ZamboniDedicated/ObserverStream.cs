@@ -108,6 +108,10 @@ public sealed class ObserverStream
     private const int SnapLimit = 64 * 1024;
     // Is this the address of one of the match's players (Dedicated)? Checkpoints come only from them.
     public Func<IPAddress, bool>? IsPlayer { get; set; }
+    // For CheckpointCompare: the players at an address ("[id][ip][slot n]"), and how many play.
+    public Func<IPAddress, string>? PlayersAt { get; set; }
+    public Func<int>? PlayerCount { get; set; }
+    private readonly CheckpointCompare _compare = new();
     // A good hello (relay game id, observer name, its address). Blaze takes an '@' sign-in only
     // from an address that said one for that name (the pending-name gap).
     public static event Action<ulong, string, IPAddress>? Hello;
@@ -175,7 +179,7 @@ public sealed class ObserverStream
     private readonly AutoResetEvent _wake = new(false);
     // Checkpoints received, for the tick thread to append; the newest appended (its whole frame)
     // and its faceoff's record index.
-    private readonly ConcurrentQueue<byte[]> _snaps = new();
+    private readonly ConcurrentQueue<(byte[] Checkpoint, string Who)> _snaps = new();
     private volatile byte[]? _latestSnap;
     // Faceoff checkpoints kept so far (tick thread): one per faceoff of the match.
     public int Snaps { get; private set; }
@@ -246,7 +250,12 @@ public sealed class ObserverStream
     // Tick thread, once per tick after the round's frames: wakes the fan-out if anything is new.
     public void Kick()
     {
-        while (_snaps.TryDequeue(out var snap)) AppendSnap(snap);
+        while (_snaps.TryDequeue(out var snap))
+        {
+            _compare.Add(snap.Who, snap.Checkpoint, _clock.ElapsedMilliseconds);
+            AppendSnap(snap.Checkpoint);
+        }
+        _compare.Judge(PlayerCount?.Invoke() ?? 0, _clock.ElapsedMilliseconds);
         if (_live.Length != 0 && Interlocked.Exchange(ref _dirty, 0) != 0) _wake.Set();
     }
 
@@ -506,9 +515,9 @@ public sealed class ObserverStream
                 }
             }
             var hello = Encoding.ASCII.GetString(buffer, 0, end).TrimEnd('\r');
-            if (hello == "RSC1 1")
+            if (hello == "RSC1 1" || hello == "RSC1 2")
             {
-                await TakeSnap(tcp, stream, peer, buffer.AsMemory(end + 1, length - end - 1));
+                await TakeSnap(tcp, stream, peer, buffer.AsMemory(end + 1, length - end - 1), agree: hello == "RSC1 2");
                 return;
             }
             if (hello == "RSLU 1")
@@ -607,7 +616,12 @@ public sealed class ObserverStream
     // `early` is what came with the hello. Answered "OK\n" once queued, or refused. A forged one
     // could only mislead spectators, and players behind one NAT share an address: the address
     // check is best effort.
-    private async Task TakeSnap(TcpClient tcp, NetworkStream stream, IPAddress peer, Memory<byte> early)
+    //
+    // "RSC1 2" (faceoff agreement, src/online/c1_capture.cpp): the answer is "C1 <length>\n" and
+    // the first checkpoint taken for that faceoff X, which every copy then loads, so all copies
+    // restore the same archive even where in-place patches during the stoppage made theirs differ
+    // (prod 2026-11-11: two copies' archives differed at the opening faceoff in 6 of ~27 games).
+    private async Task TakeSnap(TcpClient tcp, NetworkStream stream, IPAddress peer, Memory<byte> early, bool agree = false)
     {
         if (IsPlayer?.Invoke(peer) != true) { await Refuse(tcp, peer, "not-a-player"); return; }
         using var timeout = new CancellationTokenSource(HelloTimeoutMs);
@@ -622,8 +636,17 @@ public sealed class ObserverStream
         early.Slice(got, have).CopyTo(checkpoint);
         await stream.ReadExactlyAsync(checkpoint.AsMemory(have), timeout.Token);
         if (!checkpoint.AsSpan(0, 4).SequenceEqual("RSC1"u8)) { await Refuse(tcp, peer, "bad-checkpoint"); return; }
-        _snaps.Enqueue(checkpoint);
-        await stream.WriteAsync("OK\n"u8.ToArray());
+        _snaps.Enqueue((checkpoint, PlayersAt?.Invoke(peer) ?? peer.ToString()));
+        if (agree && checkpoint.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2)
+        {
+            var first = FirstCheckpoint(BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8)), checkpoint);
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"C1 {first.Length}\n"));
+            await stream.WriteAsync(first);
+        }
+        else
+        {
+            await stream.WriteAsync("OK\n"u8.ToArray());
+        }
         tcp.Close();
     }
 
@@ -665,6 +688,20 @@ public sealed class ObserverStream
     }
 
     private volatile string? _lastLineup;
+
+    // The first checkpoint taken for each faceoff X (the agreement's answer); the newest 32 kept.
+    private readonly Dictionary<uint, byte[]> _firstByX = new();
+
+    private byte[] FirstCheckpoint(uint x, byte[] checkpoint)
+    {
+        lock (_firstByX)
+        {
+            if (_firstByX.TryGetValue(x, out var first)) return first;
+            _firstByX[x] = checkpoint;
+            if (_firstByX.Count > 32) _firstByX.Remove(_firstByX.Keys.Min());
+            return checkpoint;
+        }
+    }
 
     private static async Task Refuse(TcpClient tcp, IPAddress peer, string why)
     {

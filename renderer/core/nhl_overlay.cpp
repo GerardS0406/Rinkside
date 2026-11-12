@@ -29,6 +29,8 @@
 #include "renderer/core/rinkside_style.h"
 #include "src/account.h"
 #include "src/online/online.h"
+#include "src/frame_pacing.h"
+#include "src/live_score.h"
 #include "src/voice.h"
 
 namespace {
@@ -724,7 +726,38 @@ void NhlEnhancementsDialog::DrawHeader(const std::vector<int>& pages, bool invit
   ImGui::SetCursorPosY(top + row_h + U(10));
   ImGui::PushStyleColor(ImGuiCol_Text, p.ink3);
   ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.82f);
+  const float hint_y = ImGui::GetCursorPosY();
   ImGui::TextUnformatted("The game ignores your controller while this menu is open. LB and RB change the page.");
+  const float hint_end = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
+  // Everyone on RinkSide right now (/api/online: the launcher or the game open), at the
+  // right of the hint. The list is the Friends page's, kept fresh while the menu is open.
+  if (signed_in) {
+    if (ImGui::GetTime() - friends_polled_at_ > 30.0) {
+      nhl::account::RefreshFriends();
+      friends_polled_at_ = ImGui::GetTime();
+    }
+    const nhl::account::Friends f = nhl::account::GetFriends();
+    if (f.loaded && !f.online.empty()) {
+      char online[48];
+      std::snprintf(online, sizeof(online), "%d %s online", int(f.online.size()),
+                    f.online.size() == 1 ? "player" : "players");
+      const float text_w = ImGui::CalcTextSize(online).x, dot = U(8), gap = U(8);
+      const float x = x0 + avail - text_w;
+      if (x - gap - dot - U(16) < hint_end) {
+        // too narrow beside the hint: under it, at the right
+        ImGui::SetCursorPosX(x);
+      } else {
+        ImGui::SameLine(x);
+        ImGui::SetCursorPosY(hint_y);
+      }
+      const ImVec2 at_text = ImGui::GetCursorScreenPos();
+      const float mid = at_text.y + ImGui::GetTextLineHeight() * 0.5f;
+      dl->AddCircleFilled(ImVec2(at_text.x - gap - dot * 0.5f, mid), dot * 0.5f, rinkside::U32(p.good));
+      ImGui::PushStyleColor(ImGuiCol_Text, p.ink2);
+      ImGui::TextUnformatted(online);
+      ImGui::PopStyleColor();
+    }
+  }
   ImGui::PopFont();
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, U(4)));
@@ -1052,15 +1085,63 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
                  "the game starts.");
 }
 
+// In a match: gameplay on screen (the game presents at its gameplay rate), an online
+// game joined (its voice/Match page session) or a scoreboard showing. Invites then
+// only answer to the keyboard (DrawInvitePrompt).
+bool NhlEnhancementsDialog::InMatch() {
+  return nhl::frame_pacing::InGameplay() || nhl::voice::GetStatus().in_match ||
+         nhl::live_score::Shown().has_value();
+}
+
+// The invite during a match: a small card in the top right corner, over the game,
+// taking no input.
+void NhlEnhancementsDialog::DrawInviteCard(ImGuiIO& io, const std::string& from, const std::string& what,
+                                           bool league) {
+  ApplyTheme();
+  const rinkside::Palette& pal = rinkside::P();
+  const float s = std::clamp(io.DisplaySize.y / 1080.0f, 1.0f, 2.0f);
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 24.0f * s, 24.0f * s), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+  ImGui::SetNextWindowBgAlpha(0.92f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f * s);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f * s, 12.0f * s));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, pal.paper);
+  ImGui::PushStyleColor(ImGuiCol_Text, pal.ink);
+  ImGui::Begin("##nhl_invite_card", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs);
+  ImGui::PushFont(g_menu_semibold, 13.0f * s);
+  ImGui::TextColored(pal.ink3, league ? "GM CONNECTED INVITE" : "GAME INVITE");
+  ImGui::PopFont();
+  ImGui::PushFont(g_menu_bold, 20.0f * s);
+  ImGui::Text("%s invited you to %s", from.c_str(), what.empty() ? "play" : what.c_str());
+  ImGui::PopFont();
+  ImGui::PushFont(g_menu_font, 15.0f * s);
+  if (league)
+    ImGui::TextColored(pal.ink3, "Join it from GM Connected > Search Leagues.  F3 or F4: OK");
+  else
+    ImGui::TextColored(pal.ink3, "F3 accept (leaves this game)   F4 decline   or F1 > Friends");
+  ImGui::PopFont();
+  ImGui::End();
+  ImGui::PopStyleColor(2);
+  ImGui::PopStyleVar(3);
+}
+
 // A friend's game invite (src/online), on screen while the menu is closed: A or
 // Enter accepts, B or Esc declines (the menu's Friends tab answers it too). The
 // game gets no controller input while it shows, nor until the answering button is
 // let go (it would act on that press too).
+//
+// In a match (an online game joined, or a scoreboard on screen) the pad keeps
+// playing: A is pass/shoot there, and an accepted invite leaves the game. The invite
+// shows as a small card that takes no input; only the keyboard answers it (F3
+// accepts, F4 declines; Enter is chat's), or the F1 menu's Friends tab.
 bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   static bool answered = false;   // waiting for the buttons to be let go
   static uint16_t prev = 0xFFFF;  // a button held when the invite arrives doesn't answer it
   std::string from, what;
-  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from, &what);
+  bool league = false;  // a GM Connected league invite: only shown (A or B takes it away)
+  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from, &what, &league);
   if (!pending && !answered) {
     prev = 0xFFFF;
     return false;
@@ -1070,6 +1151,13 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   if (answered) {
     if (!(pad.buttons & (kPadA | kPadB))) answered = false;
     return true;
+  }
+  if (InMatch()) {
+    if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) nhl::online::AnswerInvite(!league);
+    else if (ImGui::IsKeyPressed(ImGuiKey_F4, false)) nhl::online::AnswerInvite(false);
+    else DrawInviteCard(io, from, what, league);
+    prev = 0xFFFF;  // a press held through the match doesn't answer it once the match is over
+    return false;   // the game keeps the controller
   }
   const bool accept = (pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false);
   const bool decline = (pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
@@ -1095,11 +1183,16 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
                    ImGuiWindowFlags_NoNav);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImGui::PushFont(g_menu_semibold, 14.0f * s);
-  ImGui::TextColored(pal.ink3, "GAME INVITE");
+  ImGui::TextColored(pal.ink3, league ? "GM CONNECTED INVITE" : "GAME INVITE");
   ImGui::PopFont();
   ImGui::PushFont(g_menu_bold, 34.0f * s);
   ImGui::Text("%s invited you to %s", from.c_str(), what.empty() ? "play" : what.c_str());
   ImGui::PopFont();
+  if (league) {
+    ImGui::PushFont(g_menu_font, 20.0f * s);
+    ImGui::TextColored(pal.ink3, "Join it from GM Connected > Search Leagues: it's at the top.");
+    ImGui::PopFont();
+  }
   ImGui::Dummy(ImVec2(0, 6.0f * s));
   // (A) Accept   (B) Decline, as the pad's buttons.
   const auto hint = [&](const char* key, const char* action, const char* alt, const ImVec4& color) {
@@ -1125,9 +1218,13 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
     ImGui::TextColored(pal.ink3, "%s", alt);
     ImGui::PopFont();
   };
-  hint("A", "Accept", "or Enter", pal.good);
-  ImGui::SameLine(0, 34.0f * s);
-  hint("B", "Decline", "or Esc", pal.bad);
+  if (league) {
+    hint("A", "OK", "or Enter", pal.good);
+  } else {
+    hint("A", "Accept", "or Enter", pal.good);
+    ImGui::SameLine(0, 34.0f * s);
+    hint("B", "Decline", "or Esc", pal.bad);
+  }
   ImGui::End();
   ImGui::PopStyleColor(2);
   ImGui::PopStyleVar(4);
@@ -1189,8 +1286,9 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
   if (selected >= first + kInviteRows) first = selected - kInviteRows + 1;
   first = std::clamp(first, 0, std::max(count - kInviteRows, 0));
 
+  // No game session yet (Online Versus before Create Session): nothing to invite to.
   if (((pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)) && selected < count &&
-      friends[selected].online)
+      friends[selected].online && nhl::online::HasInviteSession())
     nhl::online::InviteToGame(friends[selected].xuid);
 
   DrawGamePopupList(io, friends, loaded, selected, first);
@@ -1226,7 +1324,9 @@ void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
   dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(205, 205, 205, 255), 0.0f, 0, 1.5f * s);
 
   dl->AddText(bold, 22.0f * s, ImVec2(x0 + pad, y0 + 18.0f * s), white, "INVITE FRIENDS");
-  dl->AddText(font, note, ImVec2(x0 + pad, y0 + 46.0f * s), grey, "Choose a friend to invite to your game session.");
+  dl->AddText(font, note, ImVec2(x0 + pad, y0 + 46.0f * s), grey,
+              nhl::online::HasInviteSession() ? "Choose a friend to invite to your game session."
+                                              : "Create a game session first, then invite friends here.");
   if (count > 1) {  // where the choice is in the list
     char where[32];
     std::snprintf(where, sizeof(where), "%d / %d", selected + 1, count);
@@ -1461,7 +1561,8 @@ void NhlEnhancementsDialog::DrawMatchTab() {
 void NhlEnhancementsDialog::DrawFriendsTab() {
   const rinkside::Palette& pal = rinkside::P();
   std::string inviter, what;
-  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter, &what)) {
+  bool league = false;
+  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter, &what, &league)) {
     ImGui::Dummy(ImVec2(0, U(8)));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.ground2);
     ImGui::BeginChild("##invite", ImVec2(0, 0),
@@ -1471,9 +1572,14 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
     ImGui::Text("%s invited you to %s", inviter.c_str(), what.empty() ? "play" : what.c_str());
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, U(2)));
-    if (rinkside::Button("Accept", rinkside::Kind::Solid)) nhl::online::AnswerInvite(true);
-    ImGui::SameLine();
-    if (rinkside::Button("Decline", rinkside::Kind::Line)) nhl::online::AnswerInvite(false);
+    if (league) {
+      ImGui::TextWrapped("Join it from GM Connected > Search Leagues: it's at the top.");
+      if (rinkside::Button("OK", rinkside::Kind::Solid)) nhl::online::AnswerInvite(false);
+    } else {
+      if (rinkside::Button("Accept", rinkside::Kind::Solid)) nhl::online::AnswerInvite(true);
+      ImGui::SameLine();
+      if (rinkside::Button("Decline", rinkside::Kind::Line)) nhl::online::AnswerInvite(false);
+    }
     ImGui::EndChild();
     ImGui::PopStyleColor();
   }
