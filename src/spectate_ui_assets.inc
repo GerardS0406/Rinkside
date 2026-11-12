@@ -610,8 +610,14 @@ Bytes WithSpectatingTag(const Bytes &original) {
       a.Op({K::kAdd}).Set(6);
       a.Reg(3).Mem("tag").S("text").Reg(6).Op({K::kSetMember});
       a.Reg(3).Mem("rsFmt").Int(1).Reg(3).Mem("tag").CallPop("setTextFormat");
+      // The controls line, which the host picks (joining the match: choosing a position, the
+      // request's state; src/spectate_ui.cpp):
+      //   h.legend.text = gEaso.formatString(ltxt("RS_LEGEND_" + st.lg), [ltxt("RS_SEAT_" + st.la)]);
       a.Reg(3).Mem("legend").S("text");
-      Ltxt(a, "RS_SPEC_LEGEND");
+      a.S("RS_SEAT_").Reg(4).Mem("la").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
+      a.Int(1).Op({K::kInitArray});
+      a.S("RS_LEGEND_").Reg(4).Mem("lg").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
+      a.Int(2).Reg(2).Mem("gEaso").S("formatString").Op({K::kCallMethod});
       a.Op({K::kSetMember});
       a.Reg(3).Mem("rsFmt2").Int(1).Reg(3).Mem("legend").CallPop("setTextFormat");
       a.Reg(3).S("_visible").Op({K::kTrue, K::kSetMember, K::kUndefined, K::kReturn});
@@ -626,7 +632,8 @@ Bytes WithSpectatingTag(const Bytes &original) {
 
 // A pause menu (`menu` is its item object: objOnlineLimitedPauseMenu, objOfflinePauseMenu).
 // Spectating: Resume, Camera (Broadcast, Follow Puck, Follow Player, and Next / Previous
-// Player while following one) and Stop Spectating; the menu's other items are hidden.
+// Player while following one), Join Match (the open positions of an EASHL match; picking one
+// asks Blaze for it) and Cancel Join, and Stop Spectating; the menu's other items are hidden.
 // Playing, with watchers: a greyed "N Watching" last. Nothing is sent: camera and leave go
 // to this copy's host through rscmd_<name> loads.
 //   (function (t) {
@@ -642,6 +649,8 @@ Bytes WithSpectatingTag(const Bytes &original) {
 //         case "RS_CAM_PLAYER": cmd = "cam2"; break;
 //         case "RS_NEXT_PLAYER": run("next"); return;      // these two keep the menu
 //         case "RS_PREV_PLAYER": run("prev"); return;
+//         case "RS_SEAT_<i>": cmd = "seat<i>"; break;       // Join Match > a position
+//         case "RS_JOIN_CANCEL": cmd = "seatx"; break;
 //         case "RS_STOP_SPECTATING":
 //           EA_ZONE.gStdPopup.showByObj({strID: "RS_STOP_SPECTATING",
 //               message: "RS_STOP_SPECTATING_CONFIRM", isMessageLocalize: true, nButtons: 2,
@@ -696,11 +705,13 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       const size_t f = a.Begin({"screenName"}, 7);
       const unsigned resume = a.Label(), stay = a.Label(), stop = a.Label();
       a.Var(menu).Set(4);
-      for (const auto &[name, cmd, target] :
-           std::initializer_list<std::tuple<const char *, const char *, unsigned>>{
-               {"RS_CAM_BROADCAST", "cam0", resume}, {"RS_CAM_PUCK", "cam1", resume},
-               {"RS_CAM_PLAYER", "cam2", resume}, {"RS_NEXT_PLAYER", "next", stay},
-               {"RS_PREV_PLAYER", "prev", stay}}) {
+      std::vector<std::tuple<std::string, std::string, unsigned>> items = {
+          {"RS_CAM_BROADCAST", "cam0", resume}, {"RS_CAM_PUCK", "cam1", resume},
+          {"RS_CAM_PLAYER", "cam2", resume},    {"RS_NEXT_PLAYER", "next", stay},
+          {"RS_PREV_PLAYER", "prev", stay},     {"RS_JOIN_CANCEL", "seatx", resume}};
+      for (int i = 0; i < 12; ++i)  // Join Match > a position: ask for it, then resume
+        items.emplace_back("RS_SEAT_" + std::to_string(i), "seat" + std::to_string(i), resume);
+      for (const auto &[name, cmd, target] : items) {
         a.S(cmd).Set(5);
         a.Reg(3).S(name).Op({K::kEquals});
         a.Branch(K::kIf, target);
@@ -799,7 +810,32 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
     }
     a.Reg(4).S("rsCamMenu").Reg(8).Op({K::kSetMember});
 
-    // The new root items: Camera, Stop Spectating, N Watching.
+    // Join Match's items, one a position, shown while it is open:
+    //   M.rsSeatItem = function () {
+    //     return {name: this.rsKey, isHidden: !_global.rsSpec[this.rsVar], ...};
+    //   };
+    //   M.rsSeatMenu = [{name: "", cbDynamic: M.rsSeatItem, rsKey: "RS_SEAT_" + i,
+    //                    rsVar: "s" + i, rsMenu: M} for i in 0..11];
+    a.Reg(4).S("rsSeatItem");
+    {
+      const size_t f = a.Begin({}, 5);
+      a.Reg(1).Mem("rsKey").Set(3);
+      a.Reg(2).Mem("rsSpec").Reg(1).Mem("rsVar").Op({K::kGetMember, K::kNot}).Set(4);
+      ReturnItem(a, [&] { a.Reg(3); }, [&] { a.Reg(4); }, [&] { a.Op({K::kFalse}); },
+                 [&] { a.Op({K::kNull}); }, menu_callback);
+      a.End(f);
+    }
+    a.Op({K::kSetMember});
+    a.Int(0).S("Array").Op({K::kNewObject}).Set(8);
+    for (int i = 0; i < 12; ++i) {
+      a.S("name").S("").S("cbDynamic").Reg(4).Mem("rsSeatItem").S("rsKey").S("RS_SEAT_" + std::to_string(i));
+      a.S("rsVar").S("s" + std::to_string(i));
+      a.S("rsMenu").Reg(4).Int(5).Op({K::kInitObject}).Int(1).Reg(8).CallPop("push");
+    }
+    a.Reg(4).S("rsSeatMenu").Reg(8).Op({K::kSetMember});
+
+    // The new root items: Camera, Join Match (the open positions; rsSpec.jm), Cancel Join
+    // (rsSpec.jc), Stop Spectating, N Watching.
     auto push_root = [&](auto body, unsigned registers) {
       a.S("name").S("").S("cbDynamic");
       const size_t f = a.Begin({}, registers);
@@ -811,6 +847,15 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       ReturnItem(a, [&] { a.S("RS_CAMERA"); }, [&] { on(); a.Op({K::kNot}); },
                  [&] { a.Op({K::kFalse}); }, [&] { a.Reg(1).Mem("rsMenu").Mem("rsCamMenu"); },
                  menu_callback);
+    }, 3);
+    push_root([&] {
+      ReturnItem(a, [&] { a.S("RS_JOIN_MATCH"); }, [&] { a.Reg(2).Mem("rsSpec").Mem("jm").Op({K::kNot}); },
+                 [&] { a.Op({K::kFalse}); }, [&] { a.Reg(1).Mem("rsMenu").Mem("rsSeatMenu"); },
+                 menu_callback);
+    }, 3);
+    push_root([&] {
+      ReturnItem(a, [&] { a.S("RS_JOIN_CANCEL"); }, [&] { a.Reg(2).Mem("rsSpec").Mem("jc").Op({K::kNot}); },
+                 [&] { a.Op({K::kFalse}); }, [&] { a.Op({K::kNull}); }, menu_callback);
     }, 3);
     push_root([&] {
       ReturnItem(a, [&] { a.S("RS_STOP_SPECTATING"); }, [&] { on(); a.Op({K::kNot}); },
@@ -948,7 +993,13 @@ Bytes StateMovie(const Bytes &base, const SpectateState *state) {
     a.S("on").Long(state->on).S("catching").Long(state->catching);
     a.S("watchers").Long(state->watchers).S("cam").Long(state->camera);
     a.S("pending").Long(state->pending).S("failed").Long(state->failed).S("go").Long(state->go);
-    a.Int(7).Op({K::kInitObject, K::kSetMember});
+    // Joining the match: s0..s11 the open positions, seat and sst (fixed-width values, so
+    // every state's movie stays the size of the file on disk).
+    for (int i = 0; i < 12; ++i) a.S("s" + std::to_string(i)).Long(state->open[i]);
+    a.S("seat").Long(state->seat).S("sst").Long(state->seat_state);
+    a.S("jm").Long(state->join_menu).S("jc").Long(state->join_cancel);
+    a.S("lg").Long(state->legend).S("la").Long(state->legend_arg);
+    a.Int(7 + 18).Op({K::kInitObject, K::kSetMember});
   }
   file.AddAction(0, at, a.Build(), true);
   return file.Finish();

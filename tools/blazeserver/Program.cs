@@ -56,6 +56,7 @@ internal class Program
             ZamboniDedicated.ObserverStream.Hello += Observers.NoteHello;
             // Mid-match joins (MidMatchFlow): the players' lineups, and the joins the relays made.
             ZamboniDedicated.ObserverStream.Lineup += GameServerEvents.Lineup;
+            ZamboniDedicated.ObserverStream.SeatRequest += GameServerEvents.SeatRequest;
             ZamboniDedicated.Dedicated.Joined += GameServerEvents.Joined;
             var gameServerProvider = new GameServerProvider();
             tasks.Add(gameServerProvider.Start());

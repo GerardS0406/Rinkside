@@ -275,9 +275,11 @@ extern "C" REX_FUNC(sub_8320FD20) {
   if (!On()) __imp__sub_8320FD20(ctx, base);
 }
 
-// GameInterface interceptor: no lineup/GameTeam/settings send or local copy.
+// GameInterface interceptor: no lineup/GameTeam/settings send or local copy. A joiner that took a
+// position is a player (midjoin): its pause-menu lineup and strategy changes go out like one's,
+// through its promoted relay connection (docs/mid-match-join.md).
 extern "C" REX_FUNC(sub_832120B0) {
-  if (!On()) __imp__sub_832120B0(ctx, base);
+  if (!On() || nhl::midjoin::Playing()) __imp__sub_832120B0(ctx, base);
 }
 
 // Local GameTeam build (setup state 3, inner 2; caller ignores r3): copies this copy's own team

@@ -370,6 +370,26 @@ void Announce(const std::string& rsjoin) {
 
 void OnFeed(uint8_t* base, bool live) {
   Adopt(base);
+  // NHL_TEST_SEAT_ASK=<position> (rigs): the spectator asks for it as the pause menu's Join Match
+  // does, once it plays live and Blaze lists the position open.
+  static const char* const ask = std::getenv("NHL_TEST_SEAT_ASK");
+  static bool asked = false;
+  if (ask && !asked && live && !g_playing) {
+    for (int i = 0; i < 12; ++i)
+      if (SeatText(i) == ask && Seats().open[i]) asked = AskSeat(i);
+  }
+  // NHL_SPECTATOR_PAD=1 (test): the spectator's local pad on (NhlLocal + 432, which its setup turns
+  // off with sub_8314DAE0), so START reaches the game and opens the spectator pause menu (Join
+  // Match). Its input records never leave this copy (the input driver is the feeder's).
+  static const bool spectator_pad = [] {
+    const char* v = std::getenv("NHL_SPECTATOR_PAD");
+    return v && *v == '1';
+  }();
+  if (spectator_pad && !g_playing)
+    if (const uint32_t local = REX_LOAD_U32(kNhlLocal); local && !REX_LOAD_U8(local + 432)) {
+      REX_STORE_U8(local + 432, 1);
+      REXLOG_INFO("[midjoin] spectator pad input on");
+    }
   if (!g_join.self || g_playing || g_ready_sent || !live) return;
   g_ready_sent = nhl::observer::SendJoinReady();
   if (g_ready_sent) REXLOG_INFO("[midjoin] live: told the relay this copy may take its position");
@@ -475,6 +495,7 @@ void Reset() {
   g_slot = g_frozen = g_after_give = -1;
   g_count_floor = 0;
   if (!g_env_join) g_join = Join{};  // the next match's RSJOIN, when it has one
+  ResetSeats();
 }
 
 }  // namespace nhl::midjoin
@@ -555,6 +576,40 @@ extern "C" REX_FUNC(sub_8360E7D8) {
   if (g_given && g_after_give >= 0 && ++g_after_give % 600 == 0) ControllerDump(base);
   if (g_given && g_after_give > 0 && (g_after_give <= 8 || g_after_give % 64 == 0) && g_after_give <= 512)
     SkaterWatch(base, fmt::format("{} stagings after", g_after_give).c_str());
+  // NHL_MIDJOIN_LOCALDUMP=1 (rig diagnosis): the joiner's copy shows every indicator arrow grey,
+  // a spectator's look. This copy's local state 300 stagings after the hand-over, to diff the
+  // joiner's copy against a player's of the same team: NhlLocal, gd and each local controller.
+  static const bool local_dump = [] {
+    const char* v = std::getenv("NHL_MIDJOIN_LOCALDUMP");
+    return v && *v == '1';
+  }();
+  if (local_dump && g_given && g_after_give == 300) {
+    auto hex = [&](uint32_t at, uint32_t n) {
+      std::string s;
+      for (uint32_t i = 0; at && i < n; ++i) s += fmt::format("{:02x}", REX_LOAD_U8(at + i));
+      return s;
+    };
+    const uint32_t local = REX_LOAD_U32(kNhlLocal), gd = REX_LOAD_U32(kGameData);
+    REXLOG_INFO("[midjoin] localdump slot {} NhlLocal {:08X}: {}", REX_LOAD_U8(kLocalSlot), local, hex(local, 0x800));
+    REXLOG_INFO("[midjoin] localdump gd {:08X}: {}", gd, hex(gd, 0x200));
+    const uint32_t input = REX_LOAD_U32(kInputSystem);
+    for (uint32_t k = input ? REX_LOAD_U32(input) : 0, n = 0; k && n < 16; k = REX_LOAD_U32(k + 4), ++n)
+      REXLOG_INFO("[midjoin] localdump controller {:08X} (+0x54 {:08X}): {}", k, REX_LOAD_U32(k + 0x54), hex(k, 0x100));
+    // The indicator arrows' user list (sub_83665BC0): the manager *0x83B6DDE8, its vtable +112
+    // gives {u32 count, then 12-byte entries: +8 skater index, +9 colour index << 3, +10 flags}.
+    if (const uint32_t manager = REX_LOAD_U32(0x83B6DDE8)) {
+      PPCContext c = Frame(ctx, base);
+      c.r3.u64 = manager;
+      const uint32_t fn = REX_LOAD_U32(REX_LOAD_U32(manager) + 112);
+      {
+        PPCContext& ctx = c;
+        REX_CALL_INDIRECT_FUNC(fn);
+      }
+      const uint32_t list = c.r3.u32;
+      const uint32_t n = list ? std::min<uint32_t>(REX_LOAD_U32(list), 16) : 0;
+      REXLOG_INFO("[midjoin] localdump users {:08X} ({:08X}) count {}: {}", manager, list, n, hex(list, 4 + 12 * n));
+    }
+  }
   if (!g_join.set || g_given || g_slot < 0) return;
   const uint32_t input = REX_LOAD_U32(kInputSystem);
   if (input && REX_LOAD_U8(input + 0x14 + 8 * uint32_t(g_slot) + 4)) Give(ctx, base);

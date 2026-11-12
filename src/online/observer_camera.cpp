@@ -24,7 +24,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
+#include <iterator>
 #include <thread>
+#include <utility>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -76,7 +78,7 @@ bool Key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 // Polls the real pad 0 and the keyboard (this window in front) and acts on presses.
 void InputThread() {
   auto* is = static_cast<rex::input::InputSystem*>(REX_KERNEL_STATE()->emulator()->input_system());
-  bool was_prev = false, was_next = false, was_player = false;
+  bool was_prev = false, was_next = false, was_player = false, was_pick[5] = {};
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     rex::input::X_INPUT_STATE s{};
@@ -93,6 +95,19 @@ void InputThread() {
     was_prev = prev;
     was_next = next;
     was_player = player;
+    // Joining the match (src/online/seat_request.cpp): BACK (or J) chooses a position or withdraws
+    // the request, LEFT/RIGHT (D-pad or arrow keys) change it, A (Enter) asks, B (Backspace) stops.
+    using nhl::midjoin::PickInput;
+    const std::pair<bool, PickInput> keys[] = {
+        {(b & rex::input::X_INPUT_GAMEPAD_BACK) || (focused && Key('J')), PickInput::kBack},
+        {(b & rex::input::X_INPUT_GAMEPAD_DPAD_LEFT) || (focused && Key(VK_LEFT)), PickInput::kLeft},
+        {(b & rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT) || (focused && Key(VK_RIGHT)), PickInput::kRight},
+        {(b & rex::input::X_INPUT_GAMEPAD_A) || (focused && Key(VK_RETURN)), PickInput::kConfirm},
+        {(b & rex::input::X_INPUT_GAMEPAD_B) || (focused && Key(VK_BACK)), PickInput::kCancel}};
+    for (size_t i = 0; i < std::size(keys); ++i) {
+      if (on && keys[i].first && !was_pick[i]) nhl::midjoin::PickButton(keys[i].second);
+      was_pick[i] = keys[i].first;
+    }
   }
 }
 

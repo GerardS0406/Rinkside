@@ -71,6 +71,7 @@ internal static class ObserverRelayTests
               ManagedCommand.Parse("""{"cmd":"promote"}""").Kind == ManagedCommandKind.Invalid &&
               ManagedEvent.Joined("@Observer1", 3) == """{"ev":"joined","name":"@Observer1","slot":3}""" &&
               ManagedEvent.Joined("@Observer1", null) == """{"ev":"joined","name":"@Observer1","slot":null}""" &&
+              ManagedEvent.SeatRequest("@Observer1", "H:RW") == """{"ev":"seat_request","name":"@Observer1","text":"H:RW"}""" &&
               ManagedEvent.Lineup("0:0:Player2") == """{"ev":"lineup","text":"0:0:Player2"}""",
               "managed mid-match join commands and events");
         Check(Convert.ToHexString(ObserverStream.LobbyFrame(7, 1, [0xAA, 0xBB])) == "0A00000003070000000102" + "00AABB", "LOBBY vector");
@@ -428,6 +429,19 @@ internal static class ObserverRelayTests
         var clock = Stopwatch.StartNew();
         var players = Enumerable.Range(0, 2).Select(k => new SynthClient(0, k, 2, server, 41200 + k, clock, false) { CombinedLog = new() }).ToList();
         var stream = Open(port, "@Observer1", out var answer);
+        var seatRequests = new List<string>();
+        void SeatRequested(ulong id, string name, string text) { if (id == Game && name == "@Observer1") lock (seatRequests) seatRequests.Add(text); }
+        ObserverStream.SeatRequest += SeatRequested;
+        stream.Write(new byte[] { (byte)'S', 4, (byte)'H', (byte)':', (byte)'R', (byte)'W', (byte)'J', (byte)'S', 0 });
+        stream.Flush();
+        var requestDeadline = Environment.TickCount64 + 2000;
+        while (Environment.TickCount64 < requestDeadline)
+        {
+            lock (seatRequests) if (seatRequests.Count == 2) break;
+            Thread.Sleep(5);
+        }
+        lock (seatRequests) Check(seatRequests.SequenceEqual(new[] { "H:RW", "" }), "observer seat request and cancel bytes, with J between them");
+        ObserverStream.SeatRequest -= SeatRequested;
         var frames = new List<Frame>();
         Reader(stream, frames);
         var game = new RawGame(IPAddress.Parse("127.0.0.4"), server);

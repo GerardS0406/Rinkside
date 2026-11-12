@@ -55,6 +55,16 @@ public static class GameServerEvents
             Observers.NoteHello(game.ReplicatedGameData.mGameId, name, address);
     }
 
+    public static void SeatRequest(Guid uuid, string name, string text)
+    {
+        if (Game(uuid) is { } game) game.MidMatchFlow.SeatRequest(game, name, text);
+    }
+
+    public static void SeatRequest(ulong gameId, string name, string text)
+    {
+        if (ServerManager.GetServerGame(gameId) is { } game) game.MidMatchFlow.SeatRequest(game, name, text);
+    }
+
     // Mid-match join (MidMatchFlow): a player's lineup at a faceoff, and a spectator who took a
     // slot (null: the relay gave the join up). By relay game id for relays in this process.
     public static void Lineup(Guid uuid, string text)
@@ -99,6 +109,7 @@ public sealed class NodeLinkProvider : IGameServerLink
             PlayerLeaving = (uuid, slot) => GameServerEvents.PlayerLeaving(uuid, slot),
             PlayStarted = GameServerEvents.PlayStarted,
             ObserverHello = GameServerEvents.ObserverHello,
+            SeatRequest = GameServerEvents.SeatRequest,
             Lineup = GameServerEvents.Lineup,
             Joined = GameServerEvents.Joined,
             ServerFailure = GameServerEvents.ServerFailure,

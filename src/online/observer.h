@@ -39,6 +39,10 @@ bool CatchingUp();
 // the hello, says this copy is live and may take its position at the next faceoff. False when no
 // stream is open.
 bool SendJoinReady();
+// A spectator asks for an open position ("H:RW"; "" withdraws): 'S', u8 length, the text on the
+// same stream. Blaze claims it (or refuses) and announces it in RSWAIT / RSJOIN. False when no
+// stream is open.
+bool SendSeatRequest(const std::string& seat);
 int SecondsBehindLive();
 int DelaySeconds();
 // Leaves the game by a stock path, then the role resets (observer_session.cpp).

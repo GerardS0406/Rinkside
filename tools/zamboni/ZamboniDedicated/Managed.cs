@@ -46,6 +46,7 @@ internal static class Managed
         server.PlayerLeavingAction += slot => Emit(ManagedEvent.PlayerLeaving(slot));
         server.PlayStarted += () => Emit(ManagedEvent.PlayStarted);
         ObserverStream.Hello += (_, name, ip) => Emit(ManagedEvent.ObserverHello(name, ip.ToString()));
+        ObserverStream.SeatRequest += (_, name, text) => Emit(ManagedEvent.SeatRequest(name, text));
         ObserverStream.Lineup += (_, text) => Emit(ManagedEvent.Lineup(text));
         server.PromotionAction += (name, slot) => Emit(ManagedEvent.Joined(name, slot));
         server.Stopped += _ =>

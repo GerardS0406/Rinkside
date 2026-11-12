@@ -476,3 +476,10 @@ entry") fails now and then on timing.
 - The fix (built): `Give` sets the joiner's entry +0x28 to its position's first-line roster index
   (entries C, RW, LW, RD, LD, G -> 1, 2, 0, 13, 12, 18); `NHL_JOIN_SKATER` still overrides it.
   Not yet confirmed in a full run without the switch.
+- Run 50 (the fix, no switch; RW): the joiner's copy started from X 3822, took the seat on record
+  5793 with roster skater 2 (o2; Player2 kept o1): in sync to the end (record 15381; the only
+  differing records are the joiner's two before its load).
+- Run 51 (the fix; `RINKSIDE_TEST_SEAT=Player3:H:LD`, entry 4): roster skater 12 (o12), the seat on
+  record 5479: the joiner's copy in sync with Player2's to the end (15304). Player1's copy alone
+  differed on 3 records in a stoppage (15079-15082, not live play) and recovered: the stock
+  faceoff-wait difference of run 36, not the join.

@@ -26,6 +26,7 @@ public sealed class NodeLinkServer
     // An observer's relay hello (game, observer name, its address): Blaze takes that observer's
     // sign-in only from there. The node forwards the relay's observer_hello event.
     public Action<Guid, string, string>? ObserverHello;
+    public Action<Guid, string, string>? SeatRequest;
     // Mid-match join: a player's lineup at a faceoff (the relay's lineup event), and a spectator
     // who took a slot or whose join was given up (joined; slot null).
     public Action<Guid, string>? Lineup;
@@ -244,6 +245,10 @@ public sealed class NodeLinkServer
                     break;
                 case "lineup":
                     if (Owns(node, frame, out var lined)) Lineup?.Invoke(lined, frame.GetProperty("text").GetString() ?? "");
+                    break;
+                case "seat_request":
+                    if (Owns(node, frame, out var requested))
+                        SeatRequest?.Invoke(requested, frame.GetProperty("name").GetString() ?? "", frame.GetProperty("text").GetString() ?? "");
                     break;
                 case "joined":
                     if (Owns(node, frame, out var joined))

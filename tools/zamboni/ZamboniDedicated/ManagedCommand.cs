@@ -100,6 +100,8 @@ public static class ManagedEvent
     // A good observer hello: Blaze takes that observer's sign-in only from this address.
     public static string ObserverHello(string name, string ip) =>
         $"{{\"ev\":\"observer_hello\",\"name\":{JsonSerializer.Serialize(name)},\"ip\":{JsonSerializer.Serialize(ip)}}}";
+    public static string SeatRequest(string name, string text) =>
+        $"{{\"ev\":\"seat_request\",\"name\":{JsonSerializer.Serialize(name)},\"text\":{JsonSerializer.Serialize(text)}}}";
     // Mid-match join: a player's lineup at a faceoff ("<team>:<entry>:<gamertag>,..."), and a
     // spectator who took a slot (null: the join was given up).
     public static string Lineup(string text) => $"{{\"ev\":\"lineup\",\"text\":{JsonSerializer.Serialize(text)}}}";

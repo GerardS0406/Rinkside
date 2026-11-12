@@ -41,6 +41,9 @@
 #                      is Community > Lobby
 #   -JoinerStick       with -WatchAt and a mid-match join (docs/mid-match-join.md): once the relay
 #                      makes Player3 a player, Player3's pad skates the left stick around (~40 s)
+#   -JoinerMenu        with -WatchAt: Player3 joins from its spectator controls (BACK, RIGHT to Home RW, A;
+#                      screenshots p3_jm_*) 10 s after its copy plays live, and once it plays, opens
+#                      the player pause menu and walks its items (screenshots p3_pm_*)
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
@@ -64,7 +67,8 @@ param(
     [int]$PeriodMinutes = 0,
     [switch]$Tunnel,
     [switch]$ClassicMenu,
-    [switch]$JoinerStick
+    [switch]$JoinerStick,
+    [switch]$JoinerMenu
 )
 $ErrorActionPreference = "Stop"
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
@@ -147,6 +151,9 @@ function ObserverShot {
 }
 $obsStarted = $false
 $stickSent = $false
+$jmSent = $false
+$liveAt = -1
+$pmSent = $false
 # -WatchAt: once signed in (it may be late, after the first-run prompts), Player3 goes past the
 # welcome message and idles in the main menu, where the game takes an accepted invite.
 $p3MenuAt = -1
@@ -332,6 +339,26 @@ try {
             Send 1 $moves   # the same on a player who was there from the start, for comparison
             $script:stickSent = $true
             Say "Player3 is a player: skating"
+        }
+        # -JoinerMenu: the join from the spectator pause menu (Resume, Camera, Join Match, ...).
+        if ($JoinerMenu -and $obsStarted -and -not $jmSent -and $liveAt -lt 0 -and
+            (Has (Join-Path $ol "p3/nhllegacy_p3.log") "guest clock x1")) { $script:liveAt = $clock.Elapsed.TotalSeconds }
+        if ($JoinerMenu -and $obsStarted -and -not $jmSent -and $liveAt -ge 0 -and
+            $clock.Elapsed.TotalSeconds - $liveAt -ge 10) {
+            # BACK chooses (the first open position, Home Goalie), RIGHT x4 reaches Home Right Wing
+            # (Player2's Center skipped), A asks (src/online/seat_request.cpp PickButton).
+            Send 3 @("shot p3_jm_0_live", "BACK", "wait 1500", "shot p3_jm_1_choose", "RIGHT", "wait 300", "RIGHT", "wait 300",
+                     "RIGHT", "wait 300", "RIGHT", "wait 1500", "shot p3_jm_2_rw", "A", "wait 1500", "shot p3_jm_3_asked",
+                     "wait 4000", "shot p3_jm_4_held")
+            $script:jmSent = $true
+            Say "Player3 asked for a position from its spectator controls"
+        }
+        # -JoinerMenu: the joiner's player pause menu, item by item, then back to play.
+        if ($JoinerMenu -and $stickSent -and -not $pmSent -and (Blaze "plays in slot")) {
+            $walk = @("wait 45000", "START", "wait 1500", "shot p3_pm_0")
+            foreach ($k in 1..7) { $walk += @("DOWN", "wait 500", "shot p3_pm_$k") }
+            Send 3 ($walk + @("B", "wait 800", "B"))
+            $script:pmSent = $true
         }
         Marked 1 "done"
     }

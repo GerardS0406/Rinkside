@@ -103,7 +103,11 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   // Spectating (C8/C9): the game's RSOBS/RSREL/RSDLY/RSMODE/RSWCH attributes.
   nhl::observer::OnGame(game, [&](const char *name) { return Attribute(base, game, name); });
   // Joining the match in progress: who takes which position next (RSJOIN, src/online/midjoin.h).
-  nhl::midjoin::Announce(game ? Attribute(base, game, "RSJOIN") : std::string());
+  const std::string rsjoin = game ? Attribute(base, game, "RSJOIN") : std::string();
+  nhl::midjoin::Announce(rsjoin);
+  // A spectator choosing a position: the open ones (RSOPEN) and the claims Blaze holds (RSWAIT).
+  nhl::midjoin::OnSeats(game ? Attribute(base, game, "RSOPEN") : std::string(),
+                        game ? Attribute(base, game, "RSWAIT") : std::string(), rsjoin);
 }
 
 bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }

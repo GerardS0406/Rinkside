@@ -462,6 +462,18 @@ bool SendJoinReady() {
   return send(g_socket, &j, 1, 0) == 1;
 }
 
+bool SendSeatRequest(const std::string& seat) {
+  // 'S', u8 n, n bytes: ask for an open position ("H:RW"); n = 0 withdraws the request (the
+  // relay passes it to Blaze, tools/zamboni/ZamboniDedicated/ObserverStream.cs).
+  if (seat.size() > 16) return false;
+  std::string message = "S";
+  message += char(seat.size());
+  message += seat;
+  std::lock_guard lock(g_socket_mutex);
+  if (g_socket == INVALID_SOCKET) return false;
+  return send(g_socket, message.data(), int(message.size()), 0) == int(message.size());
+}
+
 void ResetFeed() {
   g_rules.Reset();
   ResetPair();  // G2: Versus/HUT rules (observer_versus.cpp)

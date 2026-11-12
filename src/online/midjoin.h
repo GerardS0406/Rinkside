@@ -1,6 +1,7 @@
 // Joining an EASHL match in progress, the game's side (docs/mid-match-join.md; midjoin.cpp).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -37,6 +38,27 @@ uint32_t FeedCount(uint32_t qm_count);
 void JoinerStart(PPCContext& ctx, uint8_t* base);
 // The first input from such a slot: its game index (the slot is live from this tick), or -1.
 int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot);
+
+// A spectator's choice of position (seat_request.cpp). Positions are indexed team * 6 + seat,
+// seats G, LD, RD, LW, C, RW (tools/blazeserver/MidMatch.cs), team 0 home.
+struct SeatView {
+  enum State { kNone, kAsked, kHeld, kJoining, kRefused };
+  std::array<bool, 12> open{};  // RSOPEN
+  int asked = -1;               // the position this player asked for, -1 none
+  State state = kNone;          // kHeld: Blaze holds it until the next faceoff (RSWAIT)
+  int pick = -1;                // the position shown while the spectator chooses, -1 not choosing
+};
+// The spectator's pad while it chooses (observer_camera.cpp): BACK starts choosing or withdraws
+// a request, LEFT/RIGHT change the position, A asks for it, B stops choosing.
+enum class PickInput { kBack, kLeft, kRight, kConfirm, kCancel };
+void PickButton(PickInput input);
+// The game attributes RSOPEN, RSWAIT and RSJOIN, from the network pump (match_rules.cpp).
+void OnSeats(const std::string& rsopen, const std::string& rswait, const std::string& rsjoin);
+// Asks Blaze for position `index`, or withdraws the request (-1). False when nothing was sent.
+bool AskSeat(int index);
+SeatView Seats();
+std::string SeatText(int index);  // 11 -> "H:RW"
+void ResetSeats();
 
 // NHL_MIDJOIN_PROBE=1: logs the slot, input, lineup and controller state (midjoin_probe.cpp).
 void Dump(uint8_t* base, const char* why);

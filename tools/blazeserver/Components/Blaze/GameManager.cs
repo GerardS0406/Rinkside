@@ -831,18 +831,13 @@ internal class GameManager : GameManagerBase.Server
         if (request.mGameProtocolVersionString != game.ReplicatedGameData.mGameProtocolVersionString)
             throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
         // Checked again here, at the confirm: the list the player chose from may be seconds old.
-        var result = game.ReplicatedGameData.mGameState == GameState.IN_GAME && game.TakesMidMatchJoins()
-            ? game.MidMatch.Claim(id, seat, team => game.MayPlayFor(id, team))
-            : ClaimResult.MatchOver;
-        Logger.Info($"midmatch-join game={game.ReplicatedGameData.mGameId} seat={seat} outcome={result}");
+        var result = ClaimSeat(game, player, seat, move: false);
         if (result != ClaimResult.Queued) throw new BlazeRpcException(SeatRefusal(result));
         try
         {
-            // RSJOIN and the relay, unless another join is out; before the spectate answer, which
-            // carries the game's attributes to the joiner's copy.
-            game.MidMatchFlow.Next(game);
+            // ClaimSeat has announced RSJOIN before the spectate answer, which carries it to the
+            // joiner's copy.
             var answer = Spectate(game, player, seat);
-            UpdateGameLobbies();
             return answer;
         }
         catch
@@ -851,6 +846,24 @@ internal class GameManager : GameManagerBase.Server
             game.MidMatchFlow.Cancelled(game, id);
             throw;
         }
+    }
+
+    // The stream request is already a spectator; JoinSeat uses the same validation before it
+    // builds that spectator's answer.
+    public static ClaimResult ClaimSeat(ServerGame game, ServerPlayer player, SeatId seat, bool move)
+    {
+        var id = player.UserIdentification.mAccountId;
+        var result = game.ReplicatedGameData.mGameState == GameState.IN_GAME && game.TakesMidMatchJoins()
+            ? (move ? game.MidMatch.MoveClaim(id, seat, team => game.MayPlayFor(id, team))
+                    : game.MidMatch.Claim(id, seat, team => game.MayPlayFor(id, team)))
+            : ClaimResult.MatchOver;
+        Logger.Info($"midmatch-join game={game.ReplicatedGameData.mGameId} player={player.UserIdentification.mName} seat={seat} outcome={result}");
+        if (result == ClaimResult.Queued)
+        {
+            game.MidMatchFlow.Next(game);
+            UpdateGameLobbies();
+        }
+        return result;
     }
 
     private static JoinGameResponse Spectate(ServerGame game, ServerPlayer player, SeatId? seat = null)
@@ -1071,6 +1084,13 @@ internal class GameManager : GameManagerBase.Server
         {
             try { SendList(list, list.RoomId != 0 ? Matching(list).ToList() : Matching(list).Take(Math.Max(1, (int)list.Request.mListCapacity)).ToList(), cache); }
             catch (Exception e) { Logger.Warn($"game list {list.Id}: {e.Message}"); }
+        }
+        // The open positions and held claims inside each match too (MidMatchFlow.PushSeats);
+        // only changed values are sent.
+        foreach (var game in ServerManager.GetServerGames().Values)
+        {
+            try { MidMatchFlow.PushSeats(game); }
+            catch (Exception e) { Logger.Warn($"game {game.ReplicatedGameData.mGameId} seats: {e.Message}"); }
         }
     }
 

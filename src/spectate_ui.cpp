@@ -35,6 +35,20 @@ nhl::branding::SpectateState Current() {
   s.watchers = s.on ? 0 : std::max(0, nhl::observer::WatchersOnThisGame());
   s.pending = nhl::observer::RemoteSpectatePending();
   s.go = nhl::observer::GoToMatch();
+  // Joining the match from the spectator's pause menu (src/online/seat_request.cpp).
+  if (s.on) {
+    const nhl::midjoin::SeatView seats = nhl::midjoin::Seats();
+    s.open = seats.open;
+    s.seat = seats.asked;
+    s.seat_state = seats.state;
+    using V = nhl::midjoin::SeatView;
+    s.join_menu = std::find(s.open.begin(), s.open.end(), true) != s.open.end() &&
+                  seats.state != V::kHeld && seats.state != V::kJoining;
+    s.join_cancel = seats.state == V::kAsked || seats.state == V::kHeld;
+    if (seats.pick >= 0) s.legend = 2, s.legend_arg = seats.pick;
+    else if (seats.state != V::kNone) s.legend = 2 + seats.state, s.legend_arg = seats.asked;
+    else if (s.join_menu) s.legend = 1;
+  }
   // A Watch join that stopped pending without spectating failed (60 s, or a game joined
   // without RSOBS): shown once.
   if (g_was_pending && !s.pending && !s.on) g_failed = true;
@@ -68,6 +82,11 @@ void Run(const std::string &command) {
     nhl::observer::NextFollowPlayer(-1);
   else if (command == "leave")
     nhl::observer::RequestLeave();
+  else if (command == "seatx")  // withdraw the request
+    nhl::midjoin::AskSeat(-1);
+  else if (command.size() > 4 && command.size() <= 6 && command.rfind("seat", 0) == 0 &&
+           std::all_of(command.begin() + 4, command.end(), [](char c) { return std::isdigit(uint8_t(c)); }))
+    nhl::midjoin::AskSeat(std::stoi(command.substr(4)));  // seat0..seat11
 }
 
 // Apt lists every loaded movie by name (sub_824963E8 finds one), and loadMovie (sub_82497A98)

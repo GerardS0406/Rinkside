@@ -111,6 +111,7 @@ public sealed class ObserverStream
     // A good hello (relay game id, observer name, its address). Blaze takes an '@' sign-in only
     // from an address that said one for that name (the pending-name gap).
     public static event Action<ulong, string, IPAddress>? Hello;
+    public static event Action<ulong, string, string>? SeatRequest;
 
     // The streams of this process's relays by game id, for Revoke.
     private static readonly ConcurrentDictionary<ulong, ObserverStream> Streams = new();
@@ -544,24 +545,49 @@ public sealed class ObserverStream
             catch (Exception e) { Logger.Warn($"observer hello handler: {e.Message}"); }
             _wake.Set();
 
-            // It sends nothing after the hello but, once, 'J' (mid-match join: its game plays live and
-            // may take its position, Dedicated.RequestJoin); any other byte or its close ends it.
-            if (length > end + 2 || (length == end + 2 && buffer[end + 1] != (byte)'J'))
+            // After the hello, 'J' marks a live game and 'S' carries a seat request.
+            int pendingAt = end + 1, pendingEnd = length;
+            async Task<int> ReadByte()
             {
-                Drop(observer, "sent bytes after its hello");
-                return;
+                if (pendingAt < pendingEnd) return buffer[pendingAt++];
+                var one = new byte[1];
+                int got = await socket.ReceiveAsync(new Memory<byte>(one), SocketFlags.None);
+                return got == 0 ? -1 : one[0];
             }
-            if (length == end + 2) MarkJoinReady(observer);
-            var one = new byte[1];
             while (true)
             {
-                int more = await socket.ReceiveAsync(new Memory<byte>(one), SocketFlags.None);
-                if (more == 1 && one[0] == (byte)'J' && !observer.JoinReady)
+                int command = await ReadByte();
+                if (command == (byte)'J')
                 {
-                    MarkJoinReady(observer);
+                    if (!observer.JoinReady) MarkJoinReady(observer);
                     continue;
                 }
-                Drop(observer, more == 0 ? "closed its stream" : "sent bytes after its hello");
+                if (command == (byte)'S')
+                {
+                    int size = await ReadByte();
+                    if (size is >= 0 and <= 16)
+                    {
+                        var seat = new byte[size];
+                        int have = 0;
+                        while (have < size)
+                        {
+                            int next = await ReadByte();
+                            if (next < 0) break;
+                            seat[have++] = (byte)next;
+                        }
+                        if (have == size)
+                        {
+                            string text = Encoding.ASCII.GetString(seat);
+                            if (seat.All(b => b < 128))
+                            {
+                                try { SeatRequest?.Invoke(_gameId, name, text); }
+                                catch (Exception e) { Logger.Warn($"observer seat request handler: {e.Message}"); }
+                                continue;
+                            }
+                        }
+                    }
+                }
+                Drop(observer, command < 0 ? "closed its stream" : "sent bad bytes after its hello");
                 return;
             }
         }

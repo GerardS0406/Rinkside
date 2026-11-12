@@ -149,6 +149,24 @@ public sealed class MidMatch
         }
     }
 
+    // Move a waiting player's claim. Refusals leave the old position held.
+    public ClaimResult MoveClaim(long player, SeatId seat, Func<byte, bool>? mayPlayFor = null)
+    {
+        lock (_lock)
+        {
+            if (!_inPlay) return ClaimResult.MatchOver;
+            if (_parts.TryGetValue(player, out var part) && part.In) return ClaimResult.AlreadyIn;
+            var old = _queued.Where(q => q.Value == player).Select(q => (SeatId?)q.Key).FirstOrDefault();
+            if (old is not { } previous) return ClaimResult.AlreadyIn;
+            if (!_lineupKnown) return ClaimResult.Unknown;
+            if ((_holders.ContainsKey(seat) || _queued.ContainsKey(seat)) && previous != seat) return ClaimResult.Taken;
+            if (mayPlayFor != null && !mayPlayFor(seat.Team)) return ClaimResult.WrongClub;
+            _queued.Remove(previous);
+            _queued[seat] = player;
+            return ClaimResult.Queued;
+        }
+    }
+
     public SeatId? QueuedSeat(long player)
     {
         lock (_lock)
@@ -254,4 +272,13 @@ public sealed class MidMatch
 
     // The open seats for the lobby's list, e.g. "H:LW,H:C,A:G" ("" when none).
     public string VacantText() => string.Join(",", Vacant());
+
+    // The claims held for the next faceoffs, "<seat>=<gamertag>,..." (RSWAIT: a spectator's copy
+    // tells its pause menu its request was taken), in SeatId.All's order.
+    public string WaitingText(Func<long, string?> nameOf)
+    {
+        lock (_lock)
+            return string.Join(",", SeatId.All().Where(_queued.ContainsKey)
+                .Select(s => (s, nameOf(_queued[s]))).Where(x => x.Item2 != null).Select(x => $"{x.s}={x.Item2}"));
+    }
 }

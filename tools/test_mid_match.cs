@@ -35,6 +35,7 @@ internal static class MidMatchTests
         Seats();
         Listing();
         Claims();
+        SeatRequests();
         Race();
         Faceoff();
         Cancels();
@@ -112,6 +113,21 @@ internal static class MidMatchTests
             }
         }
         Check(true, "one of many players at once gets the position (20 rounds of 64)");
+    }
+
+    private static void SeatRequests()
+    {
+        var m = Match();
+        Check(m.Claim(9, H(Seat.RW)) == ClaimResult.Queued, "a seat request claims an open position");
+        Check(m.Claim(10, H(Seat.RW)) == ClaimResult.Taken, "a request for a taken position is refused");
+        Check(m.Leave(9) == LeaveKind.CancelledQueue && m.QueuedSeat(9) == null, "an empty seat request cancels a pending claim");
+
+        m.Claim(9, H(Seat.RW));
+        Check(m.MoveClaim(9, A(Seat.G)) == ClaimResult.Queued && m.QueuedSeat(9) == A(Seat.G) && m.Vacant().Contains(H(Seat.RW)),
+              "a pending seat request moves its claim");
+        Check(m.MoveClaim(9, H(Seat.C)) == ClaimResult.Taken && m.QueuedSeat(9) == A(Seat.G),
+              "a refused move keeps the old claim");
+        Check(m.MoveClaim(1, H(Seat.RW)) == ClaimResult.AlreadyIn, "a non-spectator already in the match cannot claim");
     }
 
     private static void Faceoff()

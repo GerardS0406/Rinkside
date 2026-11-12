@@ -120,6 +120,62 @@ public sealed class MidMatchFlow
         Components.Blaze.GameManager.UpdateGameLobbies();
     }
 
+    // A spectator's stream request: empty cancels; another seat replaces a pending claim only
+    // after the new seat passes the same checks as a join-time claim.
+    public void SeatRequest(ServerGame game, string name, string text)
+    {
+        var observer = game.Observers.Values.Select(o => o.Player)
+            .FirstOrDefault(p => p.UserIdentification.mName == name.TrimStart('@'));
+        if (observer == null)
+        {
+            Logger.Info($"midmatch-join game={game.ReplicatedGameData.mGameId} player={name} request ignored: not a spectator");
+            return;
+        }
+        long id = observer.UserIdentification.mAccountId;
+        if (text.Length == 0)
+        {
+            if (game.MidMatch.QueuedSeat(id) == null) return;
+            var left = game.MidMatch.Leave(id);
+            if (left == LeaveKind.CancelledQueue)
+            {
+                Logger.Info($"midmatch-join game={game.ReplicatedGameData.mGameId} player={name}: request cancelled");
+                Cancelled(game, id);
+            }
+            return;
+        }
+        if (!SeatId.TryParse(text, out var seat))
+        {
+            Logger.Info($"midmatch-join game={game.ReplicatedGameData.mGameId} player={name} seat={text}: request refused (invalid seat)");
+            return;
+        }
+        bool move = game.MidMatch.QueuedSeat(id) is not null;
+        // A claim whose join is out (RSJOIN names it) stays: the copies may be handing the
+        // position over already.
+        bool current;
+        lock (_lock) current = _joining == id;
+        if (move && current)
+        {
+            Logger.Info($"midmatch-join game={game.ReplicatedGameData.mGameId} player={name} seat={seat}: request refused (its join is under way)");
+            return;
+        }
+        var result = Components.Blaze.GameManager.ClaimSeat(game, observer, seat, move);
+        if (result != ClaimResult.Queued)
+            Logger.Info($"midmatch-join game={game.ReplicatedGameData.mGameId} player={name} seat={seat}: request refused ({result})");
+        PushSeats(game);
+    }
+
+    // RSOPEN (the positions open now) and RSWAIT (the claims held) to every member and spectator,
+    // as RSJOIN goes: a spectator's pause menu lists the first and tells its own request by the
+    // second (src/online/seat_request.cpp). From each game-list pass (GameManager.UpdateGameLobbies).
+    public static void PushSeats(ServerGame game)
+    {
+        bool live = game.ReplicatedGameData.mGameState == GameState.IN_GAME && game.TakesMidMatchJoins();
+        PushAttribute(game, "RSOPEN", live ? game.MidMatch.VacantText() : "");
+        PushAttribute(game, "RSWAIT", live
+            ? game.MidMatch.WaitingText(id => ServerManager.GetServerPlayerByUserId(id)?.UserIdentification.mName)
+            : "");
+    }
+
     // A waiting player's join ended before the faceoff (they left, or the seat was taken): the
     // relay forgets them and the next one goes out.
     public void Cancelled(ServerGame game, long id)
@@ -158,17 +214,19 @@ public sealed class MidMatchFlow
     }
 
     // RSJOIN to every member and spectator, as RSWCH goes.
-    private static void PushJoin(ServerGame game, string value)
+    private static void PushJoin(ServerGame game, string value) => PushAttribute(game, "RSJOIN", value);
+
+    private static void PushAttribute(ServerGame game, string key, string value)
     {
         var data = game.ReplicatedGameData;
-        if ((data.mGameAttribs?.GetValueOrDefault("RSJOIN") ?? "") == value) return;
-        data.mGameAttribs = new SortedDictionary<string, string>(data.mGameAttribs ?? new()) { ["RSJOIN"] = value };
+        if ((data.mGameAttribs?.GetValueOrDefault(key) ?? "") == value) return;
+        data.mGameAttribs = new SortedDictionary<string, string>(data.mGameAttribs ?? new()) { [key] = value };
         game.ReplicatedGameData = data;
         foreach (var member in game.Watchers().ToList())
             GameManagerBase.Server.NotifyGameAttribChangeAsync(member.BlazeServerConnection, new NotifyGameAttribChange
             {
                 mGameId = (uint)data.mGameId,
-                mGameAttribs = new SortedDictionary<string, string> { ["RSJOIN"] = value }
+                mGameAttribs = new SortedDictionary<string, string> { [key] = value }
             });
     }
 

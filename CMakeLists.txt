@@ -183,7 +183,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Faceoff checkpoints for a live mid-match spectator join (docs/spectating-live-join.md).
     target_sources(nhllegacy PRIVATE src/online/c1_capture.cpp src/online/observer_join.cpp)
     # Joining an EASHL match in progress (docs/mid-match-join.md).
-    target_sources(nhllegacy PRIVATE src/online/midjoin.cpp src/online/midjoin_probe.cpp)
+    target_sources(nhllegacy PRIVATE src/online/midjoin.cpp src/online/midjoin_probe.cpp src/online/seat_request.cpp)
     # Spectating in the game's own menus: live games in the game browser, the scorebug tag,
     # the spectator pause menu (docs/spectate-ui.md).
     target_sources(nhllegacy PRIVATE src/spectate_ui.cpp)
