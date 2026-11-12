@@ -84,6 +84,7 @@ std::atomic<int64_t> g_pump_ms{INT64_MIN / 2};
 std::atomic<bool> g_pending{false};
 std::atomic<int64_t> g_pending_since{0};
 std::atomic<bool> g_go{false};  // the joined game's RSGO
+std::atomic<bool> g_from_watch{false};  // this spectating began with the website's Watch
 std::atomic<uint16_t> g_relay_port{0};  // the current game's RSREL port
 
 // Off for this game; the caller holds g_mutex.
@@ -120,6 +121,7 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
   g_pump_ms.store(NowMs(), std::memory_order_relaxed);
   std::lock_guard lock(g_mutex);
   const std::string token = game ? attribute("RSOBS") : "";
+  const bool from_watch = game && g_pending.load();
   if (game && g_pending.load()) {
     g_pending.store(false);
     REXLOG_INFO("[observer] remote spectate: game {:08X} joined {}", game,
@@ -134,6 +136,7 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
         return;
       }
       ResetRole();
+      g_from_watch.store(from_watch);
       g_mode = mode;
       g_leave.store(false);
       g_delay.store(Number(attribute("RSDLY"), -1));
@@ -189,6 +192,8 @@ SpectateRequest RequestSpectate(uint64_t gameId) {
 }
 
 bool GoToMatch() { return On() && g_go.load(std::memory_order_relaxed); }
+
+bool FromWebsiteWatch() { return g_from_watch.load(std::memory_order_relaxed); }
 
 uint16_t RelayPort() { return g_relay_port.load(std::memory_order_relaxed); }
 

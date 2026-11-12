@@ -4,9 +4,62 @@ Branch `feature/eashl-mid-match-join`. A player takes an open position in a runn
 (Drop-In, lobby session with club rules, or club game) from the game's own lobby and plays from
 the next faceoff.
 
-**Status: the server side is built and tested; the game side and the lobby screens are not.**
-Off by default (`MidMatchJoins` in `zamboni-config.yml`): with it off nothing below changes
-anything.
+**Status (2026-11-12): built end to end and rig-tested (runs 59-72 below).** Off by default
+(`MidMatchJoins` in `zamboni-config.yml`): with it off nothing below changes anything.
+
+## How it works for players
+
+1. Players make a session in **EASHL > Lobby > Team Play Lobby** as always (OTP Club Rules on;
+   Format 5 vs 5 or 3 vs 3) and play.
+2. Someone who wants in goes to the same room. The match's players are listed as room members
+   (a controller icon) for the whole match (`RoomsComponent.RefreshPlaying`), so **A on one of
+   them > Join Game Session > OK** works as for a session in the lobby. **Y View Sessions** lists
+   the match too, its row reading **"Mid-Game - N Open"** or **"Mid-Game - Full"**.
+3. Their game loads the match as a spectator and catches up. The **chooser opens by itself** once
+   a position is open: "Team: Home (2 playing)  UP/DOWN     Position: Right Wing  LEFT/RIGHT     A Join
+   B Cancel": UP/DOWN picks the team (the humans it has now), LEFT/RIGHT an open position on it, A
+   asks Blaze for it. BACK opens it again later. A full match is watched ("Match full: watching until a position opens"), and the
+   chooser opens by itself when a position frees up.
+4. Blaze holds the position; at the **next real faceoff** (never on a timer) every copy hands the
+   position's skater to the joiner on the same input record. Everyone sees **"<gamertag> joined
+   the match"** in the top-right corner (`renderer/core/nhl_chat_overlay.cpp`, under the update
+   notice; `nhl::chat::PostMatchNotice` from `midjoin.cpp Give`).
+
+Rules: any position the CPU plays can be taken (a leaver's too); club games take only the club's
+members on its side; 3 vs 3 offers G, C, LD and one wing a side (both wings while neither is a
+human's), never RD. Stats: a leaver gets a loss; a joiner who is there at the end gets a win but
+not a loss; results are written once (idempotent).
+
+### What a release needs
+
+- Server `zamboni-config.yml`: `ObserverKey: <random>` (spectating; also turns on spectating for
+  everyone) and `MidMatchJoins: true`. `tools/deploy/setup.sh` adds both when missing.
+- The texts (Mid-Game rows, Join Mid-Game, the chooser's lines) ship in the roster/text pack
+  (`tools/spectate_texts.py` via `tools/roster_default.py`): publish the pack with the release.
+- Prod runs the relays in the Blaze process (`StartLocalGameServerProvider`), so joins reach
+  Blaze. A separate ZProtocol game server provider has no channel for seat requests, lineups
+  or joins: matches behind one can be watched, not joined.
+
+### Fixes made for release (2026-11-12)
+
+- **Spectators' faceoff checkpoints.** The relay now streams the checkpoint the faceoff agreement
+  hands out (the first one per X), and spectator and joined copies load it at the restore as the
+  players do (`c1_capture.cpp SpectatorAgree`). Run 62: at the hand-over's own faceoff two copies'
+  archives were one byte apart; without this the joiner's copy split there.
+- **The sync check and joiners.** The game's check compared each record's tag byte, a per-copy
+  frame count: a joiner counts from its join, so every one of its records "differed" though the
+  digests matched (run 62). `sync_vote.cpp` now compares the game state and time only and treats a
+  tag-only difference as agreement (with two players it would have rewound the lobby). The relay's
+  vote never used the tag.
+- **Arrows.** A joined copy drew every arrow grey, its own too. The draw (`sub_83665BC0`, at
+  0x83665FD4) greys an arrow whose skater's team is not the HUD's team, `*(*(*(hud+144)+116)+6744)`,
+  which was -1 on a copy that started as a spectator; other humans' colour indices were also unset
+  (0xF8). For the draw, the joined copy's HUD team is the joiner's and unset indices are 6, as on a
+  player's copy (`midjoin.cpp DrawArrows`). Run 75: own arrow red, as on the players' copies (own red,
+  opponents grey).
+- **Lobby listing.** In-match games had no OpenToBrowsing, so the room listed none: the room's
+  list keeps a match by its `OSDK_roomId` (`GameManager.FromRoomInProgress`), and live rows use
+  the lobby settings (the client said "no longer available" otherwise).
 
 ## Built: the Blaze server
 
@@ -483,3 +536,66 @@ entry") fails now and then on timing.
   record 5479: the joiner's copy in sync with Player2's to the end (15304). Player1's copy alone
   differed on 3 records in a stoppage (15079-15082, not live play) and recovered: the stock
   faceoff-wait difference of run 36, not the join.
+
+## Rig runs 59-66 (2026-11-12): the lobby flow, 3 on 3, the notice, release fixes
+
+Rig: `scripts\otp_match.ps1 -WatchAt 20 -JoinFromLobby -Env "NHL_PROBE=1,RINKSIDE_TEST_SEAT=Nobody:H:RW,NHL_DEV_PAD_REAL=1"`
+(`RINKSIDE_TEST_SEAT=Nobody:...` only turns joins on). New switches: `-ThreeOnThree` (Player1's session
+is 3 vs 3: `NHL_TEST_SKATERS=3`), `-JoinRight <n>` (chooser presses), `-JoinerStrategy` (d-pad strategy and
+line calls by the joiner and Player1), `-JoinerQuitAfter <s>` (the joiner's game is killed), and a window
+capture of every copy when the joiner enters (`shots\p<N>_notice.png`, overlay included). Blaze:
+`RINKSIDE_TEST_FULL=1` makes every match full.
+
+- Runs 59-61 (screenshots only): the Team Play Lobby room listed no match in progress and its players
+  had left the room, so nothing could be joined from it. Fixed in Blaze (`FromRoomInProgress`,
+  `RefreshPlaying`, live rows with the lobby settings).
+- Run 62: the whole lobby flow (room member > Join Game Session > OK > chooser by itself > Home RW >
+  hand-over at record 3211); all three copies' digests identical on every common tick. Found: the
+  faceoff archive one byte apart on the joiner's copy at X 3198 and 6330 (fixed by `SpectatorAgree`),
+  and Player1's sync check flagging the joiner on every record.
+- Run 63 (5 vs 5, d-pad calls): hand-over at record 3050, the notice on all three copies; in sync from
+  the join to the end of the run except the stock faceoff-wait blip at X 10606 on every pair (the
+  players too), put right by the faceoff agreement. The arrow log showed the stock colours: own 0,
+  every other human 6 (teammate or not), so a joined copy now uses 6. The sync check still flagged the
+  joiner (its records sit at other ring indices): records are now matched by game time once a joiner
+  is in.
+- Run 64 (3 vs 3): every copy took Skaters 3 from the game; the players stayed identical to POST_GAME.
+  The joiner's copy crashed 2 s into its x8 catch-up: the job scheduler's watchdog ("Job Scheduler has
+  timed out") ran its report, whose guest stack walk faulted the host. Fixed in `src/job_watchdog.cpp`
+  (no report; the wait goes on, as with no watchdog). Likely also behind some player crashes on slow PCs.
+- Run 65 (3 vs 3, Home LW, d-pad calls, the joiner killed 75 s in): RSOPEN listed no RD and both wings
+  until the joiner held LW, then no home wing; the hand-over at record 3065 (roster skater 0); the
+  joiner in sync with both players until it was killed; Blaze reopened both home wings; the players
+  identical throughout; the sync check counted 1 differing record in 500.
+- Seen on the joiner's copy in runs 63, 65 and 66: from the hand-over the EASHL intermission screen
+  (Coach Feedback, "A Resume Game") covered half its screen. Run 66: the copy, catching up at x8, went
+  through the 1st intermission (SITCOM 10, records 2102-3041) in under a second of real time; the
+  spectator's A taps (every 1.5 s) closed none of its screens, the relay handed the position over at the
+  next faceoff (X 3046), and a playing copy gets no taps. Its timed screen also ran out, so the joiner's
+  own flags carried 0x4000 (`sub_829EC090`) from the hand-over on every copy. A spectator's A taps do not
+  reach that screen (runs 67, 70). Fixed: a joiner whose first staging as a player shows that 0x4000
+  gets A taps every 0.4 s for 3.6 s (the hand-over faceoff's setup, before the puck drops) and the bit
+  is cleared 2.5 s in (`midjoin.cpp CloseLeftoverScreen`, `input_block.cpp`). Runs 71-72: no panel.
+- Run 66 (5 vs 5, kept to the end of the run): the joiner's copy identical to both players on every
+  common tick, from the hand-over through regulation into overtime (the match was 1-1 in OT when the
+  run ended).
+- Run 67 (5 vs 5, played to the end): the match went to POST_GAME with the joiner in; every copy, the
+  joiner's too, sent its game report and got the result; Blaze settled Player3 as "came in" (a win
+  counts, a loss does not). The joiner differed from the players only on its two records before its
+  load, 114 ticks of one stoppage (the players differed in the same stoppage; the faceoff agreement at
+  X 15255 put it right) and 8 ticks near the end; identical everywhere else.
+- Runs 68-71: the leftover-screen fix (68-69 tapped too long, 70 too few taps, 71 as built); 68, 69 and
+  71 identical on every common tick on all three copies, the joiner's screen clear.
+- Run 72 (`RINKSIDE_TEST_FULL=1`): RSOPEN "-", no chooser, the spectator's line reads "Match full:
+  watching until a position opens"; all three copies identical.
+- Run 73: the chooser with teams: DOWN switched to "Team: Away (1 playing)", RIGHT x4 gave Away Right
+  Wing; hand-over and all three copies identical on every common tick.
+- Run 74: the arrows' HUD team was -1 on the joined copy (logged); drawn as the joiner's team.
+- Run 75 (normal period length, the join mid-period): the players played on with no stoppage while the
+  spectator joined and caught up (18:30:43-18:30:57); it entered at the next natural whistle's faceoff
+  (18:32:30); players' window captures every 10 s show normal play. In runs 63-74 every join overlapped
+  an intermission only because of the rig: 1-minute periods, and Player3 reaching the match about 56 s
+  in, so the 1st period's whistle (record ~1900) came ~3 s before each join. Intermission lengths were
+  the same with and without a join (17-33 s, the players' scripted A presses).
+- The EASHL pause menu (Club Rules) has no strategy or lines items; strategy and line calls are the
+  d-pad's, tested with the joiner in runs 63, 69, 71 and 76.

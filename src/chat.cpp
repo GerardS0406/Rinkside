@@ -308,4 +308,22 @@ std::string UpdateNotice(std::string* title) {
   return g_notice;
 }
 
+namespace {
+std::mutex g_match_mutex;
+std::vector<MatchNotice> g_match;
+uint32_t g_match_id = 0;
+}  // namespace
+
+void PostMatchNotice(std::string title, std::string body) {
+  REXLOG_INFO("[match-notice] {} - {}", title, body);
+  std::lock_guard lock(g_match_mutex);
+  g_match.push_back({++g_match_id, Clean(title), Clean(body)});
+  if (g_match.size() > 4) g_match.erase(g_match.begin());
+}
+
+std::vector<MatchNotice> MatchNotices() {
+  std::lock_guard lock(g_match_mutex);
+  return g_match;
+}
+
 }  // namespace nhl::chat

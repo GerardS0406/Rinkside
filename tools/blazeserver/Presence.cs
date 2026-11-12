@@ -25,6 +25,8 @@ public static class Presence
         Timer = new Timer(5000);
         Timer.Elapsed += (_, _) =>
         {
+            try { Components.Blaze.RoomsComponent.RefreshPlaying(); }
+            catch (Exception e) { Logger.Warn($"rooms' matches in progress: {e.Message}"); }
             try { Components.Blaze.RoomsComponent.RefreshPopulation(); }
             catch (Exception e) { Logger.Warn($"presence: room populations: {e.Message}"); }
             _ = Push();

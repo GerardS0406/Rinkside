@@ -179,7 +179,8 @@ public sealed class ObserverStream
     private readonly AutoResetEvent _wake = new(false);
     // Checkpoints received, for the tick thread to append; the newest appended (its whole frame)
     // and its faceoff's record index.
-    private readonly ConcurrentQueue<(byte[] Checkpoint, string Who)> _snaps = new();
+    // Each: a player's own checkpoint (compared) and the first one taken for its X (streamed).
+    private readonly ConcurrentQueue<(byte[] Checkpoint, string Who, byte[] First)> _snaps = new();
     private volatile byte[]? _latestSnap;
     // Faceoff checkpoints kept so far (tick thread): one per faceoff of the match.
     public int Snaps { get; private set; }
@@ -253,7 +254,7 @@ public sealed class ObserverStream
         while (_snaps.TryDequeue(out var snap))
         {
             _compare.Add(snap.Who, snap.Checkpoint, _clock.ElapsedMilliseconds);
-            AppendSnap(snap.Checkpoint);
+            AppendSnap(snap.First);
         }
         _compare.Judge(PlayerCount?.Invoke() ?? 0, _clock.ElapsedMilliseconds);
         if (_live.Length != 0 && Interlocked.Exchange(ref _dirty, 0) != 0) _wake.Set();
@@ -636,10 +637,14 @@ public sealed class ObserverStream
         early.Slice(got, have).CopyTo(checkpoint);
         await stream.ReadExactlyAsync(checkpoint.AsMemory(have), timeout.Token);
         if (!checkpoint.AsSpan(0, 4).SequenceEqual("RSC1"u8)) { await Refuse(tcp, peer, "bad-checkpoint"); return; }
-        _snaps.Enqueue((checkpoint, PlayersAt?.Invoke(peer) ?? peer.ToString()));
+        // The first checkpoint for its X is chosen before anything is queued, so the stream carries
+        // the very archive the agreement hands every player (two players' checkpoints arriving
+        // together could otherwise stream one and agree on the other): spectators, and a mid-match
+        // joiner's copy, load it at their restore as players do (src/online/c1_capture.cpp).
+        var first = FirstCheckpoint(BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8)), checkpoint);
+        _snaps.Enqueue((checkpoint, PlayersAt?.Invoke(peer) ?? peer.ToString(), first));
         if (agree && checkpoint.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2)
         {
-            var first = FirstCheckpoint(BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8)), checkpoint);
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"C1 {first.Length}\n"));
             await stream.WriteAsync(first);
         }

@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Blaze3SDK.Blaze.GameManager;
+using NLog;
 using ZamboniDedicated;
 
 namespace Zamboni3;
@@ -30,6 +31,7 @@ public sealed class ObserverTicket(string name, string token, ulong gameId, Date
 
 public static class Observers
 {
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     // One key for Blaze's tickets and its relays, which read only NHL_DEDICATED_OBSERVER_KEY
     // (ObserverStream.Open): the file's ObserverKey goes into the variable, or with none in the
     // file the variable is the key (one variable turns observers on for a same-PC test:
@@ -166,6 +168,7 @@ public static class Observers
         if (game != null && game.MidMatch.Leave(observer.UserIdentification.mAccountId) is var left && left != LeaveKind.None)
         {
             if (left == LeaveKind.CancelledQueue) game.MidMatchFlow.Cancelled(game, observer.UserIdentification.mAccountId);
+            else Logger.Info($"game {game.ReplicatedGameData.mGameId}: joiner {observer.UserIdentification.mName} left the match in progress (a loss); their position is open again");
             Components.Blaze.GameManager.UpdateGameLobbies();
         }
         ObserverStream.Revoke(ticket.GameId, ticket.Name);

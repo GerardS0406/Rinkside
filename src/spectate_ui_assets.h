@@ -26,6 +26,8 @@ struct SpectateState {
   // RS_SEAT_<legend_arg> (0 the controls, 1 the controls with BACK Join Match, 2 choosing a
   // position, 3-6 a request asked, held, joining, refused).
   int legend = 0, legend_arg = -1;
+  // Choosing (legend 2): the team of legend_arg (RS_TEAM_<n>, 0 home) and its humans now.
+  int legend_team = 0, legend_humans = 0;
   bool operator==(const SpectateState &) const = default;
 };
 

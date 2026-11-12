@@ -41,6 +41,7 @@ internal static class MidMatchTests
         Cancels();
         Outcomes();
         Settlement();
+        ThreeOnThree();
         Console.WriteLine(_failures == 0 ? "all passed" : $"{_failures} failed");
         return _failures == 0 ? 0 : 1;
     }
@@ -244,5 +245,31 @@ internal static class MidMatchTests
         Check(losses.Contains("post <> 0 AND ((COALESCE(swin, 0) = 0) OR EXISTS") && losses.Contains("o.outcome = 1") &&
               losses.Contains("AND NOT EXISTS") && losses.EndsWith("o.outcome = 2))"), "losses: winless or left, never a replacement");
         Check(MidMatchResults.CreateTable.Contains("PRIMARY KEY (game_id, user_id)"), "one stored outcome per game and player");
+    }
+
+    // EASHL 3 on 3: G, C, LD and one wing a side, never RD.
+    private static void ThreeOnThree()
+    {
+        var m = new MidMatch(threeOnThree: true);
+        m.Begin(new long[] { 1, 2 });
+        m.Lineup(new[] { (1L, H(Seat.C)), (2L, A(Seat.LW)) });
+        Check(m.VacantText() == "H:G,H:LD,H:LW,H:RW,A:G,A:LD,A:C", "3 on 3: no RD; both wings while neither is held; a held wing closes the other");
+        Check(m.OpenCount() == 6, "3 on 3: an open wing pair counts once (G, LD, a wing at home; G, LD, C away)");
+        Check(m.Claim(9, H(Seat.RD)) == ClaimResult.Taken, "3 on 3: RD is refused");
+        Check(m.Claim(9, A(Seat.RW)) == ClaimResult.Taken, "3 on 3: the other wing of a side with a wing is refused");
+        Check(m.Claim(9, H(Seat.RW)) == ClaimResult.Queued && !m.Vacant().Contains(H(Seat.LW)), "3 on 3: a claimed wing closes the other");
+        Check(m.Claim(8, H(Seat.LW)) == ClaimResult.Taken, "3 on 3: a second wing claim is refused");
+        Check(m.MoveClaim(9, H(Seat.LW)) == ClaimResult.Queued && m.QueuedSeat(9) == H(Seat.LW) && !m.Vacant().Contains(H(Seat.RW)),
+              "3 on 3: a waiting wing may move to the other wing");
+        Check(m.MoveClaim(9, H(Seat.RD)) == ClaimResult.Taken && m.QueuedSeat(9) == H(Seat.LW), "3 on 3: a move to RD keeps the old claim");
+        // A human takes the other wing in the lobby's lineup (a player moved): the waiting wing is cancelled.
+        var cancelled = m.Lineup(new[] { (1L, H(Seat.C)), (2L, A(Seat.LW)) });
+        Check(cancelled.Count == 0, "3 on 3: an unrelated lineup cancels nothing");
+        m.Begin(new long[] { 3 });   // no effect once in play
+        var five = new MidMatch();
+        five.Begin(new long[] { 1 });
+        five.Lineup(new[] { (1L, H(Seat.C)) });
+        Check(five.OpenCount() == 11 && five.Vacant().Contains(H(Seat.RD)), "5 on 5 keeps every position");
+        Check(m.Enter(9, out var seat) && seat == H(Seat.LW) && m.OpenCount() == 5, "3 on 3: in at the faceoff; G, LD at home and G, LD, C away still open");
     }
 }

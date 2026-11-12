@@ -31,6 +31,7 @@
 
 #include "src/dev_pad.h"
 #include "src/netplay.h"
+#include "src/online/midjoin.h"
 #include "src/online/observer.h"
 #include "src/online/online.h"
 
@@ -134,15 +135,20 @@ void NoteInviteButton(uint32_t user_index, u32 result, rex::input::X_INPUT_STATE
 }
 
 // A spectator's intermission screens wait for A (nhl::observer::AutoConfirm): pad 0 taps it,
-// 150 ms in every 1.5 s, focused or not. A spectator's pad never reaches the match.
+// 120 ms in every 0.5 s, focused or not. A spectator's pad never reaches the match. (Every 1.5 s
+// was too slow for a copy catching up at x8: it went through an intermission in under a second
+// with its EASHL Coach Feedback screen still up, and took a position with it open: rig runs 63-66.)
 void TapSpectatorConfirm(uint32_t user_index, u32 result, rex::input::X_INPUT_STATE* s) {
-  if (user_index != 0 || result != kXErrorSuccess || !nhl::observer::AutoConfirm()) return;
+  if (user_index != 0 || result != kXErrorSuccess) return;
+  // A joiner's leftover screen (midjoin::CloseLeftoverScreen): its own 0.4 s pulses.
+  const bool leftover = nhl::midjoin::CloseLeftoverScreen();
+  if (!leftover && !nhl::observer::AutoConfirm()) return;
   const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::steady_clock::now().time_since_epoch()).count();
-  const bool down = ms % 1500 < 150;
+  const bool down = leftover || ms % 500 < 120;
   if (down) s->gamepad.buttons = uint16_t(uint16_t(s->gamepad.buttons) | rex::input::X_INPUT_GAMEPAD_A);
   // A new packet number with every press and release, so the game sees each change.
-  s->packet_number = uint32_t(s->packet_number) + uint32_t(2 * (ms / 1500) + (down ? 1 : 0));
+  s->packet_number = uint32_t(s->packet_number) + uint32_t(2 * (ms / 500) + (down ? 1 : 0));
 }
 
 u32 NhlXamInputGetState(u32 user_index, u32 flags,

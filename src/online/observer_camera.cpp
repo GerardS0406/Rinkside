@@ -41,6 +41,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/dev_pad.h"
 #include "src/online/midjoin.h"
 #include "src/online/observer.h"
 
@@ -78,11 +79,13 @@ bool Key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 // Polls the real pad 0 and the keyboard (this window in front) and acts on presses.
 void InputThread() {
   auto* is = static_cast<rex::input::InputSystem*>(REX_KERNEL_STATE()->emulator()->input_system());
-  bool was_prev = false, was_next = false, was_player = false, was_pick[5] = {};
+  bool was_prev = false, was_next = false, was_player = false, was_pick[7] = {};
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     rex::input::X_INPUT_STATE s{};
-    const bool pad = is && is->GetState(0, &s) == 0;
+    // A scripted pad (rigs: NHL_DEV_PAD) stands in for pad 0 here too, as in the game's own read.
+    uint32_t scripted = 0;
+    const bool pad = nhl::dev_pad::GetState(0, &s, &scripted) || (is && is->GetState(0, &s) == 0);
     const uint16_t b = pad ? static_cast<uint16_t>(s.gamepad.buttons) : uint16_t(0);
     const bool focused = Focused();
     const bool prev = (b & rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER) || (focused && Key('Q'));
@@ -96,14 +99,17 @@ void InputThread() {
     was_next = next;
     was_player = player;
     // Joining the match (src/online/seat_request.cpp): BACK (or J) chooses a position or withdraws
-    // the request, LEFT/RIGHT (D-pad or arrow keys) change it, A (Enter) asks, B (Backspace) stops.
+    // the request, UP/DOWN change the team and LEFT/RIGHT the position (D-pad or arrow keys), A (Enter)
+    // asks, B (Backspace) stops.
     using nhl::midjoin::PickInput;
     const std::pair<bool, PickInput> keys[] = {
         {(b & rex::input::X_INPUT_GAMEPAD_BACK) || (focused && Key('J')), PickInput::kBack},
         {(b & rex::input::X_INPUT_GAMEPAD_DPAD_LEFT) || (focused && Key(VK_LEFT)), PickInput::kLeft},
         {(b & rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT) || (focused && Key(VK_RIGHT)), PickInput::kRight},
         {(b & rex::input::X_INPUT_GAMEPAD_A) || (focused && Key(VK_RETURN)), PickInput::kConfirm},
-        {(b & rex::input::X_INPUT_GAMEPAD_B) || (focused && Key(VK_BACK)), PickInput::kCancel}};
+        {(b & rex::input::X_INPUT_GAMEPAD_B) || (focused && Key(VK_BACK)), PickInput::kCancel},
+        {(b & rex::input::X_INPUT_GAMEPAD_DPAD_UP) || (focused && Key(VK_UP)), PickInput::kUp},
+        {(b & rex::input::X_INPUT_GAMEPAD_DPAD_DOWN) || (focused && Key(VK_DOWN)), PickInput::kDown}};
     for (size_t i = 0; i < std::size(keys); ++i) {
       if (on && keys[i].first && !was_pick[i]) nhl::midjoin::PickButton(keys[i].second);
       was_pick[i] = keys[i].first;

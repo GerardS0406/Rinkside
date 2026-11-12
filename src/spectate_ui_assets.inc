@@ -398,18 +398,25 @@ void Require(const AptFile &file, std::initializer_list<const char *> names, con
 //       if (!(index < this.mNumberSessionsFound)) return;
 //       var s = this.mMatchmaker.GetSessionAtIndex(index);
 //       if (!live(s)) return;
-//       var n = Number(s.GetAttribute("RSWCH"));
-//       row.txtMatchQuality.text = n > 0
-//           ? gEaso.formatString(ltxt("RS_GB_LIVE_WATCHING"), [n]) : ltxt("RS_GB_LIVE");
+//       var text;
+//       if (s.GetAttribute("RSMID") == "1") {   // takes mid-match joins (Blaze: RSNOPEN open)
+//         var k = Number(s.GetAttribute("RSNOPEN"));
+//         text = k > 0 ? gEaso.formatString(ltxt("RS_GB_MIDGAME"), [k]) : ltxt("RS_GB_MIDGAME_FULL");
+//       } else {
+//         var n = Number(s.GetAttribute("RSWCH"));
+//         text = n > 0 ? gEaso.formatString(ltxt("RS_GB_LIVE_WATCHING"), [n]) : ltxt("RS_GB_LIVE");
+//       }
+//       row.txtMatchQuality.text = text;
 //       row.mcSlider._visible = false;
 //     };
 //     P.rsHelp0 = P.getCurrentHelpItems;
 //     P.getCurrentHelpItems = function () {   // A is the first item when joinable
 //       var items = this.rsHelp0();
 //       var s = this.mMatchmaker.GetSessionAtIndex(this.mcSessionsRc.getSelectedIndex());
+//       var key = s.GetAttribute("RSMID") == "1" && Number(s.GetAttribute("RSNOPEN")) > 0
+//           ? "RS_GB_JOIN_MIDGAME" : "RS_SPECTATE";
 //       if (live(s) && items.length > 0)
-//         items[0] = ion.manager.HelpItem.CreateHelpItem("ADVANCE", ltxt("RS_SPECTATE"),
-//                                                       ltxt("RS_SPECTATE"));
+//         items[0] = ion.manager.HelpItem.CreateHelpItem("ADVANCE", ltxt(key), ltxt(key));
 //       return items;
 //     };
 //     P.rsTeamLock0 = P.showTeamLockedPopup;   // no "join the <team> side?" when watching
@@ -452,7 +459,7 @@ Bytes WithLiveGames(const Bytes &original) {
     a.Reg(3).S("updateRow");
     {
       const size_t f = a.Begin({"row", "index"}, 8);
-      const unsigned out = a.Label(), watched = a.Label(), show = a.Label();
+      const unsigned out = a.Label(), watched = a.Label(), show = a.Label(), notmid = a.Label(), open = a.Label();
       a.Reg(4).Reg(3).Int(2).Reg(1).CallPop("rsUpdateRow0");
       a.Reg(4).Reg(1).Mem("mNumberSessionsFound").Op({K::kLess, K::kNot});
       a.Branch(K::kIf, out);
@@ -461,6 +468,21 @@ Bytes WithLiveGames(const Bytes &original) {
       IsLive(a, 5);
       a.Op({K::kNot});
       a.Branch(K::kIf, out);
+      a.S("RSMID").Int(1).Reg(5).S("GetAttribute").Op({K::kCallMethod});
+      a.S("1").Op({K::kEquals, K::kNot});
+      a.Branch(K::kIf, notmid);
+      a.S("RSNOPEN").Int(1).Reg(5).S("GetAttribute").Op({K::kCallMethod, K::kToNumber}).Set(6);
+      a.Reg(6).Int(0).Op({K::kGreater});
+      a.Branch(K::kIf, open);
+      Ltxt(a, "RS_GB_MIDGAME_FULL");
+      a.Set(7);
+      a.Branch(K::kJump, show);
+      a.Bind(open);
+      a.Reg(6).Int(1).Op({K::kInitArray});
+      Ltxt(a, "RS_GB_MIDGAME");
+      a.Int(2).Reg(2).Mem("gEaso").S("formatString").Op({K::kCallMethod}).Set(7);
+      a.Branch(K::kJump, show);
+      a.Bind(notmid);
       a.S("RSWCH").Int(1).Reg(5).S("GetAttribute").Op({K::kCallMethod, K::kToNumber}).Set(6);
       a.Reg(6).Int(0).Op({K::kGreater});
       a.Branch(K::kIf, watched);
@@ -482,8 +504,8 @@ Bytes WithLiveGames(const Bytes &original) {
     a.Reg(3).S("rsHelp0").Reg(3).Mem("getCurrentHelpItems").Op({K::kSetMember});
     a.Reg(3).S("getCurrentHelpItems");
     {
-      const size_t f = a.Begin({}, 5);
-      const unsigned out = a.Label();
+      const size_t f = a.Begin({}, 6);
+      const unsigned out = a.Label(), label = a.Label();
       a.Int(0).Reg(1).S("rsHelp0").Op({K::kCallMethod}).Set(3);
       a.Int(0).Reg(1).Mem("mcSessionsRc").S("getSelectedIndex").Op({K::kCallMethod});
       a.Int(1).Reg(1).Mem("mMatchmaker").S("GetSessionAtIndex").Op({K::kCallMethod}).Set(4);
@@ -492,9 +514,18 @@ Bytes WithLiveGames(const Bytes &original) {
       a.Branch(K::kIf, out);
       a.Reg(3).Mem("length").Int(0).Op({K::kGreater, K::kNot});
       a.Branch(K::kIf, out);
+      a.S("RS_SPECTATE").Set(5);
+      a.S("RSMID").Int(1).Reg(4).S("GetAttribute").Op({K::kCallMethod});
+      a.S("1").Op({K::kEquals, K::kNot});
+      a.Branch(K::kIf, label);
+      a.S("RSNOPEN").Int(1).Reg(4).S("GetAttribute").Op({K::kCallMethod, K::kToNumber});
+      a.Int(0).Op({K::kGreater, K::kNot});
+      a.Branch(K::kIf, label);
+      a.S("RS_GB_JOIN_MIDGAME").Set(5);
+      a.Bind(label);
       a.Reg(3).Int(0);
-      Ltxt(a, "RS_SPECTATE");
-      Ltxt(a, "RS_SPECTATE");
+      a.Reg(5).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
+      a.Reg(5).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
       a.S("ADVANCE").Int(3).Var("ion").Mem("manager").Mem("HelpItem").S("CreateHelpItem");
       a.Op({K::kCallMethod, K::kSetMember});
       a.Bind(out);
@@ -530,7 +561,7 @@ Bytes WithLiveGames(const Bytes &original) {
 //     var h = t.createEmptyMovieClip("rsSpecHud", 16000);
 //     h._visible = false;
 //     h.createTextField("tag", 1, 0, 0, 480, 24);
-//     h.createTextField("legend", 2, 0, 22, 480, 20);
+//     h.createTextField("legend", 2, 0, 22, 900, 20);
 //     h.rsFmt = new TextFormat(kHudFont, 16); h.rsFmt2 = new TextFormat(kHudFont, 13);
 //     h.tag.textColor = 0xFFFFFF; h.legend.textColor = 0xC8C8C8;
 //     _global.rsSpecHud = h;
@@ -563,7 +594,7 @@ Bytes WithSpectatingTag(const Bytes &original) {
     a.Set(4);
     a.Reg(4).S("_visible").Op({K::kFalse, K::kSetMember});
     a.Int(24).Int(480).Int(0).Int(0).Int(1).S("tag").Int(6).Reg(4).CallPop("createTextField");
-    a.Int(20).Int(480).Int(22).Int(0).Int(2).S("legend").Int(6).Reg(4).CallPop("createTextField");
+    a.Int(20).Int(900).Int(22).Int(0).Int(2).S("legend").Int(6).Reg(4).CallPop("createTextField");
     a.Reg(4).S("rsFmt").Int(16).S(kHudFont).Int(2).S("TextFormat").Op({K::kNewObject, K::kSetMember});
     a.Reg(4).S("rsFmt2").Int(13).S(kHudFont).Int(2).S("TextFormat").Op({K::kNewObject, K::kSetMember});
     a.Reg(4).Mem("tag").S("textColor").Int(0xFFFFFF).Op({K::kSetMember});
@@ -612,10 +643,15 @@ Bytes WithSpectatingTag(const Bytes &original) {
       a.Reg(3).Mem("rsFmt").Int(1).Reg(3).Mem("tag").CallPop("setTextFormat");
       // The controls line, which the host picks (joining the match: choosing a position, the
       // request's state; src/spectate_ui.cpp):
-      //   h.legend.text = gEaso.formatString(ltxt("RS_LEGEND_" + st.lg), [ltxt("RS_SEAT_" + st.la)]);
+      //   h.legend.text = gEaso.formatString(ltxt("RS_LEGEND_" + st.lg),
+      //       [ltxt("RS_SEAT_" + st.la), ltxt("RS_POS_" + st.la), ltxt("RS_TEAM_" + st.lt), st.lh]);
+      // (<0> the position with its team, <1> the position alone, <2> the team, <3> its humans.)
       a.Reg(3).Mem("legend").S("text");
+      a.Reg(4).Mem("lh");
+      a.S("RS_TEAM_").Reg(4).Mem("lt").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
+      a.S("RS_POS_").Reg(4).Mem("la").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
       a.S("RS_SEAT_").Reg(4).Mem("la").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
-      a.Int(1).Op({K::kInitArray});
+      a.Int(4).Op({K::kInitArray});
       a.S("RS_LEGEND_").Reg(4).Mem("lg").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
       a.Int(2).Reg(2).Mem("gEaso").S("formatString").Op({K::kCallMethod});
       a.Op({K::kSetMember});
@@ -999,7 +1035,8 @@ Bytes StateMovie(const Bytes &base, const SpectateState *state) {
     a.S("seat").Long(state->seat).S("sst").Long(state->seat_state);
     a.S("jm").Long(state->join_menu).S("jc").Long(state->join_cancel);
     a.S("lg").Long(state->legend).S("la").Long(state->legend_arg);
-    a.Int(7 + 18).Op({K::kInitObject, K::kSetMember});
+    a.S("lt").Long(state->legend_team).S("lh").Long(state->legend_humans);
+    a.Int(7 + 20).Op({K::kInitObject, K::kSetMember});
   }
   file.AddAction(0, at, a.Build(), true);
   return file.Finish();

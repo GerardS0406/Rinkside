@@ -13,6 +13,10 @@ TEXTS = {
     "RS_GB_LIVE": "In Progress",
     "RS_GB_LIVE_WATCHING": "In Progress - <0> Watching",
     "RS_SPECTATE": "Spectate",
+    # A match from the room that takes mid-match joins (Blaze's RSMID, RSNOPEN: open positions).
+    "RS_GB_MIDGAME": "Mid-Game - <0> Open",
+    "RS_GB_MIDGAME_FULL": "Mid-Game - Full",
+    "RS_GB_JOIN_MIDGAME": "Join Mid-Game",
     # The tag under the scorebug while spectating, and its controls line.
     "RS_SPECTATING": "SPECTATING",
     "RS_SPEC_LIVE": "LIVE",
@@ -38,11 +42,19 @@ TEXTS = {
     # <0> a position). The host reads these buttons itself (src/online/observer_camera.cpp).
     "RS_LEGEND_0": "LB/RB  Camera     Y  Next Player",
     "RS_LEGEND_1": "LB/RB  Camera     Y  Next Player     BACK  Join Match",
-    "RS_LEGEND_2": "Join as  < <0> >     A  Confirm     B  Cancel",
+    # Choosing (<1> the position, <2> the team, <3> its humans now): UP/DOWN the team,
+    # LEFT/RIGHT the position on it.
+    "RS_LEGEND_2": "Team: <2> (<3> playing)  UP/DOWN     Position: <1>  LEFT/RIGHT     A  Join     B  Cancel",
+    "RS_TEAM_0": "Home",
+    "RS_TEAM_1": "Away",
+    **{f"RS_POS_{t * 6 + i}": pos
+       for t in range(2)
+       for i, pos in enumerate(("Goalie", "Left Defense", "Right Defense", "Left Wing", "Center", "Right Wing"))},
     "RS_LEGEND_3": "Asking for <0>...     BACK  Cancel",
     "RS_LEGEND_4": "<0>: you join at the next faceoff     BACK  Cancel",
     "RS_LEGEND_5": "Joining as <0>...",
     "RS_LEGEND_6": "That position is no longer open     BACK  Join Match",
+    "RS_LEGEND_7": "Match full: watching until a position opens     LB/RB  Camera",
     # Players' pause menu.
     "RS_N_WATCHING": "<0> Watching",
     # The website's Watch button.
@@ -51,12 +63,23 @@ TEXTS = {
 }
 
 
+# Wordings an earlier pack shipped, replaced by TEXTS' (a pack built on top of one gets the new one).
+PREVIOUS = {
+    "RS_LEGEND_2": ("Join as  < <0> >     A  Confirm     B  Cancel",),
+}
+
+
 def spectate_texts(text):
-    """Adds the missing TEXTS to `text` (a loc.LocFile). The number of texts added."""
+    """Adds the missing TEXTS to `text` (a loc.LocFile), and replaces one of our earlier
+    wordings (PREVIOUS) with the current one; any other text there (a translation) stays.
+    The number of texts added or replaced."""
     codes = text._codes(text.tree)
     added = 0
     for key, value in TEXTS.items():
-        if text.get(key) or not all(c in codes for c in (key + value).encode("utf-8")):
+        have = text.get(key)
+        if have and have not in PREVIOUS.get(key, ()):
+            continue
+        if not all(c in codes for c in (key + value).encode("utf-8")):
             continue
         text.set(key, value)
         added += 1

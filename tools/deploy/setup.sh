@@ -75,6 +75,15 @@ fi
 # Players reach the Online Team Play game servers at this machine's public address
 # ("auto": the provider looks it up); older configs said 127.0.0.1.
 sed -i 's/^PublicIp: 127\.0\.0\.1$/PublicIp: auto/' /opt/nhl/blaze/game-server-provider-config.yml
+# Spectating (the lobby's In Progress rows, Watch) runs on the relays only with an observer key
+# (/opt/nhl/observer.key, made once), and EASHL mid-match joins (docs/mid-match-join.md: a Lobby
+# room's Mid-Game rows) need it plus MidMatchJoins. Left as they are when the config sets them.
+[ -f /opt/nhl/observer.key ] || python3 -c "import secrets; print(secrets.token_hex(24))" > /opt/nhl/observer.key
+chmod 600 /opt/nhl/observer.key
+grep -q '^ObserverKey:' /opt/nhl/blaze/zamboni-config.yml ||
+  echo "ObserverKey: $(cat /opt/nhl/observer.key)" >> /opt/nhl/blaze/zamboni-config.yml
+grep -q '^MidMatchJoins:' /opt/nhl/blaze/zamboni-config.yml ||
+  echo "MidMatchJoins: true" >> /opt/nhl/blaze/zamboni-config.yml
 
 # Small VMs (1 GB, the free tiers) need swap for PostgreSQL and the game servers.
 if [ -z "$(swapon --show)" ] && [ ! -f /swapfile ]; then

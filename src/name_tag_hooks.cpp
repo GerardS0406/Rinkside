@@ -12,6 +12,7 @@
 // owner + 6320 + 17*(bank*6 + slot), slot = u32[owner + 6264 + 4*id], bank =
 // r28 >= 20 (the same lookup sub_836141B8 uses to pick its texture).
 
+#include "src/online/midjoin.h"
 #include "generated/default/nhllegacy_init.h"
 #include "name_tags.h"
 #include <algorithm>
@@ -300,7 +301,8 @@ float LoadFloat(uint8_t *base, uint32_t at) {
 
 extern "C" REX_FUNC(sub_83665BC0) {
   const uint32_t self = ctx.r3.u32;
-  __imp__sub_83665BC0(ctx, base);
+  // A mid-match joiner's copy: its teammates' and opponents' arrow colours (src/online/midjoin.cpp).
+  nhl::midjoin::DrawArrows(ctx, base, __imp__sub_83665BC0);
   const int hold_ms = HoldMs();
   if (!hold_ms || !self) return;
   static std::mutex mutex;

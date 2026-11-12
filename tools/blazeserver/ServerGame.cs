@@ -63,7 +63,7 @@ public class ServerGame
         // Each match its own record: a game that plays again starts afresh.
         if (to == GameState.IN_GAME && from != GameState.IN_GAME)
         {
-            MidMatch = new MidMatch();
+            MidMatch = new MidMatch(GameManager.IsThreeOnThree(ReplicatedGameData.mGameAttribs));
             MidMatchFlow = new MidMatchFlow();
             if (TakesMidMatchJoins()) MidMatch.Begin(ServerPlayers.Keys.ToList());
         }
@@ -77,9 +77,15 @@ public class ServerGame
     // Its joins' way to the copies and the relay (MidMatchFlow.cs).
     public MidMatchFlow MidMatchFlow { get; private set; } = new();
 
+    // Only position-locked games (OTP Club Rules on, 5 on 5 or 3 on 3): the hand-over gives the
+    // joiner a lineup entry and its position's skater (src/online/midjoin.cpp Give). 3 on 3 has
+    // its own seats (MidMatch.ThreeOnThree). Club Rules off has no locked positions.
     public bool TakesMidMatchJoins() =>
         Program.ZamboniConfig is { ObserverKey.Length: > 0 } && (Program.ZamboniConfig.MidMatchJoins || TestSeat != null) &&
-        (ResultForwarder.IsEashl(this) || TestSeat != null) && ObserverRelay(out _);
+        (IsPositionLocked(ReplicatedGameData.mGameAttribs) || TestSeat != null) && ObserverRelay(out _);
+
+    public static bool IsPositionLocked(IDictionary<string, string>? attribs) =>
+        attribs != null && attribs.TryGetValue("ClubRules", out var rules) && rules == "1";
 
     // RINKSIDE_TEST_SEAT=<gamertag>:<position> (rigs, e.g. "Player3:H:RW"): mid-match joins on in any
     // relay mode, and that player's Watch asks for the position (GameManager.JoinGame).

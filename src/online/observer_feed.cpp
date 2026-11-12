@@ -43,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -92,6 +93,8 @@ std::mutex g_mutex;
 std::deque<TickFrame> g_frames;
 std::deque<nhl::observer::LobbyFrame> g_lobby;  // C3b, in stream order
 std::vector<uint8_t> g_snap;                    // the newest faceoff checkpoint (SNAP), by its X
+std::map<uint32_t, std::vector<uint8_t>> g_snaps;  // the last kSnapsKept, by X (the restore's agreement)
+constexpr size_t kSnapsKept = 16;
 std::atomic<uint32_t> g_live{0};
 
 // A checkpoint's X (src/online/c1.h: "RSC1", version, X, ...).
@@ -226,6 +229,10 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
       } else if (buf[0] == 4 && len >= 13) {
         // The relay sends the newest first, then each again in the log: keep the newest.
         std::vector<uint8_t> snap(buf.begin() + 1, buf.end());
+        if (!g_snaps.count(SnapX(snap))) {
+          g_snaps[SnapX(snap)] = snap;
+          if (g_snaps.size() > kSnapsKept) g_snaps.erase(g_snaps.begin());
+        }
         if (g_snap.empty() || SnapX(snap) > SnapX(g_snap)) {
           REXLOG_INFO("[observer] stream checkpoint for record {} ({} bytes)", SnapX(snap), snap.size());
           g_snap = std::move(snap);
@@ -438,6 +445,7 @@ void StartStream(const std::string& token, const std::string& relay, bool wait) 
     g_frames.clear();
     g_lobby.clear();
     g_snap.clear();
+    g_snaps.clear();
     g_live.store(0);
   }
   g_started = g_over = g_leave_sent = false;  // HYPOTHESIS: called on the thread that runs the feeder (the net pump's)
@@ -449,6 +457,13 @@ void SetSlotMap(const std::array<int32_t, 12>& map) { g_map = map; }
 std::vector<uint8_t> NewestSnap() {
   std::lock_guard lock(g_mutex);
   return g_snap;
+}
+
+std::vector<uint8_t> SnapFor(uint32_t x, uint32_t& newest) {
+  std::lock_guard lock(g_mutex);
+  newest = g_snap.empty() ? 0 : SnapX(g_snap);
+  const auto it = g_snaps.find(x);
+  return it == g_snaps.end() ? std::vector<uint8_t>{} : it->second;
 }
 
 void NormalSpeed() { SetFast(false); }

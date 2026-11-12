@@ -271,6 +271,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/sim_rng.cpp)
     # Engine free: free(NULL) short-cut + corrupt allocator report (src/heap_guard.cpp).
     target_sources(nhllegacy PRIVATE src/heap_guard.cpp)
+    # Job scheduler watchdog: no report (it crashed walking guest stacks), the wait goes on (src/job_watchdog.cpp).
+    target_sources(nhllegacy PRIVATE src/job_watchdog.cpp)
     # Front-end script value stack: skip calls through freed objects (src/script_stack_guard.cpp).
     target_sources(nhllegacy PRIVATE src/script_stack_guard.cpp)
 

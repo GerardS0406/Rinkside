@@ -71,6 +71,8 @@ bool RemoteSpectatePending();
 // loading screen, as a player's does when the match starts. The lobby screens drop a member who
 // is not ready whenever the game moves on, and an observer never is.
 bool GoToMatch();
+// This spectating began with the website's Watch (RequestSpectate), not the game browser.
+bool FromWebsiteWatch();
 // ---- end of C9 ----
 
 // The role is on: every hook tests this, never the startup environment.
@@ -110,6 +112,9 @@ void NormalSpeed();
 // The newest faceoff checkpoint the stream brought (SNAP frames; src/online/c1.h bytes), empty
 // when none yet. Any thread.
 std::vector<uint8_t> NewestSnap();
+// The stream's checkpoint for faceoff X (the first a player sent: the one every player loads),
+// empty when it has not come (or is older than the last few); `newest` the newest X it brought.
+std::vector<uint8_t> SnapFor(uint32_t x, uint32_t& newest);
 // The current game's RSREL port (0: none). Blaze gives a relay game's players RSREL too: their
 // copies send faceoff checkpoints to that port at the address their game reaches the relay on.
 uint16_t RelayPort();
@@ -123,6 +128,9 @@ void JoinReset();  // at StartMatch
 // The skip check's start on X's first frame: sets the capturing copy's counter and staged flags;
 // false on every other frame.
 bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object);
+// A copy that joined the match live has loaded its checkpoint and plays on from it (or never
+// joined late): its later faceoffs are the players'. False up to and during that load's restore.
+bool JoinSettled();
 // AI0's update, each A tick before it runs (src/sim_sync_jobs.cpp): a spectator's intermission
 // screens get A taps.
 void SpectatorATick(uint8_t* base);

@@ -396,8 +396,11 @@ internal static class ObserverRelayTests
         Check(SendLineup(port, "127.0.0.3", "0:0:Player2") == "NO not-a-player", "a lineup from an address no player has is refused");
         Check(SendLineup(port, "127.0.0.2", "0:0:Player2,1:0:Player1") == "OK" && SendLineup(port, "127.0.0.2", "0:0:Player2,1:0:Player1") == "OK" &&
               SendLineup(port, "127.0.0.2", "") == "OK", "a player's lineups are taken");
-        lock (lineups) Check(lineups.SequenceEqual(new[] { (Game, "0:0:Player2,1:0:Player1"), (Game, "") }), "and passed on once per change: " +
-                                                   string.Join(" | ", lineups));
+        // The relay answers OK before it raises the event: wait for it (it once lost this race).
+        var expected = new[] { (Game, "0:0:Player2,1:0:Player1"), (Game, "") };
+        for (var until = Environment.TickCount64 + 2000; Environment.TickCount64 < until; Thread.Sleep(5))
+            lock (lineups) if (lineups.Count >= expected.Length) break;
+        lock (lineups) Check(lineups.SequenceEqual(expected), "and passed on once per change: " + string.Join(" | ", lineups));
         ObserverStream.Lineup -= onLineup;
         var watcher = Open(port, "@Observer2", out _);
         Thread.Sleep(200);
@@ -477,6 +480,7 @@ internal static class ObserverRelayTests
                                     "no faceoff yet: the joiner is in no round");
                 lock (promoted) Check(promoted.Count == 0 && game.Mask == 3 && game.Combined == 0, "and still a spectator");
                 before = players[0].CombinedLog![^1].Length;
+                Check(OneEntry(players[0].CombinedLog![^1]), "before the join a player's round holds one entry");
                 Check(SendSnap(port, "127.0.0.1", 500) == "OK", "a faceoff: a player's checkpoint");
                 lock (frames) frameAtSnap = frames.Count;
                 step = 3; at = now;
@@ -498,7 +502,11 @@ internal static class ObserverRelayTests
         lock (promoted) Check(promoted.Count == 1 && promoted[0] == ("@Observer1", (byte?)2), "the joiner got slot 2, once");
         Check(game.Mask == 7, "its game hears the roster with its own slot");
         Check(game.Combined > 10, "and gets the rounds, as a player");
-        Check(players[0].CombinedLog![^1].Length > before, "the players' rounds carry one more entry");
+        // Counted in entries, not bytes (a round's length changes with its entries' kinds: this check
+        // failed now and then): byte 2 holds the first two entries' kind nibbles (1..4), so a
+        // second entry makes its high nibble non-zero.
+        Check(players[0].CombinedLog![^1] is { Length: >= 3 } last && last[2] >> 4 is >= 1 and <= 4,
+              "the players' rounds carry one more entry");
         lock (frames)
         {
             var after = frames.Skip(frameAtSnap).ToList();

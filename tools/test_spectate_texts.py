@@ -38,6 +38,11 @@ class SpectateTextsTest(unittest.TestCase):
         spectate_texts(loc)
         self.assertEqual(loc.get("RS_SPECTATE"), "Regarder")
 
+    def test_replaces_an_earlier_wording(self):
+        loc = FakeLoc({"RS_LEGEND_2": "Join as  < <0> >     A  Confirm     B  Cancel"}, ALL_BYTES)
+        spectate_texts(loc)
+        self.assertEqual(loc.get("RS_LEGEND_2"), TEXTS["RS_LEGEND_2"])
+
     def test_skips_unencodable_text(self):
         loc = FakeLoc({}, (b"RS_SPECTATEGBLIVWHNOPMUQAKYXF0123456789abcdefghijklmnopqrstuvwxyz"))
         spectate_texts(loc)

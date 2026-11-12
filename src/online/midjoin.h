@@ -24,6 +24,11 @@ std::string LineupText(uint8_t* base);
 // The joiner's copy, once the relay made it a player: the observer role lets its input driver
 // and comm receive run (observer.cpp), and its own flag tests are a player's.
 bool Playing();
+// A joiner entered this match (on any copy: the players' too). Reset with the match.
+bool AnyJoined();
+// The joiner's copy, just after the hand-over, still has a timed EASHL screen up (an intermission's
+// Coach Feedback, left open while it spectated): its pad gets A taps until it closes (input_block.cpp).
+bool CloseLeftoverScreen();
 // A new match (StartMatch prep).
 void Reset();
 // The multi comm's receive is about to run (r3 the comm): a player's copy gives the relay slot
@@ -47,18 +52,27 @@ struct SeatView {
   int asked = -1;               // the position this player asked for, -1 none
   State state = kNone;          // kHeld: Blaze holds it until the next faceoff (RSWAIT)
   int pick = -1;                // the position shown while the spectator chooses, -1 not choosing
+  bool full = false;            // the match takes joins, and every position is a human's (RSOPEN "-")
 };
 // The spectator's pad while it chooses (observer_camera.cpp): BACK starts choosing or withdraws
-// a request, LEFT/RIGHT change the position, A asks for it, B stops choosing.
-enum class PickInput { kBack, kLeft, kRight, kConfirm, kCancel };
+// a request, UP/DOWN change the team, LEFT/RIGHT the position on that team, A asks for it, B stops.
+enum class PickInput { kBack, kLeft, kRight, kConfirm, kCancel, kUp, kDown };
+// The humans each team has in the match now (this copy's lineups), home first.
+std::array<int, 2> TeamHumans();
 void PickButton(PickInput input);
 // The game attributes RSOPEN, RSWAIT and RSJOIN, from the network pump (match_rules.cpp).
 void OnSeats(const std::string& rsopen, const std::string& rswait, const std::string& rsjoin);
 // Asks Blaze for position `index`, or withdraws the request (-1). False when nothing was sent.
 bool AskSeat(int index);
 SeatView Seats();
+// Opens the chooser on the first open position, once a match (a join from the game browser).
+void OfferChooser();
 std::string SeatText(int index);  // 11 -> "H:RW"
 void ResetSeats();
+
+// The indicator arrows' draw (sub_83665BC0, `draw` the original): on a joined copy, the other
+// humans' arrows get a player's colours for the draw (teammates' colour, opponents grey).
+void DrawArrows(PPCContext& ctx, uint8_t* base, void (*draw)(PPCContext&, uint8_t*));
 
 // NHL_MIDJOIN_PROBE=1: logs the slot, input, lineup and controller state (midjoin_probe.cpp).
 void Dump(uint8_t* base, const char* why);

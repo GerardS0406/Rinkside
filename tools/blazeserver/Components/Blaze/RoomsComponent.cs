@@ -353,6 +353,56 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         }
     }
 
+    // The players of a match made from a room (its OSDK_roomId), shown to the room's members while
+    // the match is played: they left the room when it started, so without this the room looked
+    // empty and its match could not be found. Selecting one shows their game, which a player may
+    // join mid-game (docs/mid-match-join.md, "The lobby"); it is on the room's game list
+    // (GameManager.Matches). Room id -> account id -> (player, member data). They are no members:
+    // they hear nothing of the room, are in no head count, and go when the match ends.
+    private static readonly Dictionary<uint, Dictionary<long, (ServerPlayer Player, RoomMemberData Data)>> Playing = new();
+
+    // Brings each room's Playing in line with its matches in progress; members hear who comes and
+    // goes. From Presence (every few seconds) and each game-list pass.
+    public static void RefreshPlaying()
+    {
+        var inPlay = GameManager.InProgressByRoom();
+        lock (Lock)
+        {
+            foreach (var room in Rooms.Values)
+            {
+                var id = room.Data.mRoomId;
+                var want = (inPlay.GetValueOrDefault(id) ?? new())
+                    .Where(p => p.Observer == null && !room.Members.Any(m => Id(m.Player) == Id(p)))
+                    .GroupBy(Id).ToDictionary(g => g.Key, g => g.First());
+                if (!Playing.TryGetValue(id, out var have))
+                {
+                    if (want.Count == 0) continue;
+                    Playing[id] = have = new();
+                }
+                foreach (var (key, player) in want)
+                {
+                    if (have.ContainsKey(key)) continue;
+                    var data = MemberData(room, player);
+                    have[key] = (player, data);
+                    Logger.Info($"room {id} \"{room.Data.mName}\": {player.UserIdentification.mName} listed, in its match in progress");
+                    foreach (var viewer in room.Players.Where(v => Id(v) != key && Sees(v, player)).ToList())
+                        MemberJoinedLater(viewer, player, data);
+                }
+                foreach (var key in have.Keys.Where(k => !want.ContainsKey(k)).ToList())
+                {
+                    var player = have[key].Player;
+                    have.Remove(key);
+                    // Back in the room for real: the members see them already.
+                    if (room.Members.Any(m => Id(m.Player) == key)) continue;
+                    Logger.Info($"room {id} \"{room.Data.mName}\": {player.UserIdentification.mName} no longer listed (match over)");
+                    Later(room.Players.Where(v => Sees(v, player)), RoomsComponentNotification.RoomMemberLeft,
+                        new RoomMemberRemoved { mRoomId = id, mUserId = key });
+                }
+                if (have.Count == 0) Playing.Remove(id);
+            }
+        }
+    }
+
     // Takes the player out of the room; a host who goes hands the room to the longest member,
     // and a player-made room that empties goes away.
     private static void Leave(Room room, ServerPlayer player, bool kicked = false)
@@ -388,6 +438,8 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
     private static (JoinRoomResponse, List<ServerPlayer> others) Join(Room room, ServerPlayer me)
     {
         var already = room.Members.Any(m => Id(m.Player) == Id(me));
+        // Back from a match the room listed them in (Playing): the others see them already.
+        var wasPlaying = Playing.TryGetValue(room.Data.mRoomId, out var playingHere) && playingHere.Remove(Id(me));
         // A full room turns the player away before they leave the room they are in.
         if (!already && room.Members.Count >= room.Data.mCapacity) throw Error(Blaze3RpcError.ROOMS_ERR_ROOM_FULL);
         if (RoomOf(me) is { } current && current != room) Leave(current, me);
@@ -403,7 +455,11 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         var member = MemberData(room, me);
         foreach (var (player, data) in room.Members.Where(m => Id(m.Player) != Id(me) && Sees(me, m.Player)).ToList())
             MemberJoinedLater(me, player, data);
-        foreach (var other in others.Where(o => Sees(o, me))) MemberJoinedLater(other, me, member);
+        if (Playing.TryGetValue(room.Data.mRoomId, out var playing))
+            foreach (var (player, data) in playing.Values.Where(m => Id(m.Player) != Id(me) && Sees(me, m.Player)).ToList())
+                MemberJoinedLater(me, player, data);
+        if (!wasPlaying)
+            foreach (var other in others.Where(o => Sees(o, me))) MemberJoinedLater(other, me, member);
         PopulationChanged();
         // An observer is in no head count but its own: told it joined an empty room, its room
         // screen never finished loading.

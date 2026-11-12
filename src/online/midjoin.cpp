@@ -23,10 +23,13 @@
 // Who joins where reaches every copy ahead of time. Today only the rig's way exists:
 //   NHL_TEST_JOIN=<team>:<lineup entry>:<gamertag>   on every copy; the copy whose
 //   NHL_PROFILE_NAME is the gamertag is the joiner
+#include "src/chat.h"
 #include "src/online/midjoin.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <cstdlib>
 #include <cstdio>
@@ -55,6 +58,9 @@ constexpr uint32_t kLocalSlot = 0x83D18BF1;    // u8
 constexpr uint32_t kQmCount = 0x44, kQmQueues = 8, kQmSlots = 0x4C;
 constexpr uint32_t kCommRows = 0xC60, kCommStarted = 3264;
 constexpr uint32_t kEntry = 48, kLineup = 292, kRecord = 0xFC;
+// The arrows' colour index players' copies give every other human, teammate or not (run 63's
+// arrow log: own 0; Player2 at home had the away player and the home joiner both at 6).
+constexpr uint8_t kOtherHumanColour = 6;
 
 struct Join {
   bool set = false, self = false;
@@ -93,7 +99,18 @@ bool g_row_set = false;   // a player's copy: the comm row for the relay slot is
 uint32_t g_row = 0;     // that row (the relay slot)
 int32_t g_slot = -1;      // the new slot's game index, once it is live in this copy's merge
 bool g_given = false;     // the lineup entry is the slot's
+std::atomic<bool> g_any_joined{false};
+std::atomic<int> g_team_humans[2] = {0, 0};  // TeamHumans, from the feed (sim thread)
+// The joiner's copy took its position at this steady-clock ms.
+std::atomic<int64_t> g_given_ms{0};
+bool g_leftover_cleared = false;  // sim thread
+std::atomic<int64_t> g_leftover_ms{0};  // the joiner's copy had a leftover screen at its first staging
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}  // a joiner entered this match (any copy; reset per match)
 std::atomic<bool> g_playing{false};  // the joiner's copy: in (read by the render and input threads too)
+std::atomic<int> g_own_team{-1};     // the joiner's copy, once in: its team (the arrows, render thread)
 int32_t g_frozen = -1;    // the joiner's copy: the feeder's live count until its own input comes
 int32_t g_after_give = -1;  // stagings since the hand-over (the controller dump)
 uint32_t g_seen_type = 0;  // the last message type logged for the slot that is not live
@@ -175,6 +192,8 @@ void SkaterWatch(uint8_t* base, const char* when) {
 void Give(PPCContext& ctx, uint8_t* base) {
   SkaterWatch(base, "before the hand-over");
   g_given = true;
+  g_any_joined = true;
+  g_given_ms = NowMs();
   g_after_give = 0;
   const uint32_t gd = REX_LOAD_U32(kGameData);
   const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * g_join.team) : 0;
@@ -266,6 +285,14 @@ void Give(PPCContext& ctx, uint8_t* base) {
   }
   REXLOG_INFO("[midjoin] record {}: team {} entry {} is {}'s (slot {}{})", nhl::probe::StreamIndex(), g_join.team, g_join.entry, g_join.name, g_slot,
               own ? ", this copy" : "");
+  // Everyone's top-right corner (renderer/core/nhl_chat_overlay.cpp): who came in, and where.
+  {
+    static constexpr const char* kEntryNames[6] = {"Center", "Right Wing", "Left Wing", "Right Defense",
+                                                   "Left Defense", "Goalie"};
+    const char* where = g_join.entry < 6 ? kEntryNames[g_join.entry] : "a position";
+    nhl::chat::PostMatchNotice(own ? "You joined the match" : g_join.name + " joined the match",
+                               fmt::format("{}, {} team", where, g_join.team == 0 ? "home" : "away"));
+  }
   nhl::midjoin::Dump(base, "given");
   SkaterWatch(base, "at the end of the hand-over");
 }
@@ -370,6 +397,14 @@ void Announce(const std::string& rsjoin) {
 
 void OnFeed(uint8_t* base, bool live) {
   Adopt(base);
+  // The humans each team has now, for the chooser (TeamHumans).
+  if (const uint32_t gd = REX_LOAD_U32(kGameData))
+    for (uint32_t team = 0; team < 2; ++team) {
+      const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team);
+      int n = 0;
+      for (uint32_t e = 0; lineup && e < 6; ++e) n += REX_LOAD_U32(lineup + kEntry * e) != 0xFFFFFFFF;
+      g_team_humans[team] = n;
+    }
   // NHL_TEST_SEAT_ASK=<position> (rigs): the spectator asks for it as the pause menu's Join Match
   // does, once it plays live and Blaze lists the position open.
   static const char* const ask = std::getenv("NHL_TEST_SEAT_ASK");
@@ -385,12 +420,17 @@ void OnFeed(uint8_t* base, bool live) {
     const char* v = std::getenv("NHL_SPECTATOR_PAD");
     return v && *v == '1';
   }();
+  if (!g_playing && !nhl::observer::FromWebsiteWatch()) OfferChooser();
   if (spectator_pad && !g_playing)
     if (const uint32_t local = REX_LOAD_U32(kNhlLocal); local && !REX_LOAD_U8(local + 432)) {
       REX_STORE_U8(local + 432, 1);
       REXLOG_INFO("[midjoin] spectator pad input on");
     }
   if (!g_join.self || g_playing || g_ready_sent || !live) return;
+  // Not while its intermission screens are still being tapped through (observer AutoConfirm):
+  // the relay hands the position over at the next faceoff, and a copy that takes it with the
+  // EASHL intermission screen up keeps that screen over half of its view (runs 63-66).
+  if (nhl::observer::AutoConfirm()) return;
   g_ready_sent = nhl::observer::SendJoinReady();
   if (g_ready_sent) REXLOG_INFO("[midjoin] live: told the relay this copy may take its position");
 }
@@ -418,6 +458,19 @@ std::string LineupText(uint8_t* base) {
 }
 
 bool Playing() { return g_playing; }
+
+std::array<int, 2> TeamHumans() { return {g_team_humans[0].load(), g_team_humans[1].load()}; }
+bool AnyJoined() { return g_any_joined; }
+bool CloseLeftoverScreen() {
+  // A on its Coach Feedback page opens the menu, A on Resume Game closes it (run 66, by hand); the
+  // screen takes a moment to come up and ignores presses meanwhile (run 70: two presses at 0.3 and
+  // 1.1 s left it open). So a tap every 0.4 s from 0.4 to 3.6 s, within the faceoff's setup (the
+  // hand-over's own faceoff), before the puck drops: A does nothing on the ice there.
+  const int64_t at = g_leftover_ms.load();
+  if (!at || !g_playing.load(std::memory_order_relaxed)) return false;
+  const int64_t t = NowMs() - at;
+  return t >= 400 && t < 3600 && t % 400 < 120;
+}
 uint32_t Comm() { return g_comm; }
 
 void BeforeReceive(uint8_t* base, uint32_t comm) {
@@ -467,6 +520,7 @@ void JoinerStart(PPCContext& ctx, uint8_t* base) {
   g_frozen = int32_t(count);
   AddSlot(ctx, base, qm);
   REX_STORE_U8(local + 0x1C4 + 8 * slot, 1);
+  g_own_team = int(g_join.team);
   g_playing = true;
   REXLOG_INFO("[midjoin] this copy plays slot {} from here: its inputs go out", slot);
 }
@@ -490,8 +544,13 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
 }
 
 void Reset() {
+  g_any_joined = false;
+  g_given_ms = 0;
+  g_leftover_ms = 0;
+  g_leftover_cleared = false;
   g_row_set = g_given = g_ready_sent = false;
   g_playing = false;
+  g_own_team = -1;
   g_slot = g_frozen = g_after_give = -1;
   g_count_floor = 0;
   if (!g_env_join) g_join = Join{};  // the next match's RSJOIN, when it has one
@@ -574,6 +633,41 @@ extern "C" REX_FUNC(sub_8360E7D8) {
   Adopt(base);
   if (g_join.set && (g_slot >= 0 || g_row_set) && REX_LOAD_U32(0x83C1D220) == 2) SkipGateLog(ctx, base);
   if (g_given && g_after_give >= 0 && ++g_after_give % 600 == 0) ControllerDump(base);
+  // The joiner's copy: a timed EASHL screen left open while it spectated shows as 0x4000 (its timer
+  // ran out) in its own flags at its first staging as a player. Its pad then gets A taps
+  // (CloseLeftoverScreen), and 2.5 s later that 0x4000 is cleared, once, as the screen's own close
+  // would have (it goes out in this copy's input).
+  if (g_given && g_playing) {
+    const uint32_t local = REX_LOAD_U32(kNhlLocal), own = REX_LOAD_U8(kLocalSlot);
+    const uint32_t at = local && own < 12 ? local + 448 + 8 * own : 0;
+    const bool leftover = at && REX_LOAD_U8(at + 4) && (REX_LOAD_U32(at) & 0x4000);
+    if (g_after_give == 1 && leftover && !g_leftover_ms.load()) {
+      g_leftover_ms = NowMs();
+      REXLOG_INFO("[midjoin] a screen left open from spectating: closing it (A taps for 3.6 s)");
+    }
+    if (!g_leftover_cleared && g_leftover_ms.load() && NowMs() - g_leftover_ms.load() > 2500) {
+      g_leftover_cleared = true;
+      if (leftover) REX_STORE_U32(at, REX_LOAD_U32(at) & ~0x4000u);
+      REXLOG_INFO("[midjoin] the leftover screen's 0x4000 {}", leftover ? "cleared from this copy's own flags" : "already gone");
+    }
+  }
+  // The joined copy's FE state after the hand-over (diagnosis: its EASHL pause panel, runs 63/65):
+  // each change of the current game's sub-state (+0x2C, +0x30 the saved one), SITCOM and its own
+  // input flags, for 1200 stagings.
+  if (g_given && g_playing && g_after_give > 0 && g_after_give <= 1200) {
+    static uint64_t last = ~0ull;
+    const uint32_t game = REX_LOAD_U32(0x83BFE998);
+    const uint32_t input = REX_LOAD_U32(kInputSystem);
+    const uint32_t own = REX_LOAD_U8(kLocalSlot);
+    const uint32_t sub = game ? REX_LOAD_U32(game + 0x2C) : 0xFF, saved = game ? REX_LOAD_U32(game + 0x30) : 0xFF;
+    const uint32_t flags = input && own < 12 ? REX_LOAD_U32(input + 0x14 + 8 * own) : 0;
+    const uint64_t now = (uint64_t(sub & 0xFF) << 40) | (uint64_t(saved & 0xFF) << 32) | flags;
+    if (now != last) {
+      last = now;
+      REXLOG_INFO("[midjoin] fe after the hand-over ({} stagings): sub-state {} saved {} own slot {} flags {:08X}",
+                  g_after_give, sub, saved, own, flags);
+    }
+  }
   if (g_given && g_after_give > 0 && (g_after_give <= 8 || g_after_give % 64 == 0) && g_after_give <= 512)
     SkaterWatch(base, fmt::format("{} stagings after", g_after_give).c_str());
   // NHL_MIDJOIN_LOCALDUMP=1 (rig diagnosis): the joiner's copy shows every indicator arrow grey,
@@ -614,3 +708,73 @@ extern "C" REX_FUNC(sub_8360E7D8) {
   const uint32_t input = REX_LOAD_U32(kInputSystem);
   if (input && REX_LOAD_U8(input + 0x14 + 8 * uint32_t(g_slot) + 4)) Give(ctx, base);
 }
+
+// The indicator arrows over the humans' skaters (r3 the HUD element): each user in the list the
+// manager *0x83B6DDE8 gives (its vtable +112: {u32 count, 12-byte entries: +8 skater object index,
+// +9 colour index << 3}) gets its colour's arrow. A joiner's copy has its own entry right but every
+// other human's colour unset (0xF8, -1), so every other arrow was grey: it never learnt the colours
+// at setup (a spectator has none). On a joined copy, for this draw only, an unset entry gets the
+// colour a player's copy gives every other human; the list is put back after, so no sim state
+// changes. Called by the hook of sub_83665BC0 (src/name_tag_hooks.cpp) in place of the original.
+namespace {
+uint32_t ArrowList(PPCContext& ctx, uint8_t* base, uint32_t manager) {
+  PPCContext c = Frame(ctx, base);
+  c.r3.u64 = manager;
+  const uint32_t fn = REX_LOAD_U32(REX_LOAD_U32(manager) + 112);
+  {
+    PPCContext& ctx = c;
+    REX_CALL_INDIRECT_FUNC(fn);
+  }
+  return c.r3.u32;
+}
+}  // namespace
+
+void nhl::midjoin::DrawArrows(PPCContext& ctx, uint8_t* base, void (*draw)(PPCContext&, uint8_t*)) {
+  // After a hand-over, every copy logs the list now and then (skater object, colour index), so the
+  // joined copy's arrows can be checked against a player's.
+  static uint32_t draws = 0;
+  if (g_after_give >= 0 && ++draws % 1800 == 1) {
+    if (const uint32_t m = REX_LOAD_U32(0x83B6DDE8)) {
+      const uint32_t l = ArrowList(ctx, base, m);
+      const uint32_t k = l ? std::min<uint32_t>(REX_LOAD_U32(l), 12) : 0;
+      std::string text;
+      for (uint32_t i = 0; i < k; ++i)
+        text += fmt::format(" {}:{}", REX_LOAD_U8(l + 4 + 12 * i + 8), int(REX_LOAD_U8(l + 4 + 12 * i + 9) >> 3));
+      REXLOG_INFO("[midjoin] arrows (skater:colour, 31 unset){}{}", text, g_playing ? " (joined copy, before the fix-up)" : "");
+    }
+  }
+  const int team = g_own_team.load(std::memory_order_relaxed);
+  const uint32_t manager = team >= 0 && g_playing.load(std::memory_order_relaxed) ? REX_LOAD_U32(0x83B6DDE8) : 0;
+  if (!manager) return draw(ctx, base);
+  const uint32_t list = ArrowList(ctx, base, manager);
+  const uint32_t n = list ? std::min<uint32_t>(REX_LOAD_U32(list), 12) : 0;
+  std::array<uint8_t, 12> saved{};
+  uint32_t changed = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    const uint32_t at = list + 4 + 12 * i + 9;
+    saved[i] = REX_LOAD_U8(at);
+    if ((saved[i] & 0xF8) != 0xF8) continue;
+    if (REX_LOAD_U8(list + 4 + 12 * i + 8) >= 40) continue;  // not a skater object
+    REX_STORE_U8(at, uint8_t(kOtherHumanColour << 3 | (saved[i] & 7)));
+    changed |= 1u << i;
+  }
+  // The draw greys an arrow whose skater's team (objects 0-19 home) is not the HUD's own team
+  // (sub_83612ED8: *(*(*(hud + 144) + 116) + 6744), tested at 0x83665FD4 when the indicator
+  // setting asks for it). A copy that started as a spectator never had a team there, so every
+  // arrow was grey, its own too (rig run 73). For the draw it is the joiner's team.
+  const uint32_t hud = ctx.r3.u32;
+  const uint32_t holder = hud ? REX_LOAD_U32(hud + 144) : 0;
+  const uint32_t user = holder ? REX_LOAD_U32(holder + 116) : 0;
+  const uint32_t was_team = user ? REX_LOAD_U32(user + 6744) : 0;
+  if (user) {
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true))
+      REXLOG_INFO("[midjoin] arrows: the HUD's team was {}, drawn as the joiner's {}", int32_t(was_team), team);
+    REX_STORE_U32(user + 6744, uint32_t(team));
+  }
+  draw(ctx, base);
+  if (user) REX_STORE_U32(user + 6744, was_team);
+  for (uint32_t i = 0; i < n; ++i)
+    if (changed & (1u << i)) REX_STORE_U8(list + 4 + 12 * i + 9, saved[i]);
+}
+

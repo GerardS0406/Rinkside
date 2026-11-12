@@ -27,6 +27,7 @@ constexpr std::chrono::seconds kRefusedShown{6};
 
 std::mutex g_mutex;
 std::array<bool, 12> g_open{};
+bool g_full = false;  // RSOPEN "-": the match takes joins, nothing is open
 int g_asked = -1;  // the position asked for (index), -1 none
 bool g_waiting = false, g_joining = false, g_refused = false;
 std::chrono::steady_clock::time_point g_asked_at, g_refused_at;
@@ -80,6 +81,7 @@ void OnSeats(const std::string& rsopen, const std::string& rswait, const std::st
 
   std::lock_guard lock(g_mutex);
   g_open = open;
+  g_full = rsopen == "-";
   if (waiting >= 0 && (!g_waiting || waiting != g_asked))
     REXLOG_INFO("[seat] Blaze holds {} for this player until the next faceoff", SeatText(waiting));
   if (joining && !g_joining) REXLOG_INFO("[seat] joining now ({})", rsjoin);
@@ -126,6 +128,24 @@ int Step(int from, int dir) {  // under g_mutex: the next open position from `fr
   }
   return -1;
 }
+// Under g_mutex: the next open position on `from`'s team (`from` itself when it is the only one).
+int StepInTeam(int from, int dir) {
+  const int team = from / 6;
+  for (int k = 1; k <= 6; ++k) {
+    const int i = team * 6 + ((from % 6 + dir * k) % 6 + 6) % 6;
+    if (g_open[i]) return i;
+  }
+  return -1;
+}
+// Under g_mutex: the other team's position for `from`: the same position when it is open there,
+// else that team's first open one; `from` when the other team has none.
+int OtherTeam(int from) {
+  const int other = 1 - from / 6, same = other * 6 + from % 6;
+  if (g_open[same]) return same;
+  for (int s = 0; s < 6; ++s)
+    if (g_open[other * 6 + s]) return other * 6 + s;
+  return from;
+}
 }  // namespace
 
 void PickButton(PickInput input) {
@@ -142,7 +162,14 @@ void PickButton(PickInput input) {
         break;
       case PickInput::kLeft:
       case PickInput::kRight:
-        if (g_pick >= 0) g_pick = Step(g_pick, input == PickInput::kRight ? 1 : -1);
+        if (g_pick >= 0) {
+          const int next = StepInTeam(g_pick, input == PickInput::kRight ? 1 : -1);
+          if (next >= 0) g_pick = next;
+        }
+        break;
+      case PickInput::kUp:
+      case PickInput::kDown:
+        if (g_pick >= 0) g_pick = OtherTeam(g_pick);
         break;
       case PickInput::kConfirm:
         if (g_pick >= 0) ask = g_pick, g_pick = -1;
@@ -155,6 +182,23 @@ void PickButton(PickInput input) {
   if (ask != -2) AskSeat(ask);
 }
 
+// A spectator who came from the game browser's Join Mid-Game: the chooser opens by itself, once a
+// match, as soon as Blaze lists an open position (also while the copy still catches up: the relay
+// places a claim only once its game plays live). A website Watch only watches: BACK opens it.
+namespace {
+bool g_auto_offered = false;  // under g_mutex
+}  // namespace
+
+void OfferChooser() {
+  std::lock_guard lock(g_mutex);
+  if (g_auto_offered || g_pick >= 0 || g_asked >= 0 || g_waiting || g_joining) return;
+  const int first = Step(-1, 1);
+  if (first < 0) return;
+  g_auto_offered = true;
+  g_pick = first;
+  REXLOG_INFO("[seat] joined from the game browser: choosing a position ({} first)", SeatText(first));
+}
+
 SeatView Seats() {
   std::lock_guard lock(g_mutex);
   SeatView v;
@@ -162,6 +206,7 @@ SeatView Seats() {
   v.pick = g_pick;
   v.open = g_open;
   v.asked = g_asked;
+  v.full = g_full;
   v.state = g_joining ? SeatView::kJoining
             : g_waiting ? SeatView::kHeld
             : g_asked >= 0 ? SeatView::kAsked
@@ -173,8 +218,10 @@ SeatView Seats() {
 void ResetSeats() {
   std::lock_guard lock(g_mutex);
   g_open = {};
+  g_full = false;
   g_asked = g_pick = -1;
   g_waiting = g_joining = g_refused = false;
+  g_auto_offered = false;
 }
 
 }  // namespace nhl::midjoin

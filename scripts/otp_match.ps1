@@ -44,6 +44,23 @@
 #   -JoinerMenu        with -WatchAt: Player3 joins from its spectator controls (BACK, RIGHT to Home RW, A;
 #                      screenshots p3_jm_*) 10 s after its copy plays live, and once it plays, opens
 #                      the player pause menu and walks its items (screenshots p3_pm_*)
+#   -JoinFromLobby     with -WatchAt: instead of the website's Watch, Player3 goes to EASHL > Lobby >
+#                      Team Play Lobby that many seconds into play, A on Player1 (listed in their match),
+#                      Join Game Session, OK; its position chooser opens by itself and it takes Home RW
+#                      (RIGHT x4, A). Screenshots p3_lb_*. Blaze needs joins on (-Env
+#                      RINKSIDE_TEST_SEAT=Nobody:H:RW, a seat nobody claims).
+#   -JoinDown <n>      with -JoinFromLobby: DOWN presses first (each switches the team: the same
+#                      position there when it is open, else that team's first open one)
+#   -JoinRight <n>     with -JoinFromLobby: RIGHT presses in the chooser before A (default 4), through
+#                      the open positions of the chosen team in the order G, LD, RD, LW, C, RW (the
+#                      chooser starts at the first open one, Home first)
+#   -JoinerStrategy    with a mid-match join: 15 s after Player3 plays, Player3 and Player1 press the
+#                      d-pad's strategy and line calls (UP, RIGHT, LEFT, DOWN, each twice) mid-play
+#   -JoinerQuitAfter <s> with a mid-match join: this many seconds after Player3 plays, its game is
+#                      killed (a joiner who quits or crashes mid-match: the relay drops the slot, Blaze
+#                      counts a loss and the position opens again)
+#   -SameSide          Player2 picks Player1's side (home) instead of the other
+#   -ThreeOnThree      Player1's session is EASHL 3 on 3 (NHL_TEST_SKATERS=3: Skaters 3, 8 players)
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
@@ -68,7 +85,14 @@ param(
     [switch]$Tunnel,
     [switch]$ClassicMenu,
     [switch]$JoinerStick,
-    [switch]$JoinerMenu
+    [switch]$JoinerMenu,
+    [switch]$JoinFromLobby,
+    [int]$JoinRight = 4,
+    [int]$JoinDown = 0,
+    [switch]$ThreeOnThree,
+    [switch]$JoinerStrategy,
+    [int]$JoinerQuitAfter = -1,
+    [switch]$SameSide
 )
 $ErrorActionPreference = "Stop"
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
@@ -104,6 +128,30 @@ function Draws([int]$n) {
     if ($m) { [int]$m.Matches[0].Groups[1].Value } else { 0 }
 }
 function Check { if ($clock.Elapsed.TotalSeconds -ge $Budget) { throw "over the $Budget s budget" } }
+# The whole window of copy n as the player sees it, overlay included (the dev pad's "shot" is the
+# game's frame alone): PrintWindow with PW_RENDERFULLCONTENT.
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class RigWin {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+}
+"@
+function WindowShot([int]$n, [string]$path) {
+    try {
+        $p = Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*nhllegacy_p$n.log*" } | Select-Object -First 1
+        if (-not $p) { return }
+        $h = (Get-Process -Id $p.ProcessId).MainWindowHandle
+        $r = New-Object RigWin+RECT
+        if (-not [RigWin]::GetWindowRect($h, [ref]$r)) { return }
+        $bmp = New-Object System.Drawing.Bitmap ([Math]::Max(1, $r.R - $r.L)), ([Math]::Max(1, $r.B - $r.T))
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $dc = $g.GetHdc(); [void][RigWin]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+    } catch { Say "window shot $n failed: $_" }
+}
 
 # The observer (-Observer): mint it for Player1's game, then start copy 3 with C4's env (and the
 # -Env already in this session). Its relay is reached on loopback: the answer names the
@@ -150,6 +198,12 @@ function ObserverShot {
     Send 3 @("shot p3_obs_$([int]$clock.Elapsed.TotalSeconds)")
 }
 $obsStarted = $false
+$stratSent = $false
+$noticeShot = $false
+$duringNext = 0
+$joinStartAt = -1
+$playsAt = -1
+$quitDone = $false
 $stickSent = $false
 $jmSent = $false
 $liveAt = -1
@@ -217,6 +271,7 @@ try {
     }
     # Blaze (and the relays in its process) take observers with this key (Program.InitConfig).
     if ($Observer -or $watch) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
+    if ($ThreeOnThree) { $env:NHL_TEST_SKATERS = "3" }
     if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes" }
     # The match server's watcher lists and Watch button use Blaze's API with the same key.
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
@@ -294,7 +349,7 @@ try {
     # Sides, Set Ready, then Starting Lineups (Versus: Select Jerseys): Advance.
     $sides = @("wait 5000", "shot p_06_sides", "PAD", "wait 2500", "A", "wait 5000", "shot p_07_lineups", "A",
         "wait 4000", "mark lineups")
-    Send 1 ($sides -replace "^PAD$", "LEFT"); Send 2 ($sides -replace "^PAD$", "RIGHT")
+    Send 1 ($sides -replace "^PAD$", "LEFT"); Send 2 ($sides -replace "^PAD$", $(if ($SameSide) { "LEFT" } else { "RIGHT" }))
     Until "past the lineups" 40 { (Marked 1 "lineups") -and (Marked 2 "lineups") }
     # Position Lock: Set Ready (position: Any). The server moves both copies off the lineups
     # together, sometimes after the press, so press again (both at once: neither was ready)
@@ -331,8 +386,62 @@ try {
         if ($Observer -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $ObserverJoinAt) { StartObserver }
         P3ToMenu
         if ($watch -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and
-            $p3MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10) { Watch }
+            $p3MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10) {
+            if ($JoinFromLobby) {
+                # From the main menu (P3ToMenu) to the Team Play Lobby room, as the players went.
+                # Longer gaps between Player3's presses: on a busy PC a DOWN 0.8 s after the last was
+                # sometimes lost and the walk ended in Search Clubs (runs 69, 76).
+                Send 3 (($toRoom[5..($toRoom.Count - 1)] -replace "^wait 800$", "wait 1600" -replace "^wait 1500$", "wait 2500") + @("wait 6000", "shot p3_lb_1_room", "A", "wait 3000",
+                    "shot p3_lb_2_member", "A", "wait 3000", "shot p3_lb_3_join", "A", "wait 8000", "shot p3_lb_4_joined"))
+                $script:obsStarted = $true
+                $script:obsShotAt = $clock.Elapsed.TotalSeconds
+                $script:joinStartAt = $clock.Elapsed.TotalSeconds
+                Say "Player3 goes to the Team Play Lobby room to join mid-game"
+            } else { Watch }
+        }
+        if ($JoinFromLobby -and $obsStarted -and -not $jmSent -and
+            (Has (Join-Path $ol "p3/nhllegacy_p3.log") "\[seat\] joined from the game browser")) {
+            $pick = @("wait 2000", "shot p3_lb_5_choose")
+            if ($JoinDown -gt 0) { foreach ($k in 1..$JoinDown) { $pick += @("DOWN", "wait 400") }; $pick += "shot p3_lb_5b_team" }
+            foreach ($k in 1..$JoinRight) { $pick += @("RIGHT", "wait 300") }
+            Send 3 ($pick + @("wait 1200", "shot p3_lb_6_seat", "A", "wait 1500", "shot p3_lb_7_asked", "wait 6000",
+                     "shot p3_lb_8_held"))
+            $script:jmSent = $true
+            Say "Player3's chooser opened: DOWN x$JoinDown, RIGHT x$JoinRight, A"
+        }
         ObserverShot
+        # The players' windows (overlay included) every 10 s for 2 minutes from Player3's join:
+        # what the lobby sees while a spectator joins and catches up (shots, p<N>_during_<s>.png).
+        if ($watch -and $joinStartAt -ge 0) {
+            $since = [int]($clock.Elapsed.TotalSeconds - $joinStartAt)
+            if ($since -le 120 -and $since -ge $duringNext) {
+                foreach ($n in 1, 2) { WindowShot $n (Join-Path $shots "p$($n)_during_$since.png") }
+                $script:duringNext = $since + 10
+            }
+        }
+        # The "<gamertag> joined the match" card (top right, 6 s) on every copy.
+        if ($watch -and -not $noticeShot -and (Blaze "plays in slot")) {
+            Pause 1.5
+            foreach ($n in 1, 2, 3) { WindowShot $n (Join-Path $shots "p$($n)_notice.png") }
+            $script:noticeShot = $true
+        }
+        if ($JoinerStrategy -and -not $stratSent -and (Blaze "plays in slot")) {
+            $calls = @("wait 15000", "shot p_strat_0")
+            foreach ($b in "UP", "RIGHT", "LEFT", "DOWN", "UP", "RIGHT", "LEFT", "DOWN") { $calls += @($b, "wait 2500") }
+            Send 3 ($calls + @("shot p_strat_1"))
+            Send 1 ($calls -replace "^wait 15000$", "wait 16000")
+            $script:stratSent = $true
+            Say "Player3 and Player1 call strategies and lines on the d-pad"
+        }
+        if ($JoinerQuitAfter -ge 0 -and $playsAt -lt 0 -and (Blaze "plays in slot")) { $script:playsAt = $clock.Elapsed.TotalSeconds }
+        if ($JoinerQuitAfter -ge 0 -and $playsAt -ge 0 -and -not $quitDone -and
+            $clock.Elapsed.TotalSeconds - $playsAt -ge $JoinerQuitAfter) {
+            Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" |
+                Where-Object { $_.CommandLine -like "*nhllegacy_p3.log*" } |
+                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            $script:quitDone = $true
+            Say "Player3's game killed mid-match ($JoinerQuitAfter s after it played)"
+        }
         if ($JoinerStick -and -not $stickSent -and (Blaze "plays in slot")) {
             $moves = foreach ($k in 1..5) { "LX 32767 2000"; "LY 32767 2000"; "LX -32767 2000"; "LY -32767 2000" }
             Send 3 $moves

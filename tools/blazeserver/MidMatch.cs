@@ -80,8 +80,33 @@ public sealed class MidMatch
     private readonly Dictionary<SeatId, long> _queued = new();
     private bool _inPlay, _over, _lineupKnown, _settled;
 
+    // EASHL 3 on 3 (GameManager.IsThreeOnThree; docs/eashl-3v3.md): a side is G, C, the D (LD) and
+    // one wing, LW or RW; never RD. A wing is open while neither wing of that side is a human's
+    // or claimed; once one is, the other is not.
+    public bool ThreeOnThree { get; }
+
+    public MidMatch(bool threeOnThree = false) => ThreeOnThree = threeOnThree;
+
+    private static bool IsWing(Seat s) => s is Seat.LW or Seat.RW;
+
+    // RINKSIDE_TEST_FULL=1 (rigs): every match counts as full, as if every position were a human's.
+    private static readonly bool TestFull = Environment.GetEnvironmentVariable("RINKSIDE_TEST_FULL") == "1";
+
+    // Whether the seat may be taken now, besides being nobody's (under _lock).
+    private bool Allowed(SeatId seat)
+    {
+        if (TestFull) return false;
+        if (!ThreeOnThree) return true;
+        if (seat.Seat == Seat.RD) return false;
+        if (!IsWing(seat.Seat)) return true;
+        bool WingUsed(SeatId s) => s.Team == seat.Team && IsWing(s.Seat) && s != seat;
+        return !_holders.Keys.Any(WingUsed) && !_queued.Keys.Any(WingUsed);
+    }
+
     public bool InPlay { get { lock (_lock) return _inPlay; } }
     public bool Over { get { lock (_lock) return _over; } }
+    // The game's lineup reached the server: Vacant() means something.
+    public bool LineupKnown { get { lock (_lock) return _inPlay && _lineupKnown; } }
 
     // The match began with these players. Their seats come with the first lineup.
     public void Begin(IEnumerable<long> players)
@@ -112,7 +137,8 @@ public sealed class MidMatch
             }
             _lineupKnown = true;
             foreach (var (seat, player) in _queued.ToList())
-                if (_holders.ContainsKey(seat))
+                if (_holders.ContainsKey(seat) ||
+                    (ThreeOnThree && IsWing(seat.Seat) && _holders.Keys.Any(h => h.Team == seat.Team && IsWing(h.Seat))))
                 {
                     _queued.Remove(seat);
                     cancelled.Add(player);
@@ -127,8 +153,17 @@ public sealed class MidMatch
         lock (_lock)
         {
             if (!_inPlay || !_lineupKnown) return new();
-            return SeatId.All().Where(s => !_holders.ContainsKey(s) && !_queued.ContainsKey(s)).ToList();
+            return SeatId.All().Where(s => !_holders.ContainsKey(s) && !_queued.ContainsKey(s) && Allowed(s)).ToList();
         }
+    }
+
+    // How many players may still come in (RSNOPEN): the vacant seats, an open wing pair of a
+    // 3 on 3 side counting once.
+    public int OpenCount()
+    {
+        var vacant = Vacant();
+        if (!ThreeOnThree) return vacant.Count;
+        return vacant.Count(s => !IsWing(s.Seat)) + vacant.Where(s => IsWing(s.Seat)).Select(s => s.Team).Distinct().Count();
     }
 
     // The player asks for a seat. Checked and taken in one step, so of two players asking for
@@ -142,7 +177,7 @@ public sealed class MidMatch
             if (_parts.TryGetValue(player, out var part) && part.In) return ClaimResult.AlreadyIn;
             if (_queued.ContainsValue(player)) return ClaimResult.AlreadyIn;
             if (!_lineupKnown) return ClaimResult.Unknown;
-            if (_holders.ContainsKey(seat) || _queued.ContainsKey(seat)) return ClaimResult.Taken;
+            if (_holders.ContainsKey(seat) || _queued.ContainsKey(seat) || !Allowed(seat)) return ClaimResult.Taken;
             if (mayPlayFor != null && !mayPlayFor(seat.Team)) return ClaimResult.WrongClub;
             _queued[seat] = player;
             return ClaimResult.Queued;
@@ -162,6 +197,11 @@ public sealed class MidMatch
             if ((_holders.ContainsKey(seat) || _queued.ContainsKey(seat)) && previous != seat) return ClaimResult.Taken;
             if (mayPlayFor != null && !mayPlayFor(seat.Team)) return ClaimResult.WrongClub;
             _queued.Remove(previous);
+            if (!Allowed(seat))   // judged without the old claim: moving from one wing to the other is fine
+            {
+                _queued[previous] = player;
+                return ClaimResult.Taken;
+            }
             _queued[seat] = player;
             return ClaimResult.Queued;
         }

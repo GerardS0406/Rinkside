@@ -37,6 +37,7 @@
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <fmt/format.h>
 #include <rex/hook.h>
@@ -84,6 +85,13 @@ struct Entry {
 };
 Entry g_last, g_at_x;
 uint32_t g_x = 0, g_seq_x = 0;
+uint32_t g_spec_x = 0;  // a spectator's copy (a mid-match joiner's too): X at FACEOFF enter
+
+// A spectator's copy loads the stream's checkpoint for X at the restore, as players load the
+// agreement's (on unless NHL_C1_AGREE=0): the relay streams exactly the checkpoint the agreement
+// hands the players (ObserverStream.TakeSnap). A mid-match joiner's copy plays from the stream
+// too, so this keeps it on the players' archive at every faceoff after its join.
+constexpr int kSpectatorWaitMs = 1500;
 
 bool Capturing() { return (!g_dir.empty() || nhl::observer::RelayPort()) && !nhl::observer::On(); }
 
@@ -286,6 +294,7 @@ void OnSkipCheck(PPCContext& ctx, uint8_t* base) {
 // FACEOFF enter (on X's A tick): X's record index, sequence byte and first-frame inputs.
 extern "C" REX_FUNC(sub_8331E8A8) {
   nhl::midjoin::OnFaceoff(ctx, base);
+  if (nhl::observer::On()) g_spec_x = nhl::probe::StreamIndex();
   if (Capturing()) {
     g_x = nhl::probe::StreamIndex();
     g_at_x = g_last;
@@ -300,8 +309,65 @@ extern "C" REX_FUNC(sub_8331E8A8) {
   __imp__sub_8331E8A8(ctx, base);
 }
 
+namespace {
+
+// The restore of a spectator's copy (r4 the archive about to be read): the stream's checkpoint for
+// this X replaces it where it differs. Waits up to kSpectatorWaitMs for one that is due (the
+// stream's newest is an earlier faceoff); none comes for a faceoff the copy replays while it
+// catches up past the stream's last few, and none from players before the agreement.
+void SpectatorAgree(uint8_t* base, uint32_t mgr, uint32_t archive) {
+  // Used once: a restore not preceded by its own FACEOFF enter (a spectator's forced live-join
+  // restore, observer_join.cpp, which loads its checkpoint itself) must not take an older X's.
+  const uint32_t x = std::exchange(g_spec_x, 0u);
+  // Before its live join is done a spectator's own faceoffs are its catch-up's (record indices
+  // not yet the players'), and the join's restore loads its checkpoint itself.
+  if (!g_agree || !x || !nhl::observer::JoinSettled()) return;
+  const uint32_t buffer = REX_LOAD_U32(archive + 4);
+  uint32_t used = REX_LOAD_U32(archive + 8) - buffer;
+  if (used > kArchiveCapacity) used = kArchiveCapacity;
+  uint32_t newest = 0;
+  std::vector<uint8_t> snap = nhl::observer::SnapFor(x, newest);
+  const auto start = std::chrono::steady_clock::now();
+  while (snap.empty() && newest < x && std::chrono::steady_clock::now() - start < std::chrono::milliseconds(kSpectatorWaitMs)) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    snap = nhl::observer::SnapFor(x, newest);
+  }
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  if (snap.empty()) {
+    REXLOG_INFO("[c1] spectator: no stream checkpoint for X {} (newest {}, waited {} ms): kept ours", x, newest, ms);
+    return;
+  }
+  const auto first = nhl::c1::Parse(snap);
+  if (!first || first->x != x || first->archive.empty() || first->archive.size() > kArchiveCapacity) {
+    REXLOG_WARN("[c1] spectator: stream checkpoint for X {} unusable: kept ours", x);
+    return;
+  }
+  const uint32_t take_tick = REX_LOAD_U32(mgr + 0xC);
+  if (first->archive.size() == used && first->take_tick == take_tick &&
+      std::memcmp(REX_RAW_ADDR(buffer), first->archive.data(), used) == 0) {
+    REXLOG_INFO("[c1] spectator: X {} archive matches the players' ({} ms)", x, ms);
+    return;
+  }
+  size_t differ = 0;
+  for (size_t i = 0; i < std::min<size_t>(first->archive.size(), used); ++i)
+    differ += first->archive[i] != REX_LOAD_U8(buffer + uint32_t(i));
+  std::memcpy(REX_RAW_ADDR(buffer), first->archive.data(), first->archive.size());
+  REX_STORE_U32(archive + 8, buffer + uint32_t(first->archive.size()));
+  REX_STORE_U32(mgr + 0xC, first->take_tick);
+  REXLOG_WARN("[c1] spectator: X {} archive differed from the players' ({} of {} bytes, {} vs {} long, take tick {} vs "
+              "{}): loaded theirs{}",
+              x, differ, first->archive.size(), used, first->archive.size(), take_tick, first->take_tick,
+              nhl::midjoin::Playing() ? " (joined copy)" : "");
+}
+
+}  // namespace
+
 // The restore's load (r3 mgr, r4 archive): capture first.
 extern "C" REX_FUNC(sub_8341C8C8) {
+  if (uint32_t(ctx.lr) == kRestoreCallReturn && nhl::observer::On()) {
+    SpectatorAgree(base, ctx.r3.u32, ctx.r4.u32);
+    return __imp__sub_8341C8C8(ctx, base);
+  }
   if (!Capturing() || uint32_t(ctx.lr) != kRestoreCallReturn) return __imp__sub_8341C8C8(ctx, base);
   const uint32_t mgr = ctx.r3.u32, archive = ctx.r4.u32;
   const uint32_t buffer = REX_LOAD_U32(archive + 4);

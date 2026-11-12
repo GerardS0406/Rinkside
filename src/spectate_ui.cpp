@@ -45,9 +45,16 @@ nhl::branding::SpectateState Current() {
     s.join_menu = std::find(s.open.begin(), s.open.end(), true) != s.open.end() &&
                   seats.state != V::kHeld && seats.state != V::kJoining;
     s.join_cancel = seats.state == V::kAsked || seats.state == V::kHeld;
-    if (seats.pick >= 0) s.legend = 2, s.legend_arg = seats.pick;
+    if (seats.pick >= 0) {
+      s.legend = 2, s.legend_arg = seats.pick;
+      s.legend_team = seats.pick / 6;
+      s.legend_humans = nhl::midjoin::TeamHumans()[seats.pick / 6];
+    }
     else if (seats.state != V::kNone) s.legend = 2 + seats.state, s.legend_arg = seats.asked;
     else if (s.join_menu) s.legend = 1;
+    // Joined from the game browser into a match with every position taken: watching, and the
+    // chooser opens by itself once one frees up (OfferChooser).
+    else if (seats.full && !nhl::observer::FromWebsiteWatch()) s.legend = 7;
   }
   // A Watch join that stopped pending without spectating failed (60 s, or a game joined
   // without RSOBS): shown once.

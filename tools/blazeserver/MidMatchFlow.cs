@@ -170,7 +170,10 @@ public sealed class MidMatchFlow
     public static void PushSeats(ServerGame game)
     {
         bool live = game.ReplicatedGameData.mGameState == GameState.IN_GAME && game.TakesMidMatchJoins();
-        PushAttribute(game, "RSOPEN", live ? game.MidMatch.VacantText() : "");
+        // "-": the match takes joins and every position is a human's (a spectator's copy says
+        // so, and opens its chooser once one frees up). "": no joins.
+        PushAttribute(game, "RSOPEN", !live || !game.MidMatch.LineupKnown ? ""
+            : game.MidMatch.VacantText() is { Length: > 0 } open ? open : "-");
         PushAttribute(game, "RSWAIT", live
             ? game.MidMatch.WaitingText(id => ServerManager.GetServerPlayerByUserId(id)?.UserIdentification.mName)
             : "");

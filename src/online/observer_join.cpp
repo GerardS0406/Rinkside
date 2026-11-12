@@ -73,6 +73,7 @@ const std::string g_dir = [] {
 
 enum class Step { kPreGame, kHold, kAtX, kLive };
 Step g_step = Step::kPreGame;  // the feeder's thread
+bool g_join_restore = false;   // sim thread: inside the restore that loads the join's checkpoint
 uint32_t g_n_first = 0;        // relay tick of the match's first record
 uint32_t g_hold_logged = 0;
 std::optional<nhl::c1::Checkpoint> g_c1;
@@ -224,6 +225,8 @@ void Load(uint8_t* base, uint32_t mgr) {
 
 namespace nhl::observer {
 
+bool JoinSettled() { return !g_on || (g_step == Step::kLive && !g_join_restore); }
+
 void JoinReset() {
   if (!g_on) return;
   g_step = Step::kPreGame;
@@ -339,9 +342,13 @@ extern "C" REX_FUNC(sub_8330C830) {
 
 // The restore (r3 the milestone manager).
 extern "C" REX_FUNC(sub_83426430) {
+  bool loaded = false;
   if (g_restore_pending.exchange(false) && g_c1) {
     Load(base, ctx.r3.u32);
     g_step = Step::kLive;
+    loaded = true;
   }
+  g_join_restore = loaded;
   __imp__sub_83426430(ctx, base);
+  g_join_restore = false;
 }
