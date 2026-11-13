@@ -32,7 +32,9 @@ include(generated/rexglue.cmake)
 set(NHLLEGACY_SOURCES
     src/favorite_team_probe.cpp
     src/favorite_schedule.cpp
+    src/language.cpp
     src/account.cpp
+    src/http_session.cpp
     src/name_tags.cpp
     src/name_tag_hooks.cpp
     src/lobby_pictures.cpp
@@ -160,6 +162,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     endif()
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
+    # Menu latency and pacing probe (NHL_MENU_PROBE=1), off by default.
+    target_sources(nhllegacy PRIVATE src/menu_probe.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
     target_sources(nhllegacy PRIVATE src/profile.cpp)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
@@ -214,6 +218,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
     # EASHL 3 on 3: three skaters a side (docs/eashl-3v3.md).
     target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
+    # Blaze's version refusal (draining slot, outdated game) gets its own popup text.
+    target_sources(nhllegacy PRIVATE src/online/version_refusal.cpp)
     # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).

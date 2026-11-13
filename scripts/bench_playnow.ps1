@@ -72,9 +72,13 @@ if (-not $Classic -and -not $Profile) { throw "the fast path needs a profile (ou
 if ($Profile) {
     Remove-Item -Recurse -Force (Join-Path $run "user")
     Copy-Item -Recurse $Profile (Join-Path $run "user")
+    # English remembered (src/language.cpp): no language picker, which waits ~30 s for a press.
+    $lang = Join-Path $run "user\language.txt"
+    if (-not (Test-Path $lang)) { Set-Content -Path $lang -Value "0" -Encoding ascii }
 }
 $pad = Join-Path $run "pad.txt"
 $log = Join-Path $run "bench.log"
+. (Join-Path $PSScriptRoot "logscan.ps1")
 
 # The scripted pad (src/dev_pad.cpp) runs the command file in order, so this
 # script feeds it a step at a time and checks the game's state between steps:
@@ -88,9 +92,8 @@ function Send([string[]]$lines) {
     }
 }
 function LastDraws {
-    if (-not (Test-Path $log)) { return 0 }
-    $m = Select-String -Path $log -Pattern "draws/frame=(\d+)" | Select-Object -Last 1
-    if ($m) { return [int]$m.Matches[0].Groups[1].Value } else { return 0 }
+    $m = LogMatch $log "draws/frame=(\d+)" -Last
+    if ($m) { return [int]$m.Groups[1].Value } else { return 0 }
 }
 # True once three consecutive samples (~6 s) show on-ice draw counts.
 function WaitGameplay([int]$timeoutSec) {
@@ -148,7 +151,7 @@ $gameArgs += @($ExtraArgs -split " " | Where-Object { $_ })
 $p = Start-Process -FilePath $exePath -WorkingDirectory $run -PassThru -ArgumentList $gameArgs
 Write-Host "[bench] running $Tag (pid $($p.Id))"
 $clock = [Diagnostics.Stopwatch]::StartNew()
-function Seen([string]$text) { (Test-Path $log) -and (Select-String -Path $log -SimpleMatch $text -Quiet) }
+function Seen([string]$text) { [bool](LogMatch $log ([regex]::Escape($text))) }
 # The probe's digest row of an A tick ends in ",<live>". The last line can be half written,
 # so read the one before it.
 function Live {
@@ -249,7 +252,7 @@ $others0 = @{}; Get-Process | Where-Object { $_.Id -ne $p.Id } | ForEach-Object 
 $deadline = (Get-Date).AddSeconds($Seconds + 60)
 while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
-    if (Select-String -Path $log -Pattern "\[dev-pad\] mark done" -Quiet) { break }
+    if (LogMatch $log "\[dev-pad\] mark done") { break }
 }
 if (-not $p.HasExited) {
     $p.Refresh(); $cpuS = ($p.TotalProcessorTime - $cpu0).TotalSeconds; $wallS = $wall.Elapsed.TotalSeconds

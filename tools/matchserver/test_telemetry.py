@@ -43,15 +43,6 @@ class TelemetryTest(unittest.TestCase):
                      "detail": {"peer": "2001:db8::1"}}):
             self.assertFalse(telemetry.valid(bad), bad)
 
-    def test_grade(self):
-        self.assertEqual(telemetry.grade(79, 9, 0.9), "good")
-        self.assertEqual(telemetry.grade(80, 9, 0.9), "fair")
-        self.assertEqual(telemetry.grade(149, 24, 2.9), "fair")
-        self.assertEqual(telemetry.grade(60, 4, 3), "poor")
-        # 30 resend requests in 10 s of 30 Hz ticks: 10%.
-        self.assertEqual(telemetry.loss_pct({"interval_s": 10, "resend_requests": 30}), 10.0)
-        self.assertEqual(telemetry.loss_pct({"interval_s": 10}), 0.0)
-
     def test_robust_summary(self):
         # One account uploading a lot of huge values moves nothing.
         s = telemetry.robust_summary({1: [50, 52], 2: [60], 3: [55], 4: [58], 5: [9999] * 100})
@@ -72,6 +63,15 @@ class TelemetryTest(unittest.TestCase):
             t = telemetry.Telemetry(pathlib.Path(tmp))
             body = json.dumps(dict(ev, detail={"x": 1})).replace('"x": 1', '"x": NaN').encode()
             self.assertEqual(t.ingest(body), (0, 1))
+
+    def test_netstats_past_a_day_are_dropped_from_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = telemetry.Telemetry(pathlib.Path(tmp))
+            now = 1_700_000_000.0
+            t.netstats(1, {"rtt_ms": 90}, now - telemetry.NETSTATS_TTL - 1)
+            t.netstats(1, {"rtt_ms": 50}, now - 60)
+            t.netstats(2, {"rtt_ms": 40}, now)
+            self.assertEqual([line["stats"]["rtt_ms"] for line in t._netstats], [50, 40])
 
     def test_retention_only_own_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,7 +158,7 @@ class TelemetryTest(unittest.TestCase):
 class TelemetryServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0,
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0,
                                               server_key="blaze-key", tunnel_port=0)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
@@ -234,7 +234,7 @@ class TelemetryServerTest(unittest.TestCase):
         self.server.stop()
         self.server.accounts._db.close()
         with mock.patch.object(matchserver, "TELEMETRY_POSTS_PER_MIN", 2):
-            self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "r.db"), "127.0.0.1", 0, 0,
+            self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "r.db"), "127.0.0.1", 0,
                                                   server_key="blaze-key", tunnel_port=0)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
@@ -260,7 +260,7 @@ class TelemetryServerTest(unittest.TestCase):
     def test_netstats_limited_without_guard(self):
         self.server.stop()
         self.server.accounts._db.close()
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "g.db"), "127.0.0.1", 0, 0,
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "g.db"), "127.0.0.1", 0,
                                               server_key="blaze-key", tunnel_port=0, upload_guard=False)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"

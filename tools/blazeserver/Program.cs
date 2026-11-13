@@ -26,7 +26,10 @@ internal class Program
     public static ZamboniConfig ZamboniConfig;
     public static Database Database;
 
-    public static readonly string PublicIp = new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim();
+    // Asked of an outside service only when CoreServerIp is auto: with an address set by hand
+    // Blaze starts with no internet.
+    private static readonly Lazy<string> publicIp = new(() => new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim());
+    public static string PublicIp => publicIp.Value;
     public static string GameServerIp;
 
     private static ZamboniCoreServer core;
@@ -35,8 +38,17 @@ internal class Program
     {
         InitConfig();
         StartLogger();
-        InitDatabase();
         GameServerIp = ZamboniConfig.CoreServerIp.Equals("auto") ? PublicIp : ZamboniConfig.CoreServerIp;
+        if (ZamboniConfig.RedirectorOnly)
+        {
+            Logger.Warn(Name + " started: redirector only");
+            await StartRedirectorServer();
+            return;
+        }
+        InitDatabase();
+        // Game ids come from the shared database's sequence; without it each process counts from 1.
+        if (!string.IsNullOrEmpty(ZamboniConfig.Slot) && !Database.isEnabled)
+            Logger.Error("slot without a database: its game ids repeat the other slot's");
 
         var tasks = new List<Task>();
 
@@ -59,8 +71,11 @@ internal class Program
             ZamboniDedicated.ObserverStream.SeatRequest += GameServerEvents.SeatRequest;
             ZamboniDedicated.Dedicated.Joined += GameServerEvents.Joined;
             var gameServerProvider = new GameServerProvider();
+            Slots.RelaysAlive = () => gameServerProvider.Servers.Count;
             tasks.Add(gameServerProvider.Start());
         }
+        Slots.DrainStarted += GameManager.EndSearches;
+        if (!string.IsNullOrEmpty(ZamboniConfig.DrainFile)) Slots.WatchDrain(ZamboniConfig.DrainFile, ZamboniConfig.DrainMaxMinutes);
 
         if (ZamboniConfig.ProviderLink == ProviderLinkMode.NodeLink)
         {
@@ -77,16 +92,23 @@ internal class Program
     private static void StartLogger()
     {
         var logLevel = LogLevel.FromString(ZamboniConfig.LogLevel);
-        var layout = new SimpleLayout("[${longdate}][${callsite-filename:includeSourcePath=false}(${callsite-linenumber})][${level:uppercase=true}]: ${scopeproperty:item=relay}${message:withexception=true}");
+        // No callsite: it walks the stack for every line.
+        var layout = new SimpleLayout("[${longdate}][${logger:shortName=true}][${level:uppercase=true}]: ${scopeproperty:item=relay}${message:withexception=true}");
         LogManager.Setup().LoadConfiguration(builder =>
         {
+            // At Info, BlazeUtils' line for every RPC request, reply and ping was most of the log.
+            if (logLevel >= LogLevel.Info) builder.ForLogger("BlazeCommon.BlazeUtils").WriteToNil(LogLevel.Warn);
             builder.ForLogger().FilterMinLevel(logLevel)
                 // Chat lines are never written down: drop the messaging
                 // component's packet dumps (at Debug they contain the text).
                 .FilterDynamicIgnore(e => e.LoggerName == "BlazeCommon.BlazeUtils" &&
                                           e.FormattedMessage.Contains("MessagingComponent"))
                 .WriteToConsole(layout)
-                .WriteToFile("logs/server-${shortdate}.log", layout);
+                // A slot or redirector beside another server on the host writes its own log.
+                // 14 days: today's file and the 13 before it (by name, so a copied file's dates don't matter).
+                .WriteToFile("logs/server-" + (ZamboniConfig.RedirectorOnly ? "redirector-" : ZamboniConfig.Slot is { Length: > 0 } slot ? slot + "-" : "") +
+                             "${shortdate}.log", layout, maxArchiveFiles: 13)
+                .WithAsync();
         });
     }
 
@@ -233,7 +255,7 @@ internal class Program
 
                 case "status":
                     Logger.Info(Name);
-                    Logger.Info("Server running on ip: " + GameServerIp + " (" + PublicIp + ")");
+                    Logger.Info("Server running on ip: " + GameServerIp);
                     Logger.Info("GameServerPort port: " + ZamboniConfig.CoreServerPort);
                     Logger.Info("Redirector port: " + RedirectorPort);
                     Logger.Info("Online Players: " + ServerManager.GetServerPlayers().Count);

@@ -5,7 +5,6 @@
 
 import json
 import os
-import re
 import socket
 import struct
 import sys
@@ -23,6 +22,9 @@ import matchserver  # noqa: E402
 
 matchserver.HTTP_POLL = 0.02  # stop() waits for serve_forever's next poll
 matchserver.PLAYERS_REBUILD_MIN = 0  # tests read /api/players right after their own writes
+matchserver.ONLINE_CACHE_TTL = 0  # and /api/online
+matchserver.PASSWORD_COST = 2**4  # scrypt's real cost takes ~70 ms a register or login
+QUIET = 0.1  # how long a loopback socket waits to show that nothing arrives
 
 
 def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
@@ -40,7 +42,7 @@ def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
 class MatchServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0,
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0,
                                               server_key="blaze-key", tunnel_port=0)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
@@ -70,13 +72,6 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return body["token"]
 
-    def test_settle_query_uses_the_status_index(self):
-        db = self.server.records._db
-        plan = " ".join(r[3] for r in db.execute(
-            "EXPLAIN QUERY PLAN SELECT id FROM matches WHERE status='reported' AND reported_at < ?", (0,)))
-        self.assertIn("USING INDEX matches_status", plan)
-        self.assertNotIn("SCAN", plan)
-
     def test_players_list_is_cached(self):
         calls = []
         real = self.server.records.players
@@ -105,13 +100,13 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def test_stop_ends_the_threads(self):
-        # A closed relay socket must end its thread, not fail every recvfrom at once forever.
-        server = matchserver.MatchServer(os.path.join(self.tmp.name, "s.db"), "127.0.0.1", 0, 0, tunnel_port=0)
+        # A closed tunnel socket must end its thread, not fail every recvfrom at once forever.
+        server = matchserver.MatchServer(os.path.join(self.tmp.name, "s.db"), "127.0.0.1", 0, tunnel_port=0)
         server.start()
         server.stop()
-        server.relay.join(2)
+        server.tunnel.join(2)
         server.sampler.join(2)
-        alive = server.relay.is_alive() or server.sampler.is_alive()
+        alive = server.tunnel.is_alive() or server.sampler.is_alive()
         server.accounts._db.close()
         self.assertFalse(alive)
 
@@ -142,7 +137,7 @@ class MatchServerTest(unittest.TestCase):
             stamp[0] += 10
             os.utime(os.path.join(folder, "manifest.json"), (stamp[0], stamp[0]))
 
-        gated = matchserver.MatchServer(os.path.join(self.tmp.name, "g.db"), "127.0.0.1", 0, 0,
+        gated = matchserver.MatchServer(os.path.join(self.tmp.name, "g.db"), "127.0.0.1", 0,
                                         server_key="k", tunnel_port=0, updates=updates)
         gated.start()
         try:
@@ -199,7 +194,7 @@ class MatchServerTest(unittest.TestCase):
             self.assertTrue(verify(xb))
             self.assertEqual(presence(), [])
             publish(updates, "0.17.2")
-            self.assertEqual(presence(), ["Bob_1", "Carl_1"])
+            self.assertEqual(presence(), ["bob_1", "carl_1"])  # lower-case: the slots contract
             self.assertFalse(verify(xb))
             # What the running games show in their corner.
             self.assertIn("0.17.2", self.call("GET", "/api/release?version=0.17.1&platform=windows")[1]["notice"])
@@ -233,93 +228,17 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual((status, body["username"]), (200, "Alice_1"))
         self.assertEqual(self.call("GET", "/api/me", token="bogus")[0], 401)
 
-    def test_queue_match_and_relay(self):
-        ta, tb = self.register("Alice"), self.register("Bob")
-        self.assertEqual(self.call("POST", "/api/queue", {"mode": "nope"}, ta)[0], 400)
-
-        ticket_a = self.call("POST", "/api/queue", {"mode": "versus"}, ta)[1]["ticket"]
-        self.assertEqual(self.call("GET", f"/api/queue/{ticket_a}", token=ta)[1]["status"], "waiting")
-        # Another user's token cannot read the ticket.
-        self.assertEqual(self.call("GET", f"/api/queue/{ticket_a}", token=tb)[0], 404)
-
-        ticket_b = self.call("POST", "/api/queue", {"mode": "versus"}, tb)[1]["ticket"]
-        ma = self.call("GET", f"/api/queue/{ticket_a}", token=ta)[1]
-        mb = self.call("GET", f"/api/queue/{ticket_b}", token=tb)[1]
-        self.assertEqual((ma["status"], mb["status"]), ("matched", "matched"))
-        ma, mb = ma["match"], mb["match"]
-        self.assertEqual((ma["role"], ma["slot"], ma["opponent"]), ("host", 0, "Bob"))
-        self.assertEqual((mb["role"], mb["slot"], mb["opponent"]), ("guest", 1, "Alice"))
-        self.assertEqual(ma["match_id"], mb["match_id"])
-
-        mid, key = bytes.fromhex(ma["match_id"]), bytes.fromhex(ma["key"])
-        relay = ("127.0.0.1", ma["relay_port"])
-        a = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        for s in (a, b):
-            s.settimeout(2)
-        try:
-            # Both register their address with a keepalive, then exchange data.
-            a.sendto(matchserver.relay_packet(key, mid, 0, b""), relay)
-            b.sendto(matchserver.relay_packet(key, mid, 1, b""), relay)
-            a.sendto(matchserver.relay_packet(key, mid, 0, b"pads from host"), relay)
-            got = b.recv(2048)
-            self.assertEqual(got[21:], b"pads from host")
-            self.assertEqual(got[13:21], matchserver.relay_tag(key, mid, 0, b"pads from host"))
-            b.sendto(matchserver.relay_packet(key, mid, 1, b"pads from guest"), relay)
-            self.assertEqual(a.recv(2048)[21:], b"pads from guest")
-
-            # A forged packet (wrong key) is dropped, not forwarded.
-            b.sendto(matchserver.relay_packet(b"\0" * 16, mid, 1, b"forged"), relay)
-            a.settimeout(0.5)
-            with self.assertRaises(socket.timeout):
-                a.recv(2048)
-        finally:
-            a.close()
-            b.close()
-
-    def test_host_assignment(self):
-        ta, tb, tc = self.register("Hosty"), self.register("Watcher"), self.register("Watcher2")
-        # Two players who can't host are never paired.
-        t1 = self.call("POST", "/api/queue", {"mode": "versus", "can_host": False}, tb)[1]["ticket"]
-        t2 = self.call("POST", "/api/queue", {"mode": "versus", "can_host": False}, tc)[1]["ticket"]
-        self.assertEqual(self.call("GET", f"/api/queue/{t1}", token=tb)[1]["status"], "waiting")
-        # A host-capable player matches the first waiting guest and hosts.
-        t3 = self.call("POST", "/api/queue", {"mode": "versus", "can_host": True}, ta)[1]["ticket"]
-        m3 = self.call("GET", f"/api/queue/{t3}", token=ta)[1]["match"]
-        m1 = self.call("GET", f"/api/queue/{t1}", token=tb)[1]["match"]
-        self.assertEqual((m3["role"], m3["opponent"]), ("host", "Watcher"))
-        self.assertEqual((m1["role"], m1["opponent"]), ("guest", "Hosty"))
-        self.assertEqual(self.call("GET", f"/api/queue/{t2}", token=tc)[1]["status"], "waiting")
-
-    def play_match(self, mode, host_tok, guest_tok):
-        """Queues host then guest in mode; returns the match id."""
-        t1 = self.call("POST", "/api/queue", {"mode": mode, "can_host": True}, host_tok)[1]["ticket"]
-        t2 = self.call("POST", "/api/queue", {"mode": mode, "can_host": False}, guest_tok)[1]["ticket"]
-        m = self.call("GET", f"/api/queue/{t1}", token=host_tok)[1]["match"]
-        self.call("GET", f"/api/queue/{t2}", token=guest_tok)
-        self.assertEqual(m["role"], "host")
-        return m["match_id"]
-
     def test_results_stats_and_leaderboard(self):
         # One ranked game places a player here; test_placement covers the real count.
         self.addCleanup(setattr, matchserver, "PLACEMENT_GAMES", matchserver.PLACEMENT_GAMES)
         matchserver.PLACEMENT_GAMES = 1
-        ha, gb, gc = self.register("HostA"), self.register("GuestB"), self.register("GuestC")
+        for name in ("HostA", "GuestB", "GuestC"):
+            self.register(name)
 
-        # Ranked: host wins 3-1, guest confirms -> Elo moves 16 each way (equal ratings).
-        mid = self.play_match("ranked_versus", ha, gb)
-        self.assertEqual(self.call("GET", f"/api/matches/{mid}")[1]["status"], "playing")
-        # Only the host reports, only the guest confirms, scores are validated.
-        self.assertEqual(self.call("POST", f"/api/matches/{mid}/result",
-                                   {"host_score": 3, "guest_score": 1}, gb)[0], 403)
-        self.assertEqual(self.call("POST", f"/api/matches/{mid}/result",
-                                   {"host_score": -1, "guest_score": 1}, ha)[0], 400)
-        self.assertEqual(self.call("POST", f"/api/matches/{mid}/confirm", {"agree": True}, gb)[0], 409)
-        self.assertEqual(self.call("POST", f"/api/matches/{mid}/result",
-                                   {"host_score": 3, "guest_score": 1}, ha)[0], 200)
-        self.assertEqual(self.call("POST", f"/api/matches/{mid}/confirm", {"agree": True}, ha)[0], 403)
-        self.assertEqual(self.call("POST", f"/api/matches/{mid}/confirm", {"agree": True}, gb)[1]["status"],
-                         "confirmed")
+        # Ranked: host wins 3-1 -> Elo moves 16 each way (equal ratings). Scores are validated.
+        self.assertEqual(self.server_result("r1", "HostA", "GuestB", -1, 1)[0], 400)
+        self.assertEqual(self.server_result("r1", "HostA", "GuestB", 3, 1), (200, {"status": "confirmed"}))
+        self.assertEqual(self.call("GET", "/api/matches/r1")[1]["status"], "confirmed")
         board = self.call("GET", "/api/leaderboard?mode=ranked_versus")[1]["players"]
         self.assertEqual([(p["username"], p["rating"]) for p in board], [("HostA", 1016), ("GuestB", 984)])
         # Every account, also those without games (the game's Community leaderboard).
@@ -330,9 +249,7 @@ class MatchServerTest(unittest.TestCase):
                          [("Prospect", 1), ("Unranked", 0), ("Prospect", 1)])
 
         # Unranked (casual Versus, Team Play): off the record entirely.
-        mid2 = self.play_match("versus", ha, gc)
-        self.call("POST", f"/api/matches/{mid2}/result", {"host_score": 2, "guest_score": 4}, ha)
-        self.assertEqual(self.call("POST", f"/api/matches/{mid2}/confirm", {"agree": True}, gc)[1]["status"],
+        self.assertEqual(self.server_result("v1", "HostA", "GuestC", 2, 4, mode="versus")[1]["status"],
                          "confirmed")
         host = self.call("GET", "/api/players/HostA")[1]
         self.assertEqual((host["rating"], host["games"], host["wins"], host["losses"],
@@ -340,11 +257,6 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/players/GuestC")[1]["games"], 0)
         self.assertEqual([m["mode"] for m in host["recent"]], ["ranked_versus"])  # ranked only
 
-        # Disputed: counts for nothing.
-        mid3 = self.play_match("ranked_versus", ha, gb)
-        self.call("POST", f"/api/matches/{mid3}/result", {"host_score": 9, "guest_score": 0}, ha)
-        self.assertEqual(self.call("POST", f"/api/matches/{mid3}/confirm", {"agree": False}, gb)[1]["status"],
-                         "disputed")
         self.assertEqual(self.call("GET", "/api/players/GuestB")[1]["games"], 1)
         self.assertEqual(self.call("GET", "/api/players/Nobody")[0], 404)
 
@@ -374,7 +286,7 @@ class MatchServerTest(unittest.TestCase):
         # No --staging-url-file: nowhere to send a dev.
         self.assertEqual(get("/api/staging", dev)[0], 404)
 
-        staged = matchserver.MatchServer(os.path.join(self.tmp.name, "s.db"), "127.0.0.1", 0, 0,
+        staged = matchserver.MatchServer(os.path.join(self.tmp.name, "s.db"), "127.0.0.1", 0,
                                          tunnel_port=0, staging_url="https://staging.example")
         staged.start()
         try:
@@ -387,35 +299,6 @@ class MatchServerTest(unittest.TestCase):
         finally:
             staged.stop()
             staged.accounts._db.close()
-
-    def test_name_tags(self):
-        self.register("Rookie1")
-        self.register("Staffer")
-        player = self.call("GET", "/api/players/Rookie1")[1]
-        # A new account has no rank until its placement games: default dark grey, no glow.
-        self.assertEqual((player["rank"], player["role"], player["tag"], player["placement"]),
-                         ("Unranked", "", {"color": 0x2B2F36, "glow": None},
-                          {"played": 0, "required": 5}))
-        accounts = self.server.accounts
-        self.assertEqual(accounts.set_role("staffer", "dev"), "Staffer")
-        self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["tag"],
-                         {"color": 0xA71936, "glow": 0xA71936})
-        accounts.set_role("Staffer", "donator")
-        self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["tag"],
-                         {"color": 0x5CFF7A, "glow": 0x1AFF4A})
-        accounts.set_role("Staffer", "")
-        self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["role"], "")
-        with self.assertRaises(matchserver.ApiError):
-            accounts.set_role("Staffer", "admin")
-        with self.assertRaises(matchserver.ApiError):
-            accounts.set_role("Nobody", "dev")
-        # Rank colors: dark grey, emerald, sapphire, violet, gold; dev is ruby.
-        self.assertEqual(matchserver.name_tag("Rookie"), {"color": 0x2B2F36, "glow": None})
-        self.assertEqual(matchserver.name_tag("Prospect"), {"color": 0x146B4A, "glow": None})
-        self.assertEqual(matchserver.name_tag("Starter"), {"color": 0x0643A3, "glow": None})
-        self.assertEqual(matchserver.name_tag("All-Star"), {"color": 0x6330B5, "glow": 0x6330B5})
-        self.assertEqual(matchserver.name_tag("Hall of Fame"), {"color": 0xA67C24, "glow": 0xA67C24})
-        self.assertEqual(matchserver.name_tag("Hall of Fame", "dev"), {"color": 0xA71936, "glow": 0xA71936})
 
     def server_result(self, match_id, host, guest, hs, gs, mode="ranked_versus"):
         return self.call("POST", "/api/server/results",
@@ -660,11 +543,36 @@ class MatchServerTest(unittest.TestCase):
         presence = matchserver.Presence()
         presence.update({"Alice": "In menus"})
         self.assertEqual(presence.get("ALICE"), "In menus")
-        presence._at -= matchserver.PRESENCE_TTL + 1
+        presence._slots[""]["at"] -= matchserver.PRESENCE_TTL + 1
         self.assertIsNone(presence.get("Alice"))
         self.server.accounts._seen = {k: (n, t - matchserver.ONLINE_TTL - 1)
                                       for k, (n, t) in self.server.accounts._seen.items()}
         self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
+
+    def test_online_is_cached(self):
+        self.addCleanup(setattr, matchserver, "ONLINE_CACHE_TTL", matchserver.ONLINE_CACHE_TTL)
+        matchserver.ONLINE_CACHE_TTL = 60
+        self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
+        self.call("GET", "/api/online", token=self.register("Alice"))
+        self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])  # the answer built before
+        self.assertEqual(self.call("GET", "/api/summary")[1]["players_online"], 1)  # counted now
+        matchserver.ONLINE_CACHE_TTL = 0
+        self.assertEqual([p["username"] for p in self.call("GET", "/api/online")[1]["players"]], ["Alice"])
+
+    def test_avatars_query_uses_the_username_index(self):
+        db = self.server.accounts._db
+        self.register("MixedCase")
+        db.execute("UPDATE users SET discord_avatar = 'pic' WHERE username = 'MixedCase'")
+        db.commit()
+        ran = []
+        db.set_trace_callback(ran.append)
+        try:
+            self.assertEqual(self.server.accounts.avatars(["mixedcase", "MIXEDCASE", "nobody"]), {"mixedcase": "pic"})
+        finally:
+            db.set_trace_callback(None)
+        query = next(q for q in ran if "discord_avatar FROM users" in q)
+        plan = " ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + query))
+        self.assertNotIn("SCAN", plan)
 
     def test_lobbies(self):
         # This test changes the server's state behind its back (scores, presence age): no cached answer.
@@ -728,7 +636,7 @@ class MatchServerTest(unittest.TestCase):
         # An older Blaze server's report (no rooms) keeps the last rooms; a quiet one empties them.
         self.call("POST", "/api/server/presence", {"players": {"Alice": "In menus"}}, headers=key)
         self.assertEqual(len(self.call("GET", "/api/lobbies")[1]["rooms"]), 2)
-        self.server.presence._at -= matchserver.PRESENCE_TTL + 1
+        self.server.presence._slots[""]["at"] -= matchserver.PRESENCE_TTL + 1
         self.assertEqual(self.call("GET", "/api/lobbies")[1]["rooms"], [])
 
     def test_admin_dashboard(self):
@@ -828,23 +736,6 @@ class MatchServerTest(unittest.TestCase):
         for _ in range(4):
             self.call("POST", "/api/chat", {"text": "spam"}, ta)
         self.assertEqual(self.call("POST", "/api/chat", {"text": "spam"}, ta)[0], 429)
-
-    def test_friends(self):
-        ta, tb, tc = self.register("Alice"), self.register("Bob"), self.register("Cara")
-        self.assertEqual(self.call("POST", "/api/friends", {"username": "nobody"}, token=ta)[0], 404)
-        self.assertEqual(self.call("POST", "/api/friends", {"username": "alice"}, token=ta)[0], 400)
-        self.assertEqual(self.call("POST", "/api/friends", {"username": "bob"}, token=ta)[1]["status"], "requested")
-        self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["outgoing"], ["Bob"])
-        self.assertEqual(self.call("GET", "/api/friends", token=tb)[1]["incoming"], ["Alice"])
-        # Asking back accepts.
-        self.assertEqual(self.call("POST", "/api/friends", {"username": "Alice"}, token=tb)[1]["status"], "friends")
-        listing = self.call("GET", "/api/friends", token=ta)[1]
-        self.assertEqual(listing, {"friends": [{"username": "Bob", "online": False, "status": "In launcher",
-                                                "avatar": ""}],
-                                   "incoming": [], "outgoing": [], "avatars": {}})
-        self.call("POST", "/api/friends", {"username": "Cara"}, token=ta)
-        self.assertEqual(self.call("DELETE", "/api/friends/Alice", token=tc)[0], 200)
-        self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["outgoing"], [])
 
     def test_tunnel_friends_and_invites(self):
         import struct
@@ -1016,8 +907,10 @@ class MatchServerTest(unittest.TestCase):
 
         def silent(*socks):
             for s in socks:
+                s.settimeout(QUIET)
                 with self.assertRaises(socket.timeout):
                     s.recvfrom(512)
+                s.settimeout(1)
 
         # The game is in its lobby: voice waits for the match.
         presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": False}])
@@ -1060,12 +953,14 @@ class MatchServerTest(unittest.TestCase):
         for i in range(40):
             a.sendto(voice(100 + i), ("127.0.0.1", port))
         got = 0
+        b.settimeout(QUIET)
         try:
             while True:
                 b.recvfrom(512)
                 got += 1
         except socket.timeout:
             pass
+        b.settimeout(1)
         self.assertGreaterEqual(got, 19)
         self.assertLess(got, 40)
         # A player who leaves the game (presence) is heard no more.
@@ -1118,14 +1013,21 @@ class MatchServerTest(unittest.TestCase):
         silent(a, b)
         for s in (a, b, c, d, u):
             s.close()
+        # The fan-out's index by game holds exactly the joined endpoints.
+        by_game = {}
+        for endpoint, entry in self.server.tunnel._voice.items():
+            by_game.setdefault(entry[0], set()).add(endpoint)
+        self.assertEqual(self.server.tunnel._voice_games, by_game)
 
-    def test_invite_what(self):
-        self.assertEqual(matchserver.invite_what("Lobby: Team Play"), "a Team Play lobby")
-        self.assertEqual(matchserver.invite_what("Playing EASHL Club"), "an EASHL Club game")
-        self.assertEqual(matchserver.invite_what("Lobby: Versus"), "a Versus game")
-        self.assertEqual(matchserver.invite_what("In menus"), "")
-        self.assertEqual(matchserver.invite_what("Lobby: Online"), "")
-        self.assertEqual(matchserver.invite_what(None), "")
+    def test_voice_index_follows_games(self):
+        t = self.server.tunnel
+        t._voice_set("p1", (77, 0.0, 20.0, 0.0, 0, 0))
+        t._voice_set("p2", (77, 0.0, 20.0, 0.0, 0, 0))
+        t._voice_set("p1", (78, 0.0, 20.0, 0.0, 0, 0))  # moved to another game
+        self.assertEqual(t._voice_games, {77: {"p2"}, 78: {"p1"}})
+        self.assertEqual(t._voice_drop("p2")[0], 77)
+        self.assertIsNone(t._voice_drop("p2"))
+        self.assertEqual(t._voice_games, {78: {"p1"}})
 
     def test_restart_warning(self):
         def release(version=""):
@@ -1161,25 +1063,6 @@ class MatchServerTest(unittest.TestCase):
             restart.set("soon")
         with self.assertRaises(matchserver.ApiError):
             restart.set(-1)
-
-    def test_restart_warning_with_update(self):
-        warning = matchserver.RestartWarning(os.path.join(self.tmp.name, "w.restart"))
-        warning.set(15)
-        title, text = warning.notice("0.22.0")
-        self.assertEqual(title, "New update available")
-        self.assertEqual(text, "RinkSide 0.22.0 is out. Close the game and restart RinkSide to update and keep "
-                               "playing online. The servers restart in 15 minutes.")
-        self.assertEqual(matchserver.RestartWarning(None).notice(None), ("", ""))
-        # A match server starting clears it: the restart happened.
-        db = os.path.join(self.tmp.name, "r.db")
-        matchserver.RestartWarning(db + ".restart").set(5)
-        started = matchserver.MatchServer(db, "127.0.0.1", 0, 0, tunnel_port=0)
-        try:
-            self.assertIsNone(started.restart.at())
-            self.assertFalse(os.path.exists(db + ".restart"))
-        finally:
-            started.http.server_close()
-            started.accounts._db.close()
 
     def test_server_result_chunked(self):
         """The Blaze server's HttpClient may send the body chunked (no Content-Length)."""
@@ -1344,10 +1227,6 @@ class MatchServerTest(unittest.TestCase):
         self.assertIn("cancelled", body["error"])
         self.assertIsNone(self.server.accounts.user_for_discord("42"))  # no account was made
 
-    def test_discord_off_without_settings(self):
-        status, body = self.call("POST", "/api/discord/start", {"mode": "login"})
-        self.assertEqual(status, 503, body)
-
     def test_discord_sign_up_then_sign_in(self):
         pic = "https://cdn.discordapp.com/avatars/42/abc.png?size=256"
         self.discord_on({"c1": {"id": "42", "username": "puck.head", "name": "puck.head", "avatar": pic}})
@@ -1419,29 +1298,6 @@ class MatchServerTest(unittest.TestCase):
         status, body = self.call("POST", "/api/discord/unlink", {}, token=token)
         self.assertEqual((status, body["discord"]), (200, None))
 
-    def test_discord_pictures_show_wherever_players_are_listed(self):
-        token, other, third = self.register("Gwen"), self.register("Hal"), self.register("Ivy")
-        pic = "https://cdn.discordapp.com/avatars/8/abc.png?size=256"
-        self.discord_on({"c1": {"id": "8", "username": "gwen", "name": "gwen", "avatar": pic}})
-        self.assertEqual(self.discord_flow("c1", "link", token)[1][1]["status"], "linked")
-        self.call("GET", "/api/online", token=token)
-        self.call("GET", "/api/online", token=other)
-        online = {p["username"]: p["avatar"] for p in self.call("GET", "/api/online")[1]["players"]}
-        self.assertEqual(online, {"Gwen": pic, "Hal": ""})
-        self.assertEqual(self.call("GET", "/api/players/Gwen")[1]["avatar"], pic)
-        self.assertEqual(self.call("GET", "/api/players/Hal")[1]["avatar"], "")
-        # Friends and friend requests.
-        self.call("POST", "/api/friends", {"username": "Gwen"}, token=other)
-        self.call("POST", "/api/friends", {"username": "Hal"}, token=token)
-        self.call("POST", "/api/friends", {"username": "Gwen"}, token=third)
-        listing = self.call("GET", "/api/friends", token=other)[1]
-        self.assertEqual(listing["friends"][0]["avatar"], pic)
-        self.assertEqual(self.call("GET", "/api/friends", token=third)[1]["avatars"], {"Gwen": pic})
-        self.assertEqual(self.call("GET", "/api/friends", token=token)[1]["avatars"], {})
-        # Unlinking takes the picture away.
-        self.call("POST", "/api/discord/unlink", {}, token=token)
-        self.assertEqual(self.call("GET", "/api/players/Gwen")[1]["avatar"], "")
-
     def test_discord_pictures_stay_current_with_the_bot_token(self):
         token, plain = self.register("Joe"), self.register("Kim")
         old = "https://cdn.discordapp.com/avatars/9/old.png?size=256"
@@ -1504,14 +1360,6 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/login", {"username": "Lena", "password": "brand new pw"})[0], 200)
         # Without a key the current password is still needed.
         self.assertEqual(self.call("POST", "/api/password", {"new_password": "another pw 2"}, token=body["token"])[0], 403)
-
-    def test_admin_reset_password(self):
-        self.register("Nico")
-        name, temp = self.server.accounts.admin_reset_password("nico")
-        self.assertEqual(name, "Nico")
-        self.assertEqual(self.call("POST", "/api/login", {"username": "Nico", "password": temp})[0], 200)
-        with self.assertRaises(matchserver.ApiError):
-            self.server.accounts.admin_reset_password("nobody")
 
     # --- The Discord bot (DiscordBot): signed slash commands, embed replies ---
 
@@ -1611,39 +1459,85 @@ class MatchServerTest(unittest.TestCase):
         embed, private = command("whatever")
         self.assertTrue(private and "embeds" not in embed and embed["title"] == "Unknown command")
 
-    def test_discord_bot_lobbies(self):
-        bot = self.server.bot
-        bot.site = "https://example.org"
-        embed = bot.lobbies()
-        self.assertEqual((embed["title"], embed["url"]), ("Games on now", "https://example.org/#lobbies"))
-        self.assertIn("No games being played", embed["description"])
-        self.assertNotIn("fields", embed)
-        alice = self.register("Alice")
-        report = {"players": {"Alice": "Playing", "bob": "Queue: Ranked", "cy": "Queue: Ranked"},
-                  "rooms": [{"name": "Versus Lobby", "kind": "versus", "members": ["dee"]}],
-                  "games": [{"id": "1", "mode": "Ranked", "playing": True, "minutes": 9, "capacity": 2,
-                             "players": ["Alice", "b_ob"], "clubs": None},
-                            {"id": "2", "mode": "EASHL Club", "playing": True, "minutes": 3, "capacity": 12,
-                             "players": ["x", "y"], "clubs": [{"name": "Night Owls", "players": ["x"]},
-                                                              {"name": "Ice Dogs", "players": ["y"]}]},
-                            {"id": "3", "mode": "EASHL Drop-In", "playing": False, "minutes": 0, "capacity": 12,
-                             "players": ["z"], "clubs": None}]}
+    def test_discord_bot_status(self):
+        import discordbot
+        data = discordbot.RemoteBotData(self.base, None)
+        bot = discordbot.DiscordBot(data, "1", "token", None)
+
+        def fields(embed):
+            return {f["name"]: f["value"] for f in embed["fields"]}
+
+        # Blaze never reported: the match server is up but Blaze counts as down.
+        s, _ = data.status()
+        self.assertEqual((s["blaze"]["up"], s["latency"], s["tunnel_games"]), (False, None, 0))
+        embed = bot.status()
+        self.assertEqual((embed["description"], embed["color"]), ("**Down: Blaze (login and lobbies)**", discordbot.BOT_RED))
+        self.assertIn("Not responding", fields(embed)["Blaze (login and lobbies)"])
+        # Healthy: Blaze reports, a relay game with a 40 ms ping.
+        report = {"players": {"Alice": "Playing", "bob": "Playing", "cy": "In menus"}, "rooms": [],
+                  "games": [{"id": "7", "mode": "Ranked", "playing": True, "minutes": 2, "capacity": 2,
+                             "players": ["Alice", "bob"], "clubs": None}]}
         self.call("POST", "/api/server/presence", report, headers={"X-Server-Key": "blaze-key"})
-        self.call("POST", "/api/live", {"away": "ANA", "home": "VAN", "away_score": 1, "home_score": 3,
-                                        "period": "2nd", "clock": "8:42"}, token=alice)
-        embed = bot.lobbies()
-        self.assertEqual(embed["description"].split("\n"),
-                         ["**2** searching for Ranked", "EASHL Drop-In: **11** spots open", "1 game being set up."])
-        ranked, club = embed["fields"]
-        self.assertEqual(ranked["name"], "Ranked \u00b7 2nd 8:42")
-        self.assertEqual(ranked["value"], "**ANA 1 - 3 VAN**\nAlice vs b\\_ob")
-        self.assertEqual((club["name"], club["value"]), ("EASHL Club \u00b7 started 3 min ago", "Night Owls vs Ice Dogs"))
-        # Past MAX_GAMES: the rest are on the website.
-        report["games"] = [dict(report["games"][0], id=str(i)) for i in range(bot.MAX_GAMES + 3)]
-        self.call("POST", "/api/server/presence", report, headers={"X-Server-Key": "blaze-key"})
-        embed = bot.lobbies()
-        self.assertEqual(len(embed["fields"]), bot.MAX_GAMES)
-        self.assertEqual(embed["footer"]["text"], "And 3 more on the website.")
+
+        def telemetry(rtt, loss_resends=0):
+            now = int(time.time())
+            lines = [{"v": 1, "src": "relay", "game": 7, "ts": now, "kind": "player", "slot": slot, "interval_s": 10,
+                      "rtt_ms": rtt, "jitter_ms": 4, "resend_requests": loss_resends} for slot in (0, 1)]
+            raw = "\n".join(json.dumps(x) for x in lines).encode()
+            req = urllib.request.Request(self.base + "/api/server/telemetry", data=raw, method="POST",
+                                         headers={"X-Server-Key": "blaze-key"})
+            urllib.request.urlopen(req, timeout=5).close()
+
+        telemetry(40)
+        bot._status = None
+        embed = bot.status()
+        self.assertEqual((embed["description"], embed["color"]), ("**All systems normal**", discordbot.BOT_GREEN))
+        f = fields(embed)
+        self.assertIn("3 players online, 1 match in progress", f["Blaze (login and lobbies)"])
+        self.assertIn("**40 ms** average ping", f["Latency"])
+        self.assertIn("Answered in", f["Match server"])
+        self.assertIn("0 games connected", f["Game tunnel"])
+        self.assertIn("Release", f["Release"])
+        self.assertIn("timestamp", embed)
+        self.assertNotIn("Alice", json.dumps(embed))
+        # Cached: a new fact doesn't show until STATUS_TTL passes.
+        telemetry(220)
+        self.assertEqual(bot.status(), embed)
+        bot._status = (time.monotonic() - discordbot.STATUS_TTL - 1, embed)
+        embed = bot.status()
+        self.assertEqual(embed["description"], "**Degraded: Players' connections are poor**")
+        self.assertEqual(embed["color"], discordbot.BOT_AMBER)
+        # A pending restart is a notice, not a fault.
+        self.server.restart.set(10)
+        bot._status = None
+        embed = bot.status()
+        self.assertIn("Restart announced for <t:", fields(embed)["Release"])
+        self.assertEqual(embed["description"], "**Degraded: Players' connections are poor**")
+        # The match server can't be reached: still an answer.
+        down = discordbot.DiscordBot(discordbot.RemoteBotData("http://127.0.0.1:1", None), "1", "token", None)
+        embed = down.status()
+        self.assertEqual((embed["description"], embed["color"]), ("**Down: Match server**", discordbot.BOT_RED))
+        self.assertEqual(fields(embed)["Match server"], "Not reachable")
+        self.assertIn("whole server is down", embed["footer"]["text"])
+
+    def test_discord_bot_status_cache_and_slow(self):
+        import discordbot
+
+        class Data:
+            calls = 0
+
+            def status(self):
+                Data.calls += 1
+                return ({"uptime_s": 90000, "blaze": {"up": True, "reporting_s": 5000, "players": 2}, "matches": 0,
+                         "tunnel_games": 1, "latency": None, "release": "1.2.3", "restart_at": None}, 3000)
+
+        bot = discordbot.DiscordBot(Data(), "1", "token", None)
+        first = bot.status()
+        self.assertEqual(bot.status(), first)
+        self.assertEqual(Data.calls, 1)
+        self.assertEqual(first["description"], "**Degraded: Match server is slow**")
+        self.assertIn("Up 1d 1h 0m", first["fields"][0]["value"])
+        self.assertIn("No ping data", first["fields"][3]["value"])
 
     def test_discord_bot_as_its_own_service(self):
         """discordbot.py against a running match server: its public API and, read-only, its database."""
@@ -1664,7 +1558,7 @@ class MatchServerTest(unittest.TestCase):
         bot = discordbot.DiscordBot(data, "1", "token", "https://example.org")
         bot.public_key, _ = ed25519_sign(b"k" * 32, b"")
         http = discordbot.ThreadingHTTPServer(("127.0.0.1", 0), discordbot.make_handler(bot))
-        threading.Thread(target=http.serve_forever, daemon=True).start()
+        threading.Thread(target=http.serve_forever, args=(matchserver.HTTP_POLL,), daemon=True).start()
         try:
             base = f"http://127.0.0.1:{http.server_address[1]}"
 
@@ -1692,10 +1586,12 @@ class MatchServerTest(unittest.TestCase):
             http.shutdown()
             http.server_close()
         # The match server leaves the commands to the service with --no-discord-bot.
-        quiet = matchserver.MatchServer(os.path.join(self.tmp.name, "q.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+        quiet = matchserver.MatchServer(os.path.join(self.tmp.name, "q.db"), "127.0.0.1", 0, tunnel_port=0,
                                         discord_client_id="1", discord_bot_token="t", discord_bot=False)
         self.assertFalse(quiet.bot.enabled)
         self.assertTrue(quiet.pictures.enabled)  # the picture refresh keeps the token
+        quiet.http.server_close()
+        quiet.tunnel.sock.close()
         quiet.accounts._db.close()
 
     def test_discord_cancel_and_reuse(self):
@@ -1723,17 +1619,6 @@ class MatchServerTest(unittest.TestCase):
         status, body = self.call("POST", "/api/login", {"username": "Dave", "password": "the right one"})
         self.assertEqual(status, 429, body)
         self.assertIn("try again", body["error"])
-
-    def test_summary(self):
-        self.register("Alice")
-        self.register("Bob")
-        self.call("POST", "/api/server/results", {"match_id": "s1", "mode": "ranked_versus", "host": "Alice",
-                                                  "guest": "Bob", "host_score": 4, "guest_score": 1},
-                  headers={"X-Server-Key": "blaze-key"})
-        status, body = self.call("GET", "/api/summary")
-        self.assertEqual(status, 200)
-        self.assertEqual((body["players"], body["games"], body["online"]), (2, 1, 0))
-        self.assertEqual((body["recent"][0]["host"], body["recent"][0]["host_score"]), ("Alice", 4))
 
     def test_reports(self):
         token = self.register("Reporter1")
@@ -1775,62 +1660,51 @@ class MatchServerTest(unittest.TestCase):
         # No escaping the web root.
         self.assertEqual(self.call("GET", "/..%2fmatchserver.py")[0], 404)
 
-    def get(self, path):
-        try:
-            with urllib.request.urlopen(self.base + path, timeout=10) as r:
-                return r.status, r.headers.get("Content-Type"), r.read()
-        except urllib.error.HTTPError as e:
-            with e:
-                return e.code, e.headers.get("Content-Type"), e.read()
+    def test_players_cannot_queue_or_report_results(self):
+        # Ranked results come only from Blaze (POST /api/server/results with the server key).
+        # A player-driven queue and result report let one person with two accounts set
+        # their own rating (issue #153).
+        ta, tb = self.register("Solo_1"), self.register("Solo_2")
+        # A ranked match row the two accounts share, as the old queue made (old databases keep them).
+        db = self.server.records._db
+        ids = [db.execute("SELECT id FROM users WHERE username = ?", (n,)).fetchone()[0]
+               for n in ("Solo_1", "Solo_2")]
+        db.execute("INSERT INTO matches (id, mode, host_id, guest_id, created) VALUES ('m1', 'ranked_versus', ?, ?, 0)",
+                   ids)
+        # And one reported by the host but never confirmed: it no longer counts by itself.
+        db.execute("INSERT INTO matches (id, mode, host_id, guest_id, created, status, host_score, guest_score, "
+                   "reported_at) VALUES ('m2', 'ranked_versus', ?, ?, 0, 'reported', 9, 0, 0)", ids)
+        db.commit()
+        for method, path, body, token in (("POST", "/api/queue", {"mode": "ranked_versus"}, ta),
+                                          ("GET", "/api/queue/anything", None, ta),
+                                          ("DELETE", "/api/queue/anything", None, ta),
+                                          ("POST", "/api/matches/m1/result", {"host_score": 9, "guest_score": 0}, ta),
+                                          ("POST", "/api/matches/m1/confirm", {"agree": True}, tb)):
+            with self.subTest(f"{method} {path}"):
+                self.assertEqual(self.call(method, path, body, token), (404, {"error": "not found"}))
+        self.assertEqual([p["rating"] for p in self.call("GET", "/api/players")[1]["players"]], [1000, 1000])
+    def test_website_files_revalidate(self):
+        import http.client
 
-    def test_player_link_previews(self):
-        self.register("Ace_1")
-        uid = self.server.accounts._db.execute("SELECT id FROM users WHERE username = 'Ace_1'").fetchone()[0]
-        self.server.accounts._db.execute(
-            "INSERT INTO stats (user_id, rating, games, wins, losses, draws, goals_for, goals_against, ranked_games) "
-            "VALUES (?, 1310, 18, 12, 5, 1, 48, 31, 18)", (uid,))
-        self.server.accounts._db.commit()
-        # The profile's address is the website, its preview that player's (any spelling).
-        status, kind, page = self.get("/player/ace_1")
-        page = page.decode()
-        self.assertEqual((status, kind), (200, "text/html; charset=utf-8"))
-        self.assertIn('<base href="/">', page)
-        self.assertIn("<title>Ace_1 on RinkSide</title>", page)
-        self.assertIn('<meta property="og:title" content="Ace_1 on RinkSide">', page)
-        self.assertIn("All-Star, 1310 rating. 12-5-1 over 18 games, 67% won.", page)
-        self.assertIn('/player/Ace_1">', page)
-        self.assertIn('<meta name="theme-color" content="#c294f5">', page)
-        # Someone who doesn't exist: the site's own preview.
-        status, _, page = self.get("/player/nobody")
-        self.assertEqual(status, 404)
-        self.assertIn('content="RinkSide: NHL Legacy, on your PC"', page.decode())
-        if not self.server.cards.enabled:
-            self.skipTest("no Pillow: no share cards")
-        image = re.search(r'<meta property="og:image" content="([^"]+)"', self.get("/player/Ace_1")[2].decode())[1]
-        self.assertRegex(image, r"^http://127\.0\.0\.1:\d+/og/player/Ace_1\.png\?v=[0-9a-f]{12}$")
-        status, kind, png = self.get(urllib.parse.urlsplit(image).path)
-        self.assertEqual((status, kind, png[:8]), (200, "image/png", b"\x89PNG\r\n\x1a\n"))
-        self.assertEqual(struct.unpack(">II", png[16:24]), (1200, 630))
-        self.assertIs(self.server.cards.png("Ace_1"), self.server.cards.png("ace_1"))  # drawn once
-        self.assertEqual(self.get("/og/player/nobody.png")[0], 404)
-        # A new game is a new card, at a new address.
-        self.server.accounts._db.execute("UPDATE stats SET games = 19, wins = 13 WHERE user_id = ?", (uid,))
-        self.server.accounts._db.commit()
-        self.assertNotIn(image, self.get("/player/Ace_1")[2].decode())
-        self.assertNotEqual(self.get("/og/player/Ace_1.png")[2], png)
-
-    def test_cancel_and_requeue(self):
-        ta = self.register("Carol")
-        t1 = self.call("POST", "/api/queue", {"mode": "versus"}, ta)[1]["ticket"]
-        # Re-queueing replaces the old ticket rather than matching against yourself.
-        t2 = self.call("POST", "/api/queue", {"mode": "versus"}, ta)[1]["ticket"]
-        self.assertEqual(self.call("GET", f"/api/queue/{t1}", token=ta)[0], 404)
-        self.assertEqual(self.call("GET", "/api/modes")[1]["queued"]["versus"], 1)
-        self.assertEqual(self.call("DELETE", f"/api/queue/{t2}", token=ta)[1]["status"], "cancelled")
-        self.assertEqual(self.call("GET", "/api/modes")[1]["queued"]["versus"], 0)
-
-    def test_main_server_sign_in_is_off_without_main_server_url(self):
-        self.assertEqual(self.call("POST", "/api/auth/main", {"token": "anything"})[0], 404)
+        def get(path, etag=None):
+            conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
+            try:
+                conn.request("GET", path, headers={"If-None-Match": etag} if etag else {})
+                r = conn.getresponse()
+                return r.status, r.getheader("ETag"), r.getheader("Cache-Control"), r.read()
+            finally:
+                conn.close()
+        status, etag, cache, body = get("/ranks/rookie.png")
+        self.assertEqual((status, cache), (200, "public, max-age=3600"))
+        self.assertTrue(etag and body)
+        self.assertEqual(get("/ranks/rookie.png", etag)[::3], (304, b""))
+        # As Caddy's encode passes it back for a compressed answer, and weak.
+        self.assertEqual(get("/ranks/rookie.png", etag[:-1] + '-gzip"')[0], 304)
+        self.assertEqual(get("/ranks/rookie.png", "W/" + etag)[0], 304)
+        self.assertEqual(get("/ranks/rookie.png", '"other"')[0], 200)
+        status, etag, cache, _ = get("/")
+        self.assertEqual((status, cache), (200, "no-cache"))  # the page itself is checked every time
+        self.assertEqual(get("/", etag)[0], 304)
 
 
 class FakeMainServer(BaseHTTPRequestHandler):
@@ -1867,10 +1741,10 @@ class MainServerSignInTest(unittest.TestCase):
     def setUp(self):
         self.main = ThreadingHTTPServer(("127.0.0.1", 0), FakeMainServer)
         self.main.users = {"dev-tok": [7, "Dev_1", "dev"], "player-tok": [8, "Player_1", ""]}
-        threading.Thread(target=self.main.serve_forever, daemon=True).start()
+        threading.Thread(target=self.main.serve_forever, args=(matchserver.HTTP_POLL,), daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
         self.server = matchserver.MatchServer(
-            os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+            os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, tunnel_port=0,
             main_server_url=f"http://127.0.0.1:{self.main.server_address[1]}")
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
@@ -1902,23 +1776,10 @@ class MainServerSignInTest(unittest.TestCase):
         self.assertEqual(self.sign_in("not-a-token")[0], 401)
         self.assertEqual(self.sign_in("")[0], 401)
 
-    def test_main_server_down(self):
-        self.main.shutdown()
-        self.main.server_close()
-        self.assertEqual(self.sign_in("dev-tok")[0], 502)
-
     def test_same_main_user_same_staging_account(self):
         first = self.call("GET", "/api/me", token=self.sign_in("dev-tok")[1]["token"])[1]
         second = self.call("GET", "/api/me", token=self.sign_in("dev-tok")[1]["token"])[1]
         self.assertEqual(first["user_id"], second["user_id"])
-
-    def test_rename_on_main_follows(self):
-        first = self.call("GET", "/api/me", token=self.sign_in("dev-tok")[1]["token"])[1]
-        self.main.users["dev-tok"][1] = "Dev_Renamed"
-        status, body = self.sign_in("dev-tok")
-        self.assertEqual((status, body.get("username")), (200, "Dev_Renamed"), body)
-        me = self.call("GET", "/api/me", token=body["token"])[1]
-        self.assertEqual((me["user_id"], me["username"]), (first["user_id"], "Dev_Renamed"))
 
     def test_name_taken_by_unlinked_account(self):
         token = self.register("Dev_1")

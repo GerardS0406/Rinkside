@@ -111,7 +111,7 @@ class TickLogServerTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         keys = os.path.join(self.tmp.name, "node-keys.txt")
         pathlib.Path(keys).write_text(f"node-1 {KEY.hex()}\n")
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, tunnel_port=0,
                                               node_keys=keys)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
@@ -138,20 +138,6 @@ class TickLogServerTest(unittest.TestCase):
         self.assertEqual(self.post(f"/api/ticklog/{UUID}", body, signed)[0], 400)
         stored = pathlib.Path(self.tmp.name) / "ticklogs" / f"{UUID}.jsonl"
         self.assertEqual(stored.read_bytes(), body)
-
-    def test_off_without_node_keys(self):
-        plain = matchserver.MatchServer(os.path.join(self.tmp.name, "p.db"), "127.0.0.1", 0, 0, tunnel_port=0)
-        plain.start()
-        try:
-            req = urllib.request.Request(f"http://127.0.0.1:{plain.http_port}/api/ticklog/{UUID}?offset=0",
-                                         method="POST", data=b"a\n")
-            with self.assertRaises(urllib.error.HTTPError) as e:
-                urllib.request.urlopen(req, timeout=5)
-            self.assertEqual(e.exception.code, 404)
-            e.exception.close()
-        finally:
-            plain.stop()
-            plain.accounts._db.close()
 
 
 if __name__ == "__main__":

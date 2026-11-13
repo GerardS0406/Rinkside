@@ -3,13 +3,16 @@
 #include "spectate_ui_assets.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <rex/graphics/pipeline/texture/util.h>
 #include <rex/graphics/xenos.h>
 #include <rex/logging.h>
@@ -17,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -43,6 +47,8 @@ void Store(Bytes &b, size_t p, uint32_t value) {
 }
 // Files read while the generated files are made (see InputsStamp), else null.
 std::vector<std::filesystem::path> *g_inputs = nullptr;
+// The menu notification's ranked line (StartWelcomeFetch), when one was asked for.
+std::future<std::optional<std::string>> g_ranked_message;
 Bytes Read(const std::filesystem::path &path) {
   if (g_inputs)
     g_inputs->push_back(path);
@@ -2143,6 +2149,7 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 }
 
 #include "spectate_ui_assets.inc"
+#include "menu_speed_assets.inc"
 
 } // namespace
 
@@ -2170,8 +2177,9 @@ void PrepareSpectateAssets(const std::filesystem::path &root, const std::filesys
   };
   static const Patch kPatches[] = {
       {"fe/ion/online/screens/matchmaking/gamebrowser.big", WithLiveGames, false},
-      {"fe/ion/game/overlays/overlay_0.big", WithSpectatingTag, true},
-      {"fe/ion/game/overlays/overlay_27.big", WithSpectatingTag, true},
+      {"fe/ion/game/overlays/overlay_0.big", [](const Bytes &b) { return WithSpectatingTag(b, true); }, true},
+      // The shootout scorebug has no drop-down message: the overlay card shows notices there.
+      {"fe/ion/game/overlays/overlay_27.big", [](const Bytes &b) { return WithSpectatingTag(b, false); }, true},
       {"fe/ion/game/menus/onlinepauselimited.big",
        [](const Bytes &b) { return WithSpectatorMenu(b, "objOnlineLimitedPauseMenu"); }, false},
       {"fe/ion/game/menus/offlinepause.big",
@@ -2205,7 +2213,8 @@ void PrepareSpectateAssets(const std::filesystem::path &root, const std::filesys
     const auto dir = cache / "fe/ion/game/rinkside";
     const SpectateState none;
     Write(dir / "rsstate.big", StateMovie(base, &none));
-    for (const char *cmd : {"cam0", "cam1", "cam2", "next", "prev", "leave", "seatx"})
+    Write(dir / "rshud.big", StateMovie(base, &none));
+    for (const char *cmd : {"cam0", "cam1", "cam2", "next", "prev", "leave", "notice", "seatx"})
       Write(dir / (std::string("rscmd_") + cmd + ".big"), StateMovie(base, nullptr));
     for (int i = 0; i < 12; ++i)  // a spectator asks for position i (src/online/seat_request.cpp)
       Write(dir / ("rscmd_seat" + std::to_string(i) + ".big"), StateMovie(base, nullptr));
@@ -2249,8 +2258,10 @@ std::string InputsStamp(const std::vector<std::filesystem::path> &inputs) {
   GetModuleFileNameW(nullptr, exe, MAX_PATH);
   const char *skip = std::getenv("NHL_BRANDING_SKIP");
   const char *spectate = std::getenv("NHL_SPECTATE_UI");
+  const char *menu_speed = std::getenv("NHL_MENU_SPEED");
   std::string stamp = "skip\t" + std::string(skip ? skip : "") + "\tspectate_ui\t" +
-                      std::string(spectate ? spectate : "") + "\n" + line(exe);
+                      std::string(spectate ? spectate : "") + "\tmenu_speed\t" +
+                      std::string(menu_speed ? menu_speed : "") + "\n" + line(exe);
   for (const auto &p : inputs)
     stamp += line(p);
   return stamp;
@@ -2317,6 +2328,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
   }
   // After the menu logos: the scorebugs' logos were redrawn into the generated copies.
   PrepareSpectateAssets(root, cache);
+  PrepareMenuSpeedAssets(root, cache);
   try {
     // After the menu logos: the card's emblem was redrawn into the generated copy.
     const std::filesystem::path card =
@@ -2368,9 +2380,15 @@ void WriteNotification(const std::filesystem::path &root, const std::filesystem:
     const std::filesystem::path notification =
         "fe/ion/game/components/nhl_proshopnotification.big";
     // A recent ranked game replaces the welcome: a promotion, or the rating change.
+    // Only an answer already in: the loose tree records every file's size when it
+    // mounts, right after this, so the file must not change later.
     std::string text = "Welcome to rinkside!";
-    if (const char *name = std::getenv("NHL_PROFILE_NAME"); name && *name)
-      if (auto ranked = nhl::name_tags::LastRankedMessage(name)) text = *ranked;
+    if (g_ranked_message.valid() &&
+        g_ranked_message.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      if (auto ranked = g_ranked_message.get()) text = *ranked;
+    } else if (g_ranked_message.valid()) {
+      REXLOG_INFO("[branding] last ranked game not fetched yet: the welcome is shown");
+    }
     Write(cache / notification, WithWelcomeMessage(Source(root, notification), text));
     REXLOG_INFO("[branding] menu notification: {}", text);
   } catch (const std::exception &e) {
@@ -2379,6 +2397,15 @@ void WriteNotification(const std::filesystem::path &root, const std::filesystem:
 }
 
 } // namespace
+void StartWelcomeFetch() {
+  const char *name = std::getenv("NHL_PROFILE_NAME");
+  if (!name || !*name)
+    return;
+  std::packaged_task<std::optional<std::string>()> task(
+      [user = std::string(name)] { return nhl::name_tags::LastRankedMessage(user); });
+  g_ranked_message = task.get_future();
+  std::thread(std::move(task)).detach();
+}
 void PrepareAssets(const std::filesystem::path &root,
                    const std::filesystem::path &cache) {
   auto stamp_path = cache;

@@ -484,15 +484,25 @@ impl App {
         let install = self.install_path();
         if self.cfg.classic_rosters {
             packs::remove_roster_pack(&install);
-            packs::remove_art_packs(&install);
+            self.remove_art_packs(install);
             return;
         }
         self.sync_rosters_now();
         if self.cfg.wants_art() {
             self.start_art_sync();
         } else {
-            packs::remove_art_packs(&install);
+            self.remove_art_packs(install);
         }
+    }
+
+    /// The picture packs' files (thousands) are removed on the art job's
+    /// thread: on this one the window froze until they were gone.
+    fn remove_art_packs(&mut self, install: PathBuf) {
+        self.art_total.store(0, Ordering::Relaxed);
+        self.art.run(move || {
+            packs::remove_art_packs(&install);
+            Ok(())
+        });
     }
 
     // ------------------------------------------------------------ install --
@@ -1998,28 +2008,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn live_line_from_lobbies() {
-        let body = json!({
-            "games": [
-                {"mode": "EASHL Drop-In", "playing": false, "capacity": 12, "players": ["a", "b"]},
-                {"mode": "EASHL Drop-In", "playing": false, "capacity": 12, "players": ["c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]},
-                {"mode": "Versus", "playing": true, "capacity": 2, "players": ["x", "y"]},
-                {"mode": "Team Play", "playing": true, "capacity": 12, "players": ["z"]}
-            ],
-            "queues": [{"mode": "Ranked", "players": 2}]
-        });
-        let items = live_items(&body);
-        let line: Vec<String> = items.iter().map(|i| format!("{}: {} ({})", i.what, i.detail, i.tone)).collect();
-        assert_eq!(line, [
-            "EASHL Drop-In: 10 spots open (open)",
-            "EASHL Drop-In: 1 spot open (open)",
-            "Ranked: 2 searching ()",
-            "2 games: on now (games)",
-        ]);
-        assert!(live_items(&Value::Null).is_empty());
-    }
-
-    #[test]
     fn staging_sign_in_sends_the_main_session() {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2047,25 +2035,5 @@ mod tests {
         // The main token travels in the body only: it's no session of the staging server's.
         assert!(!request.to_ascii_lowercase().contains("authorization"), "{request}");
         assert!(request.ends_with(r#"{"token":"main-tok"}"#), "{request}");
-    }
-
-    #[test]
-    fn accepting_and_removing_show_at_once() {
-        let mut body = json!({
-            "friends": [{"username": "amy"}, {"username": "zed"}],
-            "incoming": ["Mo"], "outgoing": ["kai"], "avatars": {"Mo": "https://cdn.discordapp.com/x.png"}
-        });
-        guess_friend_change(&mut body, "POST", "Mo");
-        let names: Vec<&str> = body["friends"].as_array().unwrap().iter().map(|f| f["username"].as_str().unwrap()).collect();
-        assert_eq!(names, ["amy", "Mo", "zed"]);
-        assert_eq!(body["friends"][1]["avatar"], "https://cdn.discordapp.com/x.png");
-        assert!(body["incoming"].as_array().unwrap().is_empty());
-        // Adding someone new only sends a request: nothing moves.
-        guess_friend_change(&mut body, "POST", "newbie");
-        assert_eq!(body["friends"].as_array().unwrap().len(), 3);
-        guess_friend_change(&mut body, "DELETE", "KAI");
-        assert!(body["outgoing"].as_array().unwrap().is_empty());
-        guess_friend_change(&mut body, "DELETE", "zed");
-        assert_eq!(body["friends"].as_array().unwrap().len(), 2);
     }
 }

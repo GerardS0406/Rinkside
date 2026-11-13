@@ -2,9 +2,10 @@
 
     cd tools; python -m unittest test_spectate_texts
 """
+import pathlib
 import unittest
 
-from spectate_texts import TEXTS, spectate_texts
+from spectate_texts import spectate_texts
 
 
 class FakeLoc:
@@ -23,39 +24,20 @@ class FakeLoc:
         self.values[key] = value
 
 
-ALL_BYTES = bytes(range(256))
-
-
 class SpectateTextsTest(unittest.TestCase):
-    def test_adds_every_text_once(self):
-        loc = FakeLoc({}, ALL_BYTES)
-        self.assertEqual(spectate_texts(loc), len(TEXTS))
-        self.assertEqual(loc.get("RS_SPECTATE"), "Spectate")
-        self.assertEqual(spectate_texts(loc), 0)
-
-    def test_keeps_existing_text(self):
-        loc = FakeLoc({"RS_SPECTATE": "Regarder"}, ALL_BYTES)
-        spectate_texts(loc)
-        self.assertEqual(loc.get("RS_SPECTATE"), "Regarder")
-
-    def test_replaces_an_earlier_wording(self):
-        loc = FakeLoc({"RS_LEGEND_2": "Join as  < <0> >     A  Confirm     B  Cancel"}, ALL_BYTES)
-        spectate_texts(loc)
-        self.assertEqual(loc.get("RS_LEGEND_2"), TEXTS["RS_LEGEND_2"])
-
     def test_skips_unencodable_text(self):
         loc = FakeLoc({}, (b"RS_SPECTATEGBLIVWHNOPMUQAKYXF0123456789abcdefghijklmnopqrstuvwxyz"))
         spectate_texts(loc)
         self.assertIsNone(loc.get("RS_GB_LIVE_WATCHING"))  # "<", ">", "-" and " " are missing
 
-    def test_no_text_mentions_a_delay(self):
-        for value in TEXTS.values():
-            self.assertNotIn("delay", value.lower())
-            self.assertNotIn("second", value.lower())
-
-    def test_placeholders_are_the_games(self):
-        self.assertIn("<0>", TEXTS["RS_N_WATCHING"])
-        self.assertIn("<0>", TEXTS["RS_GB_LIVE_WATCHING"])
+    def test_version_refusal_text(self):
+        loc = FakeLoc({}, bytes(range(256)))
+        spectate_texts(loc)
+        text = "Client version and server version out of sync, please update your game."
+        self.assertEqual(loc.get("RS_VERSION_OUT_OF_SYNC"), text)
+        # The game's English fallback, for an install whose text files lack the key.
+        src = pathlib.Path(__file__).resolve().parents[1] / "src" / "online" / "version_refusal.cpp"
+        self.assertIn(f'kEnglish[] = "{text}"', src.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

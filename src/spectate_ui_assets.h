@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace nhl::branding {
@@ -28,6 +29,10 @@ struct SpectateState {
   int legend = 0, legend_arg = -1;
   // Choosing (legend 2): the team of legend_arg (RS_TEAM_<n>, 0 home) and its humans now.
   int legend_team = 0, legend_humans = 0;
+  // The update notice for the scorebug's drop-down message (title: text); notice_id grows
+  // with each new text and is 0 while there is none.
+  int notice_id = 0;
+  std::string notice;
   bool operator==(const SpectateState &) const = default;
 };
 

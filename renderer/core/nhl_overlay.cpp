@@ -30,7 +30,9 @@
 #include "src/account.h"
 #include "src/online/online.h"
 #include "src/frame_pacing.h"
+#include "src/language.h"
 #include "src/live_score.h"
+#include "src/menu_probe.h"
 #include "src/voice.h"
 
 namespace {
@@ -315,7 +317,10 @@ void NhlEnhancementsDialog::UpdatePresentStats() {
   // counted one.
   ++present_window_paints_;
   const uint64_t swaps = perf_ ? perf_().swaps_live : 0;
+  static uint32_t probe_paints = 0;  // repaints that showed the same swap again
   if (swaps != last_present_swaps_ || !perf_) {
+    nhl::menu_probe::Log("present {} {}", swaps, probe_paints);
+    probe_paints = 0;
     last_present_swaps_ = swaps;
     nhl::graphics::NotePresentedSwap(swaps);
     const double frame_ms =
@@ -323,6 +328,8 @@ void NhlEnhancementsDialog::UpdatePresentStats() {
     last_present_ = now;
     present_window_max_ms_ = std::max(present_window_max_ms_, frame_ms);
     ++present_window_frames_;
+  } else {
+    ++probe_paints;
   }
   const double elapsed = std::chrono::duration<double>(now - present_window_start_).count();
   if (elapsed >= 1.0) {
@@ -893,6 +900,15 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       nhl::SaveMenuPlace(menu_place_);
       menu_display_[0] = 0.0f;  // centred at the normal size from the next frame
     }
+    RowEnd();
+  }
+
+  rinkside::Section("Language");
+  {
+    bool ask = !nhl::language::Remembered();
+    RowBegin("Ask at launch", "On: the game asks for the language at the next launch. Off: it keeps the last one.",
+             ToggleWidth());
+    if (rinkside::Toggle("##ask_language", &ask)) nhl::language::Remember(!ask);
     RowEnd();
   }
 
