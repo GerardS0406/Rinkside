@@ -160,31 +160,6 @@ function Draws([int]$n) {
     if ($m) { [int]$m.Groups[1].Value } else { 0 }
 }
 function Check { if ($clock.Elapsed.TotalSeconds -ge $Budget) { throw "over the $Budget s budget" } }
-# The whole window of copy n as the player sees it, overlay included (the dev pad's "shot" is the
-# game's frame alone): PrintWindow with PW_RENDERFULLCONTENT.
-Add-Type -AssemblyName System.Drawing
-Add-Type @"
-using System; using System.Runtime.InteropServices;
-public static class RigWin {
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
-}
-"@
-function WindowShot([int]$n, [string]$path) {
-    try {
-        $p = Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*nhllegacy_p$n.log*" } | Select-Object -First 1
-        if (-not $p) { return }
-        $h = (Get-Process -Id $p.ProcessId).MainWindowHandle
-        $r = New-Object RigWin+RECT
-        if (-not [RigWin]::GetWindowRect($h, [ref]$r)) { return }
-        $bmp = New-Object System.Drawing.Bitmap ([Math]::Max(1, $r.R - $r.L)), ([Math]::Max(1, $r.B - $r.T))
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
-        $dc = $g.GetHdc(); [void][RigWin]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
-        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
-    } catch { Say "window shot $n failed: $_" }
-}
-
 # The observer (-Observer): mint it for Player1's game, then start copy 3 with C4's env (and the
 # -Env already in this session). Its relay is reached on loopback: the answer names the
 # provider's public address, which this PC may not reach itself.
@@ -231,7 +206,7 @@ function ObserverShot {
 }
 $obsStarted = $false
 $stratSent = $false
-$noticeShot = $false
+$joinNoticeShot = $false
 $duringNext = 0
 $joinStartAt = -1
 $playsAt = -1
@@ -245,7 +220,11 @@ $pmSent = $false
 $p3MenuAt = -1
 function P3ToMenu {
     if (-not $watch -or $p3MenuAt -ge 0 -or -not (Blaze "Player3: logged in")) { return }
-    Send 3 @("wait 8000", "A", "wait 4000", "shot p_03_main")
+    if ($gated) {
+        if ((LogFrom 3 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete") { return }
+        Go "Player3 in the main menu" 3 @("shot p_02_welcome", "A") "Flow menu change: true"
+        Send 3 @("shot p_03_main")
+    } else { Send 3 @("wait 8000", "A", "wait 4000", "shot p_03_main") }
     $script:p3MenuAt = $clock.Elapsed.TotalSeconds
 }
 # Then it presses Watch on the website (the match server's POST /api/spectate).
@@ -374,14 +353,13 @@ function NoticeShots {
         }
     }
 }
-# Team Play from the main menu: EA SPORTS Hockey League (4 down) > Lobby (1 down) > Team Play Lobby (1 down).
+# Team Play from the main menu (0.25: Play, Leaderboards, Lobby; as scripts/three_humans.ps1):
+# Lobby (2 down) > the room list > Team Play Lobby (the first room).
 function ToRoom([int[]]$who) {
     # The main menu drops presses for a moment after it shows ("Flow menu change: true").
-    foreach ($i in 1..4) { Press $who "DOWN" "mainMenuItems::handleEvent" }
-    Go "EA SPORTS Hockey League" $who @("A") "\[asset-open\] \S*\\clubcampusmenu\.big[\s\S]*Flow menu change: true"
-    Go "the room list" $who @("wait 1200", "DOWN", "wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
-    Press $who "DOWN" "RoomListScreen\] localEventHandler_Navigating: keyCode = 40,"
-    Go "in the room" $who @("shot p_04_rooms", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
+    foreach ($i in 1..2) { Press $who "DOWN" "mainMenuItems::handleEvent" }
+    Go "the room list" $who @("wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
+    Go "in the room" $who @("shot p_04_rooms", "wait 1500", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
 }
 # Presses $button on each copy until its log shows $handled (a press can come too early and be
 # dropped), so a dropped press is retried instead of shifting every later one.
@@ -566,7 +544,7 @@ try {
     $env:NHL_FPS_CAP = "60"
     # The menu gates read the front end's trace. Fast boot (~12 s less to the title) only when
     # every copy's profile is past the first-run prompts (it never ends before them).
-    if ($gated) { $env:NHL_APT_TRACE = "1" }
+    if ($gated) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1" }   # the gates read both
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
@@ -753,7 +731,18 @@ try {
         P3ToMenu
         if ($watch -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and
             $p3MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10) {
-            if ($JoinFromLobby) {
+            if ($JoinFromLobby -and $gated) {
+                # As Player2 joined: the room, Player1 (in the match) > Join Game Session > OK, each
+                # press once the screen takes it.
+                $script:joinStartAt = $clock.Elapsed.TotalSeconds
+                ToRoom 3
+                Go "Player3's game menu" 3 @("shot p3_lb_1_room", "A") "\[asset-open\] \S*\\actionpopup\.big"
+                Go "Player3's join prompt" 3 @("shot p3_lb_2_member", "A") "Flow popup change: true"
+                Send 3 @("shot p3_lb_3_join", "A", "wait 8000", "shot p3_lb_4_joined")
+                $script:obsStarted = $true
+                $script:obsShotAt = $clock.Elapsed.TotalSeconds
+                Say "Player3 asked to join mid-game from the Team Play Lobby room"
+            } elseif ($JoinFromLobby) {
                 # From the main menu (P3ToMenu) to the Team Play Lobby room, as the players went.
                 # Longer gaps between Player3's presses: on a busy PC a DOWN 0.8 s after the last was
                 # sometimes lost and the walk ended in Search Clubs (runs 69, 76).
@@ -781,15 +770,15 @@ try {
         if ($watch -and $joinStartAt -ge 0) {
             $since = [int]($clock.Elapsed.TotalSeconds - $joinStartAt)
             if ($since -le 120 -and $since -ge $duringNext) {
-                foreach ($n in 1, 2) { WindowShot $n (Join-Path $shots "p$($n)_during_$since.png") }
+                foreach ($n in 1, 2) { WindowShot $n "during_$since" }
                 $script:duringNext = $since + 10
             }
         }
         # The "<gamertag> joined the match" card (top right, 6 s) on every copy.
-        if ($watch -and -not $noticeShot -and (Blaze "plays in slot")) {
+        if ($watch -and -not $joinNoticeShot -and (Blaze "plays in slot")) {
             Pause 1.5
-            foreach ($n in 1, 2, 3) { WindowShot $n (Join-Path $shots "p$($n)_notice.png") }
-            $script:noticeShot = $true
+            foreach ($n in 1, 2, 3) { WindowShot $n "joined" }
+            $script:joinNoticeShot = $true
         }
         if ($JoinerStrategy -and -not $stratSent -and (Blaze "plays in slot")) {
             $calls = @("wait 15000", "shot p_strat_0")
