@@ -1,5 +1,5 @@
 param([int]$WaitSeconds = 45, [string]$RtPath = "rov",
-      [string]$Dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk",
+      [string]$Dir = "$PSScriptRoot\..\..\out\build\win-amd64-vk",
       [string]$ShotName = "vk_window_shot.png",
       [switch]$Baseline)  # -Baseline = D3D12 default path (no NHL_VK_BACKEND)
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
@@ -19,7 +19,7 @@ Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 Remove-Item env:NHL_VK_BACKEND -ErrorAction SilentlyContinue
 if (-not $Baseline) { $env:NHL_VK_BACKEND = "1"; $env:NHL_VK_RT_PATH = $RtPath }
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru
 Start-Sleep -Seconds $WaitSeconds
 if ($p.HasExited) { Write-Output "PROCESS EXITED EARLY"; return }

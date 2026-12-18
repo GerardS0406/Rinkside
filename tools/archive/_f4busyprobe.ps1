@@ -15,7 +15,7 @@
 #   Second line (needs NHL_HIGHCUT_PROFILE, which is on here) splits CPU-busy into
 #   our RenderBetaOwnedDraw vs SDK-PM4-decode(+other).
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk-ffx"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-vk-ffx"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 # Force the D3D12 backend (beta takeover needs it; the build auto-forces VK otherwise).
@@ -33,7 +33,7 @@ $env:NHL_HIGHCUT_FRAME_CAPTURE = "1"
 $env:NHL_HIGHCUT_PROFILE       = "1"   # producer in-function bucket split (translate/untile/packet/gap)
 $env:NHL_HIGHCUT_PERF          = "1"   # plume render cost
 $env:NHL_HIGHCUT_BUSYPROBE     = "1"   # <-- the F-4 decision probe (CPU-busy vs blocked)
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru
 Write-Output "GAME LAUNCHED (pid $($p.Id))."
 Write-Output "==> DRIVE INTO A GAME and HOLD in dense gameplay ~30s+, then CLOSE the game window."

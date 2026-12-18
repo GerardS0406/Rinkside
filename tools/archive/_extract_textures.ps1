@@ -21,13 +21,13 @@
 # the game with the loose overlay (NHL_VK_BACKEND / normal launch). BuildSynth
 # re-synthesizes the .rx2 from your .dds at load.
 param(
-  [string]$GameData  = "H:\Emulators\games\XBOX\NHL Legacy - Vanilla",
+  [string]$GameData  = $(if ($env:NHL_GAME_ROOT) { $env:NHL_GAME_ROOT } else { "$PSScriptRoot\..\..\out\game" }),
   [string]$Out       = "",
   [string]$Rendering = "",
   [string]$Fe        = ""
 )
 $ErrorActionPreference = "Stop"
-$studio = "e:\Repositories\nhl-database-studio"
+$studio = "$PSScriptRoot\..\..\..\nhl-database-studio"
 $cli    = "$studio\target\release\export_textures_cli.exe"
 
 if ($Rendering -eq "") { $Rendering = Join-Path $GameData "_compiled\rendering" }

@@ -4,7 +4,7 @@
 # (START from the legal screen on) and screenshot it. Launch 2 must also load the string table
 # (fe\loc\nhl_<language>.db) launch 1 switched to, and launch 1's must not be English.
 #
-#   powershell -File tools\e2e\language_test.ps1 -GameRoot "D:\NHL Legacy\game" -Dir <run dir>
+#   powershell -File tools\e2e\language_test.ps1 -GameRoot "out\game" -Dir <run dir>
 #     -Exe <path>   build to test (default: the optimized build)
 #     -Right <n>    RIGHT presses at the picker before A (default 1: the next language)
 #     -Lock <file>  game window lock, created exclusively, deleted at the end ("" = none)
@@ -16,7 +16,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Dir,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [int]$Right = 1,
-    [string]$Lock = "D:\rinkside-wt\game-run.lock",
+    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1"),
     [int]$TimeoutSec = 150
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)

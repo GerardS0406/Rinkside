@@ -423,7 +423,7 @@ path is Vulkan (`NHL_VK_*`).
 | `NHL_BETA_PROBE_ADDR` | `0x...`: probe a specific guest address instead of scanning |
 | `NHL_BETA_PROBE_INVALIDATE` | Force the invalidation (control) |
 | `NHL_BETA_INJECT` | `<addr>=<relpath.rx2>[:slot];...`: loose-asset texture injection (replay only) |
-| `NHL_BETA_INJECT_ROOT`, `NHL_BETA_INJECT_SIDECAR`, `NHL_BETA_INJECT_ALLOW_LINEAR`, `NHL_BETA_INJECT_SWAP16` | Injection root, sidecar json (or auto `<xtr>.inject.json`), allow LINEAR slots, 16-bit-pair swap |
+| `NHL_BETA_INJECT_ROOT`, `NHL_BETA_INJECT_SIDECAR`, `NHL_BETA_INJECT_ALLOW_LINEAR`, `NHL_BETA_INJECT_SWAP16` | Injection root (defaults to `game/_compiled` under the working directory), sidecar json (or auto `<xtr>.inject.json`), allow LINEAR slots, 16-bit-pair swap |
 
 ### High-cut / plume path (renderer side)
 

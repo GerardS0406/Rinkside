@@ -2,14 +2,14 @@ param([string]$Label = "scene", [int]$Seconds = 45)
 # C-5 BROADER-SCENE AUDIT. Render the CURRENT capture (whatever _c5dump last produced) headless to a
 # PNG and run the automated renderer checks. Run after each _c5dump of a different scene to confirm
 # equipment + shadows + HUD hold across views:  .\_audit.ps1 -Label openice
-$root = "e:\Repositories\nhl-legacy-recomp"
+$root = "$PSScriptRoot\..\.."
 $dir  = "$root\out\build\win-amd64-relwithdebinfo"
 $png  = "$dir\_audit_$Label.png"
-Get-ChildItem env: | Where-Object Name -like 'NHL_*' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+Get-ChildItem env: | Where-Object { $_.Name -like 'NHL_*' -and $_.Name -ne 'NHL_GAME_ROOT' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
 $env:NHL_HIGHCUT_C5_SHOT = $png
 Remove-Item $png -ErrorAction SilentlyContinue
 Write-Output "=== AUDIT '$Label' : rendering current capture headless ==="
-& "$root\_c5render.ps1" -Seconds $Seconds 2>&1 | Select-Object -Last 3
+& "$PSScriptRoot\_c5render.ps1" -Seconds $Seconds 2>&1 | Select-Object -Last 3
 $log = (Get-ChildItem "$dir\logs\*.log" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 Write-Output "--- draws / primary surface ---"
 Select-String -Path $log -Pattern 'loaded \d+ renderable|PRIMARY surface =' | Select-Object -Last 2 | ForEach-Object { ($_.Line -split '\] ')[-1] }

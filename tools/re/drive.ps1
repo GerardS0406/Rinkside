@@ -1,8 +1,10 @@
 # Vision-guided menu driver: boot, then send a scripted key sequence with a
 # screenshot after each step. Usage: drive.ps1 "<keys;pauseSec;label>|..."
-param([string]$script, [int]$bootWait = 42, [string]$tag = "drive")
-$exe = "E:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo\nhllegacy.exe"
-$game = "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"
+param([string]$script, [int]$bootWait = 42, [string]$tag = "drive",
+      [string]$Exe = (Join-Path $PSScriptRoot "..\..\out\build\win-amd64-vk-ffx\nhllegacy.exe"),
+      [string]$Game = $env:NHL_GAME_ROOT)
+if (-not $Game) { $Game = Join-Path $PSScriptRoot "..\..\out\game" }
+$Game = (Resolve-Path -LiteralPath $Game -ErrorAction Stop).Path
 $out = $env:TEMP
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms

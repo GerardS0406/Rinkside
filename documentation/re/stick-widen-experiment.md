@@ -51,8 +51,8 @@ requests for that player:
 1. Launch the game against the Vanilla root with the asset-open log on, e.g.:
    ```powershell
    $env:NHL_LOG_ASSET_OPENS = "1"
-   & "E:\Repositories\nhl-legacy-recomp\out\build\<your-build>\nhllegacy.exe" `
-       --game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"
+   & ".\out\build\<your-build>\nhllegacy.exe" `
+       --game_data_root ".\out\game"
    ```
    (or edit `tools/re/drive.ps1`, which already points at the Vanilla root, and set
    the env var before it launches).
@@ -95,6 +95,6 @@ should request the 200-or-72 asset.
 ## Restore (undo everything)
 
 ```powershell
-& "E:\Repositories\nhl-legacy-recomp\tools\stick_widen\restore.ps1"
+.\tools\stick_widen\restore.ps1 -GameRoot .\out\game
 ```
 Restores `nhlng.db` from the backup and removes the two staged assets.

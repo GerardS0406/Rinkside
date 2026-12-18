@@ -22,19 +22,20 @@
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\otp_card.ps1 -Out <dir> [-GameRoot <game>]
 #   -Exe <path>      game program, relative to the repo (default: the dev build)
 #   -PgBin <dir>     PostgreSQL bin folder (initdb, pg_ctl, createdb, psql)
-#   -Lock <file>     game window lock (default D:\rinkside-wt\game-run.lock)
+#   -Lock <file>     game window lock (default %TEMP%\RinkSide-game-run.lock)
 # <Out>\summary.txt ends with PASS/FAIL per check.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
     [string]$GameRoot = "",
-    [string]$PgBin = "C:\Users\vezin\Downloads\pgsql-portable\pgsql\bin",
+    [string]$PgBin = $env:PG_BIN,
     [int]$PgPort = 55433,
     [switch]$ServerOnly,
-    [string]$Lock = "D:\rinkside-wt\game-run.lock",
+    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1"),
     [int]$Budget = 420
 )
 $ErrorActionPreference = "Stop"
+$PgBin = & "$PSScriptRoot\..\tests\postgres_bin.ps1" -PgBin $PgBin
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $ol = Join-Path $repo "out\online-local"
 $blazeLog = Join-Path $repo "out\online-test\blaze\blaze.log"

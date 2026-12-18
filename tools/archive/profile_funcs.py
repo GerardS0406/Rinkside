@@ -3,7 +3,7 @@
 to find the VP6 inverse-transform / dequant kernel among codec vtable methods."""
 import os, re, sys, glob
 
-GEN = "E:/Repositories/nhl-legacy-recomp/generated/default"
+GEN = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../generated/default"))
 
 # Build an index: function name -> (file, start_line, end_line)
 def body(fnname):

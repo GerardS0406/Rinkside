@@ -11,14 +11,14 @@
 #   powershell -ExecutionPolicy Bypass -File tools/e2e/four_on_a_side.ps1 -Out <dir> -GameRoot <game> -Format 3
 #   -Exe <path>      game program, relative to the repo (default: the optimized build)
 #   -GameRoot <dir>  game files; its _mods must come from this checkout's tools/content/ui_patch.py
-#   -Lock <file>     game window lock (default D:/rinkside-wt/game-run.lock)
+#   -Lock <file>     game window lock (default %TEMP%\RinkSide-game-run.lock)
 # <Out>/summary.txt ends with PASS/FAIL per check; screenshots and logs land in <Out>.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$GameRoot = "",
     [ValidateSet("5", "3")][string]$Format = "5",
-    [string]$Lock = "D:\rinkside-wt\game-run.lock",
+    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1"),
     [int]$Budget = 420,
     [int]$Light = 1
 )

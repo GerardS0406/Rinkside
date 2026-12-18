@@ -161,7 +161,7 @@ if (Test-Path $pids) {
     }
     Remove-Item $pids
 }
-# "$repo\*": not the copies of a sibling checkout (D:\rinkside-wt\..., D:\rinkside-view\...).
+# "$repo\*": not the copies of a sibling checkout.
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo\*" } |
     Stop-Process -ErrorAction SilentlyContinue
 if ($Stop) { Write-Host "[online-test] stopped"; return }

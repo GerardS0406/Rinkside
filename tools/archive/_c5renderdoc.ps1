@@ -4,14 +4,14 @@ param(
   [int]$Draw = 375,
   [switch]$FullFrame,        # render the whole frame instead of one draw
   [int]$Seconds = 600,       # how long to leave the game open for you to F12 (then it auto-closes)
-  [string]$RenderDoc = "E:\Personal Projects\NHL Modding Studio\Tools\Graphic Editors\RenderDoc_1.44_64\RenderDoc_1.44_64"
+  [string]$RenderDoc = "$env:ProgramFiles\RenderDoc"
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # C-5d.3 RENDERDOC CAPTURE - run the C-5 plume replay with RenderDoc's VULKAN layer enabled (via env,
 # NO admin / system registration needed), so the skinned VS can be inspected live. This hooks ONLY the
 # plume Vulkan instance - the game's D3D12 (rexglue) is untouched. The 'NHL high-cut (plume Vulkan)'
 # window shows a RenderDoc overlay; press F12 there to capture one frame.
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-relwithdebinfo"
 $rdjson = Join-Path $RenderDoc "renderdoc.json"
 if (-not (Test-Path $rdjson))  { Write-Error "renderdoc.json not found at: $rdjson  (pass -RenderDoc <folder>)"; exit 1 }
 if (-not (Test-Path "$dir\highcut_frame.count")) { Write-Error "no captured frame ($dir\highcut_frame.count) - run _c5dump.ps1 first"; exit 1 }
@@ -41,7 +41,7 @@ $env:VK_LAYER_PATH = $RenderDoc                         # where renderdoc.json +
 $env:VK_INSTANCE_LAYERS = "VK_LAYER_RENDERDOC_Capture"  # name from renderdoc.json
 $env:ENABLE_VULKAN_RENDERDOC_CAPTURE = "1"              # the layer's enable_environment
 
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru `
        -RedirectStandardError "$dir\c5rdc_stderr.log" -RedirectStandardOutput "$dir\c5rdc_stdout.log"
 Write-Output ""

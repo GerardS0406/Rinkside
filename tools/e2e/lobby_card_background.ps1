@@ -10,7 +10,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\lobby_card_background.ps1 -Out <dir>
 #   -Exe <path>      game program, relative to the repo (default: the FFX build)
 #   -GameRoot <dir>  game files (default: the game folder beside the program)
-#   -Lock <file>     game window lock (default D:\rinkside-wt\game-run.lock)
+#   -Lock <file>     game window lock (default %TEMP%\RinkSide-game-run.lock)
 #   -Window <WxH>    the copies' window size (default 1280x720, otherwise light settings; "" for the
 #                    light 640x360 window, where the overlay's art and the game image don't line up,
 #                    for the existing gamertag pictures too, so the picture checks can't be trusted)
@@ -19,7 +19,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
     [string]$GameRoot = "",
-    [string]$Lock = "D:\rinkside-wt\game-run.lock",
+    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1"),
     [string]$Window = "1280x720",
     [int]$Budget = 300
 )

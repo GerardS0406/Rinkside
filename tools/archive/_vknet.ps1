@@ -14,7 +14,7 @@ if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL
 # gameplay scene with a NET on screen, leave it for a few seconds, then close the
 # game (or run the read-back command this prints). The [nhl-vk-draw] line carries
 # the net's raw render-state regs (RB_BLENDCONTROL0 / RB_COLORCONTROL / alpha_ref).
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-vk"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 foreach ($k in @("NHL_BACKEND","NHL_BETA_TAKEOVER","NHL_BETA_LIVE","NHL_HIGHCUT",
@@ -36,7 +36,7 @@ if ($SkipAddr)      { $env:NHL_VK_SKIP_ADDR = $SkipAddr; Write-Output "EXPERIMEN
 if ($NoBlend)       { $env:NHL_VK_NET_NOBLEND = "1";     Write-Output "EXPERIMENT: force identity blend on net-like draws" }
 if (-not [double]::IsNaN($Ref)) { $env:NHL_VK_NET_REF = "$Ref"; Write-Output "EXPERIMENT: net alpha-test ref = $Ref" }
 if (-not [double]::IsNaN($ForceAt)) { $env:NHL_VK_NET_FORCE_AT = "$ForceAt"; Write-Output "EXPERIMENT: replace net alpha-to-coverage with alpha-test @ $ForceAt" }
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru
 Write-Output "GAME LAUNCHED (pid $($p.Id)). Drive to gameplay with a NET on screen, then CLOSE the game."
 Write-Output "This window will print the net's render-state regs once the game exits..."

@@ -6,10 +6,11 @@ and prints mean RGB + a coarse "is it flat?" signal so we can spot the real menu
 
 Usage: py -3.10 decode_fb.py [W H]   (defaults 1280 720)
 """
+import os
 import sys, os
 from PIL import Image
 
-OUT = r"e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
+OUT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../out/build/win-amd64-relwithdebinfo"))
 W = int(sys.argv[1]) if len(sys.argv) > 1 else 1280
 H = int(sys.argv[2]) if len(sys.argv) > 2 else 720
 AW = (W + 31) & ~31

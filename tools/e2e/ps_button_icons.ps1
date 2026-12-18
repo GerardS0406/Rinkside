@@ -15,7 +15,7 @@ param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [Parameter(Mandatory = $true)][string]$Dir,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
-    [string]$Lock = "D:\rinkside-wt\game-run.lock",
+    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1"),
     [int]$TimeoutSec = 150
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)

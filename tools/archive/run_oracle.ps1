@@ -9,7 +9,7 @@ param(
   [int]$MaxWaitSec = 240
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-relwithdebinfo"
 $png = "$dir\live_frame.png"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 300
@@ -24,7 +24,7 @@ foreach ($k in @("NHL_BETA_TAKEOVER","NHL_BETA_EDRAM","NHL_BETA_DEPTH","NHL_BETA
   Remove-Item "env:$k" -ErrorAction SilentlyContinue
 }
 
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru -NoNewWindow -RedirectStandardError "$dir\run_stderr.log" -RedirectStandardOutput "$dir\run_stdout.log"
 $deadline = (Get-Date).AddSeconds($MaxWaitSec)
 $done = $false

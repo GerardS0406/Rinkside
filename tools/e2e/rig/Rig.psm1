@@ -54,7 +54,7 @@ $ErrorActionPreference = "Stop"
 $script:R = $null
 
 # Begins a run: clock, <Out>, summary.txt, lock, crash folder baseline.
-#   -Lock: lock file; not passed = $env:RINKSIDE_RIG_LOCK, else D:\rinkside-wt\game-run.lock;
+#   -Lock: lock file; not passed = $env:RINKSIDE_RIG_LOCK, else %TEMP%\RinkSide-game-run.lock;
 #          "" = no lock (rigs without game windows)
 #   -CrashDir: where crash files appear; default <exe folder>\logs when -Exe is given
 #   -OnStuck: run when a wait times out (e.g. { Both @("shot p_99_stuck"); Start-Sleep 2 })
@@ -73,7 +73,7 @@ function Start-Rig {
     )
     New-Item -ItemType Directory -Force $Out | Out-Null
     if (-not $PSBoundParameters.ContainsKey("Lock")) {
-        $Lock = if ($env:RINKSIDE_RIG_LOCK) { $env:RINKSIDE_RIG_LOCK } else { "D:\rinkside-wt\game-run.lock" }
+        $Lock = & "$PSScriptRoot\default_lock.ps1"
     }
     if (-not $CrashDir -and $Exe) { $CrashDir = Join-Path (Split-Path $Exe) "logs" }
     $script:R = @{

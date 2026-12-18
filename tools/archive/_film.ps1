@@ -1,18 +1,18 @@
 param([int]$Seconds = 240, [int]$Every = 20)
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
-# FILMSTRIP driver (restart §5.2) — runs the LIVE co-run exactly like _live.ps1, but also dumps the
+# FILMSTRIP driver (restart `5.2) — runs the LIVE co-run exactly like _live.ps1, but also dumps the
 # plume swapchain to out\...\live_shots\f<frame>.png every $Every guest frames, so a whole run becomes a
 # sequence of readable PNGs (one per ~screen). Drive through boot/menu/CAP/loading/gameplay after F10;
 # afterwards inspect live_shots\ to SEE what plume renders screen-by-screen. PARITY-debugging prerequisite.
 #
 # USE: launch, press F10 at a live scene to arm the takeover, then NAVIGATE the game through the screens
 # you want to inspect. The filmstrip captures whatever the plume window shows.
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-relwithdebinfo"
 $shots = "$dir\live_shots"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 if (Test-Path $shots) { Remove-Item "$shots\*" -Force -ErrorAction SilentlyContinue } else { New-Item -ItemType Directory -Path $shots | Out-Null }
-Get-ChildItem env: | Where-Object Name -like 'NHL_*' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+Get-ChildItem env: | Where-Object { $_.Name -like 'NHL_*' -and $_.Name -ne 'NHL_GAME_ROOT' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
 # Producer (beta takeover, builds packets) :
 $env:NHL_BACKEND = "beta"; $env:NHL_BETA_TAKEOVER = "1"; $env:NHL_BETA_LIVE = "1"
 $env:NHL_BETA_FLAT = "1"; $env:NHL_BETA_DEPTH = "1"
@@ -28,7 +28,7 @@ $env:NHL_HIGHCUT_FILMSTRIP_EVERY = "$Every"
 # Profiler: logs [highcut-perf] live FPS + per-section producer cost (translate/untile/packet) every 60
 # committed frames, so the freeze fix is measured on REAL gameplay.
 $env:NHL_HIGHCUT_PROFILE = "1"
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru -NoNewWindow -RedirectStandardError "$dir\live_stderr.log" -RedirectStandardOutput "$dir\live_stdout.log"
 Write-Output "GAME LAUNCHED (pid $($p.Id)). Press F10 at a live scene, then navigate the screens you want to inspect."
 Write-Output "FILMSTRIP -> $shots  (every $Every frames)"

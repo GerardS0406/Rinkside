@@ -2,7 +2,7 @@
 # gets to the main menu as launch_time.ps1 does, walks a fixed menu route with the scripted
 # pad (NHL_DEV_PAD, shared/diagnostics/dev_pad.cpp) and summarizes it with tools/analysis/menu_bench.py.
 #
-#   powershell -File tools\e2e\menu_bench.ps1 -GameRoot "D:\NHL Legacy\game" -Dir <runs dir>
+#   powershell -File tools\e2e\menu_bench.ps1 -GameRoot "out\game" -Dir <runs dir>
 #     -Exe <path>       build to measure (default: the optimized build)
 #     -FpsCap <n|-1>    NHL_FPS_CAP (default 144; -1 = uncapped)
 #     -Display <0|1|2>  windowed, borderless or exclusive fullscreen (written to the

@@ -11,7 +11,7 @@ from public source. Everything below was verified against the public SDK repo on
 |---|---|---|
 | ReXGlue SDK source | `tools/build/setup_sdk.ps1` fetches it | Public: <https://github.com/rexglue/rexglue-sdk> (BSD-3). Pinned to `bd9b5191` (= v0.8.1.31-dev, nightly-20260603) — the exact snapshot this port was developed against. |
 | Title patch for the SDK | `tools/sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch` | Applied by `setup_sdk.ps1`. Regenerated from the original `documentation/archive/rexglue-vulkan-nhl-legacy.patch` to apply cleanly to the public `bd9b5191` tree (one include-list hunk fixed). Contains all title-specific SDK fixes **including the `NHL_VK_READBACK_MODE` perf override**. |
-| Vanilla `default.xex` | you provide | Any folder with the vanilla xex works, e.g. the `game\` dir of an existing builder install (the builder hash-validates it). Set `game_root`/`file_path` in `nhllegacy_manifest.toml`. |
+| Vanilla `default.xex` | you provide | Any folder with the vanilla xex works, e.g. the `game\` dir of an existing builder install (the builder hash-validates it). The manifest defaults to `out/game/default.xex` in the ignored `out/` directory. For another location, set both `game_root` and `file_path` locally in `nhllegacy_manifest.toml`. |
 | VS2022 Build Tools | <https://aka.ms/vs/17/release/vs_BuildTools.exe> | "Desktop development with C++" workload. |
 | LLVM/Clang 20+ | <https://releases.llvm.org> | Standalone LLVM preferred (`C:\Program Files\LLVM`); `tools/build/_env.bat` picks it up automatically. |
 | CMake 3.25+ / Ninja | winget or installers | Must be on PATH. |

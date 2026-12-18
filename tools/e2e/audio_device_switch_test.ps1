@@ -10,7 +10,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [Parameter(Mandatory = $true)][string]$Dir,
-    [string]$Exe = "C:\Users\vezin\Downloads\RinksideGameFile\nhllegacy.exe",
+    [string]$Exe = (Join-Path $PSScriptRoot "..\..\out\build\win-amd64-vk-ffx\nhllegacy.exe"),
     [int]$BootSec = 35,
     [int]$Seconds = 90,
     [int]$SwitchMs = 700,

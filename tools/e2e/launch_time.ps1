@@ -1,7 +1,7 @@
 # Launch timing: boots a build, presses START as soon as the title takes it and
 # reports game start -> title ready -> usable main menu, from the game's log.
 #
-#   powershell -File tools\e2e\launch_time.ps1 -GameRoot "D:\NHL Legacy\game" -Dir <run dir>
+#   powershell -File tools\e2e\launch_time.ps1 -GameRoot "out\game" -Dir <run dir>
 #     -Exe <path>     build to time (default: the optimized build)
 #     -Dir <dir>      holds cache\ and user\ (reused across runs: a warm launch)
 #     -Fresh          empty cache\ and user\ first (a first launch)

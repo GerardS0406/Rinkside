@@ -7,7 +7,7 @@ if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL
 # window is unaffected (plume is additive until the C-6 takeover milestone).
 #   default      = plume Vulkan (required in-process; a 2nd D3D12 device TDRs rexglue)
 #   -D3D12       = force plume D3D12 (expected to TDR rexglue; for isolated testing only)
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-relwithdebinfo"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 foreach ($k in @("NHL_BACKEND","NHL_BETA_TAKEOVER","NHL_BETA_LIVE","NHL_BETA_FLAT","NHL_BETA_DEPTH",
@@ -16,7 +16,7 @@ foreach ($k in @("NHL_BACKEND","NHL_BETA_TAKEOVER","NHL_BETA_LIVE","NHL_BETA_FLA
 }
 $env:NHL_HIGHCUT_PRESENT = if ($D3D12) { "d3d12" } else { "1" }
 Write-Output "NHL_HIGHCUT_PRESENT=$($env:NHL_HIGHCUT_PRESENT)  (plume window is SEPARATE from the game window)"
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru -NoNewWindow -RedirectStandardError "$dir\hc_stderr.log" -RedirectStandardOutput "$dir\hc_stdout.log"
 Write-Output "GAME LAUNCHED (pid $($p.Id)). Watch for a 2nd window titled 'NHL high-cut (plume ...)' with a colored triangle."
 $deadline = (Get-Date).AddSeconds($Seconds)

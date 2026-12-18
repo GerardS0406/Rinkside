@@ -21,7 +21,7 @@
 #   NHL_HIGHCUT_MT_SYNC=1 + NHL_HIGHCUT_MT_LIVEREAD=1   sync + live read (no snapshot) -- the 1a path
 param([switch]$Off)
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk-ffx"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-vk-ffx"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 $env:NHL_VK_BACKEND_OFF        = "1"
@@ -43,7 +43,7 @@ if ($Off) {
   $env:NHL_HIGHCUT_F4PROBE     = "1"   # decompose the CP frame: throwaway base-IssueSwap vs PM4 decode
   Write-Output "=== MT PRODUCER ON (threaded; +F4 split probe) ==="
 }
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru
 Write-Output "GAME LAUNCHED (pid $($p.Id))."
 Write-Output "==> DRIVE INTO A GAME and HOLD in dense gameplay ~30s+, then CLOSE the game window."

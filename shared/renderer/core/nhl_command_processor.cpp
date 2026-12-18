@@ -792,7 +792,7 @@ void NhlD3D12CommandProcessor::MaybeInjectBetaTextures() {
   if (const char* r = std::getenv("NHL_BETA_INJECT_ROOT")) {
     root = r;
   } else {
-    root = "H:\\Emulators\\games\\XBOX\\NHL Legacy - Vanilla\\_compiled";
+    root = std::filesystem::path("game") / "_compiled";
   }
   const bool diag =
       std::getenv("NHL_BETA_INJECT_DIAG") != nullptr || std::getenv("NHL_BETA_BIND_DIAG") != nullptr;

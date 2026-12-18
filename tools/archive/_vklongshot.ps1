@@ -1,5 +1,5 @@
 param([string]$RtPath = "rov", [switch]$Baseline,
-      [string]$Dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk",
+      [string]$Dir = "$PSScriptRoot\..\..\out\build\win-amd64-vk",
       [string]$Tag = "vk")
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -30,7 +30,7 @@ Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 Remove-Item env:NHL_VK_BACKEND -ErrorAction SilentlyContinue
 if (-not $Baseline) { $env:NHL_VK_BACKEND = "1"; $env:NHL_VK_RT_PATH = $RtPath }
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru
 foreach ($t in @(40, 70, 100, 130)) {
   while (((Get-Date) - $p.StartTime).TotalSeconds -lt $t) { Start-Sleep -Milliseconds 500; if ($p.HasExited) { break } }

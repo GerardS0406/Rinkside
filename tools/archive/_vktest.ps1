@@ -2,7 +2,7 @@ param([int]$Seconds = 50, [string]$RtPath = "rov")
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # SPIKE Phase A: plain recompiled game on the SDK's native Vulkan backend.
 # NO NHL_BACKEND / NHL_HIGHCUT_* — just NHL_VK_BACKEND.
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-vk"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 # Clear any stale render/capture env from prior runs.
@@ -13,7 +13,7 @@ foreach ($k in @("NHL_BACKEND","NHL_BETA_TAKEOVER","NHL_BETA_LIVE","NHL_BETA_FLA
 }
 $env:NHL_VK_BACKEND = "1"
 $env:NHL_VK_RT_PATH = $RtPath
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru `
        -RedirectStandardError "$dir\vk_stderr.log" -RedirectStandardOutput "$dir\vk_stdout.log"
 $start = Get-Date

@@ -13,7 +13,7 @@ Each step gives the command, what to look for, and the hypotheses it settles (H-
   - the servers: `dotnet build` of `online\blazeserver\BlazeServer.csproj` and of `online\zamboni\{ZamboniDedicated,ZamboniGameServerProvider,ZamboniSynth,ZamboniUltimateTeam}`;
   - the node: `cargo build` in `online\rust`.
 - In every rig command below, pass `-Exe out\build\win-amd64-vk-ffx\nhllegacy.exe` (the rig's default is the optimized build), and `-GameRoot <game files>` when no `game\` junction sits beside the exe.
-- Game runs hold `D:\rinkside-wt\game-run.lock`; the rig takes it itself.
+- Game runs hold `%TEMP%\RinkSide-game-run.lock`; the rig takes it itself.
 - `<r>` is a fresh results folder per run.
 
 ## 1. Unit tests (no game, no network)

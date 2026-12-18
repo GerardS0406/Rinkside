@@ -3,14 +3,14 @@ if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL
 # SPIKE Phase A visual+fps probe: boot on Vulkan, poll the presenter window title
 # (fps often shown there), grab a screenshot, then kill.
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-vk"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 foreach ($k in @("NHL_BACKEND","NHL_BETA_TAKEOVER","NHL_BETA_LIVE","NHL_HIGHCUT_PRESENT","NHL_HIGHCUT")) {
   Remove-Item "env:$k" -ErrorAction SilentlyContinue
 }
 $env:NHL_VK_BACKEND = "1"; $env:NHL_VK_RT_PATH = $RtPath
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru
 # Poll the window title across the boot so we catch any fps the presenter prints.
 $titles = @()

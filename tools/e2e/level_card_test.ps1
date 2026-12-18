@@ -18,11 +18,12 @@ param(
     [string]$Out = "out\e2e\level-card",
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
     [string]$GameRoot = "",
-    [string]$PgBin = "C:\Users\vezin\Downloads\pgsql-portable\pgsql\bin",
+    [string]$PgBin = $env:PG_BIN,
     [int]$PgPort = 55434,
     [string]$Events = "120:goal:home;240:end"
 )
 $ErrorActionPreference = "Stop"
+$PgBin = & "$PSScriptRoot\..\tests\postgres_bin.ps1" -PgBin $PgBin
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not [IO.Path]::IsPathRooted($Out)) { $Out = Join-Path $repo $Out }
 Remove-Item -Recurse -Force $Out -ErrorAction SilentlyContinue

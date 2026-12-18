@@ -11,10 +11,11 @@
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\test\rebuild_club_records.ps1 -Out <dir>
 param(
     [Parameter(Mandatory = $true)][string]$Out,
-    [string]$PgBin = "C:\Users\vezin\Downloads\pgsql-portable\pgsql\bin",
+    [string]$PgBin = $env:PG_BIN,
     [int]$PgPort = 55435
 )
 $ErrorActionPreference = "Stop"
+$PgBin = & "$PSScriptRoot\..\..\tests\postgres_bin.ps1" -PgBin $PgBin
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path

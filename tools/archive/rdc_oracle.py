@@ -1,7 +1,7 @@
 import renderdoc as rd
 import os, traceback
 
-OUTDIR = r"e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
+OUTDIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../out/build/win-amd64-relwithdebinfo"))
 RDC = os.path.join(OUTDIR, "oracle_capture_capture.rdc")
 RES = os.path.join(OUTDIR, "rdc_oracle.txt")
 

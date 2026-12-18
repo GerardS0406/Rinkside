@@ -12,7 +12,7 @@
 #   -Exe <path>      game program, relative to the repo (default: the optimized build)
 #   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\content\ui_patch.py
 #   -Format 5|3      5 on 5 (default) or 3 on 3 (NHL_TEST_SKATERS=3: the session Player1 makes)
-#   -Lock <file>     game window lock (default D:\rinkside-wt\game-run.lock; "" = none)
+#   -Lock <file>     game window lock (default %TEMP%\RinkSide-game-run.lock; "" = none)
 #   -PlaySeconds <n> seconds of play after the puck drops (default 45); every copy runs NHL_PROBE=1 and
 #                    Players 2 and 3 must match Player1 tick for tick from kickoff (digest_p1_p*.txt)
 #   -Light 0         full speed (default 1: NHL_TEST_LIGHT, 640x360 windows, lowest resolution, below normal priority)
@@ -87,7 +87,7 @@ param(
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$GameRoot = "",
     [ValidateSet("5", "3")][string]$Format = "5",
-    [string]$Lock = "D:\rinkside-wt\game-run.lock",
+    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1"),
     [int]$Budget = 420,
     [int]$Light = 1,
     [int]$PlaySeconds = 45,

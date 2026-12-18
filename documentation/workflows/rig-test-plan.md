@@ -13,7 +13,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 - Only `null_guards_e2e.ps1` looks for `crash_*.txt`, only `three_humans.ps1` for `[FATAL]`: a crash elsewhere fails as a timeout or not at all.
 - Players find the crashes (PRs #214, #218, #220 in one week: GM free agents, GM Connected draft, 32-team league, Versus team select), on menu paths no rig walks.
 - No rig runs automatically; the self-hosted `nhl-release` Windows runner (`release.yml`) already has the game and a GPU.
-- The lock defaults to `D:\rinkside-wt\game-run.lock` and 9 rigs that open game windows do not take it.
+- The lock defaults to `%TEMP%\RinkSide-game-run.lock` and 9 rigs that open game windows do not take it.
 
 ## Plan
 

@@ -9,7 +9,7 @@ if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL
 # window stands up. The plume thread loads the captured frame (highcut_frame.count ->
 # highcut_frame_<N>.bin) and replays EVERY owned draw in order into one flat RT, each with its own
 # pipeline + per-draw blend — a (partial) menu composited on plume. NHL_HIGHCUT_C5=1 enables it.
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-relwithdebinfo"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 foreach ($k in @("NHL_BACKEND","NHL_BETA_TAKEOVER","NHL_BETA_LIVE","NHL_BETA_FLAT","NHL_BETA_DEPTH",
@@ -42,7 +42,7 @@ $act = @("NHL_HIGHCUT_C5_PRIMARY_PITCH","NHL_HIGHCUT_C5_PRIMARY_DEPTH","NHL_HIGH
 if ($act) { Write-Output ("C5 overrides this run: " + ($act -join "  ")) } else { Write-Output "C5 overrides: none (clean default)" }
 $env:VK_INSTANCE_LAYERS = "VK_LAYER_KHRONOS_validation"
 if (Test-Path "$dir\vk_layer_settings.txt") { $env:VK_LAYER_SETTINGS_PATH = "$dir\vk_layer_settings.txt" }
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru -NoNewWindow -RedirectStandardError "$dir\c5r_stderr.log" -RedirectStandardOutput "$dir\c5r_stdout.log"
 Write-Output "GAME LAUNCHED (pid $($p.Id)). Watch 'NHL high-cut (plume Vulkan)' for the composited menu."
 $deadline = (Get-Date).AddSeconds($Seconds)

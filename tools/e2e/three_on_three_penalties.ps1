@@ -31,7 +31,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$GameRoot = "",
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
-    [string]$Lock = "D:\rinkside-wt\game-run.lock",
+    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1"),
     [string]$Penalties = "1010110",
     [int]$PenaltySeconds = 3000,
     [int]$Roster = -1,

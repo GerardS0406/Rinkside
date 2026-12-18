@@ -16,7 +16,7 @@
 # signature, same boundary as the existing untile cache). If players freeze, report it.
 param([string]$HashLen = "", [switch]$DrawCache)
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk-ffx"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-vk-ffx"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 $env:NHL_VK_BACKEND_OFF        = "1"
@@ -38,7 +38,7 @@ $env:NHL_HIGHCUT_GEOM_BYID     = "1"   # <-- F-5 by-id geometry streaming (the c
 # lever is measured cleanly. Pass -DrawCache to also enable it.
 if ($DrawCache) { $env:NHL_HIGHCUT_DRAWCACHE = "1" } else { Remove-Item env:NHL_HIGHCUT_DRAWCACHE -ErrorAction SilentlyContinue }
 if ($HashLen -ne "") { $env:NHL_HIGHCUT_DRAWCACHE_HASHLEN = $HashLen } else { Remove-Item env:NHL_HIGHCUT_DRAWCACHE_HASHLEN -ErrorAction SilentlyContinue }
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru
 Write-Output "GAME LAUNCHED (pid $($p.Id))."
 Write-Output "==> DRIVE INTO A GAME and HOLD in dense gameplay ~30s+, then CLOSE the game window."

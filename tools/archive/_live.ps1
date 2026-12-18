@@ -7,10 +7,10 @@ if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL
 #
 # USE: launch, drive past the intro to live GAMEPLAY, press F10 to arm the takeover. Watch the
 # 'NHL high-cut (plume Vulkan)' window — it should start rendering the live scene each frame.
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-relwithdebinfo"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
-Get-ChildItem env: | Where-Object Name -like 'NHL_*' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+Get-ChildItem env: | Where-Object { $_.Name -like 'NHL_*' -and $_.Name -ne 'NHL_GAME_ROOT' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
 # Producer (beta takeover, builds packets) :
 $env:NHL_BACKEND = "beta"; $env:NHL_BETA_TAKEOVER = "1"; $env:NHL_BETA_LIVE = "1"
 $env:NHL_BETA_FLAT = "1"; $env:NHL_BETA_DEPTH = "1"
@@ -20,7 +20,7 @@ $env:NHL_HIGHCUT_FRAME_CAPTURE = "1"       # required: drives the per-draw packe
 $env:NHL_HIGHCUT_PRESENT = "1"             # stand up the plume Vulkan window
 $env:NHL_HIGHCUT_C5 = "1"                  # enable the C-5 renderable-draw path in plume
 $env:NHL_HIGHCUT_LIVE_FEED = "1"           # C-6: rebuild from the in-memory bridge each committed frame
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru -NoNewWindow -RedirectStandardError "$dir\live_stderr.log" -RedirectStandardOutput "$dir\live_stdout.log"
 Write-Output "GAME LAUNCHED (pid $($p.Id)). Drive to LIVE GAMEPLAY, press F10, watch the plume window render live."
 $deadline = (Get-Date).AddSeconds($Seconds)

@@ -15,8 +15,7 @@ CODE_LO, CODE_HI = 0x82450000, 0x8398E530
 data = open(sys.argv[1] if len(sys.argv) > 1
             else os.path.join(tempfile.gettempdir(), 'nhl_legacy_image.bin'),
             'rb').read()
-reg = open('E:/Repositories/nhl-legacy-recomp/generated/default/'
-           'nhllegacy_register.cpp').read()
+reg = open(os.path.join(os.path.dirname(__file__), "../../generated/default/nhllegacy_register.cpp")).read()
 addrs = sorted({int(m, 16) for m in
                 re.findall(r'SetFunction\(0x([0-9A-Fa-f]+)', reg)})
 

@@ -21,7 +21,7 @@
 #                                        register banks + by-id ids, not full vtx/idx — a cheaper floor.)
 # Context lines (busyprobe + fps + window cost) are printed too so the snapshot reads against our 34ms.
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk-ffx"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-vk-ffx"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 # Force the D3D12 backend (beta takeover needs it; the build auto-forces VK otherwise).
@@ -40,7 +40,7 @@ $env:NHL_HIGHCUT_PROFILE       = "1"   # producer in-function bucket split (our 
 $env:NHL_HIGHCUT_PERF          = "1"   # plume render cost
 $env:NHL_HIGHCUT_BUSYPROBE     = "1"   # CPU-busy vs blocked context
 $env:NHL_HIGHCUT_SNAPPROBE     = "1"   # <-- THE decisive snapshot-cost probe
-$argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+$argline = & "$PSScriptRoot\game_data_arg.ps1"
 $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru
 Write-Output "GAME LAUNCHED (pid $($p.Id))."
 Write-Output "==> DRIVE INTO A GAME and HOLD in dense gameplay ~30s+, then CLOSE the game window."

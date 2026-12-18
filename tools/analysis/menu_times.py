@@ -3,7 +3,7 @@
 Run the game with NHL_LOG_ASSET_OPENS=1 (every file the game opens is logged with its time), play
 normally, then:
     python -B menu_times.py [log or folder ...] [--gap 1.0] [--last N] [--csv out.csv]
-Default input: the newest log in "D:\\NHL Legacy\\logs".
+Default input: the newest log in the logs/ folder under the current directory.
 
 A load is a burst of file opens: it ends when no file opens for --gap seconds. Its time runs from
 the first open to the last, so it leaves out the moment between the button press and the first
@@ -83,8 +83,10 @@ def main():
     ap.add_argument("--csv", help="also write every load to this CSV")
     a = ap.parse_args()
     files = []
-    for i in a.inputs or [r"D:\NHL Legacy\logs"]:
+    for i in a.inputs or ["logs"]:
         p = pathlib.Path(i)
+        if not p.exists():
+            ap.error(f"Log path does not exist: {p}. Pass a log or directory.")
         files += sorted(p.glob("nhllegacy_*.log"), key=lambda f: f.stat().st_mtime)[-a.last:] if p.is_dir() else [p]
     rows = [r for f in files for r in loads(f, a.gap) if a.all or r["menu"]]
     if not rows:

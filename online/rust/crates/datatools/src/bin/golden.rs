@@ -3,7 +3,7 @@
 //! peak working set, median of N runs), with the CPU the rest of the machine used meanwhile.
 //! Writes out/datatools-golden/<date>/report.json and report.md.
 //!
-//!   datatools-golden [--game "D:\NHL Legacy\game"] [--repo <checkout>] [--python python]
+//!   datatools-golden [--game <game-dir>] [--repo <checkout>] [--python python]
 //!                    [--runs 3] [--only tool,...] [--timeout 1800]
 //!
 //! The game folder is only read: what a tool needs is copied under out/ first.
@@ -74,8 +74,11 @@ struct Run {
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let opt = |name: &str| argv.iter().position(|a| a == name).and_then(|i| argv.get(i + 1)).cloned();
-    let game = PathBuf::from(opt("--game").unwrap_or_else(|| r"D:\NHL Legacy\game".into()));
     let repo = opt("--repo").map(PathBuf::from).unwrap_or_else(find_repo);
+    let game = opt("--game")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("NHL_GAME_ROOT").map(PathBuf::from))
+        .unwrap_or_else(|| repo.join("out/game"));
     let python = opt("--python").unwrap_or_else(|| "python".into());
     let runs: usize = opt("--runs").map(|s| s.parse().expect("--runs")).unwrap_or(3);
     let timeout: u32 = opt("--timeout").map(|s| s.parse().expect("--timeout")).unwrap_or(1800);

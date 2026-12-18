@@ -18,8 +18,8 @@ if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL
 # register) and dump the isolated result to a PNG via the in-replay readback. One command does:
 #   extract PS -> instrument (_instrument_ps.py) -> replay with DEBUG_PS + C5_SHOT -> report PNG.
 $ErrorActionPreference = "Stop"
-$dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
-$tools = "e:\Repositories\nhl-legacy-recomp\tools"
+$dir = "$PSScriptRoot\..\..\out\build\win-amd64-relwithdebinfo"
+$tools = "$PSScriptRoot\..\..\tools"
 $pkt = "$dir\highcut_frame_$Draw.bin"
 if (-not (Test-Path $pkt)) { throw "missing packet $pkt (run _c5dump.ps1 first)" }
 $asuffix = ""; if ($Alpha) { $asuffix = "_a" }
@@ -45,7 +45,7 @@ function Invoke-Probe([string]$shot, [string]$instrSpv) {
   if ($instrSpv -ne "") { $env:NHL_HIGHCUT_DEBUG_PS = $instrSpv; $env:NHL_HIGHCUT_DEBUG_PS_DRAW = "$Draw" }
   $env:NHL_HIGHCUT_C5_SHOT = $shot
   if (Test-Path $shot) { Remove-Item $shot -Force }
-  $argline = '--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"'
+  $argline = & "$PSScriptRoot\game_data_arg.ps1"
   $p = Start-Process -FilePath "$dir\nhllegacy.exe" -ArgumentList $argline -WorkingDirectory $dir -PassThru `
          -NoNewWindow -RedirectStandardError "$dir\c5p_stderr.log" -RedirectStandardOutput "$dir\c5p_stdout.log"
   $deadline = (Get-Date).AddSeconds($Seconds)

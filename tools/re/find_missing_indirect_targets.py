@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 IMAGE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(tempfile.gettempdir(), "nhl_legacy_image.bin")
-REGISTER = sys.argv[2] if len(sys.argv) > 2 else r"E:\Repositories\nhl-legacy-recomp\generated\default\nhllegacy_register.cpp"
+REGISTER = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "generated", "default", "nhllegacy_register.cpp")
 
 BASE = 0x82000000
 CODE_LO, CODE_HI = 0x82450000, 0x8398E530

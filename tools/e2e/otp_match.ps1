@@ -13,7 +13,7 @@
 #   -Env <k=v,...>     extra environment for both copies, e.g. NHL_PROBE=1,NHL_DET_SYNCJOBS=1
 #                      (every copy runs at NHL_FPS_CAP=60 unless -Env sets it)
 #   -Lock <file>       game window lock, created exclusively before launch and deleted at
-#                      the end (default D:\rinkside-wt\game-run.lock; "" = none)
+#                      the end (default %TEMP%\RinkSide-game-run.lock; "" = none)
 #   -Budget <s>        stop everything when the run (from taking the lock) reaches this
 #                      many seconds (default 570)
 #   -Versus            an Online Versus match on the dedicated relay instead: both copies search
@@ -115,7 +115,7 @@ param(
     [string]$GameRoot = "",
     [int]$Seconds = 60,
     [string]$Env = "",
-    [string]$Lock = "D:\rinkside-wt\game-run.lock",
+    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1"),
     [int]$Budget = 570,
     [switch]$Versus,
     [switch]$Observer,

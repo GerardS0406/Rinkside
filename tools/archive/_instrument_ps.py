@@ -33,8 +33,8 @@ import os
 import subprocess
 import sys
 
-DIS = r"C:/VulkanSDK/1.4.350.0/Bin/spirv-dis.exe"
-ASM = r"C:/VulkanSDK/1.4.350.0/Bin/spirv-as.exe"
+DIS = os.path.join(os.environ["VULKAN_SDK"], "Bin", "spirv-dis.exe") if os.getenv("VULKAN_SDK") else "spirv-dis.exe"
+ASM = os.path.join(os.environ["VULKAN_SDK"], "Bin", "spirv-as.exe") if os.getenv("VULKAN_SDK") else "spirv-as.exe"
 NREG = 12
 
 

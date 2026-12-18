@@ -46,7 +46,7 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Start only the game copies (Blaze already running) | `tools/e2e/online_local.ps1` (with `-Tunnel` it needs `-Tickets`: the tunnel forwards peer traffic only for verified tickets; it warns without them) |
 | Same-PC lockstep netplay (the old two-process rig) | `tools/e2e/netplay_local.ps1` |
 | Scripted controller commands (`A`, `LX`, `wait`, `shot`, `mark`, `tick`, `say`, `accept`) | `shared/diagnostics/dev_pad.cpp` (header comment is the command reference) |
-| Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
+| Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `%TEMP%\RinkSide-game-run.lock` |
 | Poll a growing log fast | `tools/e2e/logscan.ps1` `LogMatch`; its test `tools/e2e/test_logscan.ps1` |
 | Shared rig base: lock with stale-lock detection, `Say`/`Verdict`/`Until`/`Send-Pad`, crash / hang / desync watchdogs on every wait, `result.json` | `tools/e2e/rig/Rig.psm1` (`Start-Rig`, `Add-RigCopy`, `Add-RigLog`, `Complete-Rig`; offline copies: `Start-RigGame`, `Wait-RigMainMenu`, `Get-RigScreen`, `Save-RigShot`, `Stop-RigGame`); self-test `tools/e2e/rig/test_rig.ps1` (stand-in copies, no game). Used by `menu_monkey.ps1`, `determinism_check.ps1`; older rigs not moved yet (plan item 1.5) |
 | Menu monkey: seeded random walk of the front end, crash / hang / frozen-picture watchdogs, replayable presses | `tools/e2e/menu_monkey.ps1`, blocklist `tools/e2e/rig/monkey_blocklist.txt` (section "Menu monkey" below) |
@@ -260,10 +260,18 @@ rules additionally require a failing test before a bug fix and running the code 
   until the main menu, `shared/app/fast_boot.cpp`); off for `-Observer`. A never-run profile gets the first-run prompts
   walked first.
 
+### Local test paths
+
+The PostgreSQL rigs accept `-PgBin`, then check `PG_BIN`, then look for `initdb.exe` on `PATH`.
+The audio device switching rig defaults to the development build in `out/build/win-amd64-vk-ffx`.
+Pass `-Exe` for another build.
+
 ### The game-run lock
 
+To share a different lock location, set `RINKSIDE_RIG_LOCK` for all sessions or pass `-Lock` explicitly.
+
 Only one rig may have game windows up at a time (windows, GPU, focus, shared fixed ports). The lock is a file
-`D:\rinkside-wt\game-run.lock`: a rig creates its folder if missing, then the file exclusively (`New-Item -ItemType File`),
+`%TEMP%\RinkSide-game-run.lock`: a rig creates its folder if missing, then the file exclusively (`New-Item -ItemType File`),
 retrying every 15 s while it exists and throwing after a deadline (2 h; `language_test.ps1` and `ps_button_icons.ps1`
 30 min), and deletes it in `finally` after the games and servers are
 stopped (`otp_match.ps1` frees it before post-processing). `-Lock ""` disables it. Rigs that take it:
@@ -485,8 +493,7 @@ Gotcha: only the scripted pad may press during a probe run (any pad's rising but
   exit 1 with `FAIL: process exited during boot (code N)` / `FAIL: no main window after Ns`.
 - `tools/tests/test_smoke_boot.ps1`: runs `smoke_boot.ps1` against a stand-in WinForms exe (a 800x600 window with a smaller
   visible window above it) to prove the script finds the large one; no game or network. Prints `smoke boot test passed`.
-- `tools/re/drive.ps1`: legacy vision-guided driver (hardcoded old paths `E:\Repositories\nhl-legacy-recomp\...`, `H:\Emulators\...`,
-  sends keys with SendKeys and screenshots per step); superseded by the dev pad. Not usable as is on this PC (inferred).
+- `tools/re/drive.ps1` uses the dev build and `out/game`. Pass `-Exe` and `-Game` to override them.
 
 ### C# isolated test drivers (Blaze, relay, node link)
 Pattern: `tools/test_<x>.ps1` locates the .NET 8 runtime (`dotnet --list-runtimes`) and `csc.exe` (default
@@ -947,7 +954,7 @@ below and adds: every `Until`/`Pause-Rig` poll first checks each `Add-RigCopy` c
 new `crash_*.txt` (copied to `<Out>\crashes`, summarised with its exception and guest function); `Complete-Rig` writes the
 verdict block and `result.json` (checks, problems, crashes, steps, build hash, seed, `NHL_*`/`RINKSIDE_*` env with secrets
 hidden) and returns the exit code (0 pass, 1 fail, 2 `-Setup` failure). The lock path comes from `-Lock`, else
-`RINKSIDE_RIG_LOCK`, else `D:\rinkside-wt\game-run.lock`; the lock holds `pid=... rig=... started=...`, and one whose owner
+`RINKSIDE_RIG_LOCK`, else `%TEMP%\RinkSide-game-run.lock`; the lock holds `pid=... rig=... started=...`, and one whose owner
 process is gone is removed (an older rig's empty lock still counts as held). The failure modes it covers are listed in
 its header and pinned by `tools/e2e/rig/test_rig.ps1`.
 

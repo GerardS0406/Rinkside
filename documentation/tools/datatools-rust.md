@@ -48,10 +48,10 @@ Decompression may use any backend.
 
 ## The golden check: `datatools-golden`
 
-    online\rust\target\release\datatools-golden.exe [--game "D:\NHL Legacy\game"] [--runs 3]
+    online\rust\target\release\datatools-golden.exe [--game "out\game"] [--runs 3]
         [--only ui_patch,art_pack,...] [--python python] [--timeout 1800] [--generated <dir>] [--repo <checkout>]
 
-Run it from inside the checkout. For each case it does the following:
+Run it from inside the checkout. The game directory comes from `--game`, then `NHL_GAME_ROOT`, then `out/game` in the checkout. For each case it does the following:
 
 1. It copies the inputs under `out/datatools-golden/<date>/inputs/<case>/` once. The game folder is only read.
    ui_patch gets its 19 `_compiled` archives. roster_pack gets every non-media `_mods` file and its `_compiled`
