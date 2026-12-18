@@ -10,7 +10,9 @@
 // NHL_GMC32=1 / 0 forces it (dev).
 
 #include "online/client/gm-connected/gmc32.h"
+#ifndef NHL_OFFLINE_ONLY
 #include "online/client/network/online.h"
+#endif
 
 #include <cstdlib>
 #include <mutex>
@@ -90,8 +92,10 @@ extern "C" void nhl_gmc32_series(uint32_t kind) {
   if (kind == kGmcSeries) {
     nhl_gmc32_offline = 0;
     nhl_gmc32_enter();
+#ifndef NHL_OFFLINE_ONLY
     nhl::online::GmcOpened();
     nhl::online::GmcIceOpen(true);
+#endif
   } else if (g_roster32) {
     nhl_gmc32_offline = 1;
     nhl_gmc32_enter();

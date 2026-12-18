@@ -1,0 +1,201 @@
+#include <rex/app/title_app.h>
+#include <rex/apu/audio_system.h>
+#include <rex/filesystem/file_system.h>
+#include <rex/kernel/title_paths.h>
+#include <rex/logging/log_category.h>
+#include <rex/path_settings.h>
+
+#include <SDL3/SDL.h>
+
+#include <chrono>
+#include <map>
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <fcntl.h>
+#include <filesystem>
+#include <string>
+#include <unistd.h>
+
+#include "generated/default/nhllegacy_init.h"
+#include "shared/input/keyboard_gamepad.h"
+#include "shared/app/language.h"
+#include "online/client/gm-connected/gmc32.h"
+#include "offline/mods/mods.h"
+
+bool NhlSkipMissingJobCallback(PPCRegister& target) {
+  if (target.u32 != 0) {
+    return false;
+  }
+  REXLOG_WARN("NHL job queue: skipped an already cleared callback at 826FD104");
+  return true;
+}
+
+bool NhlSkipSceneParameterVtableRelease(PPCRegister& target) {
+  // sub_82C7D7A0 writes this vtable into its scene parameter. It is an
+  // immutable table in the title image and has no reference count to release.
+  constexpr u32 kSceneParameterVtable = 0x8209EB90;
+  if (target.u32 != kSceneParameterVtable) {
+    return false;
+  }
+  REXLOG_WARN("NHL scene cleanup: skipped a reference to the scene parameter vtable");
+  return true;
+}
+
+namespace {
+
+SDL_GamepadButton ButtonForCommand(std::string_view command) {
+  if (command == "a") return SDL_GAMEPAD_BUTTON_SOUTH;
+  if (command == "b") return SDL_GAMEPAD_BUTTON_EAST;
+  if (command == "x") return SDL_GAMEPAD_BUTTON_WEST;
+  if (command == "y") return SDL_GAMEPAD_BUTTON_NORTH;
+  if (command == "start") return SDL_GAMEPAD_BUTTON_START;
+  if (command == "up") return SDL_GAMEPAD_BUTTON_DPAD_UP;
+  if (command == "down") return SDL_GAMEPAD_BUTTON_DPAD_DOWN;
+  if (command == "left") return SDL_GAMEPAD_BUTTON_DPAD_LEFT;
+  if (command == "right") return SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
+  return SDL_GAMEPAD_BUTTON_INVALID;
+}
+
+bool SetBenchmarkInput(SDL_Joystick* pad, std::string_view command, bool pressed) {
+  if (command == "lt" || command == "rt") {
+    const auto axis = command == "lt" ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    return SDL_SetJoystickVirtualAxis(
+        pad, axis, pressed ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
+  }
+  const auto button = ButtonForCommand(command);
+  return button != SDL_GAMEPAD_BUTTON_INVALID && SDL_SetJoystickVirtualButton(pad, button, pressed);
+}
+
+class NhlLegacyMetalApp final : public rex::app::TitleApp {
+ public:
+  NhlLegacyMetalApp() : TitleApp("nhllegacy", kPPCImageConfig) {}
+
+ protected:
+  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    // NHL probes cache: as a writable volume before opening the disc archives.
+    auto cache_directory = REX_PATHS().cache_root.Get();
+    if (cache_directory.empty()) cache_directory = root.Get() / "cache";
+    cache_directory /= "guest";
+    std::error_code error;
+    std::filesystem::create_directories(cache_directory, error);
+    if (error) {
+      return std::unexpected(rex::Error(rex::ErrorCategory::kIO, error.message()));
+    }
+
+    constexpr auto kCacheDevice = "\\Device\\NhlLegacyCache";
+    auto& files = title.GetFileSystem();
+    const auto game = title.GetTitlePaths().game_root.Get();
+    const auto user = REX_PATHS().user_root.Get();
+    std::filesystem::create_directories(user, error);
+    if (error) return std::unexpected(rex::Error(rex::ErrorCategory::kIO, error.message()));
+    nhl::language::Initialize(user);
+    nhl::mods::Scan(game);
+    nhl::mods::ApplyDataPatches(title.GetMembase().GetBase());
+    nhl_gmc32_roster(std::filesystem::is_regular_file(game / "_mods/db/teams32.txt") &&
+                     std::filesystem::is_regular_file(game / "_mods/db/nhlng.db"));
+
+    // Each cache: resource directory is a read-only union. Mods win individual
+    // files without hiding unmodified siblings in the installed pack or disc.
+    auto roots = nhl::mods::FileRoots();
+    roots.push_back(game / "_mods");
+    roots.push_back(game / "_compiled");
+    std::map<std::string, std::vector<std::filesystem::path>> directories;
+    for (const auto& path : roots) {
+      if (!std::filesystem::is_directory(path)) continue;
+      for (const auto& entry : std::filesystem::directory_iterator(path)) {
+        if (!entry.is_directory()) continue;
+        auto name = entry.path().filename().string();
+        SDL_strlwr(name.data());
+        directories[name].push_back(entry.path());
+      }
+    }
+    for (const auto& [name, layers] : directories) {
+      rex::filesystem::MountEntry entry;
+      entry.path = std::string(kCacheDevice) + "\\" + name;
+      entry.source = layers.front();
+      entry.fallbacks.assign(layers.begin() + 1, layers.end());
+      if (auto mounted = files.Mount(entry); !mounted) return mounted;
+    }
+    REXLOG_INFO("[macOS] Mounted {} resource directories with Metal", directories.size());
+    if (auto mounted = files.Mount({kCacheDevice, rex::filesystem::ProviderType::kHostDirectory,
+                                    cache_directory, rex::filesystem::MountFlags::kWritable});
+        !mounted) {
+      return mounted;
+    }
+    return files.Link("cache:", kCacheDevice);
+  }
+
+  void OnRun() override {
+    using Clock = std::chrono::steady_clock;
+    const bool report_audio = std::getenv("NHL_AUDIO_STATS") != nullptr;
+    auto next_report = Clock::now() + std::chrono::seconds(2);
+    const auto run_frame = [&] {
+      if (!RunFrame()) {
+        return false;
+      }
+      if (report_audio && Clock::now() >= next_report) {
+        const auto stats = GetAudio().GetStats();
+        REXLOG_INFO("NHL audio: streams={}, queued={}, underruns={}, latency={} us",
+                    stats.open_streams, stats.queued_frames, stats.underruns, stats.latency_us);
+        next_report = Clock::now() + std::chrono::seconds(2);
+      }
+      return true;
+    };
+    if (!std::getenv("NHL_VPAD_STDIN")) {
+      nhl::KeyboardGamepad keyboard;
+      while (run_frame()) {
+        const bool* keys = SDL_GetKeyboardFocus() ? SDL_GetKeyboardState(nullptr) : nullptr;
+        keyboard.Update(keys);
+      }
+      return;
+    }
+
+    nhl::VirtualGamepad virtual_pad;
+    virtual_pad.Open("NHL Virtual Pad");
+    SDL_Joystick* pad = virtual_pad.get();
+    const int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (!pad || flags < 0 || fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) {
+      std::fputs("Could not initialize the benchmark controller.\n", stderr);
+      rex::app::RequestShutdown(1);
+      return;
+    }
+
+    std::string commands;
+    std::string held;
+    SetBenchmarkInput(pad, "lt", false);
+    SetBenchmarkInput(pad, "rt", false);
+    auto next_press = Clock::now() + std::chrono::milliseconds(500);
+    while (run_frame()) {
+      char incoming[128];
+      if (const auto count = read(STDIN_FILENO, incoming, sizeof(incoming)); count > 0) {
+        commands.append(incoming, static_cast<std::size_t>(count));
+      }
+      const auto now = Clock::now();
+      if (now < next_press) continue;
+      if (!held.empty()) {
+        SetBenchmarkInput(pad, held, false);
+        held.clear();
+        next_press = now + std::chrono::milliseconds(80);
+        continue;
+      }
+      const auto newline = commands.find('\n');
+      if (newline == std::string::npos) continue;
+      const auto command = commands.substr(0, newline);
+      commands.erase(0, newline + 1);
+      if (command == "quit") {
+        RequestShutdown();
+        break;
+      }
+      if (SetBenchmarkInput(pad, command, true)) {
+        held = command;
+        next_press = now + std::chrono::milliseconds(150);
+      }
+    }
+    fcntl(STDIN_FILENO, F_SETFL, flags);
+  }
+};
+
+}  // namespace
+
+REX_TITLE_APP(NhlLegacyMetalApp)

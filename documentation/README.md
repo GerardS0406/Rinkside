@@ -51,6 +51,7 @@ symbols with a quick grep before relying on them.
 | [investigations/2026-12-04/index.md](investigations/2026-12-04/index.md) | 2026-12-04 production log review: crash guards added (sites 1-5, component lookups, input slot, career set-up), the open 32-team fantasy draft layout bug |
 | [investigations/2026-11-28/index.md](investigations/2026-11-28/index.md) | 2026-11-28 production log review: 17 issue handoffs with evidence, and what came of each (outcomes) |
 | [bootstrap.md](bootstrap.md) | Setting up a clean machine: SDK, toolchain, first build |
+| [macos.md](macos.md) | Experimental Apple Silicon offline client, Metal build and controls |
 | [linux.md](linux.md) | Linux and Steam Deck (Proton) |
 | [archive/](archive/) | Old plans, kickoff prompts, handoffs and investigation logs (the former `docs/`), classified in existing-docs-map.md |
 | [architecture.md](architecture.md) | Whole system: top-level folders, programs, ports, threads, files, how an online match comes about |

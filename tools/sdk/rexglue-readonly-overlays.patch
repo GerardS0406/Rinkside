@@ -1,0 +1,105 @@
+diff --git a/include/rex/filesystem/mount.h b/include/rex/filesystem/mount.h
+index 9b4c7f0..ae32cef 100644
+--- a/include/rex/filesystem/mount.h
++++ b/include/rex/filesystem/mount.h
+@@ -46,6 +46,8 @@ struct MountEntry {
+   std::filesystem::path source; /**< Host folder or container file, empty for kNull. */
+   MountFlags flags = MountFlags::kNone;
+   std::vector<std::string> null_paths; /**< Paths the null provider answers. */
++  // Optional lower-priority folders on read-only host mounts, in search order.
++  std::vector<std::filesystem::path> fallbacks{};
+ };
+
+ }  // namespace rex::filesystem
+diff --git a/src/filesystem/host_provider.cpp b/src/filesystem/host_provider.cpp
+index 12915c0..b8b6c17 100644
+--- a/src/filesystem/host_provider.cpp
++++ b/src/filesystem/host_provider.cpp
+@@ -101,7 +101,10 @@ Result<std::unique_ptr<Provider>> HostProvider::Create(const MountEntry& entry)
+     std::filesystem::create_directories(entry.source, ec);
+   }
+   auto root = std::make_unique<HostNode>(*provider, nullptr, std::string(), entry.source);
+-  root->Populate();
++  root->Populate(entry.source);
++  if (provider->IsReadOnly()) {
++    for (const auto& folder : entry.fallbacks) root->Populate(folder, true);
++  }
+   provider->root_ = std::move(root);
+   return std::unique_ptr<Provider>(std::move(provider));
+ }
+@@ -175,18 +178,27 @@ std::unique_ptr<HostNode> HostNode::Create(HostProvider& provider, HostNode& par
+   return node;
+ }
+
+-void HostNode::Populate() {
++void HostNode::Populate(const std::filesystem::path& source, bool merge) {
+   std::vector<std::pair<u64, u64>> ancestors;
+-  if (const std::optional<HostFileStat> self = HostStat(host_path_)) {
++  if (const std::optional<HostFileStat> self = HostStat(source)) {
+     ancestors.emplace_back(self->device, self->inode);
+   }
+-  Populate(ancestors);
++  Populate(ancestors, source, merge);
+ }
+
+-void HostNode::Populate(std::vector<std::pair<u64, u64>>& ancestors) {
+-  for (const HostFileStat& info : HostList(host_path_)) {
+-    auto* child = static_cast<HostNode*>(AddChild(Create(GetHostProvider(), *this, info)));
+-    if (!info.directory) {
++void HostNode::Populate(std::vector<std::pair<u64, u64>>& ancestors,
++                        const std::filesystem::path& source, bool merge) {
++  for (const HostFileStat& info : HostList(source)) {
++    // Merge directories, but the first file wins. A child may live on a
++    // different layer than its parent, so retain its actual host path.
++    auto* child = merge ? static_cast<HostNode*>(GetChild(string::PathToUTF8(info.name))) : nullptr;
++    const bool existing = child != nullptr;
++    if (!existing) {
++      auto node = Create(GetHostProvider(), *this, info);
++      node->host_path_ = source / info.name;
++      child = static_cast<HostNode*>(AddChild(std::move(node)));
++    }
++    if (!info.directory || !child->IsDirectory()) {
+       continue;
+     }
+     const std::pair<u64, u64> id{info.device, info.inode};
+@@ -194,7 +206,7 @@ void HostNode::Populate(std::vector<std::pair<u64, u64>>& ancestors) {
+       continue;
+     }
+     ancestors.push_back(id);
+-    child->Populate(ancestors);
++    child->Populate(ancestors, source / info.name, existing);
+     ancestors.pop_back();
+   }
+ }
+@@ -241,7 +253,7 @@ void HostNode::Refresh() {
+
+ bool HostNode::HasChildVanished(const Node& child) const {
+   std::error_code ec;
+-  return !std::filesystem::exists(host_path_ / string::to_path(child.GetName()), ec);
++  return !std::filesystem::exists(static_cast<const HostNode&>(child).GetHostPath(), ec);
+ }
+
+ Result<void> HostNode::SetAttributes(FileAttributes attributes) {
+diff --git a/src/filesystem/host_provider.h b/src/filesystem/host_provider.h
+index 62aa488..6bfbf31 100644
+--- a/src/filesystem/host_provider.h
++++ b/src/filesystem/host_provider.h
+@@ -90,7 +90,7 @@ class HostNode final : public Node {
+    * Reads the host tree under this folder into child nodes. A folder on the walk, reached
+    * through a link, is listed without its children.
+    */
+-  void Populate();
++  void Populate(const std::filesystem::path& source, bool merge = false);
+
+   [[nodiscard]] Result<std::unique_ptr<NodeStream>> Open(Access access) override;
+   [[nodiscard]] Result<void> Truncate() override;
+@@ -106,7 +106,8 @@ class HostNode final : public Node {
+   [[nodiscard]] Result<void> MoveBacking(Node& new_parent, std::string_view name,
+                                          bool replace_existing) override;
+   void OnMoved() override;
+-  void Populate(std::vector<std::pair<u64, u64>>& ancestors);
++  void Populate(std::vector<std::pair<u64, u64>>& ancestors,
++                const std::filesystem::path& source, bool merge);
+
+   [[nodiscard]] HostProvider& GetHostProvider() const {
+     return static_cast<HostProvider&>(GetProvider());

@@ -26,7 +26,9 @@ Hockey Ultimate Team, live spectating, and voice and text chat.
 against the supported, unmodified game image. A different region, modified executable or applied
 title update can prevent installation.
 
-You’ll need about **10 GB free**, a Vulkan-capable GPU and an **x86-64-v3 CPU** with AVX2, FMA and BMI1/2.
+For a local Apple Silicon build, see the [experimental macOS offline client](documentation/macos.md).
+
+For Windows and Linux, you’ll need about **10 GB free**, a Vulkan-capable GPU and an **x86-64-v3 CPU** with AVX2, FMA and BMI1/2.
 
 | Platform | Install |
 |---|---|
