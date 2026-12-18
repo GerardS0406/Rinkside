@@ -1,4 +1,4 @@
-# Apple Silicon offline client
+# RinkSide for Apple Silicon
 
 This experimental build translates the supported NHL Legacy Xbox 360 executable to
 ARM64 and renders through Metal. It uses a small Finder launcher and the same
@@ -41,7 +41,7 @@ support C++23. The SDK builds its own SDL and audio dependencies.
 3. Pick an empty path for the SDK. The setup script checks out the
    [Metal revision](https://github.com/rexglue/rexglue-sdk/commit/f5a34069d3f0daeb2c7fa5a075a1e0a361ede149)
    from [ReXGlue PR 634](https://github.com/rexglue/rexglue-sdk/pull/634),
-   initializes its submodules and applies the two Mac patches. Keep the checkout
+   initializes its submodules and applies the three Mac patches. Keep the checkout
    separate from the Windows SDK.
 
    ```bash
@@ -66,7 +66,14 @@ It stores saves, logs, settings and shader caches under
 `~/Library/Application Support/RinkSide Mac/`. Deleting just `user/language.txt`
 brings back the language picker.
 
-SDL uses connected gamepads first. With no controller attached, focus the game
+Choose **Play Offline** for regular play. The window title shows the guest
+frame submissions per second over the last second. It counts completed
+`VdSwap` calls. The display can show fewer distinct frames. The simulation
+tick rate and the FPS counter measure different things.
+
+The Mac uses the [PC controller settings](../shared/input/pad_tuning.h) in
+`nhl_enhancements.ini` in the current profile. That includes stick curves,
+sensitivity, remapping and vibration strength. SDL uses connected gamepads first. With no controller attached, focus the game
 window and use the keyboard.
 
 | Keys | Controller |
@@ -79,6 +86,82 @@ window and use the keyboard.
 | 1 and 3 | Left and right triggers |
 | Return and Tab | Start and Back |
 
+## Online Versus on a private server
+
+This path uses the same login, game ticket, UDP tunnel, Blaze matchmaking
+and in-game Versus protocol as the Windows client. Use an existing account
+on a trusted development server that accepts Mac builds. Both players need
+distinct accounts, the same game data and online roster, and no optional
+mods. The server needs the [match server](../online/matchserver/) and
+[Blaze](servers/blaze.md). The private peer-to-peer test used the Python
+match server and Rust Blaze with local storage for the test accounts.
+
+1. Choose **Private Server**. Enter the account API base URL (HTTPS), player
+   name, password, game server IPv4 address and UDP tunnel port (default
+   47801). Use a dedicated test password. Plain HTTP works only with
+   `127.0.0.1` for both addresses. The launcher sends the password to
+   `/api/login`, requests `/api/game-ticket` as macOS, then launches the
+   game with the ticket. It does not save the password or login token.
+2. The other player signs in to the same server. A Windows development
+   client needs to target that server too. The Windows launcher expects
+   the tunnel on UDP 47801. Leave Direct Play off on both clients.
+3. After initial setup choose **Play → Online → Online Versus Play →
+   Ranked Quick Match**. Search on both clients, pick teams, confirm
+   jerseys and advance. Check that both players can control their teams
+   after puck drop and that the game clocks and scores agree.
+4. The Mac stores this profile under `RinkSide Mac/Private Servers/`,
+   by server IP and original account name. To diagnose a stall, verify
+   two distinct verified players on the tunnel and a matching roster
+   in both Blaze search entries. Blaze should log a match and both mesh
+   connections. An unverified tunnel can leave team selection waiting.
+
+For development, launch the executable directly with `NHL_ONLINE=1`,
+`NHL_ONLINE_SERVER` (game host), `NHL_ONLINE_TUNNEL` (host:port),
+`NHL_PROFILE_NAME`, `NHL_PROFILE_ID` (original account name) and the
+server-issued `NHL_ONLINE_TICKET`. Use an isolated `RINKSIDE_PROFILE`.
+Leave `NHL_NETPLAY` unset. `NHL_ONLINE_TRACE=1` logs UDP counts and
+roster checks. Keep accounts, tickets and logs private.
+
+## Direct Play (experimental)
+
+Use this for a two-player test on a trusted LAN or private network. The host
+accepts the first peer to connect. The protocol has no authentication or
+encryption. Keep the port private. Each computer needs the same branch, game
+data, rosters, language and gameplay settings. Disable optional mods and use
+new profiles on both computers. Keep the two first-run setup screens aligned.
+
+1. On the Mac choose **Direct Play**. To host, leave the address blank and
+   select **Host**. Give your opponent the IPv4 address shown for your shared
+   network and the UDP port (default 47700). To join instead, enter the
+   host's address and port, then select **Join**. Allow local network access
+   if macOS prompts. A connection attempt times out after 90 seconds.
+2. For a Windows peer, build the Vulkan client from this same branch using
+   the [PC build instructions](../tools/build/) and start one player in
+   PowerShell from the repository root. Substitute the actual paths and
+   the Mac's IP. Use `-Listen` instead of `-Join 192.168.1.5` to host.
+   Use `-Exe` for a custom executable and `-Port` for a custom port.
+
+   ```powershell
+   .\tools\e2e\direct_play.ps1 -GameRoot 'D:\RinkSide\game' -Join 192.168.1.5
+   ```
+
+3. The host is P1 and the guest is P2. At **PRESS START**, let P1 advance
+   through **Play → Play Now**. At the team screen move the controllers to
+   opposite sides. Both players confirm jerseys. P1 advances to the game.
+   Check that the clock, puck and play agree on both screens.
+4. Quit and reopen to switch modes. The Mac stores direct games in
+   `~/Library/Application Support/RinkSide Mac/Direct Play`. Windows uses
+   `%LOCALAPPDATA%\RinkSide\Direct Play`. A fresh direct profile should
+   face another fresh profile so that the initial questions match.
+
+Direct Play uses RinkSide's UDP input transport. The two builds negotiate
+an extension to v3 for simulation input. Look for `simulation pad sync on`
+in both logs. The host repeats recent game controller records and both games
+apply them with a delay of 12 live simulation steps. Original v3 peers lack
+this extension. Do not rely on them to stay in sync. Loading speeds, guest
+timing, network jitter and different processors can still cause differences
+or disconnects. Windows interoperability remains unverified.
+
 ## Data and feature coverage
 
 The game opens files through read-only host mounts. Enabled local mod folders
@@ -88,9 +171,13 @@ own writable directory. The league switch uses `_mods/db/teams32.txt` and
 `_mods/db/nhlng.db`. Use a matched roster and art pack. A stock installation
 leaves the game in its 30-team mode.
 
-The Mac target is offline. It does not join Windows sessions. Cross-platform
-play still requires porting the network client, authentication and match
-synchronization, then testing a full match against the matching Windows build.
+Two native Mac processes have played Boston at Anaheim through private
+Ranked Quick Match on loopback. This exercised login, the roster check,
+matchmaking, team selection and live gameplay. It did not exercise remote
+latency, a Windows peer, a complete match or persistent results. Servers
+that enforce a supported release or machine ID may decline this experimental
+build. Public matchmaking, invites, voice, spectating, GM Connected, HUT
+and team play are unverified or incomplete.
 The port does not include the Windows F1 overlay, the installer,
 automatic updates, save migration or arbitrary mod writes to guest memory.
 Online options may still appear in the original menus. Leave existing saves
@@ -105,6 +192,16 @@ It also checks the generated splash, title and intro files for stock artwork.
 The script prints the directory under `out/` containing the log, PPM frames and
 isolated profile. To check another installation or app, pass `--game` or `--app`.
 The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.
+
+Run `python3 tools/e2e/macos_netplay.py` for a two-process loopback check.
+It launches two fresh clients with independent controllers and profiles,
+checks that both acknowledge the peer, then compares the frame numbers and
+buttons for inputs from each side. Use `--live-ticks 600` to drive the English
+32-team Play Now menus and compare the puck, skaters, goalies, clock, seed
+and statistics from the first puck drop. Menu navigation is timed. For
+diagnosis compare the two `probe_digest_*.csv` files starting at the first
+row with `live=1`. The optional digest contains per-tick hashes only.
+A loopback pass alone cannot validate a full game against Windows.
 
 Visually check the RinkSide logo on the initial clouds and at PRESS START.
 For a gameplay check, open Play → Play Now. With the 32-team pack select Vegas
@@ -121,5 +218,5 @@ call order without compiling a single function with thousands of call sites.
 The local compatibility headers adapt ReXGlue's newer hook and logging API.
 The Metal patch handles module staging, render target resolves, readback and
 audio buffering. A second SDK patch merges read-only host directories without
-copying the game tree. The read-only rendering mount can supply same-size
+copying the game tree. The third patch supplies the optional Direct Play clock. The read-only rendering mount can supply same-size
 replacements to both file reads and mapped views for the arena art.

@@ -12,12 +12,18 @@
 
 #include <rex/hook.h>
 #include <rex/logging.h>
+#ifdef __APPLE__
+#include "generated/default/nhllegacy_init.h"
+#include "shared/app/macos/kernel_import.h"
+#else
 #include <rex/system/kernel_state.h>
 #include <rex/system/xam/user_profile.h>
+#endif
 #include <rex/types.h>
 
 #include "online/client/network/online.h"
 
+#ifndef __APPLE__
 namespace rex::kernel::xam {
 // Same typedef'd struct as src/kernel/xam/xam_user.cpp: the entry's mangled
 // name uses this typedef name, so it must match to link.
@@ -35,6 +41,7 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len);
 i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNIN_INFO> info);
 i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr);
 }  // namespace rex::kernel::xam
+#endif
 
 namespace {
 
@@ -44,6 +51,7 @@ struct Profile {
   uint64_t xuid = 0;
 };
 
+#ifndef __APPLE__
 // The SDK lists, opens and deletes saves under its own profile's XUID
 // (UserProfile::xuid_, fixed at 0xB13EBABEBABEBABE), while the game creates
 // them under the XUID it is given here, so Load found nothing and every launch
@@ -58,6 +66,7 @@ void UseXuidForContent(uint64_t xuid) {
     REXLOG_WARN("[profile] saves stay under the SDK profile; Load may not list them");
 }
 
+#endif
 const Profile& Get() {
   static const Profile p = [] {
     Profile p;
@@ -82,7 +91,9 @@ const Profile& Get() {
     // the Blaze server at login.
     if (nhl::online::Enabled()) p.xuid = nhl::online::OnlineXuid(p.xuid);
     REXLOG_INFO("[profile] signed in as '{}' (xuid {:016X})", p.name, p.xuid);
+#ifndef __APPLE__
     UseXuidForContent(p.xuid);
+#endif
     return p;
   }();
   return p;
@@ -98,7 +109,12 @@ void StoreBE64(uint8_t* p, uint64_t v) {
 REX_HOOK_RAW(__imp__XamUserGetName) {
   const Profile& p = Get();
   if (!p.active || ctx.r3.u32 != 0 || !ctx.r4.u32 || !ctx.r5.u32) {
+#ifdef __APPLE__
+    static auto original = KernelImport("__imp__XamUserGetName");
+    original(ctx, base);
+#else
     rex::ppc::HostToGuestFunction<&rex::kernel::xam::XamUserGetName_entry>(ctx, base);
+#endif
     return;
   }
   const uint32_t cap = std::min<uint32_t>(ctx.r5.u32, 16);
@@ -111,7 +127,12 @@ REX_HOOK_RAW(__imp__XamUserGetName) {
 // X_USER_SIGNIN_INFO: be u64 xuid @0, ..., char name[16] @0x18.
 REX_HOOK_RAW(__imp__XamUserGetSigninInfo) {
   const uint32_t user = ctx.r3.u32, info = ctx.r5.u32;
+#ifdef __APPLE__
+  static auto original = KernelImport("__imp__XamUserGetSigninInfo");
+  original(ctx, base);
+#else
   rex::ppc::HostToGuestFunction<&rex::kernel::xam::XamUserGetSigninInfo_entry>(ctx, base);
+#endif
   const Profile& p = Get();
   if (!p.active || user != 0 || !info || ctx.r3.u32 != 0) return;
   StoreBE64(base + info, p.xuid);
@@ -126,7 +147,12 @@ REX_HOOK_RAW(__imp__XamUserGetSigninInfo) {
 
 REX_HOOK_RAW(__imp__XamUserGetXUID) {
   const uint32_t user = ctx.r3.u32, out = ctx.r5.u32;
+#ifdef __APPLE__
+  static auto original = KernelImport("__imp__XamUserGetXUID");
+  original(ctx, base);
+#else
   rex::ppc::HostToGuestFunction<&rex::kernel::xam::XamUserGetXUID_entry>(ctx, base);
+#endif
   const Profile& p = Get();
   if (p.active && user == 0 && out && ctx.r3.u32 == 0) StoreBE64(base + out, p.xuid);
 }

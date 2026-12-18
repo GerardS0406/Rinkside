@@ -23,6 +23,23 @@ endif()
 
 add_executable(nhllegacy shared/app/macos/main.cpp
     shared/app/language.cpp
+    shared/input/pad_tuning.cpp
+    shared/diagnostics/dev_bench_seed.cpp
+    online/client/diagnostics/probe_digest.cpp
+    shared/profile/profile.cpp
+    online/client/profile/sign_in.cpp
+    online/client/match/roster_sync.cpp
+    online/client/match/tuner_check.cpp
+    shared/rosters/guest_roster.cpp
+    online/client/netplay/versus_pace.cpp
+    online/client/gm-connected/league_transport.cpp
+    online/client/network/online.cpp
+    online/client/network/direct_path.cpp
+    online/client/network/datagrams.cpp
+    online/client/network/live_imports.cpp
+    online/client/network/xnet.cpp
+    online/client/netplay/netplay.cpp
+    online/client/netplay/netplay_hooks.cpp
     shared/frontend/service_guard.cpp
     shared/frontend/branding_assets.cpp
     shared/frontend/ice_partners.cpp
@@ -40,7 +57,9 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/gm-connected/gmc32.cpp
     shared/app/macos/league.cpp)
 rexglue_setup_target(nhllegacy)
-target_include_directories(nhllegacy PRIVATE shared/app/macos/compat)
+target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_DIR}/thirdparty/xxHash")
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)
 target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos
     "-framework CoreGraphics" "-framework CoreFoundation")
+set_source_files_properties(online/client/network/xnet.cpp online/client/network/datagrams.cpp
+    PROPERTIES INCLUDE_DIRECTORIES "${REXSDK_DIR}/src")

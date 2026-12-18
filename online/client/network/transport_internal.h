@@ -1,11 +1,16 @@
 #pragma once
 
 // Private boundary between the tunnel, socket hooks and Live services.
+#ifdef __APPLE__
+#include "shared/app/macos/sockets.h"
+#else
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+using SocketLength = int;
+#endif
 #include <cstdint>
 #include <string>
 

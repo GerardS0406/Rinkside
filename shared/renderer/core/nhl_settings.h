@@ -16,12 +16,19 @@
 #include <string>
 #include <system_error>
 
+#ifndef __APPLE__
 #include <rex/filesystem.h>  // rex::filesystem::GetExecutableFolder
+#endif
 
 namespace nhl {
 
 inline std::filesystem::path SettingsPath() {
+#ifdef __APPLE__
+  // Finder sets the working directory to the writable player profile.
+  return std::filesystem::current_path() / "nhl_enhancements.ini";
+#else
   return rex::filesystem::GetExecutableFolder() / "nhl_enhancements.ini";
+#endif
 }
 
 // Read the whole ini into an ordered key->value map (last value wins on dupes).

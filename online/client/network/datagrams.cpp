@@ -1,6 +1,11 @@
+#ifdef __APPLE__
+#include "shared/app/macos/network_workers.h"
+#endif
 #include "online/client/network/live_imports.h"
 #include <algorithm>
 #include <atomic>
+#include <fmt/format.h>
+#include <map>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -8,10 +13,16 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#ifdef __APPLE__
+#include <rex/kernel/object/event_object.h>
+#include <rex/kernel/object/object_table.h>
+#include <xam/socket_object.h>
+#else
 #include <rex/system/xevent.h>
 #include <rex/kernel/xboxkrnl/threading.h>
 #include "shared/diagnostics/dev_watch.h"
 #include "online/client/social/voice.h"
+#endif
 #include "online/client/network/direct_path.h"
 #include "online/client/network/peer_address.h"
 
@@ -22,7 +33,9 @@
 #undef AF_INET
 #undef SOCK_STREAM
 #undef SOCK_DGRAM
+#ifndef __APPLE__
 #include <rex/system/xsocket.h>
+#endif
 #pragma pop_macro("SOCK_DGRAM")
 #pragma pop_macro("SOCK_STREAM")
 #pragma pop_macro("AF_INET")
@@ -38,6 +51,28 @@ using nhl::guest::StackArg;
 using nhl::online::LocalAddr;
 
 namespace nhl::online::detail {
+#ifdef __APPLE__
+auto LookupSocket(uint32_t handle) {
+  return REX_RUNTIME()->GetObjectTable().Get<rex::xam::SocketObject>(handle);
+}
+SOCKET SocketHandle(const auto& socket) { return socket->socket.GetHandle(); }
+using RecvEvent = std::shared_ptr<rex::kernel::Pinned<rex::kernel::IGuestEvent>>;
+RecvEvent GetRecvEvent(uint32_t handle) {
+  auto pin = REX_RUNTIME()->GetObjectTable().Get<rex::kernel::IGuestEvent>(handle);
+  return pin ? std::make_shared<decltype(pin)>(std::move(pin)) : nullptr;
+}
+void Wake(const RecvEvent& event) { (*event)->Set(); }
+#else
+auto LookupSocket(uint32_t handle) {
+  return REX_KERNEL_OBJECTS()->LookupObject<rex::system::XSocket>(handle);
+}
+SOCKET SocketHandle(const auto& socket) { return SOCKET(socket->native_handle()); }
+using RecvEvent = rex::system::object_ref<rex::system::XEvent>;
+RecvEvent GetRecvEvent(uint32_t handle) {
+  return REX_KERNEL_OBJECTS()->LookupObject<rex::system::XEvent>(handle);
+}
+void Wake(const RecvEvent& event) { event->Set(0, false); }
+#endif
 // The last remote peer, from XNetXnAddrToInAddr or an arriving datagram
 // (network order).
 std::atomic<uint32_t> g_last_peer{0};
@@ -123,10 +158,11 @@ void ResetPeer(bool end_game) {
 // (the Blaze connection) keeps the default route, or a copy pinned to
 // 127.0.0.x could not reach a server on the internet.
 bool IsUdpSocket(uint32_t socket) {
-  auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XSocket>(socket);
+  auto object = LookupSocket(socket);
   if (!object) return false;
-  int type = 0, len = sizeof(type);
-  return ::getsockopt(SOCKET(object->native_handle()), SOL_SOCKET, SO_TYPE,
+  int type = 0;
+  SocketLength len = sizeof(type);
+  return ::getsockopt(SocketHandle(object), SOL_SOCKET, SO_TYPE,
                       reinterpret_cast<char*>(&type), &len) == 0 &&
          type == SOCK_DGRAM;
 }
@@ -151,7 +187,7 @@ bool TunnelPortOf(SOCKET native, uint16_t& port) {
 
 void NoteBound(uint32_t socket, SOCKET native);
 
-REX_HOOK_RAW(__imp__NetDll_bind) {
+NHL_SERVICE_HOOK(__imp__NetDll_bind) {
   NHL_SDK(NetDll_bind);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
   uint8_t* sa = name ? base + name : nullptr;
@@ -159,8 +195,8 @@ REX_HOOK_RAW(__imp__NetDll_bind) {
   if (sa) std::memcpy(&orig_ip, sa + 4, 4);
   const bool swap = Cfg().enabled && Cfg().bind && sa && orig_ip == 0 && IsUdpSocket(sock);
   if (swap) std::memcpy(sa + 4, &Cfg().bind, 4);
-  auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XSocket>(sock);
-  const SOCKET native = object ? SOCKET(object->native_handle()) : INVALID_SOCKET;
+  auto object = LookupSocket(sock);
+  const SOCKET native = object ? SocketHandle(object) : INVALID_SOCKET;
   if (native != INVALID_SOCKET) SetTunnelPort(native, 0);  // a reused handle starts clean
   const PPCContext before = ctx;
   WSASetLastError(0);
@@ -185,7 +221,7 @@ REX_HOOK_RAW(__imp__NetDll_bind) {
     if (ctx.r3.u32 == 0) {
       SetTunnelPort(native, asked);
       sockaddr_in local{};
-      int len = sizeof(local);
+      SocketLength len = sizeof(local);
       ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len);
       REXLOG_WARN("[online] bind to port {} failed (error {}): bound port {} instead; the tunnel "
                   "still carries it as {}", asked, error, ntohs(local.sin_port), asked);
@@ -222,7 +258,7 @@ struct PendingRecv {
   uint32_t buffer, length, from, fromlen;
   // Held, not the handle: DirtySock closes the event before the socket, and a handle looked up
   // again after that could name a new event someone else waits on.
-  rex::system::object_ref<rex::system::XEvent> event;
+  RecvEvent event;
   bool signaled = false;
   uint16_t port = 0;  // local port, for datagrams from the tunnel
 };
@@ -241,6 +277,21 @@ std::unordered_set<uint32_t> g_dgram_sockets;
 std::unordered_map<uint32_t, PendingRecv> g_pending_recvs;  // by guest OVERLAPPED
 std::unordered_map<uint32_t, uint16_t> g_dgram_port;  // datagram socket -> its LocalPort, once known
 
+#ifdef __APPLE__
+void StopNetwork() {
+  std::vector<std::thread> pending;
+  {
+    std::scoped_lock lock(g_dgram_mutex, workers_mutex);
+    stopping = true;
+    pending.swap(workers);
+  }
+  g_dgram_cv.notify_all();
+  for (auto& worker : pending) worker.join();
+  std::lock_guard lock(g_dgram_mutex);
+  g_pending_recvs.clear();
+}
+#endif
+
 void SetGuestError(PPCContext& ctx, uint8_t* base, uint32_t error) {
   static const PPCFn set_error = SdkImport("__imp__NetDll_WSASetLastError");
   if (!set_error) return;
@@ -256,10 +307,15 @@ bool IsDatagram(uint32_t socket) {
 }
 
 bool NativeHandle(uint32_t socket, SOCKET& out) {
-  auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XSocket>(socket);
+  auto object = LookupSocket(socket);
   if (!object) return false;
-  out = SOCKET(object->native_handle());
+  out = SocketHandle(object);
+#ifdef __APPLE__
+  // Darwin indexes fd_set by descriptor, unlike Winsock.
+  return out >= 0 && out < FD_SETSIZE;
+#else
   return true;
+#endif
 }
 
 bool IsTunnelAddress(uint32_t ip) { return (ntohl(ip) >> 16) == 0x0A42; }
@@ -267,7 +323,7 @@ bool IsTunnelAddress(uint32_t ip) { return (ntohl(ip) >> 16) == 0x0A42; }
 uint16_t LocalPort(SOCKET native) {
   if (uint16_t port; TunnelPortOf(native, port)) return port;
   sockaddr_in local{};
-  int len = sizeof(local);
+  SocketLength len = sizeof(local);
   return ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len) == 0 ? ntohs(local.sin_port) : 0;
 }
 
@@ -300,6 +356,9 @@ void NoteBound(uint32_t socket, SOCKET native) {
 void TunnelReceive() {
   std::vector<char> buf(4096);
   for (;;) {
+#ifdef __APPLE__
+    if (stopping) return;
+#endif
     const int n = ::recv(Cfg().tunnel, buf.data(), int(buf.size()), 0);
     if (n < 0) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -311,11 +370,15 @@ void TunnelReceive() {
       continue;
     }
     if (buf[4] == 6 || buf[4] == 8 || buf[4] == 9 || buf[4] == 15) {
+#ifndef __APPLE__
       OnTunnelLive(buf.data(), n);
+#endif
       continue;
     }
     if (buf[4] == 11 || buf[4] == 13) {  // voice chat (online/client/social/voice.h)
+#ifndef __APPLE__
       nhl::voice::OnTunnelPacket(buf.data(), n);
+#endif
       continue;
     }
     if (buf[4] == 17) {  // PROBE-START: ping a player directly (online/client/network/direct_path.h)
@@ -339,7 +402,7 @@ void DeliverTunnelDatagram(uint32_t ip, uint16_t port, uint16_t dport, const cha
   packet.data.assign(data, data + n);
   // Wake the receives waiting on this port now, as WatchPendingRecvs would after its
   // select (up to 5 ms later). It still catches a receive posted after this.
-  std::vector<rex::system::object_ref<rex::system::XEvent>> events;
+  std::vector<RecvEvent> events;
   {
     std::lock_guard lock(g_dgram_mutex);
     // Only for a port a socket stands for: a queue nobody reads (any port someone on the tunnel
@@ -354,12 +417,18 @@ void DeliverTunnelDatagram(uint32_t ip, uint16_t port, uint16_t dport, const cha
       }
     }
   }
-  for (const auto& event : events) event->Set(0, false);
+  for (const auto& event : events) Wake(event);
 }
 
 void StartTunnelReceiver() {
   static std::once_flag once;
-  if (Tunneled()) std::call_once(once, [] { std::thread(TunnelReceive).detach(); });
+  if (Tunneled()) std::call_once(once, [] {
+#ifdef __APPLE__
+    StartWorker(TunnelReceive);
+#else
+    std::thread(TunnelReceive).detach();
+#endif
+  });
 }
 
 bool TunnelPending(uint16_t port) {
@@ -417,7 +486,7 @@ bool Readable(SOCKET native) {
   FD_ZERO(&set);
   FD_SET(native, &set);
   timeval timeout{};
-  return ::select(0, &set, nullptr, nullptr, &timeout) > 0;
+  return ::select(FD_SETSIZE, &set, nullptr, nullptr, &timeout) > 0;
 }
 
 // Logs the first few datagrams per socket and direction, then every
@@ -497,7 +566,7 @@ int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buff
       return -1;
     }
     sockaddr_in addr{};
-    int addr_len = sizeof(addr);
+    SocketLength addr_len = sizeof(addr);
     const int n = ::recvfrom(native, reinterpret_cast<char*>(base + buffer), int(length), 0,
                              reinterpret_cast<sockaddr*>(&addr), &addr_len);
     if (n < 0) {
@@ -585,15 +654,21 @@ int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* d
 void WatchPendingRecvs() {
   for (;;) {
     std::vector<std::pair<uint32_t, SOCKET>> armed;
-    std::vector<rex::system::object_ref<rex::system::XEvent>> tunnel_events;
+    std::vector<RecvEvent> tunnel_events;
     {
       std::unique_lock lock(g_dgram_mutex);
       g_dgram_cv.wait(lock, [&] {
+#ifdef __APPLE__
+        if (stopping) return true;
+#endif
         armed.clear();
         for (const auto& [overlapped, op] : g_pending_recvs)
           if (!op.signaled) armed.emplace_back(overlapped, op.native);
         return !armed.empty();
       });
+#ifdef __APPLE__
+      if (stopping) return;
+#endif
       for (auto& [overlapped, op] : g_pending_recvs) {
         if (!op.signaled && op.port && TunnelPending(op.port)) {
           op.signaled = true;
@@ -601,15 +676,15 @@ void WatchPendingRecvs() {
         }
       }
     }
-    for (const auto& event : tunnel_events) event->Set(0, false);
+    for (const auto& event : tunnel_events) Wake(event);
     fd_set set;
     FD_ZERO(&set);
     for (const auto& [overlapped, native] : armed) FD_SET(native, &set);
     timeval timeout{0, 5000};
-    const int ready = ::select(0, &set, nullptr, nullptr, &timeout);
+    const int ready = ::select(FD_SETSIZE, &set, nullptr, nullptr, &timeout);
     if (ready < 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     if (ready <= 0) continue;
-    std::vector<rex::system::object_ref<rex::system::XEvent>> events;
+    std::vector<RecvEvent> events;
     {
       std::lock_guard lock(g_dgram_mutex);
       for (const auto& [overlapped, native] : armed) {
@@ -621,13 +696,19 @@ void WatchPendingRecvs() {
         }
       }
     }
-    for (const auto& event : events) event->Set(0, false);
+    for (const auto& event : events) Wake(event);
   }
 }
 
 void StartRecvWatcher() {
   static std::once_flag once;
-  std::call_once(once, [] { std::thread(WatchPendingRecvs).detach(); });
+  std::call_once(once, [] {
+#ifdef __APPLE__
+    StartWorker(WatchPendingRecvs);
+#else
+    std::thread(WatchPendingRecvs).detach();
+#endif
+  });
 }
 }  // namespace nhl::online::detail
 
@@ -635,7 +716,7 @@ using namespace nhl::online::detail;
 
 
 // SOCKET socket(caller, af, type, protocol)
-REX_HOOK_RAW(__imp__NetDll_socket) {
+NHL_SERVICE_HOOK(__imp__NetDll_socket) {
   NHL_SDK(NetDll_socket);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   const uint32_t type = ctx.r5.u32;
@@ -649,11 +730,13 @@ REX_HOOK_RAW(__imp__NetDll_socket) {
   }
   if (Cfg().trace) {
     TraceCall("NetDll_socket", a, ctx.r3.u32);
+#ifndef __APPLE__
     REXLOG_INFO("[online]   socket from {}", nhl::dev::GuestCallers(20));
+#endif
   }
 }
 
-REX_HOOK_RAW(__imp__NetDll_closesocket) {
+NHL_SERVICE_HOOK(__imp__NetDll_closesocket) {
   NHL_SDK(NetDll_closesocket);
   const uint32_t socket = ctx.r4.u32;
   {
@@ -674,11 +757,11 @@ REX_HOOK_RAW(__imp__NetDll_closesocket) {
 
 // int getsockname(caller, socket, sockaddr* name, int* namelen): the SDK's is a
 // stub. CommUDP reads the bound port to share one socket between peers.
-REX_HOOK_RAW(__imp__NetDll_getsockname) {
+NHL_SERVICE_HOOK(__imp__NetDll_getsockname) {
   const uint32_t socket = ctx.r4.u32, name = ctx.r5.u32, namelen = ctx.r6.u32;
   SOCKET native;
   sockaddr_in local{};
-  int len = sizeof(local);
+  SocketLength len = sizeof(local);
   if (!name || !namelen || LoadBE32(base + namelen) < 16 || !NativeHandle(socket, native) ||
       ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len) != 0) {
     SetGuestError(ctx, base, 10022);  // WSAEINVAL
@@ -696,7 +779,7 @@ REX_HOOK_RAW(__imp__NetDll_getsockname) {
 }
 
 // int sendto(caller, socket, buffer, length, flags, const sockaddr* to, tolen)
-REX_HOOK_RAW(__imp__NetDll_sendto) {
+NHL_SERVICE_HOOK(__imp__NetDll_sendto) {
   NHL_SDK(NetDll_sendto);
   const uint32_t socket = ctx.r4.u32, buffer = ctx.r5.u32, length = ctx.r6.u32, to = ctx.r8.u32;
   SOCKET native;
@@ -716,7 +799,7 @@ REX_HOOK_RAW(__imp__NetDll_sendto) {
 //               const sockaddr* to, tolen, [stack] OVERLAPPED*, completion)
 // VDP sockets pass the game-data length and the data as separate buffers;
 // they go out concatenated, and the peer's VDP receive reads the same layout.
-REX_HOOK_RAW(__imp__NetDll_WSASendTo) {
+NHL_SERVICE_HOOK(__imp__NetDll_WSASendTo) {
   NHL_SDK(NetDll_WSASendTo);
   const uint32_t socket = ctx.r4.u32, buffers = ctx.r5.u32, count = ctx.r6.u32,
                  sent = ctx.r7.u32, to = ctx.r9.u32;
@@ -748,7 +831,7 @@ REX_HOOK_RAW(__imp__NetDll_WSASendTo) {
 }
 
 // int recvfrom(caller, socket, buffer, length, flags, sockaddr* from, int* fromlen)
-REX_HOOK_RAW(__imp__NetDll_recvfrom) {
+NHL_SERVICE_HOOK(__imp__NetDll_recvfrom) {
   NHL_SDK(NetDll_recvfrom);
   const uint32_t socket = ctx.r4.u32;
   SOCKET native;
@@ -767,7 +850,7 @@ REX_HOOK_RAW(__imp__NetDll_recvfrom) {
 // int WSARecvFrom(caller, socket, WSABUF* buffers, count, DWORD* received,
 //                 DWORD* flags, sockaddr* from, int* fromlen, [stack] OVERLAPPED*,
 //                 completion). OVERLAPPED: +4 bytes transferred, +16 event.
-REX_HOOK_RAW(__imp__NetDll_WSARecvFrom) {
+NHL_SERVICE_HOOK(__imp__NetDll_WSARecvFrom) {
   NHL_SDK(NetDll_WSARecvFrom);
   const uint32_t socket = ctx.r4.u32, buffers = ctx.r5.u32, count = ctx.r6.u32,
                  received = ctx.r7.u32, flags = ctx.r8.u32, from = ctx.r9.u32,
@@ -795,8 +878,14 @@ REX_HOOK_RAW(__imp__NetDll_WSARecvFrom) {
   }
   {
     std::lock_guard lock(g_dgram_mutex);
+#ifdef __APPLE__
+    if (stopping) {
+      ctx.r3.u64 = 0xFFFFFFFF;
+      return;
+    }
+#endif
     g_pending_recvs[overlapped] = {socket, native, buffer, length, from, fromlen,
-                                   REX_KERNEL_OBJECTS()->LookupObject<rex::system::XEvent>(event), false,
+                                   GetRecvEvent(event), false,
                                    Tunneled() ? PortOf(socket, native) : uint16_t(0)};
   }
   StartRecvWatcher();
@@ -807,7 +896,7 @@ REX_HOOK_RAW(__imp__NetDll_WSARecvFrom) {
 
 // BOOL WSAGetOverlappedResult(caller, socket, OVERLAPPED*, DWORD* transferred,
 //                             wait, DWORD* flags)
-REX_HOOK_RAW(__imp__NetDll_WSAGetOverlappedResult) {
+NHL_SERVICE_HOOK(__imp__NetDll_WSAGetOverlappedResult) {
   NHL_SDK(NetDll_WSAGetOverlappedResult);
   const uint32_t overlapped = ctx.r5.u32, transferred = ctx.r6.u32, flags = ctx.r8.u32;
   PendingRecv op;
@@ -842,11 +931,12 @@ REX_HOOK_RAW(__imp__NetDll_WSAGetOverlappedResult) {
   ctx.r3.u64 = 0;
 }
 
+#ifndef __APPLE__
 // DWORD WSAWaitForMultipleEvents(count, WSAEVENT* events, wait_all, timeout_ms,
 // alertable). The SDK passes wait_all straight through as the NT wait type
 // (0 = WaitAll), so waiting for any one event sleeps until all fire, and it
 // passes finite timeouts as absolute times.
-REX_HOOK_RAW(__imp__NetDll_WSAWaitForMultipleEvents) {
+NHL_SERVICE_HOOK(__imp__NetDll_WSAWaitForMultipleEvents) {
   constexpr uint32_t kWaitAll = 0, kWaitAny = 1, kUserMode = 1, kStatusAlerted = 0x101;
   const uint32_t count = ctx.r3.u32, events = ctx.r4.u32, wait_all = ctx.r5.u32,
                  timeout_ms = ctx.r6.u32, alertable = ctx.r7.u32;
@@ -869,3 +959,5 @@ REX_HOOK_RAW(__imp__NetDll_WSAWaitForMultipleEvents) {
   }
   ctx.r3.u64 = status;
 }
+
+#endif

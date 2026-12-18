@@ -1,5 +1,7 @@
 # Client online stack (online/client/, non-spectating, non-GM Connected)
 
+For Apple Silicon, see [macOS server setup and tested features](../macos.md#online-versus-on-a-private-server). The Mac build shares the Versus transport, roster and profile code. Direct Play uses a separate, experimental two-controller protocol.
+
 This is the game-side code that makes NHL Legacy's own EA online mode (DirtySock + Blaze client + NetGameDist
 lockstep) run against RinkSide's servers: Xbox Live emulation, redirecting every `*.ea.com` lookup to our Blaze server,
 the UDP game tunnel, friends/invites, roster checks, and every hook that changes how Online Versus, Online Team Play,

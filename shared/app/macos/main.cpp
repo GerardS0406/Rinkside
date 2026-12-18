@@ -1,3 +1,6 @@
+#ifdef __APPLE__
+#include "shared/app/macos/network_workers.h"
+#endif
 #include <rex/app/title_app.h>
 #include <rex/apu/audio_system.h>
 #include <rex/filesystem/file_system.h>
@@ -19,6 +22,9 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "shared/input/keyboard_gamepad.h"
+#include "shared/app/macos/netplay.h"
+#include "online/client/netplay/netplay.h"
+#include "online/client/match/session_state.h"
 #include "shared/app/language.h"
 #include "shared/frontend/branding.h"
 #include "shared/frontend/ice_partners.h"
@@ -48,7 +54,9 @@ bool NhlSkipSceneParameterVtableRelease(PPCRegister& target) {
 namespace {
 
 // Like LooseTreeDevice on Windows, redraw only the arena files the title actually opens.
-std::shared_ptr<const std::vector<uint8_t>> ArenaOverlay(const std::filesystem::path& path) {
+std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesystem::path& path) {
+  if (path.filename() == "nhlmainmenubackground.big")
+    nhl::online::detail::MainMenuOpened();
   if (path.extension() != ".rx2") return {};
   const auto folder = path.parent_path().filename();
   if (folder != "icesurface" && folder != "stadium" && folder != "jumbotron" &&
@@ -98,6 +106,9 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
 
  protected:
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    nhl::netplay::input = &GetInput();
+    nhl::netplay::membase = title.GetMembase().GetBase();
+    nhl::netplay::Init();
     // NHL probes cache: as a writable volume before opening the disc archives.
     auto cache_directory = REX_PATHS().cache_root.Get();
     if (cache_directory.empty()) cache_directory = root.Get() / "cache";
@@ -142,7 +153,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
       rex::filesystem::MountEntry entry;
       entry.path = std::string(kCacheDevice) + "\\" + name;
       entry.source = layers.front();
-      if (name == "rendering") entry.read_overlay = ArenaOverlay;
+      if (name == "rendering" || name == "fe") entry.read_overlay = ResourceOverlay;
       entry.fallbacks.assign(layers.begin() + 1, layers.end());
       if (auto mounted = files.Mount(entry); !mounted) return mounted;
     }
@@ -156,14 +167,75 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
   }
 
   void OnRun() override {
+    struct Session {
+      ~Session() {
+        nhl::netplay::Stop();
+        nhl::online::detail::StopNetwork();
+      }
+    } session;
     using Clock = std::chrono::steady_clock;
     const bool report_audio = std::getenv("NHL_AUDIO_STATS") != nullptr;
     auto next_report = Clock::now() + std::chrono::seconds(2);
+    // Measure completed guest VdSwap calls, independent of UI polling and display Hz.
+    const auto* mode = std::getenv("NHL_NETPLAY");
+    const bool direct = mode && *mode;
+    const bool automated = std::getenv("NHL_VPAD_STDIN") != nullptr;
+    using nhl::netplay::Status;
+    const auto abort_session = [&](const char* why) {
+      std::fprintf(stderr, "RinkSide: %s\n", why);
+      if (!automated) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "RinkSide", why, nullptr);
+      RequestShutdown();
+      return false;
+    };
+    auto sample_start = Clock::now();
+    uint64_t previous = 0;
+    auto last_status = Status::Waiting;
+    bool first = true;
     const auto run_frame = [&] {
       if (!RunFrame()) {
         return false;
       }
-      if (report_audio && Clock::now() >= next_report) {
+      if (direct && !nhl::netplay::Active()) {
+        return abort_session("Could not start direct play. Check the host address and UDP port.");
+      }
+      const auto status = nhl::netplay::ConnectionStatus();
+      if (direct && status == Status::TimedOut) {
+        return abort_session("No response in 90 seconds. Check the IP address and UDP port on both computers.");
+      }
+      if (direct && status == Status::Disconnected) {
+        return abort_session("The other player disconnected. Open RinkSide again to start a new game.");
+      }
+      const auto now = Clock::now();
+      const double elapsed = std::chrono::duration<double>(now - sample_start).count();
+      if (first || status != last_status || elapsed >= 1.0) {
+        std::string title = "RinkSide";
+        if (direct) {
+          const bool host = nhl::netplay::LocalSlot() == 0;
+          if (status == Status::Waiting)
+            title += host ? "  •  Waiting for player 2…" : "  •  Connecting to host…";
+          else
+            title += host ? "  •  Connected as P1" : "  •  Connected as P2";
+        }
+        const auto swaps = nhl::netplay::swaps.load(std::memory_order_relaxed);
+        if ((!direct || status == Status::Connected) && elapsed >= 1 && swaps > previous) {
+          title += "  •  " + std::to_string(int((swaps - previous) / elapsed + 0.5)) + " FPS";
+        }
+        int count = 0;
+        if (auto** windows = SDL_GetWindows(&count)) {
+          for (int i = 0; i < count; ++i) {
+            if (!(SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_HIDDEN)) {
+              SDL_SetWindowTitle(windows[i], title.c_str());
+              break;
+            }
+          }
+          SDL_free(windows);
+        }
+        previous = swaps;
+        sample_start = now;
+        first = false;
+        last_status = status;
+      }
+      if (report_audio && now >= next_report) {
         const auto stats = GetAudio().GetStats();
         REXLOG_INFO("NHL audio: streams={}, queued={}, underruns={}, latency={} us",
                     stats.open_streams, stats.queued_frames, stats.underruns, stats.latency_us);

@@ -7,9 +7,13 @@
     <key>CFBundleIdentifier</key><string>org.rinkside.macos.offline</string>
     <key>CFBundleName</key><string>RinkSide</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleShortVersionString</key><string>0.1</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>0.2</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>RinkSide reads the game files you installed on your external drive.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>RinkSide uses your local network to host or join a two-player hockey game.</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>

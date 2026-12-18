@@ -41,6 +41,10 @@ namespace nhl::netplay {
 
 // Reads the env config and, when enabled, opens the socket. Idempotent.
 void Init();
+// Authoritative 12-byte game pad record at the simulation boundary. The
+// video frame in which the local input thread polls can differ across GPUs.
+void BeginSimulationTick(bool live);
+void ApplySimulationPad(uint32_t slot, uint8_t* record);
 
 bool Active();
 

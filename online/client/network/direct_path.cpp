@@ -8,12 +8,20 @@
 //   20 PONG          the PING's fields echoed, with the answering game's vip and server ms
 //   21 DIRECT-DATA   game to game: token[8], source vip, u16 source port, u16 dest port, payload
 
+#ifdef __APPLE__
+#include "shared/app/macos/network_workers.h"
+#endif
 #include "online/client/network/direct_path.h"
 
+#ifdef __APPLE__
+#include "shared/app/macos/sockets.h"
+#else
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <winsock2.h>
 #include <ws2tcpip.h>
+using SocketLength = int;
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -187,7 +195,10 @@ void Receive() {
   bool told = false;
   for (;;) {
     sockaddr_in from{};
-    int len = sizeof(from);
+    SocketLength len = sizeof(from);
+#ifdef __APPLE__
+    if (detail::stopping) return;
+#endif
     const int n = ::recvfrom(g_sock, buf.data(), int(buf.size()), 0, reinterpret_cast<sockaddr*>(&from), &len);
     if (n < 0) {
       std::this_thread::sleep_for(milliseconds(5));  // an ICMP reset from an earlier send: go on
@@ -253,6 +264,9 @@ void Tick() {
   uint32_t nonce = std::random_device{}();
   auto hello_at = Clock::time_point{};
   for (;;) {
+#ifdef __APPLE__
+    if (detail::stopping) return;
+#endif
     std::this_thread::sleep_for(milliseconds(50));
     const auto now = Clock::now();
     if (now - hello_at >= kHelloEvery) {
@@ -326,22 +340,31 @@ void Start(const Hooks& hooks, uint32_t server_ip, uint16_t server_port, uint64_
         return;
       }
     }
+#ifdef _WIN32
     // An ICMP port unreachable from a send must not make the next recvfrom fail (Windows).
     BOOL off = FALSE;
     DWORD returned = 0;
     ::WSAIoctl(s, _WSAIOW(IOC_VENDOR, 12) /* SIO_UDP_CONNRESET */, &off, sizeof(off), nullptr, 0, &returned, nullptr,
                nullptr);
+#endif
     g_sock = s;
     g_hooks = hooks;
     g_xuid = xuid;
     g_server.sin_family = AF_INET;
     g_server.sin_addr.s_addr = server_ip;
     g_server.sin_port = htons(server_port);
-    int len = sizeof(local);
+    SocketLength len = sizeof(local);
     ::getsockname(s, reinterpret_cast<sockaddr*>(&local), &len);
     REXLOG_INFO("[direct] direct socket {}{}", Ep(local), Opts().force ? " (NHL_DIRECT=force)" : "");
+#ifdef __APPLE__
+    const timeval timeout{0, 200000};
+    ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    detail::StartWorker(Receive);
+    detail::StartWorker(Tick);
+#else
     std::thread(Receive).detach();
     std::thread(Tick).detach();
+#endif
   });
 }
 
