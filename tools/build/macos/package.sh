@@ -11,6 +11,12 @@ bin="$contents/MacOS"
 icons="$stage/RinkSide.iconset"
 mkdir -p "$bin" "$contents/Resources" "$icons"
 cp launcher/macos/Info.plist "$contents/"
+# Reuse the same numbered resources as the PC client.
+art=shared/assets/branding
+mkdir -p "$contents/Resources/branding"
+while read -r id path; do
+    cp "$art/$path" "$contents/Resources/branding/$id"
+done < <(awk '/RCDATA .*\.(png|bc3)"/ {gsub(/"@RINKSIDE_BRANDING@\/|"/, "", $3); print $1, $3}' "$art/branding.rc.in")
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" launcher/app/icons/icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
     if ((size < 512)); then

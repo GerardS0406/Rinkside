@@ -1,21 +1,72 @@
 diff --git a/include/rex/filesystem/mount.h b/include/rex/filesystem/mount.h
-index 9b4c7f0..ae32cef 100644
+index 9b4c7f0..b9b4e95 100644
 --- a/include/rex/filesystem/mount.h
 +++ b/include/rex/filesystem/mount.h
-@@ -46,6 +46,8 @@ struct MountEntry {
+@@ -11,6 +11,7 @@
+ #pragma once
+
+ #include <filesystem>
++#include <memory>
+ #include <string>
+ #include <vector>
+
+@@ -46,6 +47,11 @@ struct MountEntry {
    std::filesystem::path source; /**< Host folder or container file, empty for kNull. */
    MountFlags flags = MountFlags::kNone;
    std::vector<std::string> null_paths; /**< Paths the null provider answers. */
 +  // Optional lower-priority folders on read-only host mounts, in search order.
 +  std::vector<std::filesystem::path> fallbacks{};
++  // Host files can have a same-size, in-memory replacement on read-only mounts.
++  using ReadOverlay = std::shared_ptr<const std::vector<u8>> (*)(const std::filesystem::path&);
++  ReadOverlay read_overlay = nullptr;
  };
 
  }  // namespace rex::filesystem
 diff --git a/src/filesystem/host_provider.cpp b/src/filesystem/host_provider.cpp
-index 12915c0..b8b6c17 100644
+index 12915c0..bd06ccb 100644
 --- a/src/filesystem/host_provider.cpp
 +++ b/src/filesystem/host_provider.cpp
-@@ -101,7 +101,10 @@ Result<std::unique_ptr<Provider>> HostProvider::Create(const MountEntry& entry)
+@@ -36,11 +36,23 @@ class HostStream final : public NodeStream {
+   HostStream(HostNode& node, Access access, std::unique_ptr<HostFile> file)
+       : node_(node), access_(access), file_(std::move(file)) {}
+
++  void SetOverlay(std::shared_ptr<const std::vector<u8>> bytes) {
++    overlay_ = std::move(bytes);
++  }
++
+   [[nodiscard]] Result<size_t> Read(std::span<u8> buffer, u64 offset) override {
+     if (!CanRead(access_)) {
+       return Err<size_t>(
+           BuildError(FileSystemError::kAccessDenied, "the file was opened without read"));
+     }
++    if (overlay_) {
++      if (buffer.empty()) return size_t{0};
++      if (offset >= overlay_->size())
++        return Err<size_t>(BuildError(FileSystemError::kEndOfFile, "read past overlay"));
++      const size_t count = std::min(buffer.size(), overlay_->size() - size_t(offset));
++      std::copy_n(overlay_->data() + offset, count, buffer.data());
++      return count;
++    }
+     REX_TRY(const size_t count, file_->Read(offset, buffer));
+     if (count == 0 && !buffer.empty()) {
+       return Err<size_t>(
+@@ -67,6 +79,7 @@ class HostStream final : public NodeStream {
+   [[nodiscard]] Result<void> Flush() override { return file_->Flush(); }
+
+   [[nodiscard]] Result<std::span<const u8>> View() override {
++    if (overlay_) return std::span<const u8>(*overlay_);
+     if (!map_) {
+       const std::filesystem::path host_path = node_.GetHostPath();
+       map_ = memory::MappedMemory::Open(host_path, memory::MappedMemory::Mode::kRead);
+@@ -83,6 +96,7 @@ class HostStream final : public NodeStream {
+   Access access_;
+   std::unique_ptr<HostFile> file_;
+   std::unique_ptr<memory::MappedMemory> map_;
++  std::shared_ptr<const std::vector<u8>> overlay_;
+ };
+
+ }  // namespace
+@@ -101,7 +115,10 @@ Result<std::unique_ptr<Provider>> HostProvider::Create(const MountEntry& entry)
      std::filesystem::create_directories(entry.source, ec);
    }
    auto root = std::make_unique<HostNode>(*provider, nullptr, std::string(), entry.source);
@@ -27,7 +78,7 @@ index 12915c0..b8b6c17 100644
    provider->root_ = std::move(root);
    return std::unique_ptr<Provider>(std::move(provider));
  }
-@@ -175,18 +178,27 @@ std::unique_ptr<HostNode> HostNode::Create(HostProvider& provider, HostNode& par
+@@ -175,18 +192,27 @@ std::unique_ptr<HostNode> HostNode::Create(HostProvider& provider, HostNode& par
    return node;
  }
 
@@ -62,7 +113,7 @@ index 12915c0..b8b6c17 100644
        continue;
      }
      const std::pair<u64, u64> id{info.device, info.inode};
-@@ -194,7 +206,7 @@ void HostNode::Populate(std::vector<std::pair<u64, u64>>& ancestors) {
+@@ -194,7 +220,7 @@ void HostNode::Populate(std::vector<std::pair<u64, u64>>& ancestors) {
        continue;
      }
      ancestors.push_back(id);
@@ -71,7 +122,22 @@ index 12915c0..b8b6c17 100644
      ancestors.pop_back();
    }
  }
-@@ -241,7 +253,7 @@ void HostNode::Refresh() {
+@@ -206,7 +232,13 @@ Result<std::unique_ptr<NodeStream>> HostNode::Open(Access access) {
+                    std::format("'{}' is on a read only mount", info_.absolute_path)));
+   }
+   REX_TRY(std::unique_ptr<HostFile> file, HostFile::OpenExisting(host_path_, access));
+-  return std::unique_ptr<NodeStream>(std::make_unique<HostStream>(*this, access, std::move(file)));
++  auto stream = std::make_unique<HostStream>(*this, access, std::move(file));
++  const auto transform = GetProvider().GetEntry().read_overlay;
++  if (transform && IsReadOnly() && CanRead(access)) {
++    auto bytes = transform(host_path_);
++    if (bytes && bytes->size() == info_.size) stream->SetOverlay(std::move(bytes));
++  }
++  return std::unique_ptr<NodeStream>(std::move(stream));
+ }
+
+ Result<void> HostNode::Truncate() {
+@@ -241,7 +273,7 @@ void HostNode::Refresh() {
 
  bool HostNode::HasChildVanished(const Node& child) const {
    std::error_code ec;

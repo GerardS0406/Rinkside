@@ -24,6 +24,10 @@ endif()
 add_executable(nhllegacy shared/app/macos/main.cpp
     shared/app/language.cpp
     shared/frontend/service_guard.cpp
+    shared/frontend/branding_assets.cpp
+    shared/frontend/ice_partners.cpp
+    online/client/gm-connected/gmc_ice.cpp
+    online/client/match/three_on_three.cpp
     shared/diagnostics/camera_probe.cpp
     shared/gameplay/shootout_camera.cpp
     shared/gameplay/pro_unlocks.cpp
@@ -38,4 +42,5 @@ add_executable(nhllegacy shared/app/macos/main.cpp
 rexglue_setup_target(nhllegacy)
 target_include_directories(nhllegacy PRIVATE shared/app/macos/compat)
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)
-target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt)
+target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos
+    "-framework CoreGraphics" "-framework CoreFoundation")

@@ -58,6 +58,20 @@ def smoke(app, game):
     for marker in markers:
         if marker not in report:
             raise RuntimeError(f'Missing {marker} in {log}')
+    # Title graphics are generated locally from the same templates and branding
+    # resources as Windows. A boot to the stock EA artwork is a regression.
+    generated = work / 'cache/generated'
+    for relative in ('rendering/boot/texlib_0.rx2', 'rendering/boot/texlib_1.rx2',
+                     'rendering/boot/texlib_5.rx2', 'rendering/boot/texlib_6.rx2',
+                     'fe/ion/game/screens/bootflow/03_pressstart.big',
+                     'fe/ion/artassets/pressstart/pressstartlogo.big',
+                     'fe/ion/external/ion_sports07/fw/main.big',
+                     'fe/movies/ntsc/ealogo.vp6'):
+        if f'[branding] {relative} left to a mod' in report:
+            continue
+        replacement = generated / relative
+        if not replacement.is_file() or replacement.read_bytes() == (game / '_compiled' / relative).read_bytes():
+            raise RuntimeError(f'Missing RinkSide replacement for {relative}. See {log}')
     frames = set()
     for capture in work.glob('guest_output_*.ppm'):
         with capture.open('rb') as image:

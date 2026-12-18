@@ -20,6 +20,9 @@
 #include "generated/default/nhllegacy_init.h"
 #include "shared/input/keyboard_gamepad.h"
 #include "shared/app/language.h"
+#include "shared/frontend/branding.h"
+#include "shared/frontend/ice_partners.h"
+#include <fstream>
 #include "online/client/gm-connected/gmc32.h"
 #include "offline/mods/mods.h"
 
@@ -43,6 +46,28 @@ bool NhlSkipSceneParameterVtableRelease(PPCRegister& target) {
 }
 
 namespace {
+
+// Like LooseTreeDevice on Windows, redraw only the arena files the title actually opens.
+std::shared_ptr<const std::vector<uint8_t>> ArenaOverlay(const std::filesystem::path& path) {
+  if (path.extension() != ".rx2") return {};
+  const auto folder = path.parent_path().filename();
+  if (folder != "icesurface" && folder != "stadium" && folder != "jumbotron" &&
+      folder != "puck" && folder != "banner") return {};
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (!file || file.tellg() <= 0 || file.tellg() > 128 * 1024 * 1024) return {};
+  std::vector<uint8_t> bytes(size_t(file.tellg()));
+  file.seekg(0);
+  if (!file.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) return {};
+  if (folder == "icesurface") {
+    const auto partner = nhl::online::IcePartnerFile(path.filename().string());
+    if (partner != nhl::branding::IcePartner::kNone) {
+      auto data = nhl::branding::IcePartnerLogo(bytes, partner);
+      if (data) REXLOG_INFO("[ice] partner logo ready for {}", path.filename().string());
+      return data;
+    }
+  }
+  return nhl::branding::PatchArenaTextures(bytes);
+}
 
 SDL_GamepadButton ButtonForCommand(std::string_view command) {
   if (command == "a") return SDL_GAMEPAD_BUTTON_SOUTH;
@@ -97,7 +122,10 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
 
     // Each cache: resource directory is a read-only union. Mods win individual
     // files without hiding unmodified siblings in the installed pack or disc.
+    const auto generated = cache_directory.parent_path() / "generated";
+    nhl::branding::PrepareAssets(game / "_compiled", generated);
     auto roots = nhl::mods::FileRoots();
+    roots.insert(roots.begin(), generated);
     roots.push_back(game / "_mods");
     roots.push_back(game / "_compiled");
     std::map<std::string, std::vector<std::filesystem::path>> directories;
@@ -114,6 +142,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
       rex::filesystem::MountEntry entry;
       entry.path = std::string(kCacheDevice) + "\\" + name;
       entry.source = layers.front();
+      if (name == "rendering") entry.read_overlay = ArenaOverlay;
       entry.fallbacks.assign(layers.begin() + 1, layers.end());
       if (auto mounted = files.Mount(entry); !mounted) return mounted;
     }

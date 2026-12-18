@@ -10,6 +10,9 @@ struct Image {
   Bytes rgba; // straight alpha
   uint8_t *at(unsigned x, unsigned y) { return &rgba[(size_t(y) * w + x) * 4]; }
 };
+#ifdef __APPLE__
+#include "shared/app/macos/branding_art.inc"
+#else
 void Check(HRESULT hr) {
   if (FAILED(hr))
     throw std::runtime_error("RinkSide art decode failed");
@@ -104,6 +107,7 @@ private:
   Bytes pixels_; // premultiplied RGBA, haze cleared
   unsigned width_ = 0, height_ = 0;
 };
+#endif
 
 // Xenos texture formats handled here (fetch constant dword 1, low 6 bits).
 constexpr unsigned kDxt1 = 0x12, kDxt3 = 0x13, kDxt5 = 0x14, kArgb = 0x06;
@@ -685,8 +689,13 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
 // included).
 void EncodeMips(Bytes &t, const Layout &l, const Image &base, unsigned x0, unsigned y0,
                 unsigned x1, unsigned y1) {
+#ifdef __APPLE__
+  namespace tu = rex::xenos;
+  namespace xe = rex::xenos;
+#else
   namespace tu = rex::graphics::texture_util;
   namespace xe = rex::graphics::xenos;
+#endif
   if (!l.mips || !l.max_level)
     return;
   const auto format = static_cast<xe::TextureFormat>(l.format);

@@ -5,6 +5,13 @@ ARM64 and renders through Metal. It uses a small Finder launcher and the same
 RinkSide offline league, player type, career, language, mod and camera code as
 the PC client. The port is intended for local builds.
 
+The Mac bundle carries the same numbered logo resources as the Windows client.
+Core Graphics decodes and scales the artwork. RinkSide's shared frontend code
+generates the boot splash, PRESS START title, menu and broadcast graphics and
+hides the EA intro. The game uses a local cache under `cache/generated` in
+its profile. Source files in the installation stay unchanged. The shared
+arena code redraws board, ice and other arena textures as the game opens them.
+
 ## Build
 
 Use a dedicated checkout on Apple Silicon with Xcode, CMake 3.25 or newer, Ninja,
@@ -81,7 +88,10 @@ own writable directory. The league switch uses `_mods/db/teams32.txt` and
 `_mods/db/nhlng.db`. Use a matched roster and art pack. A stock installation
 leaves the game in its 30-team mode.
 
-The port does not include online play, the Windows F1 overlay, the installer,
+The Mac target is offline. It does not join Windows sessions. Cross-platform
+play still requires porting the network client, authentication and match
+synchronization, then testing a full match against the matching Windows build.
+The port does not include the Windows F1 overlay, the installer,
 automatic updates, save migration or arbitrary mod writes to guest memory.
 Online options may still appear in the original menus. Leave existing saves
 in their original profile. Test franchise play with a new save.
@@ -91,10 +101,12 @@ in their original profile. Test franchise play with a new save.
 Run `python3 tools/e2e/macos_smoke.py` from the checkout. It checks code signing
 and ARM64 slices, launches the packaged client, presses A through an SDL virtual
 controller, checks the saved language and distinct 720p Metal frames, then exits.
+It also checks the generated splash, title and intro files for stock artwork.
 The script prints the directory under `out/` containing the log, PPM frames and
 isolated profile. To check another installation or app, pass `--game` or `--app`.
 The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.
 
+Visually check the RinkSide logo on the initial clouds and at PRESS START.
 For a gameplay check, open Play → Play Now. With the 32-team pack select Vegas
 away at Minnesota. Advance through jerseys, inspect the lineups and press Start.
 Confirm the faceoff, clock progression, team textures and audio. Press Return
@@ -109,4 +121,5 @@ call order without compiling a single function with thousands of call sites.
 The local compatibility headers adapt ReXGlue's newer hook and logging API.
 The Metal patch handles module staging, render target resolves, readback and
 audio buffering. A second SDK patch merges read-only host directories without
-copying the game tree.
+copying the game tree. The read-only rendering mount can supply same-size
+replacements to both file reads and mapped views for the arena art.
