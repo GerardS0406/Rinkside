@@ -1,0 +1,155 @@
+// Native ION menu artwork. Included by branding_assets.cpp after the BIG and XPR2 codecs.
+// Keep the original Apt movies, hit areas, text, team art and input glyphs.
+namespace native_menu {
+enum class Surface { Focus, Arrow, Accent, Panel, Fascia, Arena, Footer };
+struct Part {
+  const char *texture;
+  Surface surface;
+};
+
+Entry &Find(std::vector<Entry> &entries, std::string_view id) {
+  for (auto &e : entries)
+    if (!e.marker && e.name == id) return e;
+  throw std::runtime_error("missing menu entry " + std::string(id));
+}
+
+// Like the press-start art, these shapes address texels, not normalized UVs.
+// Double the fill matrix and translation, leaving every vertex in place.
+void DrawFocus(std::vector<Entry> &entries, Bytes &texture, Layout layout, bool arrow) {
+  auto &shape = Find(entries, arrow ? "38" : "34");
+  auto geometry = Unpack(shape.bytes);
+  if (layout.w != (arrow ? 32u : 256u) || layout.h != 32 || layout.format != kDxt5 ||
+      geometry.size() != 288 || Word(geometry, 4) != 1 ||
+      Word(geometry, 0x34) != (arrow ? 36u : 32u) ||
+      Word(geometry, 0x40) != 0x3f800000 || Word(geometry, 0x44) || Word(geometry, 0x48) ||
+      Word(geometry, 0x4c) != 0x3f800000 || Word(geometry, 0x50) != (arrow ? 0x41400000u : 0u) ||
+      Word(geometry, 0x54) != (arrow ? 0x40e00000u : 0u))
+    throw std::runtime_error("unexpected menu highlight geometry");
+  Store(geometry, 0x40, 0x40000000); // 2x scale on each axis
+  Store(geometry, 0x4c, 0x40000000);
+  if (arrow) {
+    Store(geometry, 0x50, 0x41c00000); // (12, 7) -> (24, 14)
+    Store(geometry, 0x54, 0x41600000);
+  }
+  shape.bytes = std::move(geometry);
+  layout.w *= 2;
+  layout.h *= 2;
+  Store(texture, 0x50, (Word(texture, 0x50) & ~0x3ffffffu) |
+                       ((layout.h - 1) << 13) | (layout.w - 1));
+  Image img{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
+  for (unsigned y = 0; y < img.h; ++y) {
+    for (unsigned x = 0; x < img.w; ++x) {
+      auto p = img.at(x, y);
+      // Paper behind the original dark type, with a red rule at the leading edge.
+      const bool red = arrow || x < 8;
+      p[0] = red ? 200 : 245;
+      p[1] = red ? 16 : 245;
+      p[2] = red ? 46 : 242;
+      p[3] = 255;
+      if (arrow) {
+        // The visible part of the arrow is 24 by 30 texels.
+        const float edge = std::abs(float(x) - 18.f + std::abs(float(y) - 14.5f));
+        p[3] = uint8_t(255 * std::clamp(4.f - edge, 0.f, 1.f));
+      }
+    }
+  }
+  StoreLossless(texture, layout, std::move(img));
+}
+
+void Tint(uint8_t *p, Surface surface) {
+  const int light = (p[0] * 54 + p[1] * 183 + p[2] * 19) >> 8;
+  if (surface == Surface::Accent) {
+    p[0] = 227; p[1] = 32; p[2] = 61;
+  } else if (surface == Surface::Fascia) {
+    // The six curved wall sections share their light ramp. Keep the white rails.
+    // Grade continuously through the dark red, signal red and light fixtures.
+    // A hard cutoff on blue saturation shows up as squares at DXT boundaries.
+    const int v = std::min(light, 144);
+    const int shine = std::max(0, light - 144);
+    p[0] = uint8_t(28 + 199 * v / 144 + 28 * shine / 111);
+    p[1] = uint8_t(6 + 26 * v / 144 + 223 * shine / 111);
+    p[2] = uint8_t(12 + 49 * v / 144 + 194 * shine / 111);
+  } else if (surface == Surface::Arena) {
+    // Retain a hint of rink blue in the light falling on the ice.
+    const int v = (light * 3 + p[2]) / 4;
+    p[0] = uint8_t(v); p[1] = uint8_t(v); p[2] = uint8_t(v + (p[2] - v) / 5);
+  } else {
+    const int v = surface == Surface::Panel ? 23 + light / 6 : 14 + light / 3;
+    p[0] = p[1] = uint8_t(v); p[2] = uint8_t(v - 1);
+  }
+}
+
+// Each DXT5 block has two RGB565 endpoints stored as big-endian words.
+// Tint just those words, preserving all alpha, edge detail and blend indices.
+void TintDxt5(Bytes &texture, const Layout &layout, Surface surface) {
+  for (unsigned y = 0; y < (layout.h + 3) / 4; ++y) {
+    for (unsigned x = 0; x < (layout.w + 3) / 4; ++x) {
+      const auto colors = layout.data + Tiled(x, y, layout.pitch, 4) + 8;
+      for (size_t pos : {colors, colors + 2}) {
+        const unsigned v = (texture.at(pos) << 8) | texture.at(pos + 1);
+        uint8_t rgb[] = {uint8_t((v >> 11) * 255 / 31), uint8_t(((v >> 5) & 63) * 255 / 63),
+                         uint8_t((v & 31) * 255 / 31)};
+        Tint(rgb, surface);
+        const unsigned tinted = ((rgb[0] >> 3) << 11) | ((rgb[1] >> 2) << 5) | (rgb[2] >> 3);
+        texture[pos] = uint8_t(tinted >> 8);
+        texture[pos + 1] = uint8_t(tinted);
+      }
+    }
+  }
+}
+
+Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts) {
+  auto entries = Parse(original);
+  for (auto [id, surface] : parts) {
+    auto &entry = Find(entries, id);
+    auto texture = Unpack(entry.bytes);
+    const auto layout = Describe(texture);
+    if (layout.max_level || layout.w > 2048 || layout.h > 1024 ||
+        Word(texture, 8) != texture.size() - 96)
+      throw std::runtime_error("unexpected menu texture layout");
+    if (surface == Surface::Focus || surface == Surface::Arrow) {
+      DrawFocus(entries, texture, layout, surface == Surface::Arrow);
+    } else if (layout.format == kDxt5) {
+      TintDxt5(texture, layout, surface);
+    } else {
+      auto image = Decode(texture, layout);
+      for (size_t i = 0; i < image.rgba.size(); i += 4)
+        Tint(&image.rgba[i], surface);
+      Encode(texture, layout, image, 0, 0, layout.w, layout.h);
+    }
+    entry.bytes = std::move(texture);
+  }
+  return Repack(original, entries);
+}
+
+bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  const char *enabled = std::getenv("NHL_NATIVE_MENU_THEME");
+  if (enabled && std::string_view(enabled) == "0") return true;
+  bool complete = true;
+  auto patch = [&](const char *path, std::initializer_list<Part> parts) {
+    try {
+      // The main menu already has the RinkSide title in entry 118.
+      const auto output = cache / path;
+      const auto generated = std::filesystem::exists(output);
+      const auto original = generated ? Read(output) : Source(root, path);
+      if (nhl::mods::Provides(path)) return;
+      Write(output, Reskin(original, parts));
+    } catch (const std::exception &e) {
+      complete = false;
+      REXLOG_WARN("[native-menu] {} kept: {}", path, e.what());
+    }
+  };
+  using enum Surface;
+  patch("fe/ion/game/components/menu.big",
+        {{"33", Focus}, {"37", Arrow}, {"7", Accent}, {"10", Accent}, {"13", Accent},
+         {"50", Accent}, {"66", Panel}, {"69", Panel}, {"74", Panel}, {"126", Panel}});
+  patch("fe/ion/game/background/nhlmainmenubackground.big",
+        {{"14", Fascia}, {"15", Fascia}, {"16", Fascia}, {"17", Fascia}, {"18", Fascia},
+         {"19", Fascia}, {"27", Arena}, {"63", Arena}, {"75", Arena}, {"96", Arena}});
+  patch("fe/ion/game/background/nhlbluebackgroundcomponents.big", {{"2", Arena}});
+  patch("fe/ion/game/background/nhlbackgroundcompressedcomponents.big",
+        {{"5", Arena}, {"6", Arena}, {"7", Arena}, {"8", Arena}, {"15", Arena}, {"16", Arena}});
+  patch("fe/ion/game/components/nhltickerbackground.big", {{"3", Footer}});
+  return complete;
+}
+} // namespace native_menu

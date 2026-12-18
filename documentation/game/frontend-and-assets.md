@@ -14,6 +14,23 @@ Summary
 
 Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxxxxx` = guest function by its Xbox 360 address. "UI only" = does not run in or change the match simulation. Env vars are `NHL_*`; most are set by the launcher or by test rigs ([../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
 
+## Native menu colors and focus art
+
+[native_menu_theme.inc](../../shared/frontend/native_menu_theme.inc) updates five ION archives in
+the generated cache during branding. It uses the website and launcher palette for the main menu,
+arena backdrops and ticker. The game still draws its own menus. The theme does not enable or
+require the full-screen overlay, change navigation or adjust the game's render resolution.
+
+In `game/components/menu.big` under `fe/ion`, entries 33 and 37 hold the selection bar and arrow.
+Their new textures are 512×64 and 64×64. The fill transforms in shapes 34 and 38 scale with them,
+leaving the original vertices, text and input targets in place. The theme runs after logo replacement
+so the generated title in entry 118 survives. The other surfaces keep their existing texture sizes.
+
+Set `NHL_NATIVE_MENU_THEME=0` before starting the client to compare the original colors.
+The setting participates in the cache stamp. Close all clients before switching. A player mod that
+provides a target archive takes priority over the theme. An incompatible archive keeps its previous
+artwork and logs a `[native-menu]` warning.
+
 ## Where is ...
 
 | Concept / task | File and symbol |

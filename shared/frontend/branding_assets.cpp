@@ -621,6 +621,7 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 
 #include "online/client/spectating/spectate_ui_assets.inc"
 #include "shared/frontend/menu_speed_assets.inc"
+#include "shared/frontend/native_menu_theme.inc"
 #include "online/client/lobby/coop_versus_assets.inc"
 #include "shared/frontend/welcome_screen_assets.inc"
 
@@ -652,9 +653,11 @@ std::string InputsStamp(const std::vector<std::filesystem::path> &inputs) {
   const char *skip = std::getenv("NHL_BRANDING_SKIP");
   const char *spectate = std::getenv("NHL_SPECTATE_UI");
   const char *menu_speed = std::getenv("NHL_MENU_SPEED");
+  const char *theme = std::getenv("NHL_NATIVE_MENU_THEME");
   std::string stamp = "skip\t" + std::string(skip ? skip : "") + "\tspectate_ui\t" +
                       std::string(spectate ? spectate : "") + "\tmenu_speed\t" +
-                      std::string(menu_speed ? menu_speed : "") + "\tmods\t" + nhl::mods::StampKey() +
+                      std::string(menu_speed ? menu_speed : "") + "\tnative_menu\t" +
+                      std::string(theme ? theme : "") + "\tmods\t" + nhl::mods::StampKey() +
                       "\n" + line(exe);
   for (const auto &p : inputs)
     stamp += line(p);
@@ -726,6 +729,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     complete = false;
     REXLOG_WARN("[branding] menu EA logos kept: {}", e.what());
   }
+  if (!native_menu::Prepare(root, cache)) complete = false;
   // After the menu logos: the scorebugs' logos were redrawn into the generated copies.
   PrepareSpectateAssets(root, cache);
   PrepareMenuSpeedAssets(root, cache);
