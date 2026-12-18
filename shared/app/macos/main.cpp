@@ -202,6 +202,9 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
       if (direct && status == Status::TimedOut) {
         return abort_session("No response in 90 seconds. Check the IP address and UDP port on both computers.");
       }
+      if (direct && status == Status::Desynced) {
+        return abort_session("Direct Play lost sync. Restart both games and check that teams, rosters and settings match before starting.");
+      }
       if (direct && status == Status::Disconnected) {
         return abort_session("The other player disconnected. Open RinkSide again to start a new game.");
       }

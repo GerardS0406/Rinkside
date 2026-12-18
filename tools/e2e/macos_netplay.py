@@ -54,6 +54,8 @@ def run(args):
     def wait_for(condition, description, seconds=120):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
+            if any('[netplay] DESYNC' in log.read_text(errors='replace') for log in logs):
+                raise RuntimeError('Direct Play detected a simulation mismatch. Compare both game logs.')
             if any(c.poll() is not None for c in clients):
                 raise RuntimeError('A game exited before ' + description)
             if condition():
@@ -98,10 +100,10 @@ def run(args):
         wait_for(acknowledgements, 'both clients to acknowledge frame 1200', 200)
         press(0, 'start')
         if args.live_ticks:
-            # English first run, default Skill Stick, skip tutorial, Play Now,
-            # Vegas at Minnesota, opposite controllers, confirm both jerseys.
+            # English first run, default Skill Stick, skip tutorial, Play Now.
+            # Let the team picker settle between changes before choosing sides.
             for delay, player, key in ([(2, 0, 'a')] * 5 + [(3, 0, 'a'), (2, 0, 'a'),
-                    (2, 0, 'up'), (.6, 0, 'up'), (.6, 0, 'up'), (.8, 0, 'left'),
+                    (3, 0, 'up'), (1.5, 0, 'up'), (1.5, 0, 'up'), (1.5, 0, 'left'),
                     (1, 1, 'right'), (2, 0, 'a'), (1, 1, 'a'), (1.6, 0, 'a'),
                     (1, 1, 'a'), (1.8, 0, 'a')]):
                 time.sleep(delay)
@@ -130,7 +132,9 @@ def run(args):
                 press(player, key)
                 time.sleep(.5)
             wait_for(lambda: compare(work, args.live_ticks), 'matching live ticks', args.live_ticks / 5 + 180)
-            print(f'Matched {args.live_ticks} live simulation ticks.')
+            wait_for(lambda: all('live tick 1 confirmed' in log.read_text(errors='replace')
+                                 for log in logs), 'both peers to confirm the puck-drop hash', 8)
+            print(f'Matched {args.live_ticks} live simulation ticks and verified peer checks.')
         for log in logs:
             if re.search(r'\[netplay\].*(timed out|left the session|DESYNC)', log.read_text(errors='replace')):
                 raise RuntimeError(f'Lost sync or connection. See {log}')

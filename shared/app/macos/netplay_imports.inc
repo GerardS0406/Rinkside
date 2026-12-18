@@ -19,7 +19,7 @@ REX_HOOK_RAW(sub_83438728) {
   static const bool digest = std::getenv("NHL_NETPLAY_DIGEST") != nullptr;
   const auto game = REX_LOAD_U32(0x83BFE998);
   const bool live = game && REX_LOAD_U32(game + 0x2C) == 1 && REX_LOAD_U32(0x83C1D220) == 4;
-  nhl::netplay::BeginSimulationTick(live);
+  nhl::netplay::BeginSimulationTick(base, live);
   if (digest) {
     nhl::probe::Digest(base, nhl::dev::BenchATicks(), nhl::netplay::swaps.load(), 0, live);
   }

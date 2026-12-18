@@ -20,6 +20,7 @@ static uint32_t GetCurrentThreadId() { return pthread_mach_thread_np(pthread_sel
 #endif
 #include "online/client/netplay/netplay.h"
 #include "shared/input/pad_tuning.h"
+#include "online/client/diagnostics/probe.h"
 
 #include <algorithm>
 #include <array>
@@ -69,6 +70,7 @@ enum PacketType : uint8_t {
   kInput = 3,     // {u32 first_frame, u8 count, u32 ack, Pad[count]}
   kHash = 4,      // {u32 frame, u64 hash}
   kBye = 5,
+  kSimHash = 7,  // live tick and pointer-free state hash, repeated until the next sample
   kSimPad = 6,   // optional v3 extension: slot, count, first tick, 12 bytes per tick
 };
 
@@ -205,9 +207,47 @@ std::array<SimSlot, 12> sim_slots;
 uint32_t sim_tick = 0;
 bool live_tick = false;
 
+// A shared video frame can correspond to different simulation steps after
+// loading. Compare the first live step, then every 120 live steps, keyed
+// by the simulation rather than the window swap counter.
+constexpr uint32_t kSamplePeriod = 120;
+std::array<State::HashEntry, 4> samples;
+std::atomic_bool diverged{false};
+uint32_t latest_sample = 0;
+
+void RecordSample(uint32_t tick, uint64_t hash, bool local) {
+  auto& entry = samples[(tick / kSamplePeriod) % samples.size()];
+  if (entry.frame > tick) return;
+  if (entry.frame != tick) entry = State::HashEntry{tick};
+  if (local) {
+    entry.have_local = true;
+    entry.local = hash;
+    latest_sample = tick;
+  } else {
+    entry.have_remote = true;
+    entry.remote = hash;
+  }
+  if (!entry.have_local || !entry.have_remote || entry.reported) return;
+  entry.reported = true;
+  if (entry.local != entry.remote) {
+    REXLOG_ERROR("[netplay] DESYNC at live tick {}: local={:016x} peer={:016x}", tick, entry.local, entry.remote);
+    diverged.store(true);
+  } else {
+    REXLOG_INFO("[netplay] live tick {} confirmed ({:016x})", tick, hash);
+  }
+}
+
 void SendSimulationPads() {
-  if (g.role != Role::kHost || !g.simulation_pads) return;
+  if (!g.simulation_pads) return;
   std::lock_guard lock(sim_mutex);
+  if (latest_sample) {
+    const auto& sample = samples[(latest_sample / kSamplePeriod) % samples.size()];
+    uint8_t packet[12];
+    std::memcpy(packet, &latest_sample, 4);
+    std::memcpy(packet + 4, &sample.local, 8);
+    SendRaw(kSimHash, packet, sizeof(packet));
+  }
+  if (g.role != Role::kHost) return;
   for (size_t i = 0; i < sim_slots.size(); ++i) {
     const auto& slot = sim_slots[i];
     if (!slot.newest || slot.newest + kRepeat < sim_tick) continue;
@@ -339,6 +379,17 @@ void HandlePacket(const uint8_t* buf, int len, const sockaddr_in& from) {
       }
       g.connected = true;
       break;
+    case kSimHash: {
+      if (!g.simulation_pads || n != 12) return;
+      uint32_t tick;
+      uint64_t hash;
+      std::memcpy(&tick, p, 4);
+      std::memcpy(&hash, p + 4, 8);
+      std::lock_guard lock(sim_mutex);
+      if (tick % kSamplePeriod == 1 && tick <= sim_tick + kSamplePeriod)
+        RecordSample(tick, hash, false);
+      break;
+    }
     case kSimPad: return ReceiveSimulationPads(p, n);
     case kInput: {
       if (n < 9) return;
@@ -899,11 +950,12 @@ void InitImpl() {
 
 }  // namespace
 
-void BeginSimulationTick(bool live) {
+void BeginSimulationTick(uint8_t* base, bool live) {
   if (!g.synced.load() || !g.simulation_pads) return;
   std::lock_guard lock(sim_mutex);
   live_tick = live;
-  if (live) ++sim_tick;
+  if (live && ++sim_tick % kSamplePeriod == 1)
+    RecordSample(sim_tick, nhl::probe::SimulationHash(base), true);
 }
 
 void ApplySimulationPad(uint32_t index, uint8_t* record) {
@@ -955,6 +1007,7 @@ bool OnFrameThread() {
 
 #ifdef __APPLE__
 Status ConnectionStatus() {
+  if (diverged.load()) return Status::Desynced;
   if (g.peer_gone.load()) return Status::Disconnected;
   if (stopping.load()) return Status::TimedOut;
   return g.synced.load() ? Status::Connected : Status::Waiting;

@@ -29,7 +29,7 @@ struct Clock : rex::Clock {
 namespace nhl::netplay {
 inline rex::hid::IInputSystem* input = nullptr;
 inline uint8_t* membase = nullptr;
-enum class Status { Waiting, Connected, TimedOut, Disconnected };
+enum class Status { Waiting, Connected, TimedOut, Desynced, Disconnected };
 Status ConnectionStatus();
 uint32_t LocalSlot();
 inline std::atomic<uint64_t> swaps{0};

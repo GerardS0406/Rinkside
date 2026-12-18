@@ -315,7 +315,7 @@ extern "C" REX_FUNC(sub_83438728) {
     nhl::dev::BenchSeedBeforeATick(base);
   if (vtable == kAiModule0 && nhl::netplay::Active()) {
     __imp__sub_83438728(ctx, base);
-    nhl::netplay::BeginSimulationTick(ReadPlayState(base).live());
+    nhl::netplay::BeginSimulationTick(base, ReadPlayState(base).live());
     return;
   }
   if (!g_on) return __imp__sub_83438728(ctx, base);

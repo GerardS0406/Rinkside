@@ -122,6 +122,33 @@ server-issued `NHL_ONLINE_TICKET`. Use an isolated `RINKSIDE_PROFILE`.
 Leave `NHL_NETPLAY` unset. `NHL_ONLINE_TRACE=1` logs UDP counts and
 roster checks. Keep accounts, tickets and logs private.
 
+### Testing a Windows opponent
+
+Use a separate development installation with matching rosters. The
+[Windows launcher](../launcher/core/src/paths.rs) accepts an isolated
+configuration directory. Close any running Windows launcher. In a new
+PowerShell window substitute the private HTTPS API and installation paths.
+The API hostname should resolve to the same game server used on the Mac.
+
+```powershell
+$env:RINKSIDE_CONFIG_DIR = Join-Path $env:LOCALAPPDATA 'RinkSide-PrivateTest'
+$config = Join-Path $env:RINKSIDE_CONFIG_DIR 'launcher.json'
+if (Test-Path $config) { throw 'Choose an unused test directory to preserve existing settings.' }
+New-Item -Type Directory -Force $env:RINKSIDE_CONFIG_DIR | Out-Null
+@{
+    server = 'https://private.example'
+    install_dir = 'D:\RinkSideTest'
+    auto_update = $false
+} | ConvertTo-Json | Set-Content -Encoding UTF8 $config
+& 'D:\RinkSideTest\RinkSide.exe'
+```
+
+The installation folder must contain `nhllegacy.exe`. Check the server
+address before signing in with a dedicated test account. The launcher saves
+its session in this test directory. Keep it private. The Windows setup is
+based on the launcher's [settings](../launcher/core/src/config.rs) and
+[online launch code](../launcher/app/src/app.rs) and has not been run here.
+
 ## Direct Play (experimental)
 
 Use this for a two-player test on a trusted LAN or private network. The host
@@ -147,7 +174,8 @@ new profiles on both computers. Keep the two first-run setup screens aligned.
 
 3. The host is P1 and the guest is P2. At **PRESS START**, let P1 advance
    through **Play → Play Now**. At the team screen move the controllers to
-   opposite sides. Both players confirm jerseys. P1 advances to the game.
+   opposite sides. Allow the picker to settle between presses. Verify that
+   the same teams appear on both screens before confirming jerseys. P1 advances to the game.
    Check that the clock, puck and play agree on both screens.
 4. Quit and reopen to switch modes. The Mac stores direct games in
    `~/Library/Application Support/RinkSide Mac/Direct Play`. Windows uses
@@ -160,7 +188,11 @@ in both logs. The host repeats recent game controller records and both games
 apply them with a delay of 12 live simulation steps. Original v3 peers lack
 this extension. Do not rely on them to stay in sync. Loading speeds, guest
 timing, network jitter and different processors can still cause differences
-or disconnects. Windows interoperability remains unverified.
+or disconnects. The two peers also compare live simulation hashes at
+puck drop and every 120 live steps. A mismatch ends the Mac session with
+a warning. One local run loaded different away players after rapid menu
+input. Restart both clients if this happens. Windows interoperability
+remains unverified.
 
 ## Data and feature coverage
 
