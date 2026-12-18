@@ -1,6 +1,6 @@
 # Fast CPU benchmark
 
-`scripts\e2e\bench_playnow.ps1` measures the sim's CPU per live-play tick (A time: AI0 + AI1 +
+`tools\e2e\bench_playnow.ps1` measures the sim's CPU per live-play tick (A time: AI0 + AI1 +
 Physics, from the probe's digest CSV). The default is now the fast path; `-Classic` is the
 old script (fixed waits, fresh pipeline cache, 15 s settle, 180 s window).
 
@@ -11,7 +11,7 @@ old script (fixed waits, fresh pipeline cache, 15 s settle, 180 s window).
   flag for the opening faceoff. Menu buttons are pressed every 1.5 s until the next state.
 - Reuses a warm pipeline cache (`out\bench\cache-warm`); `-FreshCache` for stutter tests.
 - Plays the same match every run: `NHL_DET_RNGSEED`, `NHL_DET_TICKCLOCK`, `NHL_DET_CAMGATE`
-  and `NHL_DEV_BENCHSEED=<-Seed>` (src/dev_bench_seed.cpp). The last re-seeds the main RNG at
+  and `NHL_DEV_BENCHSEED=<-Seed>` (shared/diagnostics/dev_bench_seed.cpp). The last re-seeds the main RNG at
   the start of every A tick from the seed and the tick number, and sets the gameplay seed at
   the first A tick, so B ticks (whose count follows the frame rate) cannot change what the
   sim draws. Without `NHL_DET_CAMGATE`, runs parted after ~45 s at a stoppage.
@@ -55,8 +55,8 @@ and Task Manager first; the bench prints other processes' CPU so busy runs can b
 
 ## Comparing two builds
 
-    powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot <game> -Exe <A exe> -Tag a1   (x N)
-    powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot <game> -Exe <B exe> -Tag b1   (x N)
+    powershell -File tools\e2e\bench_playnow.ps1 -GameRoot <game> -Exe <A exe> -Tag a1   (x N)
+    powershell -File tools\e2e\bench_playnow.ps1 -GameRoot <game> -Exe <B exe> -Tag b1   (x N)
     python tools\analysis\bench_pair.py out\bench\a*\probe_digest_*.csv --vs out\bench\b*\probe_digest_*.csv
 
 Alternate A and B runs so drift hits both. The tool keeps only ticks in the same state in

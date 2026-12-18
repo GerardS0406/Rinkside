@@ -73,7 +73,9 @@ nhl-legacy-builder verify --iso "C:\dumps\NHL Legacy.iso"
 `nhl-legacy-builder install --iso <iso> --out <folder>` (or `--from <extracted folder>`) does the
 install from a terminal.
 
-## For developers and AI agents
+## For modders and contributors
+
+[Find a feature and build it](CONTRIBUTING.md) · [Client and server architecture](documentation/architecture.md)
 
 Start with **[documentation/README.md](documentation/README.md)**. It maps every part of the
 repository: architecture, the build, how reverse engineering and hooking work (with an index of
@@ -82,29 +84,34 @@ launcher, the tools, testing and deployment. Rules for agents are in [AGENTS.md]
 
 | Folder | What it is |
 |---|---|
-| `src/` | The host program and the hooks into the recompiled game: online play, spectating, netplay, UI, chat and voice |
-| `renderer/`, `gpu/` | The Vulkan renderer, the in-game RinkSide menu and overlays |
-| `sdk/` | Patches applied to the pinned ReXGlue SDK |
+| [`offline/`](offline/) | Franchise, roster upgrades, PWHL and mod loading |
+| [`online/`](online/) | Multiplayer client hooks and UI in `client/`, plus servers and relays |
+| [`shared/`](shared/) | Startup, filesystem, gameplay, input, media, rendering and diagnostics |
+| [`launcher/`](launcher/) | Desktop app, setup, installer and their shared Rust library |
+| [`tools/`](tools/) | Build, release, SDK patches, content tools and test rigs |
+| `shared/assets/` | Embedded artwork, fonts and Windows icons |
+| `shared/renderer/`, `shared/gpu/` | The Vulkan renderer, the in-game RinkSide menu and overlays |
+| `tools/sdk/` | Patches applied to the pinned ReXGlue SDK |
 | `generated/` | The recompiled game code, made by `rexglue codegen` from your `default.xex` (not in git) |
-| `tools/blazeserver/` | The Blaze server (C#): sign-in, matchmaking, clubs, Ultimate Team, game sessions |
-| `tools/zamboni/` | The dedicated game-server relays and the Ultimate Team service (C#) |
-| `tools/matchserver/` | The match server (Python): accounts, ratings, the game tunnel, website, GM Connected |
-| `tools/rinkside-rs/` | The launcher, setup and installer (Rust), the Rust ports of the servers (match server, Blaze, relay), the relay orchestrator, the data tools and their test harnesses |
+| `online/blazeserver/` | The Blaze server (C#): sign-in, matchmaking, clubs, Ultimate Team, game sessions |
+| `online/zamboni/` | The dedicated game-server relays and the Ultimate Team service (C#) |
+| `online/matchserver/` | The match server (Python): accounts, ratings, the game tunnel, website, GM Connected |
+| `online/rust/` | The Rust ports of the servers (match server, Blaze, relay), the relay orchestrator, the data tools and their test harnesses |
 | `tools/deploy/` | Production and staging installers, blue/green Blaze deploys |
-| `tools/content/`, `tools/codegen/` | The roster, art and music pipeline; the generators whose output is committed under `src/` |
+| `tools/content/`, `tools/codegen/` | The roster, art and music pipeline; the generators whose output is committed alongside the client features |
 | `tools/tests/`, `tools/analysis/`, `tools/re/` | Test harnesses; rig and bench output readers; reverse-engineering helpers |
-| `scripts/build/`, `scripts/e2e/` | Build scripts; the end-to-end game rigs |
-| `release/` | Cutting a release: build, package, publish |
+| `tools/build/`, `tools/e2e/` | Build scripts; the end-to-end game rigs |
+| `tools/release/` | Cutting a release: build, package, publish |
 | `documentation/` | Reference documentation for developers and agents |
 
 **Building the game** (Windows: Visual Studio 2022 Build Tools, LLVM/Clang 20+, CMake 3.25+,
 Ninja, the Vulkan SDK). Set up a machine with [documentation/bootstrap.md](documentation/bootstrap.md): it fetches and patches
-the SDK (`scripts\build\setup_sdk.ps1`), builds it, and runs codegen on your own `default.xex`. Then:
+the SDK (`tools\build\setup_sdk.ps1`), builds it, and runs codegen on your own `default.xex`. Then:
 
 ```bat
 :: optimized build, from the repo root
-scripts\build\_build_vk_opt.bat configure
-scripts\build\_build_vk_opt.bat
+tools\build\_build_vk_opt.bat configure
+tools\build\_build_vk_opt.bat
 ```
 
 The servers need the .NET 8 SDK (Blaze, relays), Python 3.12 (match server) and Rust (the Rust

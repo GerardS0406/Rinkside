@@ -5,7 +5,7 @@ what changed on `exp/launch-speed`.
 
 ## How it is measured
 
-`scripts\e2e\launch_time.ps1` boots a build and plays a player's part with the scripted pad:
+`tools\e2e\launch_time.ps1` boots a build and plays a player's part with the scripted pad:
 it presses A at the language picker and START from the legal screen on. It stops at the
 main menu. `tools\analysis\launch_time.py` then reads these times from the log:
 
@@ -66,21 +66,21 @@ same way. Only two kinds of change make it faster:
 
 Pure speedups, on by default:
 
-1. **Generated branding files are reused** (`src/branding_assets.cpp`). The 103 menu
+1. **Generated branding files are reused** (`shared/frontend/branding_assets.cpp`). The 103 menu
    logos and the other generated archives used to be redrawn on every launch, which
    took ~1.7 s. They are now kept under `<cache_root>\generated` with a stamp listing
    every input: the exe, the `NHL_BRANDING_SKIP` switch, every game file read, every
    file written, and each file's size and write time. A launch whose stamp matches
    reuses the files. The menu notification follows the last ranked game, so it is still
    written on every launch.
-2. **The `_mods` overlay is listed once per folder** (`src/loose_tree_device.cpp`).
+2. **The `_mods` overlay is listed once per folder** (`shared/filesystem/loose_tree_device.cpp`).
    Mounting used to stat every one of the ~45,000 game files in each overlay. Each
    folder's overlay copy is now listed once and looked up by name. Warm mount time went
    from ~0.6 s to ~0.26 s, and the counts are the same (2701 replaced, 7477 added).
 
 Option, off by default:
 
-3. **Fast boot** (`src/fast_boot.cpp`, `NHL_FAST_BOOT=<speed>`, e.g. 4). It sets the
+3. **Fast boot** (`shared/app/fast_boot.cpp`, `NHL_FAST_BOOT=<speed>`, e.g. 4). It sets the
    SDK guest time scalar from module launch until the main menu background opens, then
    sets it back to 1.
 
@@ -128,8 +128,8 @@ Wall time from process start, in seconds, measured with the new script (batch lo
   harmless for offline play. Online play was not tested with it.
 
   It is an environment variable only. A launcher or settings switch would need wiring
-  (for example a `fast_boot` key in `renderer/core/nhl_settings.h`, like `fps_cap`).
-- **Language picker: remembered (built, `src/language.cpp`).** See below.
+  (for example a `fast_boot` key in `shared/renderer/core/nhl_settings.h`, like `fps_cap`).
+- **Language picker: remembered (built, `shared/app/language.cpp`).** See below.
 
 ## The language picker
 
@@ -147,7 +147,7 @@ GetShowLanguageSelection answers no and sets that language through the same serv
 call, so the boot goes from the splash straight to the legal screen. To choose again:
 the RinkSide menu (F1 or the Guide button) > Graphics > Language > "Ask at launch" on, or delete the file.
 
-`scripts\e2e\language_test.ps1` checks it: launch 1 on an empty user folder picks the next
+`tools\e2e\language_test.ps1` checks it: launch 1 on an empty user folder picks the next
 language (RIGHT, A), launch 2 must show no picker and load the same string table. On
 master launch 2 showed the picker and loaded English; with the change it loads Swedish
 with no picker (screens `run<n>-menu.png`), and Czech with `-Right 6`.

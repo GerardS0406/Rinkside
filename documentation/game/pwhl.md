@@ -15,23 +15,23 @@ HUT or GM Connected**.
 | 12 PWHL teams (league 16, team ids 478-487, 508, 509, art 600-611), 294 players (ids 16386-16834) | `tools/content/pwhl_merge.py` |
 | Coachella Valley / Henderson (our farm clubs 234 / 235) get their own art (900 / 901, "AHL 900-901") | same |
 | Minnesota's arena renamed Grand Casino Arena; 10 player heads' hair cards | same |
-| Jailbreak, No Escape, high-sticking the puck (Play Now rules) | `src/pwhl/pwhl.cpp`, offline only |
-| Cage visor (visortype 3): editor, chinstrap mesh, no tint, no half-visor | `src/pwhl/pwhl_patched.gen.cpp` |
+| Jailbreak, No Escape, high-sticking the puck (Play Now rules) | `offline/pwhl/pwhl.cpp`, offline only |
+| Cage visor (visortype 3): editor, chinstrap mesh, no tint, no half-visor | `offline/pwhl/pwhl_patched.gen.cpp` |
 | Score clock moves away from the puck / a net (CENTER field) | same |
 | Team ids over 255 keep their uniforms; 12-bit arena ids; team / arena caches of 1104 | same |
-| Saves from before it converted (roster, Season, Be a GM, Be a Pro) | `src/pwhl/save_convert.cpp` |
+| Saves from before it converted (roster, Season, Be a GM, Be a Pro) | `offline/pwhl/save_convert.cpp` |
 
 ## Engine changes
 
 `tools/codegen/pwhl_sites.py` lists every changed instruction (with the reason); `tools/codegen/pwhl_gen.py` copies
 each function from `generated/default/*.cpp`, applies the changes (checking each instruction's text) and writes
-`src/pwhl/pwhl_patched.gen.cpp`. Rerun it after a recompile:
+`offline/pwhl/pwhl_patched.gen.cpp`. Rerun it after a recompile:
 
     python tools/codegen/pwhl_gen.py
 
-37 changes in 29 functions. Two of them were already wrapped in `src/overtime.cpp` (`sub_83322870`, `sub_83324440`):
+37 changes in 29 functions. Two of them were already wrapped in `shared/gameplay/overtime.cpp` (`sub_83322870`, `sub_83324440`):
 the generator names those copies `pwhl_sub_*` and the wrappers call them in place of `__imp__sub_*`; the generator
-stops if a wrapper does not. The dead team-colour probe on `sub_829BCC18` (`src/diag_hooks.cpp`) was removed.
+stops if a wrapper does not. The dead team-colour probe on `sub_829BCC18` (`shared/diagnostics/diag_hooks.cpp`) was removed.
 
 Each site was found by mapping the update's x86 byte patches (the md's patch list on the 0.33.7 exe) back to the
 guest instruction the recompiled code had there.
@@ -71,7 +71,7 @@ The rule message also clears the No Escape state, so nothing carries from one ma
   (`online/gamesetup/versus/nhlteamselectscreen.big`, `online/selector/selector.big`): online team lists stay ours.
 - Run it after `ui_patch.py` / `roster_default.py`, which rebuild those files from `_compiled`.
 
-Our runtime asset patches (`src/branding_assets.cpp`: scorebug logos, direct Lobby, spectating tag) read files through
+Our runtime asset patches (`shared/frontend/branding_assets.cpp`: scorebug logos, direct Lobby, spectating tag) read files through
 `Source()`, which prefers `_mods`, so they apply on the update's overlays and main menu; the log says when one does not.
 
 HUT: `tools/content/hut_cards.py` lists leagues 0-11 only and stops if a PWHL player or team would get a card.
@@ -79,8 +79,8 @@ GM Connected: its league template is server data (`tools/content/gmc_template*.p
 
 ## Saves
 
-The game reads a save only on its own layout. At boot, after the pre-32-team roster upgrade (`src/roster_upgrade.h`),
-`ConvertSavesForPwhl` (`src/online/online.cpp`) runs the update's converter (`src/pwhl/rinksave/upgrade.cpp`, its
+The game reads a save only on its own layout. At boot, after the pre-32-team roster upgrade (`offline/rosters/roster_upgrade.h`),
+`ConvertSavesForPwhl` (`offline/pwhl/save_migration.cpp`) runs the update's converter (`offline/pwhl/rinksave/upgrade.cpp`, its
 source unchanged but for the zlib include) on every `ROSTER` / `SEASON` / `DYNASTY` / `BEAPRO` save of every
 profile, with the game's own inflate / deflate (`sub_82BB6EE0` / `sub_82BB6E18`). Converted files are replaced after a
 copy goes to `<user data>/save-backups/<profile>/`; log lines `[pwhl] <save>: converted ...`.
@@ -109,7 +109,7 @@ must not run without the PWHL roster. 0.33.8 (2026-12-17) was made this way:
 2. `pwhl_merge.py --files` output over it; `roster_pack.py` + `art_pack.py --option jerseys2627=<option files>`.
    New files the game has no file of the same name for take the first game file of their folder with the same ending
    as their source (`roster_pack.template_for`). An update fetches the new and changed chunks only (~300 MB).
-3. `scripts/e2e/content_release_check.ps1`, then `pwhl_check.ps1` on its fresh install, then publish.
+3. `tools/e2e/content_release_check.ps1`, then `pwhl_check.ps1` on its fresh install, then publish.
 
 ## Online
 
@@ -120,11 +120,11 @@ install's, so the Blaze server only pairs players on the same one (release the c
 
 ## Tests
 
-- `scripts/e2e/pwhl_check.ps1`: old saves converted at boot, Play Now with the rules forced on (No Escape at 4 and 3
+- `tools/e2e/pwhl_check.ps1`: old saves converted at boot, Play Now with the rules forced on (No Escape at 4 and 3
   skaters, Jailbreak on a shorthanded test goal), `-Rules 0` as the control. 2026-12-17: PASS both.
 - `tools/tests/test_old_roster_upgrade.ps1 -SaveSize 2697804 [-Pwhl -Save <RosterFile>]`: the converted / upgraded
   roster save loaded by the profile's sign-in, no "damaged" popup. 2026-12-17: PASS both.
-- `scripts/e2e/otp_match.ps1 -Versus -GameRoot <PWHL game> -Env NHL_PWHL_RULES=7,...`: an online Versus match on the
+- `tools/e2e/otp_match.ps1 -Versus -GameRoot <PWHL game> -Env NHL_PWHL_RULES=7,...`: an online Versus match on the
   PWHL roster, no rule line. 2026-12-17: PASS (150 s of play). The first attempt hung both copies at boot before their
   first frame (one logged 76 `tw/td trap hit (type 22)`); not reproduced in three runs since (logs in
   `out/pwhl/online-versus`).

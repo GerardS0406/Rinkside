@@ -1,16 +1,16 @@
-"""Build resources/branding/rinkside-wordmark.png (emblem beside the RINKSIDE
+"""Build shared/assets/branding/rinkside-wordmark.png (emblem beside the RINKSIDE
 lettering) from rinkside-logo.png and rinkside-title.png. Standard library only.
 
     python tools/content/make_branding_wordmark.py
 
 The wordmark fills the wide "EA SPORTS" slots in the game's menus; the stacked
-title and the bare emblem fill the others (src/branding_assets.cpp).
+title and the bare emblem fill the others (shared/frontend/branding_assets.cpp).
 """
 import struct
 import zlib
 from pathlib import Path
 
-BRANDING = Path(__file__).resolve().parents[2] / "resources" / "branding"
+BRANDING = Path(__file__).resolve().parents[2] / "shared" / "assets" / "branding"
 
 
 def read_png(path):

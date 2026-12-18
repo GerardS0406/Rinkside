@@ -33,11 +33,11 @@ F6 or the box's HIDE CHAT button stops the pop-ups (saved as `chat_hidden` in
 
 | Piece | File |
 |---|---|
-| Chat box (ImGui, Vulkan build) | `renderer/core/nhl_chat_overlay.cpp` |
-| Messages, queue, clearing | `src/chat.cpp` |
-| Word filter + checks | `src/chat_filter.cpp`, `tools/tests/test_chat_filter.cpp` |
-| Game-side transport (hooks) | `src/chat_hooks.cpp` |
-| Server relay | `tools/blazeserver/Components/Blaze/MessagingComponent.cs`, `ChatMessages.cs` |
+| Chat box (ImGui, Vulkan build) | `online/client/ui/nhl_chat_overlay.cpp` |
+| Messages, queue, clearing | `online/client/social/chat.cpp` |
+| Word filter + checks | `online/client/social/chat_filter.cpp`, `tools/tests/test_chat_filter.cpp` |
+| Game-side transport (hooks) | `online/client/social/chat_hooks.cpp` |
+| Server relay | `online/blazeserver/Components/Blaze/MessagingComponent.cs`, `ChatMessages.cs` |
 
 ## Privacy
 
@@ -64,7 +64,7 @@ not `ass`. Words can be exact, prefixes (`word*`) or anywhere (`word**`), which
 keeps `class`, `Scunthorpe`, `grape` and `Dickson` untouched. Add words in
 `chat_filter.txt` next to the exe, one per line. Both sender and receiver filter.
 
-Check: `clang-cl /std:c++20 /utf-8 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\tests\test_chat_filter.cpp src\chat_filter.cpp`.
+Check: `clang-cl /std:c++20 /utf-8 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\tests\test_chat_filter.cpp online\client\social\chat_filter.cpp`.
 
 ## How it travels
 
@@ -101,7 +101,7 @@ Client side, all from the network pump (`sub_82E972E8` called by
 
 ## Testing
 
-`scripts\e2e\online_test.ps1` runs both copies; the dev pad's `say <text>` posts a
+`tools\e2e\online_test.ps1` runs both copies; the dev pad's `say <text>` posts a
 line as if typed (`out\online-local\p<N>\pad.txt`). Offline, `NHL_CHAT_ECHO=1`
 makes the box available and echoes each line back from "Opponent".
 `NHL_CHAT=0` turns chat off.

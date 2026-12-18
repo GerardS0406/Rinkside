@@ -1,8 +1,8 @@
 # Launcher, installer, setup and release pipeline
 
 This document covers everything that puts RinkSide on a player's PC and keeps it
-current: the Rust workspace `tools/rinkside-rs` (launcher, setup, installer, shared
-core), the release packaging scripts (`release/`, `release/release.ps1`, `release/stage.ps1`)
+current: the Rust workspace `launcher` (launcher, setup, installer, shared
+core), the release packaging scripts (`tools/release/`, `tools/release/release.ps1`, `tools/release/stage.ps1`)
 and the publish scripts (`tools/deploy/publish_update.ps1`, `publish_rosters.ps1`).
 The launcher is the player-facing program: it installs the game from the player's own
 disc image, syncs rosters and pictures, signs in to the community server, starts the
@@ -16,40 +16,40 @@ launcher, setup and packager").
 
 | Concept or task | File and symbol |
 |---|---|
-| Launcher settings file (`launcher.json`) load/save | `tools/rinkside-rs/crates/core/src/config.rs`: `Config::load`, `Config::save` |
-| Where settings/saves live (config dir, prefix dir) | `crates/core/src/paths.rs`: `config_dir`, `data_dir`, `prefix_dir` |
+| Launcher settings file (`launcher.json`) load/save | `launcher/core/src/config.rs`: `Config::load`, `Config::save` |
+| Where settings/saves live (config dir, prefix dir) | `launcher/core/src/paths.rs`: `config_dir`, `data_dir`, `prefix_dir` |
 | Per-account save folder passed to the game | `Config::save_dir` (`config.rs`), used by `launch::start_game` |
-| Environment variables the game is started with | `crates/core/src/launch.rs`: `game_env`; online extras in `crates/launcher/src/app.rs`: `App::start_game` |
+| Environment variables the game is started with | `launcher/core/src/launch.rs`: `game_env`; online extras in `launcher/app/src/app.rs`: `App::start_game` |
 | Starting the game (Windows direct, Linux via Proton/Wine) | `launch::start_game`, `runner::Runner::command` |
-| Proton / Wine discovery and choice (Linux) | `crates/core/src/runner.rs`: `detect_all`, `resolve`, `proton_rank` |
+| Proton / Wine discovery and choice (Linux) | `launcher/core/src/runner.rs`: `detect_all`, `resolve`, `proton_rank` |
 | AppImage environment cleanup for child programs | `launch::outside_appimage`, `appimage_cleanup` |
-| Self-update (manifest, download, swap) | `crates/core/src/updater.rs`: `run_update`, `channel`, `clean_old_files` |
+| Self-update (manifest, download, swap) | `launcher/core/src/updater.rs`: `run_update`, `channel`, `clean_old_files` |
 | Which release a launcher folder holds | `updater::release_version`, `updater::packaged_release` |
-| Roster pack and picture pack apply/sync | `crates/core/src/packs.rs`: `read_pack`, `apply_roster_pack`, `sync_roster_pack`, `sync_art_packs`, `remove_roster_pack`, `remove_art_packs` |
+| Roster pack and picture pack apply/sync | `launcher/core/src/packs.rs`: `read_pack`, `apply_roster_pack`, `sync_roster_pack`, `sync_art_packs`, `remove_roster_pack`, `remove_art_packs` |
 | Roster pack binary format | `packs::read_pack` (magic `NHLRPAK1`), produced by `tools/content/roster_pack.py` / `tools/content/art_pack.py` |
-| HTTP client used for the server | `crates/core/src/http.rs`: `request`, `get_to`, `retrying`, `download_resuming` |
-| The game's own settings file (`nhl_enhancements.ini`) | `crates/core/src/game_settings.rs`: `GameSettings` |
-| Microphone list for voice chat setting | `crates/core/src/audio_devices.rs`: `microphones` |
-| Move the install to another folder | `crates/core/src/mover.rs`: `target_for`, `move_install` |
-| Launcher behaviour (what every button does) | `crates/launcher/src/app.rs`: `App::call` (actions) and `App::tick` |
-| View state sent to the window | `crates/launcher/src/view.rs`: `View` |
-| Launcher entry point, first-run `server.txt`, legacy rename | `crates/launcher/src/main.rs`: `main` |
-| Running the installer and parsing its output | `crates/launcher/src/installer.rs`: `start`, `InstallState::take_line` |
-| Background job helper | `crates/launcher/src/jobs.rs`: `Job<T>` |
-| Profile page data mapping, ranks | `crates/launcher/src/profile.rs`: `profile`, `recent_games`, `rank_index` |
-| Launcher window (HTML/CSS/JS) | `crates/launcher/ui/index.html`, `app.js`, `styles.css`, `theme-boot.js` |
-| Installer (disc image -> install) | `crates/builder/src/install.rs`: `run`; `main.rs` (CLI) |
-| XDVDFS (.iso) reader | `crates/builder/src/xdvdfs.rs`: `DiscImage` |
-| Setup (the one file players download) | `crates/setup/src/main.rs`, `crates/setup/src/install.rs`: `install`, `download_path` |
-| Payload manifest (`payload/manifest.toml`) parser | `crates/builder/src/manifest.rs`; writer is `release/package_online.ps1` |
-| Windows release zip | `release/package_online.ps1` |
-| Linux release tar.gz | `release/package_linux.ps1`, `release/linux_tar.py` |
+| HTTP client used for the server | `launcher/core/src/http.rs`: `request`, `get_to`, `retrying`, `download_resuming` |
+| The game's own settings file (`nhl_enhancements.ini`) | `launcher/core/src/game_settings.rs`: `GameSettings` |
+| Microphone list for voice chat setting | `launcher/core/src/audio_devices.rs`: `microphones` |
+| Move the install to another folder | `launcher/core/src/mover.rs`: `target_for`, `move_install` |
+| Launcher behaviour (what every button does) | `launcher/app/src/app.rs`: `App::call` (actions) and `App::tick` |
+| View state sent to the window | `launcher/app/src/view.rs`: `View` |
+| Launcher entry point, first-run `server.txt`, legacy rename | `launcher/app/src/main.rs`: `main` |
+| Running the installer and parsing its output | `launcher/app/src/installer.rs`: `start`, `InstallState::take_line` |
+| Background job helper | `launcher/app/src/jobs.rs`: `Job<T>` |
+| Profile page data mapping, ranks | `launcher/app/src/profile.rs`: `profile`, `recent_games`, `rank_index` |
+| Launcher window (HTML/CSS/JS) | `launcher/app/ui/index.html`, `app.js`, `styles.css`, `theme-boot.js` |
+| Installer (disc image -> install) | `launcher/builder/src/install.rs`: `run`; `main.rs` (CLI) |
+| XDVDFS (.iso) reader | `launcher/builder/src/xdvdfs.rs`: `DiscImage` |
+| Setup (the one file players download) | `launcher/setup/src/main.rs`, `launcher/setup/src/install.rs`: `install`, `download_path` |
+| Payload manifest (`payload/manifest.toml`) parser | `launcher/builder/src/manifest.rs`; writer is `tools/release/package_online.ps1` |
+| Windows release zip | `tools/release/package_online.ps1` |
+| Linux release tar.gz | `tools/release/package_linux.ps1`, `tools/release/linux_tar.py` |
 | Publishing an update to the server | `tools/deploy/publish_update.ps1` |
 | Publishing rosters and pictures | `tools/deploy/publish_rosters.ps1`, `tools/deploy/art_install.sh` |
 | 32-team offline leagues in the roster pack | after `tools/content/roster_default.py` and `tools/content/gmc32_db.py`: `python tools/content/bagm32_roster.py --game <game> --puckpeak <repo>` (writes `_mods/db` and the marker `db/teams32.txt`; documentation/game/bagm-32-teams.md). Ship it with the game release that has the matching code. |
-| Whole release (build + package + publish) | `release/release.ps1`, `.github/workflows/release.yml` |
-| Staging release | `release/stage.ps1` |
-| Building the Rust programs | `tools/rinkside-rs/build.ps1`, `build-linux.sh`, `wsl-setup.sh` |
+| Whole release (build + package + publish) | `tools/release/release.ps1`, `.github/workflows/release.yml` |
+| Staging release | `tools/release/stage.ps1` |
+| Building the Rust programs | `launcher/build.ps1`, `build-linux.sh`, `wsl-setup.sh` |
 | Design-review / demo env vars for launcher and setup | `NHLLAUNCHER_DEMO`, `NHLLAUNCHER_TAB`, `NHLLAUNCHER_PREVIEW_MAC`, `RINKSIDE_SETUP_SCREEN` (see below) |
 
 ## How an install works on a player's PC (overview)
@@ -67,7 +67,7 @@ reporting, and online queue/lobby/match statuses take priority. Unknown offline 
    (`/updates/download/RinkSide.zip` or `RinkSide-linux.tar.gz`) from the server,
    unpacks it into the chosen folder (default `%LOCALAPPDATA%\Programs\RinkSide` on
    Windows, `~/.local/share/RinkSide/app` on Linux), adds shortcuts and starts the
-   launcher (`crates/setup/src/install.rs`).
+   launcher (`launcher/setup/src/install.rs`).
 2. The release folder contains the launcher (`RinkSide.exe` / `rinkside`), the
    installer (`nhl-legacy-builder[.exe]`), `server.txt` (optional), `README.txt`,
    `THIRD-PARTY-NOTICES.txt` and a `payload/` folder (the prebuilt game port and
@@ -81,7 +81,7 @@ reporting, and online queue/lobby/match statuses take priority. Unknown offline 
    `<install>/game/_compiled` with the bundled QuickBMS-based extractor.
 4. After the install the launcher fetches the server's roster pack and picture packs
    into `<install>/game/_mods` (the game reads `_mods` in place of `_compiled`, per
-   `src/loose_tree_device.cpp` as cited in `packs.rs`).
+   `shared/filesystem/loose_tree_device.cpp` as cited in `packs.rs`).
 5. Play online/offline: the launcher syncs packs, asks the server for a game ticket
    (online only), and starts `<install>/nhllegacy.exe` with environment variables and
    `--user_data_root <config dir>/saves/<account>`.
@@ -112,10 +112,10 @@ reporting, and online queue/lobby/match statuses take priority. Unknown offline 
 | `<install>/.nhl-legacy-install.incomplete` | Marker the installer creates at the start of a copy and removes on success. |
 | `~/.local/share/RinkSide/prefix` (Linux only) | Proton/Wine prefix (`paths::prefix_dir`). |
 
-## Cargo workspace: `tools/rinkside-rs`
+## Cargo workspace: `launcher`
 
-`Cargo.toml` workspace members: `crates/core` (`rinkside-core`), `crates/builder`
-(`nhl-legacy-builder`), `crates/launcher` (`rinkside`), `crates/setup`
+`Cargo.toml` workspace members: `launcher/core` (`rinkside-core`), `launcher/builder`
+(`nhl-legacy-builder`), `launcher/app` (`rinkside`), `launcher/setup`
 (`rinkside-setup`), `crates/node` (`rinkside-node`). Version `0.9.0` (workspace),
 Rust 1.92+, release profile `opt-level 3`, thin LTO, `codegen-units 1`, `strip`. Tauri 2.12, ureq 2
 (gzip, json), sha2, dirs, open. `README.md` in the folder is the short human version.
@@ -128,7 +128,7 @@ in `documentation/servers/orchestrator-design.md`); it is not part of the player
 
 - `build.ps1 [-Linux [-Distro rinkside-jammy]]`: `cargo build --release --workspace`,
   then `cargo test --release --workspace -q`; Windows outputs in
-  `tools/rinkside-rs/target/release` (`rinkside.exe`, `rinkside-setup.exe`,
+  `launcher/target/release` (`rinkside.exe`, `rinkside-setup.exe`,
   `nhl-legacy-builder.exe`). With `-Linux` it rsyncs the folder into the WSL distro
   (default `rinkside-jammy`, Ubuntu 22.04) and runs `build-linux.sh`, copying results
   to `target/linux`.
@@ -136,21 +136,21 @@ in `documentation/servers/orchestrator-design.md`); it is not part of the player
   programs carry `cargo/registry/...` in dependencies' panic locations instead of the build
   account's home folder. It replaces any `RUSTFLAGS` set in the environment.
 - `build-linux.sh`: builds `nhl-legacy-builder`, runs the tests, then
-  `cargo tauri build --bundles appimage` in `crates/launcher` and `crates/setup`.
+  `cargo tauri build --bundles appimage` in `launcher/app` and `launcher/setup`.
   Outputs in `target/linux`: `rinkside` (launcher AppImage), `rinkside-setup`
   (setup AppImage), `nhl-legacy-builder`. AppImages carry WebKitGTK, GTK, libsoup;
   they need glibc 2.35+ from the system. Sets `APPIMAGE_EXTRACT_AND_RUN=1` and strips
   `/mnt/` entries from `PATH`.
 - `wsl-setup.sh`: one-time root script installing build dependencies, Rust and
   `tauri-cli` in the WSL distro.
-- CI: `.github/workflows/ci-linux.yml` (runs on changes under `tools/rinkside-rs/**`)
+- CI: `.github/workflows/ci-linux.yml` (runs on changes under `launcher/**`)
   and the `linux` job in `.github/workflows/release.yml` run `build-linux.sh` on
   Ubuntu 22.04.
 - The launcher and setup draw with the system WebView2 on Windows. A plain `cargo
   build` on Linux needs `webkit2gtk-4.1` and `libsoup-3.0` dev packages.
 - `.gitignore` ignores `target/`; each Tauri crate ignores its generated `gen/`.
 
-### Crate `rinkside-core` (`crates/core`)
+### Crate `rinkside-core` (`launcher/core`)
 
 Shared logic for launcher, setup and installer. `lib.rs` exports:
 `GAME_RUNS_HERE` (false on macOS: the launcher runs there for sign-in/profile/friends
@@ -229,7 +229,7 @@ Windows).
   `NHL_MATCH_SERVER` (server URL), `DISABLE_CH_LAYER=1` (turns off a trainer's Vulkan
   layer; the code comment records GPU-reset crashes caused by it). Sets
   `NHL_PROFILE_ID` (`id_name`) when a username exists and `NHL_ACCOUNT_TOKEN` when a
-  token exists. These are read by the game (`src/name_tags.h`, `src/account.h` as
+  token exists. These are read by the game (`online/client/profile/name_tags.h`, `online/client/profile/account.h` as
   cited in the code).
 - `start_game(cfg, env)`: errors on macOS or when no runner is found; builds the
   command from `runner::resolve(...).command(exe)`, adds `--user_data_root
@@ -266,7 +266,7 @@ See "Roster and picture packs" below.
 Blocking ureq client, one shared agent (connect timeout 5 s, read/write 60 s, user
 agent `RinkSide/1`). `HttpResult{status, body, raw, error, token}` (status 0 = unreachable).
 `request(method, base, path, Body, token)` adds `Authorization: Bearer <token>` (and, for the sign-in and game-ticket
-paths in `hwid::wants_hwid`, the machine's hardware ID as `X-RinkSide-Hwid`, `crates/core/src/hwid.rs`, see
+paths in `hwid::wants_hwid`, the machine's hardware ID as `X-RinkSide-Hwid`, `launcher/core/src/hwid.rs`, see
 [online/moderation.md](online/moderation.md)) and records
 the token in the result (the launcher signs out on a 401 only if it is still the current one).
 `get`, `get_to` (streams to a writer; error bodies not written), `retrying` (up to 3
@@ -282,15 +282,15 @@ bytes (40 tries at most). Before this, a 140 MB file restarted from zero on each
 and the updater's bar only moved between files: it sat at 60% (`payload/nhllegacy.exe` is
 the 10th of 15 manifest files) for the whole download, which players reported as "stuck at
 60%". `run_update` now moves the bar by bytes (the manifest's `size`), never backwards.
-E2E: `scripts/e2e/update_resume_test.ps1` (flaky server `scripts/e2e/flaky_update_server.py`,
-driver `crates/core/examples/update_resume.rs`; report under `out/e2e/update-resume-*`). `url_path`
+E2E: `tools/e2e/update_resume_test.ps1` (flaky server `tools/e2e/flaky_update_server.py`,
+driver `launcher/core/examples/update_resume.rs`; report under `out/e2e/update-resume-*`). `url_path`
 (percent-encoding). Call from worker threads only.
 
 #### `game_settings.rs`
 `GameSettings::load(install_dir)` reads `<install>/nhl_enhancements.ini` (`key=value`
 lines), typed getters `int`/`bool`/`str`, setters, `save` rewrites the whole file and
 keeps unknown keys. The in-game F1 menu writes the same file (format owner:
-`renderer/core/nhl_settings.h`).
+`shared/renderer/core/nhl_settings.h`).
 
 #### `audio_devices.rs`
 `microphones()`: Windows lists capture endpoints via PowerShell `Get-PnpDevice`
@@ -306,7 +306,7 @@ deep is caught too) or a non-empty target; tries `rename`; on failure copies eve
 (counting bytes), deletes the old folder, and on copy failure removes the partial
 copy. Returns the new folder plus a note if the old one could not be deleted.
 
-### Crate `nhl-legacy-builder` (`crates/builder`)
+### Crate `nhl-legacy-builder` (`launcher/builder`)
 
 The installer, no window. Same commands and output as the old C++ packager.
 
@@ -358,7 +358,7 @@ The installer, no window. Same commands and output as the old C++ packager.
   step; `  12.3%  45.6 MB/s  <file>` redrawn with `\r` (throttled to 100 ms) is the step's
   progress.
 
-### Crate `rinkside` launcher (`crates/launcher`)
+### Crate `rinkside` launcher (`launcher/app`)
 
 Tauri 2 app. Window config `tauri.conf.json`: label `main`, 1200x740 (min 960x620),
 frameless (`decorations: false`), starts hidden and shows itself after first draw (a
@@ -457,7 +457,7 @@ Behaviours by feature:
   the game folder. A failure is logged and the game starts anyway. Updates never download
   them: they are not in `files` or `install`, so launchers from before this (which download
   every `files` entry) don't get them either. `RINKSIDE_SYSTEM32` replaces the System32
-  folder looked in (tests). E2E: `scripts/e2e/launcher_vc_runtime_test.mjs`.
+  folder looked in (tests). E2E: `tools/e2e/launcher_vc_runtime_test.mjs`.
 - Game exit: `note_game_exit` logs the exit code. A loader failure (`0xC0000142`,
   `0xC0000135`, `0xC000007B`, `0xC0000139`: the game never ran, so no game log or crash
   report) also logs the DLL list and shows a notice pointing at Report a problem.
@@ -472,14 +472,14 @@ Behaviours by feature:
   but only as a clue: a failing DLL's own dependencies load after it.) Other exceptions go to the
   game. After 15 s a retry that runs restores every entry point not reached yet and detaches,
   and the game keeps running ("the second start worked"). Report a problem includes the block
-  (a report asked for during the diagnosis waits for it). E2E: `scripts/e2e/launcher_report_test.mjs`
+  (a report asked for during the diagnosis waits for it). E2E: `tools/e2e/launcher_report_test.mjs`
   (a DLL whose DllMain returns FALSE, printing nothing; a second start that works). Its three
   "window failure" checks fail on Windows 11 26200 with this WebView2 runtime on master too: a
   missing `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` no longer fails the window (2026-11-29).
 - Window failure (`main.rs` `window_failed`, e.g. no WebView2 runtime): logs it, sends a
   report with `launcher.log` right away when there is a session token, and shows a Windows
-  message box with the log path. E2E: `scripts/e2e/launcher_report_test.mjs` (a real
-  `0xC0000142` from `scripts/e2e/launcher_report_e2e`, and a bogus
+  message box with the log path. E2E: `tools/e2e/launcher_report_test.mjs` (a real
+  `0xC0000142` from `tools/e2e/launcher_report_e2e`, and a bogus
   `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`).
 - Settings lists the microphones (a PowerShell run on Windows) once per visit to the page.
 - Rosters/pictures: `sync_rosters_now`, `start_art_sync`, `apply_pack_choices` (defers
@@ -491,18 +491,18 @@ Behaviours by feature:
   (`bilinear`/`fsr`/`cas`), `anisotropic`, `fxaa`, and as switches (index 1 = on) `vsync`,
   `shadow_filter_linear` (Soft shadows) and the On-screen counter section's `show_fps`,
   `show_ping`, `hud_corner` (0-3, a dropdown), `hud_box`, `hud_details` - the F1 menu's
-  Graphics page, defaults as `renderer/core/nhl_settings.h`. E2E:
-  `node scripts/e2e/launcher_graphics_test.mjs <rinkside.exe> <run dir>` (also checks the
+  Graphics page, defaults as `shared/renderer/core/nhl_settings.h`. E2E:
+  `node tools/e2e/launcher_graphics_test.mjs <rinkside.exe> <run dir>` (also checks the
   Rosters box has no art switch or "In use" line; runs beside an open RinkSide via its own
   `WEBVIEW2_USER_DATA_FOLDER`). Voice: `voice`, `voice_input_device`.
   Controller: `pad_ls_sens`/`pad_rs_sens` (x100), `pad_ls_antidz`/`pad_rs_antidz`,
   `pad_ls_outer`/`pad_rs_outer`, `pad_ls_curve`/`pad_rs_curve`, `pad_remap`,
-  `pad_rumble`, `pad_mute_p2` (meanings: src/pad_tuning.h). Settings > Controller >
+  `pad_rumble`, `pad_mute_p2` (meanings: shared/input/pad_tuning.h). Settings > Controller >
   Advanced controller settings (Open expands the panel in place) saves each change at once
   through `set_controller {values: {key: value, ...}}` (a preset is one save; out-of-range
   values are skipped) and answers with the refreshed view. The view carries `pad_values`
   (every integer key, defaults when unset), `pad_remap`, `pad_mute_p2`. Sliders save on
-  release. E2E: `node scripts/e2e/launcher_controller_test.mjs <rinkside.exe> <run dir>`
+  release. E2E: `node tools/e2e/launcher_controller_test.mjs <rinkside.exe> <run dir>`
   (WebView2 over DevTools, throwaway install, screenshots in both themes; also wheels a
   remap dropdown to its last option with real mouse input). Launcher dropdowns close when the
   page scrolls but not when their own list scrolls (app.js `Select`; `.menu` has
@@ -513,7 +513,7 @@ Behaviours by feature:
   become the rosters in use, offline) and Music page (`music_read`, `music_play`, `music_pick`,
   `music_listen`, `music_put_in`, `music_restore`, `music_restore_all`). Mods are the player's,
   so the copy says the game plays offline while any is on (the game enforces it). E2E:
-  `node scripts/e2e/launcher_mods_test.mjs <rinkside.exe> <run dir> [<installed game root>]`
+  `node tools/e2e/launcher_mods_test.mjs <rinkside.exe> <run dir> [<installed game root>]`
   (throwaway install; the installed game lends its music by hard link and is never written;
   needs the network once for vgmstream). `RINKSIDE_TEST_PICKS=<file>` answers the file and
   folder pickers from the file's lines (rigs only).
@@ -542,14 +542,14 @@ the stored theme from `localStorage` key `rs-theme` before first paint and adds 
 class), `assets/` (`logo.svg`, `logo.png`, `wordmark.png`, one PNG per rank badge:
 `rookie`, `prospect`, `starter`, `all-star`, `hall-of-fame`), `assets/fonts/Archivo.ttf` (SIL OFL).
 
-### Crate `rinkside-setup` (`crates/setup`)
+### Crate `rinkside-setup` (`launcher/setup`)
 
 Tauri 2 app, 640x560 fixed window, same look. `main.rs`: `View{screen: form|working|installed,
 folder, desktop_shortcut, menu_shortcut, menu_label, installed_at, status, progress (0..1), error, theme}`; actions `folder`,
 `desktop`, `menu`, `browse`, `install`, `cancel`, `show_form`, `open_installed`.
 `RINKSIDE_SETUP_SCREEN=form|working|installed|error` shows a sample screen. If a launcher is
 already recorded, shows "installed" with an Open button. On success it starts the launcher
-(`launch::start_detached`) and quits. Window files in `crates/setup/ui/`: `index.html`,
+(`launch::start_detached`) and quits. Window files in `launcher/setup/ui/`: `index.html`,
 `setup.js` (draws the `state` event, sends `call(action, args)`), `setup.css`, `boot.js`
 (pre-paint, adds the `linux` class).
 
@@ -569,7 +569,7 @@ already recorded, shows "installed" with an Open button. On success it starts th
 
 ## Updates (launcher self-update)
 
-Code: `crates/core/src/updater.rs`. Publisher: `tools/deploy/publish_update.ps1`.
+Code: `launcher/core/src/updater.rs`. Publisher: `tools/deploy/publish_update.ps1`.
 
 - Channel: Windows `/updates`, Linux `/updates/linux` (`updater::channel`). A 404 on the
   manifest means "no updates published".
@@ -631,7 +631,7 @@ keeps offline; what the code would need:
 
 ## Roster and picture packs
 
-Code: `crates/core/src/packs.rs`. Pack makers: `tools/content/roster_pack.py`,
+Code: `launcher/core/src/packs.rs`. Pack makers: `tools/content/roster_pack.py`,
 `tools/content/art_pack.py` (see [tools/python-tools.md](tools/python-tools.md)). Publisher:
 `tools/deploy/publish_rosters.ps1`.
 
@@ -667,18 +667,18 @@ Code: `crates/core/src/packs.rs`. Pack makers: `tools/content/roster_pack.py`,
 
 ## Release scripts and publishing
 
-### `release/package_online.ps1` (used by `release/release.ps1`)
+### `tools/release/package_online.ps1` (used by `tools/release/release.ps1`)
 Params: `-Version`, `-OptBuild` (default `out\build\win-amd64-vk-opt`),
 `-SdkInstall`, mandatory `-BasePayload` (an earlier release's `payload\` supplying
 `ffmpeg.exe`, `ffmpeg-LICENSE.txt`, `tunables_schema.tsv`, `extractor\*`, `manifest.toml`),
 `-Server` (written to `server.txt`), `-OutDir` (`out\release`), `-RustBuild`,
 `-VcCrt` (the `Microsoft.VC143.CRT` folder; default: the newest under the vswhere-found VS).
 It takes `rinkside.exe` (renamed `RinkSide.exe`), `rinkside-setup.exe` and `nhl-legacy-builder.exe` from
-`-RustBuild` (default `tools\rinkside-rs\target\release`, where `tools\rinkside-rs\build.ps1` builds them). Payload: `nhllegacy.exe`, `rexruntime.dll`, `amd_fidelityfx_vk.dll`, base-payload files.
-It first refuses a `rexruntime.dll` that lacks the `$sdkMarkers` strings (one per `sdk\` patch
+`-RustBuild` (default `launcher\target\release`, where `launcher\build.ps1` builds them). Payload: `nhllegacy.exe`, `rexruntime.dll`, `amd_fidelityfx_vk.dll`, base-payload files.
+It first refuses a `rexruntime.dll` that lacks the `$sdkMarkers` strings (one per `tools\sdk\` patch
 that must ship; today `NHL_VK_READBACK_DUMP_DIR` from the 1.5x patch): v0.32.14/15 shipped a
 DLL from an older SDK and the 1080p equipment dot grid came back. Add a marker when a new
-`sdk\` patch fixes a player-visible bug. Never reuse another release's `rexruntime.dll` for a
+`tools\sdk\` patch fixes a player-visible bug. Never reuse another release's `rexruntime.dll` for a
 new game build without that check.
 After zipping it adds the VC++ runtime the game imports (`msvcp140.dll`,
 `msvcp140_atomic_wait.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) to the staged payload:
@@ -692,23 +692,23 @@ copy of the launcher named `NHL Legacy Online.exe` into the staged folder (after
 the published update carries it for pre-rename launchers) and copies the setup to
 `out\release\RinkSide-Setup.exe`.
 
-### `release/package_linux.ps1`
-Params `-Version`, `-Stage`, `-LinuxBin` (default `tools\rinkside-rs\target\linux`, from `tools\rinkside-rs\build.ps1 -Linux`), `-OutDir`.
+### `tools/release/package_linux.ps1`
+Params `-Version`, `-Stage`, `-LinuxBin` (default `launcher\target\linux`, from `launcher\build.ps1 -Linux`), `-OutDir`.
 Requires the Windows stage (with `payload\manifest.toml`) and the three Linux programs;
 verifies `rinkside` and `rinkside-setup` are AppImages (ELF with `AI` magic). Copies the
 Windows stage minus Windows-only files (`RinkSide.exe`, `NHL Legacy Online.exe`,
 `nhl-legacy-builder.exe`, `SDL3.dll`, runtime DLLs at the top level), adds `rinkside` and
 `nhl-legacy-builder`, `README.linux.txt` as `README.txt`, then runs `linux_tar.py` to create
 `out\release\RinkSide-<Version>-linux.tar.gz` and copies `rinkside-setup-linux`.
-`release/linux_tar.py <folder> <out.tar.gz> <exe names...>`: dirs 755, files 644, named
+`tools/release/linux_tar.py <folder> <out.tar.gz> <exe names...>`: dirs 755, files 644, named
 top-level programs 755, owner root, so it works without WSL.
 
-### `release/fetch_ffmpeg.ps1`
-Downloads the LGPL static `ffmpeg.exe` (VP6 movie bridge, `src/vp6_bridge.cpp`) into
-`release/vendor/ffmpeg` (gitignored). Not part of the online packaging path directly:
+### `tools/release/fetch_ffmpeg.ps1`
+Downloads the LGPL static `ffmpeg.exe` (VP6 movie bridge, `shared/media/vp6_bridge.cpp`) into
+`tools/release/vendor/ffmpeg` (gitignored). Not part of the online packaging path directly:
 `package_online.ps1` takes ffmpeg from `-BasePayload`.
 
-### Other files in `release/`
+### Other files in `tools/release/`
 `README.online.txt` (player README for the Windows zip), `README.linux.txt`, `README.payload.md`
 (README of the payload folder), `THIRD-PARTY-NOTICES.txt` (shipped licences).
 
@@ -737,21 +737,21 @@ launcher). Uploads new picture chunks and index files (chunk file names carry th
 (served by the match server as `/rosters/latest.nhlpack`). Pictures are published before rosters so
 a roster that names new photos arrives after them.
 
-### `release/release.ps1`
+### `tools/release/release.ps1`
 Params `-Version` (must match `x.y.z`), `-NoPublish`. Environment: `NHL_DEV_TREE` (checkout with
 `generated\` and `third_party\`; junctions are created for missing ones), `NHL_BASE_PAYLOAD`,
 `NHL_SERVER_URL` (required, no default), `NHL_PROD_SSH` (required unless `-NoPublish`). Steps: link inputs; build the optimized game with
-`scripts\build\_build_vk_opt.bat` (configure once; requires `BUILD_EXIT=0` in its output); build the Rust
-launcher, setup and installer with `tools\rinkside-rs\build.ps1`; delete older `out\release` content; run
+`tools\build\_build_vk_opt.bat` (configure once; requires `BUILD_EXIT=0` in its output); build the Rust
+launcher, setup and installer with `launcher\build.ps1`; delete older `out\release` content; run
 `package_online.ps1`; unless `-NoPublish`, run `publish_update.ps1` with the zip and setup.
 GitHub: `.github/workflows/release.yml` runs it on a self-hosted Windows runner (label
 `nhl-release`) on a `v*` tag push or manual dispatch, then creates/updates the GitHub release with
 `RinkSide-Setup.exe` and the zip; its `linux` job builds the Linux programs on Ubuntu 22.04
-(`tools/rinkside-rs/build-linux.sh`) and attaches `rinkside-linux.tar.gz` (the whole `target/linux` folder: both AppImages and
+(`launcher/build-linux.sh`) and attaches `rinkside-linux.tar.gz` (the whole `target/linux` folder: both AppImages and
 `nhl-legacy-builder`). Publishing the Linux update is manual:
 `package_linux.ps1 -LinuxBin <unpacked tar.gz>` then `publish_update.ps1 -Platform linux`.
 
-### `release/stage.ps1`
+### `tools/release/stage.ps1`
 `-Version`, `-Ssh` (default `vps`, an SSH alias), `-Key`. Sets `NHL_SERVER_URL` to
 `NHL_STAGING_URL` or `https://rinksidestaging.customrl.dev`, runs `release.ps1 -NoPublish` and
 `publish_update.ps1 -Root /srv/rinkside-staging/updates`; afterwards it restores the earlier
@@ -762,7 +762,7 @@ the update (the launcher sends its token). See also `tools/deploy/staging/README
 ## Removed: the C++ launcher, setup and packager
 
 `tools/launcher` (ImGui + SDL3), `tools/setup` and `tools/packager` (the C++ `nhl-legacy-builder`)
-and `release/package.ps1` were deleted on 2026-12-06; the Rust programs in `tools/rinkside-rs`
+and `release/package.ps1` were deleted on 2026-12-06; the Rust programs in `launcher`
 replace them. Two things they did that the Rust ones do not, to port if wanted (the code is in
 git history before that date, for example `git show 549e5ec0:tools/launcher/main.cpp`):
 
@@ -775,7 +775,7 @@ git history before that date, for example `git show 549e5ec0:tools/launcher/main
   packages (`CON `, `LIVE`, `PIRS`), dumps of other consoles, other image formats, the wrong game
   (NHL Legacy is title id `0x454109EC`) or the wrong version.
 
-## Build scripts: `tools/rinkside-rs/crates/{launcher,setup}/build.rs`
+## Build scripts: `launcher/{app,setup}/build.rs`
 
 Both files are identical and contain only `fn main() { tauri_build::build(); }`. They are the Cargo build scripts of the `launcher` and `setup` Tauri crates; `tauri-build` is a `[build-dependencies]` entry in each crate's `Cargo.toml` (workspace-inherited). `tauri_build::build()` is the standard Tauri step that processes `tauri.conf.json` (and the platform override `tauri.linux.conf.json`), the `capabilities/` folder and the `icons/` folder at compile time, so the crate's `tauri::generate_context!` call works. No custom logic, env vars or flags live in either file. Edit them only if a crate needs non-default Tauri build attributes (inferred).
 
@@ -792,8 +792,8 @@ Both files are identical and contain only `fn main() { tauri_build::build(); }`.
   variables.
 - Paths in the manifest use forward slashes and are relative to the stage root; `publish_update`
   cuts them from the absolute stage path (a relative `-Stage` once produced wrong paths).
-- Keep `tools/rinkside-rs/Cargo.toml`, `crates/launcher/tauri.conf.json` and
-  `crates/setup/tauri.conf.json` versions (all `0.9.0`) in step (inferred: the release version
+- Keep `launcher/Cargo.toml`, `launcher/app/tauri.conf.json` and
+  `launcher/setup/tauri.conf.json` versions (all `0.9.0`) in step (inferred: the release version
   shown in the launcher comes from `payload/manifest.toml`, not these).
 
 ## Related docs

@@ -59,8 +59,8 @@ every scenario and cutting boot and menu time, not shortening play.
 
 | Technique | How in RinkSide | Status / notes |
 |---|---|---|
-| Wait on state, never sleep | `LogMatch` + `Until`/`Go` (`scripts/e2e/logscan.ps1`, `otp_match.ps1`) | done in Team Play; `-Versus`, `-ClassicMenu`, `music_check.ps1`, `menu_kbm_test.ps1`, `bench_playnow.ps1` still have many `Start-Sleep` (11-16 each). Replace each with a log line or an `[apt]` trace; add a log line in the game where a screen has none |
-| Fast boot | `NHL_FAST_BOOT=4` (`src/fast_boot.cpp`, guest time scalar until `nhlmainmenubackground.big`) | ~24.5 s -> ~10.4 s to the first menu; rigs use it, off by default for players |
+| Wait on state, never sleep | `LogMatch` + `Until`/`Go` (`tools/e2e/logscan.ps1`, `otp_match.ps1`) | done in Team Play; `-Versus`, `-ClassicMenu`, `music_check.ps1`, `menu_kbm_test.ps1`, `bench_playnow.ps1` still have many `Start-Sleep` (11-16 each). Replace each with a log line or an `[apt]` trace; add a log line in the game where a screen has none |
+| Fast boot | `NHL_FAST_BOOT=4` (`shared/app/fast_boot.cpp`, guest time scalar until `nhlmainmenubackground.big`) | ~24.5 s -> ~10.4 s to the first menu; rigs use it, off by default for players |
 | Profile templates | a script makes a profile past the first-run screens, language set, one Play Now played; rigs copy it into `out\online-local\p<N>\user` | today each rig relies on whatever profile is there; a never-run profile walks the first-run prompts |
 | Warm caches | shared pipeline/shader cache per build (`bench_playnow.ps1` uses `out\bench\cache-warm`) | do the same for every rig; invalidate by build hash |
 | Light copies | `NHL_TEST_LIGHT=1`: 640x360, SS 1, no shadow filter/blur, below-normal priority | already; consider a lower window for copies whose picture nobody checks |
@@ -78,8 +78,8 @@ every scenario and cutting boot and menu time, not shortening play.
 
 | Technique | How in RinkSide | Notes |
 |---|---|---|
-| Crash watchdog | each poll: process exited, new `logs/crash_*.txt` (`src/crash_report.cpp` writes it next to the exe), `[FATAL]` line | fail naming the guest function from the crash file (`sub_X+off`) |
-| Hang watchdog | log stops growing, `[nhl-vk-fps]` stops, or draws/frame stuck for N s | per-screen thresholds; screenshot + `NHL_THREAD_PROBE`-style dump of where guest threads wait (`src/thread_probe.cpp`) |
+| Crash watchdog | each poll: process exited, new `logs/crash_*.txt` (`shared/diagnostics/crash_report.cpp` writes it next to the exe), `[FATAL]` line | fail naming the guest function from the crash file (`sub_X+off`) |
+| Hang watchdog | log stops growing, `[nhl-vk-fps]` stops, or draws/frame stuck for N s | per-screen thresholds; screenshot + `NHL_THREAD_PROBE`-style dump of where guest threads wait (`shared/diagnostics/thread_probe.cpp`) |
 | Desync watchdog | `[sync-check] ... differed`, `... the game rewinds`, `[sync-vote] ... differ`, relay `DESYNC` | already parsed by `tools/analysis/rig_report.py`; make them FAIL checks in every rig |
 | Digests always on in match rigs | `NHL_PROBE=1` + `tools/analysis/digest_compare.py` pairwise | cheap; first differing tick and columns in the bundle |
 | In-game invariant checks (soft asserts) | a host-side checker that reads game state at safe points and logs `[assert] <name>: <detail>`: puck inside the rink bounds, 0-6 skaters per side on the ice, goalie slot valid, scores never decrease, clock monotonic in play, guest pointers in mapped ranges at known hooks | read-only, sim-neutral (section 2 rule 9); the rigs fail on any `[assert]` line. Places to hook: the A tick callback that `sim_sync_jobs.cpp` / probes already use |
@@ -95,7 +95,7 @@ every scenario and cutting boot and menu time, not shortening play.
 | Technique | How in RinkSide | Notes |
 |---|---|---|
 | Scenario matrix | one manifest row per scenario: mode (Team Play, Versus, EASHL, HUT, Play a Friend, offline), format (3v3, 5v5), topology (PeerHosted, Relayed, Dedicated), players (2-4), tunnel on/off, lag profile | run pairwise (each pair of values at least once) nightly instead of every combination |
-| Route files | data files of pad presses + expected `[apt]`/log lines, run by one generic runner (`scripts/e2e/player_type_route.txt` is the first) | one route per fixed crash group, per menu area |
+| Route files | data files of pad presses + expected `[apt]`/log lines, run by one generic runner (`tools/e2e/player_type_route.txt` is the first) | one route per fixed crash group, per menu area |
 | Menu monkey | seeded random presses (`fuzz <seed> <n>` pad command or a driver), screen known from `NHL_APT_TRACE`, a blocklist (Exit Game, delete profile, overwrite save, settings that leave the rig stuck) | biased toward screens seen least; logs seed + last presses; finds the front-end crashes players report |
 | Offline modes | Season, GM, GM Connected league (`-GmcTemplate`), 32-team league, Be A Pro, Hockey Shop, roster saves | most player crash reports come from here; profile templates per mode state (mid-season, league with draft due) |
 | Soak tests | many matches back to back in one boot; menus for hours | leaks, slow degradation, state that survives between matches (warm pool needs this anyway) |
@@ -107,9 +107,9 @@ every scenario and cutting boot and menu time, not shortening play.
 | Technique | How in RinkSide | Notes |
 |---|---|---|
 | Seeded offline match | `NHL_DEV_BENCHSEED`, `NHL_DET_TICKCLOCK=1`, `NHL_DET_RNGSEED`, `NHL_DET_CAMGATE=1`; pad `tick <n> <button>` | exists (`bench_playnow.ps1`) |
-| Pad recorder | `NHL_DEV_PAD_RECORD=<file>` in `src/dev_pad.cpp`: write the real pad's state changes as dev-pad commands, ms in menus, `tick <n>` lines in a match (`BenchATicks()`) | a tester's manual session becomes a replayable script |
-| Tick-log replay of online matches | relay tick log (`NHL_DEDICATED_TICKLOG`, `Telemetry/TickLog.cs`: per-tick input payloads + lobby bytes) served by a stand-in relay to one copy in the observer role (`NHL_OBSERVER=1`, `src/online/observer_feed.cpp`) | first check that tick log payloads map 1:1 onto observer TICK frames (`ObserverStream.cs`) |
-| Seek to a faceoff | store faceoff checkpoint (C1) bytes in the tick log (today only `snap` with a size); the replay loads the last one before the moment (`src/online/observer_join.cpp`) | the game's own restore is the practical save state; full emulator save states are not worth it in a static recompilation |
+| Pad recorder | `NHL_DEV_PAD_RECORD=<file>` in `shared/diagnostics/dev_pad.cpp`: write the real pad's state changes as dev-pad commands, ms in menus, `tick <n>` lines in a match (`BenchATicks()`) | a tester's manual session becomes a replayable script |
+| Tick-log replay of online matches | relay tick log (`NHL_DEDICATED_TICKLOG`, `Telemetry/TickLog.cs`: per-tick input payloads + lobby bytes) served by a stand-in relay to one copy in the observer role (`NHL_OBSERVER=1`, `online/client/spectating/observer_feed.cpp`) | first check that tick log payloads map 1:1 onto observer TICK frames (`ObserverStream.cs`) |
+| Seek to a faceoff | store faceoff checkpoint (C1) bytes in the tick log (today only `snap` with a size); the replay loads the last one before the moment (`online/client/spectating/observer_join.cpp`) | the game's own restore is the practical save state; full emulator save states are not worth it in a static recompilation |
 | Replay validity | compare replay digests with the recorded sync records; an early mismatch = invalid replay, and a lead on a determinism hole (`documentation/archive/netcode-research/a5-wallclock-readers.md`) | |
 | Version pinning | build hash (and game files / roster hash) in the tick log `setup` line, the pad recording header and `result.json` | a replay runs only on its build |
 | Repro bundle | on any failure, one folder/zip: logs of every copy and server, crash files, shots, digests, pad scripts, env, seed, build hash, command line to rerun | the rig's `-Out` folder, made complete and uniform |
@@ -142,7 +142,7 @@ every scenario and cutting boot and menu time, not shortening play.
 
 ## 9. Rig authoring standards (for new and migrated rigs)
 
-1. Use the shared module (`scripts/e2e/rig/Rig.psm1`, to write): lock, `Say`/`Verdict`, `Send`, `Until`/`Go`,
+1. Use the shared module (`tools/e2e/rig/Rig.psm1`, to write): lock, `Say`/`Verdict`, `Send`, `Until`/`Go`,
    watchdogs, cleanup.
 2. No `Start-Sleep` for a screen; wait on a log line or `[apt]` trace; add a game log line if none exists.
 3. Every wait time-boxed; a timeout takes a screenshot of every copy.

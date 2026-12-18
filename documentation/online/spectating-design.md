@@ -2,7 +2,7 @@
 
 Spectating is part of the running game. Nobody starts a separate copy of the game to watch.
 
-- **In the game (contract C8).** The game's online lobby lists matches in progress as live. Joining one makes you a spectator inside your own game. The game and server agents write this part: `src/online/observer*`, the Blaze server and the relay.
+- **In the game (contract C8).** The game's online lobby lists matches in progress as live. Joining one makes you a spectator inside your own game. The game and server agents write this part: `online/client/observer*`, the Blaze server and the relay.
 - **From the website (contract C10).** Press **Watch** on a live game, and your open game joins it as a spectator by itself, by the same in-game path.
 - **On the website.** Each live game shows how many people are watching it and, when an operator runs one, a live 2D rink.
 
@@ -40,7 +40,7 @@ Not signed in, Watch offers sign-in and shows the in-game way instead.
 How it works:
 
 1. The website calls `POST /api/spectate {"gameId"}` with your website session. The match server keeps one request per account for 60 s.
-2. Your game waits on the match server for it with a long-poll (`GET /api/spectate/pending?wait=25`, with the account token the launcher gave it; `src/online/spectate_remote.cpp`). The server holds the request up to 25 s and answers the moment a Watch comes, so an open game costs about 2 requests a minute. After a failure the game waits 5 s, doubling up to 2 minutes.
+2. Your game waits on the match server for it with a long-poll (`GET /api/spectate/pending?wait=25`, with the account token the launcher gave it; `online/client/spectating/spectate_remote.cpp`). The server holds the request up to 25 s and answers the moment a Watch comes, so an open game costs about 2 requests a minute. After a failure the game waits 5 s, doubling up to 2 minutes.
 3. It hands a request to the in-game join (`nhl::observer::RequestSpectate`, contract C9) and reports back with `POST /api/spectate/ack`.
 4. The website asks `GET /api/spectate/status` every 2 s, for up to a minute.
 
@@ -56,7 +56,7 @@ Above it are the score, period and clock. Only games an operator runs a rink cop
 
 ## For operators
 
-### Match server (`tools/matchserver/matchserver.py`)
+### Match server (`online/matchserver/matchserver.py`)
 
 | Setting | Environment fallback | What it does |
 |---|---|---|
@@ -101,7 +101,7 @@ The match server shares a 2-core host with Blaze, the website and the relays, so
 
 `ObserverKey` in `zamboni-config.yml`, the same secret as the match server's observer key. The relay host also needs `NHL_DEDICATED_OBSERVER_KEY` set to it (observer spec, section 2).
 
-### The rink feed: `scripts/e2e/rink_observer.ps1`
+### The rink feed: `tools/e2e/rink_observer.ps1`
 
 The website's rink comes from copies of the game that the operator runs. Players never see or start them.
 
@@ -109,7 +109,7 @@ Each copy:
 
 - uses the internal observer mode (`NHL_OBSERVER=1` set at launch, below);
 - watches one match;
-- posts the positions it sees (`src/online/rink_feed.cpp`).
+- posts the positions it sees (`online/client/spectating/rink_feed.cpp`).
 
 Run the script on a Windows PC that has the game installed and a GPU. Every copy renders the game; there is no headless observer yet. The copies can't run on the 2-core server that hosts the match server, Blaze and the relays: run them on a separate gaming PC. Only their once-a-second posts reach the server.
 
@@ -118,7 +118,7 @@ Run the script on a Windows PC that has the game installed and a GPU. Every copy
 ```powershell
 $env:RINKSIDE_OBSERVER_KEY = "<ObserverKey>"
 $env:RINKSIDE_RINK_KEY = "<rink key>"
-powershell -File scripts\e2e\rink_observer.ps1 -Game "C:\Games\NHL Legacy\nhllegacy.exe" `
+powershell -File tools\e2e\rink_observer.ps1 -Game "C:\Games\NHL Legacy\nhllegacy.exe" `
   -MatchServer https://example.org -BlazeApi http://127.0.0.1:8082/nhl14 -BlazeHost 192.0.2.1
 ```
 
@@ -157,7 +157,7 @@ Each copy binds the game's fixed ports, so one PC runs one copy at a time. To ru
 - `side` is 0 for home (objects 0-19) and 1 for away (objects 20-39).
 - `num` is the index within the team, 0-19. It is not the jersey number.
 - A player's `x, y` are world x and z. The puck keeps world x, y (height) and z.
-- `score`, `period` and `clock` come from the on-screen scoreboard (`src/live_score.cpp`). They are `null` until one shows.
+- `score`, `period` and `clock` come from the on-screen scoreboard (`online/client/match/live_score.cpp`). They are `null` until one shows.
   - `period`: 1-3, 4 for OT, 5 for 2OT.
   - `clock`: seconds left.
 - `t` is the copy's own sim tick (AD +0xA8), not the relay tick. It only orders batches.

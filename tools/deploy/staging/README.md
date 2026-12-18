@@ -17,7 +17,7 @@ signed in to a staging account with the `dev` role: `forward_auth` first asks th
 server's `/api/auth/dev`, with the request's `Authorization: Bearer` header, and anyone else
 gets its 401 or 403. Grant the role on the VPS with
 `docker compose exec match python3 /app/match/matchserver.py --db /data/matchserver.db --set-role <name> dev`.
-`release\stage.ps1` builds a release by hand and publishes it there
+`tools\release\stage.ps1` builds a release by hand and publishes it there
 (`../publish_update.ps1 -Root /srv/rinkside-staging/updates`).
 
 Devs find the staging server through production: with the staging address (one line) in
@@ -32,8 +32,8 @@ whether it belongs to a dev and answers with a session on a staging account link
 ## Deploys
 
 `.github/workflows/deploy-staging.yml` runs on pushes to `staging` that touch
-`tools/blazeserver`, `tools/zamboni` or `tools/matchserver` (or by hand from the Actions
-tab). It builds Blaze for linux-x64, packs it with `tools/matchserver`, and pipes the
+`online/blazeserver`, `online/zamboni` or `online/matchserver` (or by hand from the Actions
+tab). It builds Blaze for linux-x64, packs it with `online/matchserver`, and pipes the
 package over SSH to the `rinkside-deploy` user. That user's key can only run the deploy
 command, and the Compose file stays on the VPS, so a pushed branch can change the code
 that runs but not its user, mounts or ports.

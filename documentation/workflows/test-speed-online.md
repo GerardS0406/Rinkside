@@ -1,7 +1,7 @@
 # Faster two-copy online match runs
 
-`scripts\e2e\otp_match.ps1` runs two game copies against the local servers
-(`scripts\e2e\online_test.ps1`). Team Play is the default, and `-Versus` gives Online
+`tools\e2e\otp_match.ps1` runs two game copies against the local servers
+(`tools\e2e\online_test.ps1`). Team Play is the default, and `-Versus` gives Online
 Versus on the relay. It is the determinism test (the two copies' probe digests,
 `tools\analysis\digest_compare.py`) and the Versus relay test (`NHL_VERSUS_REPEAT=1`).
 A run used to take about 7 minutes. It now takes about 4.
@@ -9,10 +9,10 @@ A run used to take about 7 minutes. It now takes about 4.
 ## How to run
 
 From the repo root, with the optimized build in `out\build\win-amd64-vk-opt` and
-the Blaze server built (`dotnet build tools\blazeserver\BlazeServer.csproj -c Debug`):
+the Blaze server built (`dotnet build online\blazeserver\BlazeServer.csproj -c Debug`):
 
-    powershell -ExecutionPolicy Bypass -File scripts\e2e\otp_match.ps1 -Out <dir> -Env NHL_PROBE=1
-    powershell -ExecutionPolicy Bypass -File scripts\e2e\otp_match.ps1 -Out <dir> -Versus -Env NHL_PROBE=1,NHL_VERSUS_REPEAT=1
+    powershell -ExecutionPolicy Bypass -File tools\e2e\otp_match.ps1 -Out <dir> -Env NHL_PROBE=1
+    powershell -ExecutionPolicy Bypass -File tools\e2e\otp_match.ps1 -Out <dir> -Versus -Env NHL_PROBE=1,NHL_VERSUS_REPEAT=1
     py tools\analysis\digest_compare.py <dir>\p1_probe_digest_*.csv <dir>\p2_probe_digest_*.csv
 
 `-Seconds <n>` sets the play time (default 60, was 180). The script prints one line
@@ -139,7 +139,7 @@ the servers and copies about 6 s before that):
   waits for it with a `now + 20000` deadline, re-checking only the locale.
   The user-info request is the 0x5000F the SDK fails, so the locale never
   arrives. Answering the ticket did not help, because the task never looks at
-  the request again. The hook in `src/online/online.cpp` ends the wait once
+  the request again. The hook in `online/client/gm-connected/league_transport.cpp` ends the wait once
   `'xnfo'` stops saying `'~inp'`, and the country stays unknown, as after the
   timeout. Ticket request to redirector connect: 20.1 s to 0.1 s.
   - Found with temporary hooks:

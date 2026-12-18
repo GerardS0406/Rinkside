@@ -8,8 +8,8 @@ One PC (i7-8700K), both run locks held, timed by each track's agent.
 |---|---|---|
 | Launch to the first menu, warm, A pressed at the language picker | 24.5 s | 21.9 s |
 | Same, with `NHL_FAST_BOOT=4` (off by default) | 24.5 s | ~10.4 s |
-| CPU bench, whole run (`scripts\e2e\bench_playnow.ps1`) | 364 s | 107-117 s |
-| Two-copy Team Play match, 180 s of play (`scripts\e2e\otp_match.ps1`) | 430 s | 343 s |
+| CPU bench, whole run (`tools\e2e\bench_playnow.ps1`) | 364 s | 107-117 s |
+| Two-copy Team Play match, 180 s of play (`tools\e2e\otp_match.ps1`) | 430 s | 343 s |
 | Two-copy match at the new default of 60 s of play | - | 229-239 s |
 
 - The old launch figure (~55 s) was mostly the language picker: it showed on every
@@ -27,7 +27,7 @@ One PC (i7-8700K), both run locks held, timed by each track's agent.
    splash, the legal screen (~1.3 s instead of 5 s) and the title intro play fast.
    Decided 2026-11-12: no, it stays off by default.
 2. Remember the language so the picker shows only on the first launch: decided yes
-   and built, `src/language.cpp` (see `documentation/workflows/launch-speed.md`, "The language picker").
+   and built, `shared/app/language.cpp` (see `documentation/workflows/launch-speed.md`, "The language picker").
 3. Match test length: 60 s (quick, usually no stoppage) or 180 s (the old coverage).
 
 ## Known problems
