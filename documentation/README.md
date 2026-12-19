@@ -215,6 +215,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | App start-up, cvars, overlay mount | game/frontend-and-assets.md | `shared/app/nhllegacy_app.h` `NhllegacyApp::OnPreSetup`, `OnPostSetup`, `LaunchModule` |
 | Player mods (`<game>\mods`, Xenia patches, online off with mods) | game/mods.md | `offline/mods/mods.cpp`, `tools/e2e/mods_check.ps1` |
 | Match overlays' look (scorebug, goal card, call banners, intermission) | game/broadcast-overlays.md | `tools/content/broadcast_merge.py`, `tools/e2e/broadcast_check.ps1` |
+| Jerseys from the community "360" pack (Hometown Remix kept) | tools/python-tools.md | `tools/content/jersey_pack.py`, `tools/e2e/jersey_pack_check.ps1` |
 | How loose files reach the guest (`_compiled`, `_mods`) | re/hooking-guide.md, re/ui-scripts-and-assets.md | `shared/filesystem/union_device.cpp`, `shared/filesystem/loose_tree_device.cpp` |
 | Replace EA logos with RinkSide branding | game/frontend-and-assets.md | `shared/frontend/branding_assets.cpp` `kSlots`, `PatchArenaTextures` |
 | Change a menu movie at launch | re/ui-scripts-and-assets.md | `With...` functions in `shared/frontend/branding_assets.cpp`, `shared/frontend/menu_speed_assets.inc` |
