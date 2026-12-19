@@ -274,6 +274,10 @@ All overlay graphics are drawn independently of the game's video output.
 ### `shared/app/fast_boot.h/.cpp`
 The native theme runs the guest clock at 4× during startup, pauses acceleration for
 language selection and returns to 1× before the music handoff and Press Start.
+With menu speed enabled, `WithTitle` lets the localized Press Start movie play
+on its first frame while the title initializes. The transition callback takes
+the existing `QUICK_BOOT_FLOW` branch to signal readiness after screen entry.
+Both edits check the expected Apt bytes in the generated title archive.
 The first button on the native title is held as a pending Start for that controller
 while the title initializes. Only after this press does the clock accelerate again.
 The first post-title front-end asset clears the queued input and restores 1×.

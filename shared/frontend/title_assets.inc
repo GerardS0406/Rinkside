@@ -153,6 +153,35 @@ Bytes WithTitle(const Bytes &original, const Art &art) {
     StoreLossless(data, layout, std::move(canvas));
     background->bytes = std::move(data);
   }
+  // transitionDone normally skips showPressStart() unless QUICK_BOOT_FLOW is
+  // set. Fall through to the native prompt after NotifyScreenEntered, keeping
+  // the rest of initialization and the controller/sign-in checks intact.
+  const char *speed = std::getenv("NHL_MENU_SPEED");
+  if (themed && (!speed || std::string_view(speed) != "0")) {
+    auto script = find("0");
+    auto actions = Unpack(script->bytes);
+    const Bytes guard{0xb9, 0x01, 0xaf, 0xca, 0x73, 0x49, 0x12,
+                      0x9d, 0, 0, 0, 0, 0, 0, 3, 0x59, 0xb0, 0xcb};
+    auto at = std::search(actions.begin(), actions.end(), guard.begin(), guard.end());
+    if (at != actions.end() &&
+        std::search(at + 1, actions.end(), guard.begin(), guard.end()) == actions.end()) {
+      at[14] = 0;  // conditional branch distance, originally three bytes
+      // The localized image loads in initGUI. Let its movie play alongside
+      // the arena setup instead of stopping on an empty first frame. Match
+      // the show() tail, imgLoader name and loop before changing Stop to Play.
+      constexpr size_t prompt = 0x43d0;
+      const Bytes clip{0xb5, 2, 0x5a, 0xb9, 1, 0xa1, 0, 0, 0, 0, 0x4a, 0x54, 0x5d, 0, 0, 0,
+                       0x07, 0, 0, 0, 'i', 'm', 'g', 'L', 'o', 'a', 'd', 'e', 'r', 0, 0, 0,
+                       0x81, 0, 0, 0, 0, 0, 0, 11, 6, 0};
+      if (actions.size() >= prompt + clip.size() &&
+          std::equal(clip.begin(), clip.end(), actions.begin() + prompt))
+        actions[prompt + 16] = 0x06;
+      script->bytes = Pack(actions);
+      REXLOG_INFO("[menu-speed] native quick Start prompt enabled");
+    } else {
+      REXLOG_WARN("[menu-speed] unknown title script, preserving prompt timing");
+    }
+  }
   auto tex = find("4"), shape = find("5");
   const auto texture = Unpack(tex->bytes);
   if (texture.size() != 96 + kOld * kOld || Word(texture, 0) != 0x58505232 ||
