@@ -931,7 +931,18 @@ NHL_SERVICE_HOOK(__imp__NetDll_WSAGetOverlappedResult) {
   ctx.r3.u64 = 0;
 }
 
-#ifndef __APPLE__
+#ifdef __APPLE__
+// The Metal SDK handles relative timeouts, but passes the Winsock BOOL
+// directly to WaitGuestObjects (NT WaitAll = 0, WaitAny = 1). DirtySock
+// needs a single relay socket to wake the receive thread on its own.
+NHL_SERVICE_HOOK(__imp__NetDll_WSAWaitForMultipleEvents) {
+  NHL_SDK(NetDll_WSAWaitForMultipleEvents);
+  const auto wait_all = ctx.r5.u64;
+  ctx.r5.u64 = ctx.r5.u32 ? 0 : 1;
+  CallSdk();
+  ctx.r5.u64 = wait_all;
+}
+#else
 // DWORD WSAWaitForMultipleEvents(count, WSAEVENT* events, wait_all, timeout_ms,
 // alertable). The SDK passes wait_all straight through as the NT wait type
 // (0 = WaitAll), so waiting for any one event sleeps until all fire, and it

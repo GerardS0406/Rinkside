@@ -36,6 +36,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/network/online.cpp
     online/client/network/direct_path.cpp
     online/client/network/datagrams.cpp
+    online/client/network/tunnel_reuse.cpp
     online/client/network/live_imports.cpp
     online/client/network/xnet.cpp
     online/client/netplay/netplay.cpp

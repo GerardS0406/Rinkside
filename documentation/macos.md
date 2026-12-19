@@ -151,6 +151,23 @@ server-issued `NHL_ONLINE_TICKET`. Use an isolated `RINKSIDE_PROFILE`.
 Leave `NHL_NETPLAY` unset. `NHL_ONLINE_TRACE=1` logs UDP counts and
 roster checks. Keep accounts, tickets and logs private.
 
+### Testing a Team Play lobby with EASHL players
+
+Enable the dedicated game server provider and relay on the private Blaze
+server. Start two clients as above with `NHL_ONLINE_TRACE=1`. From **Lobby →
+Team Play Lobby**, have one player create a session with **Use EASHL Player**
+set to **On**. The second player selects the host and **Join Game Session**.
+Choose opposite sides, lock positions and ready both teams.
+
+Check for `ClubRules=1` on the dedicated server, a `CONNECTED` mesh event for
+each player and both `[udp] send` and `[udp] recv` for the allocated relay
+port in each client log. Stay connected through puck drop. The pre-fix
+Mac client could list the lobby and send to the relay but time out after
+ten seconds because it waited for all socket events. The Mac target also
+includes the shared tunnel reset for a dedicated game after a peer game.
+To exercise that path, enter and leave a Versus session before joining
+Team Play without restarting the client.
+
 ### Testing a Windows opponent
 
 Use a separate development installation with matching rosters. The
@@ -237,11 +254,13 @@ Quick Match on loopback. Both used the same roster reconstructed from
 the public service. The test exercised login, roster checks, the verified
 UDP tunnel, matchmaking and team selection. A separate test exercised
 the companion window with private server chat and lobby data.
+Two Mac clients also joined a private Team Play session with EASHL
+players through the dedicated relay and played past puck drop.
 These tests did not exercise remote
 latency, a Windows peer, a complete match or persistent results. Servers
 that enforce a supported release or machine ID may decline this experimental
 build. Public matchmaking, invites, voice, spectating, GM Connected, HUT
-and team play are unverified or incomplete.
+and full club play are unverified or incomplete.
 The port does not include the Windows F1 overlay, the installer,
 automatic updates, save migration or arbitrary mod writes to guest memory.
 Online options may still appear in the original menus. Leave existing saves
