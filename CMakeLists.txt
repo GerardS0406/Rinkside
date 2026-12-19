@@ -311,6 +311,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/network/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE shared/gameplay/overtime.cpp)
+    # Goalie interference is penalized only if a goal follows, humans as CPU (tools/codegen/goalie_interference_gen.py).
+    target_sources(nhllegacy PRIVATE shared/gameplay/goalie_interference.cpp shared/gameplay/goalie_interference.gen.cpp)
     # Team Play controller handoff when Club Rules are off.
     target_sources(nhllegacy PRIVATE online/client/match/team_play_lines.cpp)
     # PWHL expansion: the changed game functions (tools/codegen/pwhl_gen.py, documentation/game/pwhl.md); its

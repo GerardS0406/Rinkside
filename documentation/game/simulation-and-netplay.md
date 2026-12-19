@@ -53,6 +53,7 @@ Digests for debugging (NHL_PROBE builds): `online/client/diagnostics/probe_diges
 | Camera director lock (render vs sim thread) | `shared/gameplay/camera_director_lock.cpp` (`NHL_CAM_LOCK`) |
 | Shootout / penalty-shot camera mirroring fix | `shared/gameplay/shootout_camera.cpp` (`NHL_SO_CAM_ORIG`, presence) |
 | Overtime 3 on 3 rule, EASHL 3 on 3 penalty/lines logic | `shared/gameplay/overtime.cpp` |
+| Goalie interference called only if a goal follows | `shared/gameplay/goalie_interference.cpp`, `shared/gameplay/goalie_interference.gen.cpp` |
 | Lock-free atomics in the game allocator | `shared/runtime/freelist_lock.cpp` (`NHL_FREELIST_LOCK`) |
 | Crash guard for free() through a corrupt allocator | `shared/runtime/heap_guard.cpp` `sub_82714390` |
 | Crash guard for the FE script value stack | `shared/runtime/script_stack_guard.cpp` `sub_8249F0C0`, `sub_8249F160` |
@@ -95,6 +96,7 @@ A guest function can have only one `REX_FUNC` / `REX_HOOK_RAW` definition, so se
 | `sub_834665C0`, `sub_83468230`, `sub_83468D50`, `sub_834677A0`, `sub_83467988`, `sub_83454C70`, `sub_83454748` | camera director functions | `shared/gameplay/camera_director_lock.cpp` | Sim and render |
 | `sub_834469B0`, `sub_83447300`, `sub_83447C50` | shootout camera updates 1/2/3 | `shared/gameplay/shootout_camera.cpp` | Camera update, not sim state (thread inferred: render) |
 | `sub_8331B508`, `sub_83311140`, `sub_8330BEA0`, `sub_83384D08`, `sub_83322870`, `sub_833CCE18`, `sub_833CC3E0`, `sub_833FAE30`, `sub_829B3BB8`, `sub_83311BA8`, `sub_8331E470`, `sub_833C25B8`, `sub_8331A180`, `sub_83324440` | overtime, penalty box, lines | `shared/gameplay/overtime.cpp` | Sim (except `sub_829B3BB8`: HUD text, UI) |
+| `sub_8331B1B0` | goalie interference: hold as a potential penalty or call now | `shared/gameplay/goalie_interference.gen.cpp` (generated copy, one change) | Sim |
 | `sub_827009A8`, `sub_82700908`, `sub_82700C20`, `sub_826FDB20`, `sub_826FE700` | allocator atomics | `shared/runtime/freelist_lock.cpp` | Sim and all threads |
 | `sub_82714390` | engine `free` | `shared/runtime/heap_guard.cpp` | All |
 | `sub_8249F0C0`, `sub_8249F160` | FE script value stack push/pop | `shared/runtime/script_stack_guard.cpp` | UI (frontend) |
@@ -307,6 +309,15 @@ Two features in one file. State: `g_three_on_three` (NHL overtime being played),
 - Club Rules off Team Play lobby sessions move each held human to the line that is out ([FollowLines](../../online/client/match/team_play_lines.cpp) after every A tick, see online/client-online.md "Every line"). There `NHL_3V3_TRACE=1` logs `[lines] ice:` from the team object's 7 on-ice slots (`*0x83C1D26C[team] + 424`: the goalie, then the skaters in no fixed order) after every A tick (`OvertimeAfterATick`, called from the AI0 hook in `online/client/netplay/sim_sync_jobs.cpp`), on a change and every 1200 calls; `NHL_3V3_TEST_DELAYED` penalties are called there too (`tools/e2e/three_humans.ps1 -ClubRulesOff` uses them for the whistles that change lines).
 - Gotcha: log lines `[3v3]` and `[overtime]` are the quickest check. Every copy must apply the same rules (a release); it changes sim state.
 
+### 6.1a Goalie interference only on a goal (`shared/gameplay/goalie_interference.cpp`)
+
+Every mode, offline and online. A goalie interference (penalty type 13) is penalized only if the offender's team scores after it, for human offenders as for CPU ones. Before, a human goalie who ran into a human skater got that skater a minor on the spot (EASHL players' report).
+
+- `sub_83485BD0(_, offender, victim, flags, type, info, potential_ok)` calls a penalty. With `gEnablePotentialPenalties` (byte +29 of the tweak at `0x83C95E8C`) and `potential_ok` it first asks `sub_8331B1B0(offender, victim, flags, type, info)`; an answer of 1 means "held": nothing is called now.
+- `sub_8331B1B0` answers 0 for every type but 13. For 13 it answers 1, posting `GameEvent::PotentialPenalty` (event 116), when the victim is in state 15 (`sub_8350C728`), when the offender's team had the puck in the last few frames (`gPotentialPenaltiesPreviousControlSearchTime`), when the offender is near the puck and goalie, or when the offender is a CPU (`gPotentialPenaltiesAlwaysCPU`, byte +29 of the tweak at `0x83C1F3A4`; CPU = offender byte +556 >= 128). Every type 13 path ends at `0x8331B444`, which picks the answer from r27.
+- `sub_83310E68(type, ...)`, from the goal path, walks the held events (history type 63) and calls a held type 13 through `sub_83488448` (`sub_83485BD0` with `potential_ok` 0, so it is not held again).
+- The change (`tools/codegen/goalie_interference_gen.py`, emitted as `sub_8331B1B0` itself): at `0x8331B444` a type 13 call answers 1 whatever the game decided, through `nhl_goalie_interference_hold`, which logs `[goalie interference] team <t> <human|CPU> offender: held until a goal (game: held|penalty now)`.
+- Online: every copy runs the same change, so the call stays in step; a copy without it (an older build) calls a penalty the others hold and splits the game.
 ### 6.2 `shared/gameplay/pro_unlocks.cpp`
 
 All open from the start; UI-side (frontend), but values are saved with the pro.
