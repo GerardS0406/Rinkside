@@ -179,14 +179,14 @@ void PaintScene(Image &img, Surface surface) {
           }
         } else {
           // Ice: pale, brightest toward the centre of the rink.
-          const float centre = 1.f - std::min(1.f, std::hypot(x - 0.5f * w, y - 0.72f * h) / (0.55f * w));
+          const float centre = 1.f - std::min(1.f, std::hypot(x - 0.5f * w, y - 0.65f * h) / (0.55f * w));
           p[0] = uint8_t(90 + 110 * t + 30 * centre);
           p[1] = uint8_t(110 + 105 * t + 30 * centre);
           p[2] = uint8_t(130 + 98 * t + 27 * centre);
           // Centre-ice ring and faceoff dots in RinkSide red.
-          const float ring = std::abs(std::hypot(x - 0.5f * w, y - 0.72f * h) - 0.16f * w);
-          if (ring < 6.f || std::hypot(x - 0.28f * w, y - 0.68f * h) < 0.03f * w ||
-              std::hypot(x - 0.72f * w, y - 0.68f * h) < 0.03f * w)
+          const float ring = std::abs(std::hypot(x - 0.5f * w, y - 0.65f * h) - 0.14f * w);
+          if (ring < 6.f || std::hypot(x - 0.28f * w, y - 0.61f * h) < 0.03f * w ||
+              std::hypot(x - 0.72f * w, y - 0.61f * h) < 0.03f * w)
             mix(p, 227, 32, 61, 0.9f);
         }
         // Vignette, so the edges fall away from the ice.
@@ -202,6 +202,54 @@ void PaintScene(Image &img, Surface surface) {
         if (t > 0.68f) mix(p, 227, 32, 61, (t - 0.68f) * 2.2f);
         if (float(y) < 0.12f * h && t > 0.55f) mix(p, 255, 240, 220, 0.85f);
       }
+    }
+  }
+}
+
+// The favourite-team wall (artassets/playerbackgrounds/pb_*.big, one 1024x512
+// texture per team). Only the blue wall is repainted; the team logo and the
+// spotlight cones keep their colours, so the wall changes scene without
+// losing which team it is.
+void PaintWallImage(Image &img) {
+  for (unsigned y = 0; y < img.h; ++y) {
+    for (unsigned x = 0; x < img.w; ++x) {
+      auto p = img.at(x, y);
+      if (!p[3] || !(p[2] > p[0] + 40 && p[2] > p[1] + 20)) continue;
+      const float t = float((p[0] * 54 + p[1] * 183 + p[2] * 19) >> 8) / 255.f;
+      p[0] = uint8_t(18 + 34 * t); p[1] = uint8_t(24 + 40 * t); p[2] = uint8_t(34 + 46 * t);
+      if (t > 0.68f) {
+        const float m = (t - 0.68f) * 2.2f;
+        p[0] = uint8_t(227 * m + p[0] * (1.f - m));
+        p[1] = uint8_t(32 * m + p[1] * (1.f - m));
+        p[2] = uint8_t(61 * m + p[2] * (1.f - m));
+      }
+    }
+  }
+}
+
+void PrepareWallImages(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  for (unsigned team = 0; team < 30; ++team) {
+    const auto path = "fe/ion/artassets/playerbackgrounds/pb_" + std::to_string(team) + ".big";
+    if (nhl::mods::Provides(path)) continue;
+    try {
+      const auto original = Source(root, path);
+      auto entries = Parse(original);
+      for (auto &entry : entries) {
+        if (entry.marker) continue;
+        auto texture = Unpack(entry.bytes);
+        if (texture.size() < 96 || Word(texture, 0) != 0x58505232) continue;
+        const auto layout = Describe(texture);
+        if (layout.max_level || layout.w > 2048 || layout.h > 1024 ||
+            Word(texture, 8) != texture.size() - 96)
+          throw std::runtime_error("unexpected wall image layout");
+        auto image = Decode(texture, layout);
+        PaintWallImage(image);
+        Encode(texture, layout, image, 0, 0, layout.w, layout.h);
+        entry.bytes = std::move(texture);
+      }
+      Write(cache / path, Repack(original, entries));
+    } catch (const std::exception &e) {
+      REXLOG_WARN("[native-menu] wall image {} kept: {}", path, e.what());
     }
   }
 }
@@ -259,7 +307,10 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
     DoubleQuad(entries, 74, {75, 77, 81, 85});
     DoubleQuad(entries, 91, {92, 97});
   } else if (detail == Detail::Arena) {
-    for (unsigned id : {27, 50, 53, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96})
+    // Entry 53 is the wall panel behind the matchup screen: doubling it to
+    // 8888 swaps its red/blue channels in the fetch, so it renders bright
+    // blue. Keep it at its painted DXT5 scale instead.
+    for (unsigned id : {27, 50, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96})
       DoubleQuad(entries, id, {id + 1});
   } else if (detail == Detail::Shapes) {
     for (unsigned id : {2, 4, 7, 16, 18, 20, 22, 25, 66, 74, 79})
@@ -368,6 +419,12 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
     complete = false;
     REXLOG_WARN("[native-menu] main menu logo: {}", e.what());
   }
+  try {
+    PrepareWallImages(root, cache);
+  } catch (const std::exception &e) {
+    complete = false;
+    REXLOG_WARN("[native-menu] wall images kept: {}", e.what());
+  }
   auto patch = [&](const char *path, std::initializer_list<Part> parts, Detail detail = Detail::None) {
     try {
       // The main menu already has the RinkSide title in entry 118.
@@ -390,14 +447,17 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
          {"18", SceneWall}, {"19", SceneWall}, {"22", SceneWall}, {"84", SceneWall},
          {"30", SceneWall}, {"31", SceneWall}, {"34", SceneWall}, {"35", SceneWall},
          {"38", SceneWall}, {"39", SceneWall}, {"40", SceneWall}, {"43", SceneWall},
-         {"44", SceneWall}, {"50", SceneWall},
+         {"44", SceneWall}, {"50", SceneWall}, {"53", SceneWall}, {"57", SceneGlow},
+         {"66", SceneWall}, {"69", SceneWall}, {"72", SceneGlow}, {"78", SceneWall},
+         {"81", SceneWall}, {"87", SceneWall}, {"90", SceneWall}, {"93", SceneWall},
          {"27", SceneGlow}, {"63", SceneGlow}, {"75", SceneGlow}, {"96", SceneGlow}},
         Detail::Arena);
   patch("fe/ion/game/background/nhlshapes.big", {}, Detail::Shapes);
   patch("fe/ion/external/ion_sports07/components/stdcontrols.big", {}, Detail::Controls);
   patch("fe/ion/game/background/nhlbluebackgroundcomponents.big", {{"2", SceneRink}});
   patch("fe/ion/game/background/nhlbackgroundcompressedcomponents.big",
-        {{"5", Arena}, {"6", Arena}, {"7", Arena}, {"8", Arena}, {"15", Arena}, {"16", Arena}});
+        {{"5", SceneWall}, {"6", SceneWall}, {"7", SceneWall}, {"8", SceneWall},
+         {"15", SceneWall}, {"16", SceneWall}});
   patch("fe/ion/game/components/nhltickerbackground.big", {{"3", Footer}});
   return complete;
 }
