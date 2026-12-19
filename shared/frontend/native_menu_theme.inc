@@ -1,7 +1,7 @@
 // Native ION menu artwork. Included by branding_assets.cpp after the BIG and XPR2 codecs.
 // Keep the original Apt movies, hit areas, text, team art and input glyphs.
 namespace native_menu {
-enum class Surface { Focus, Arrow, Accent, Panel, Fascia, Arena, Footer };
+enum class Surface { Focus, Arrow, Accent, Panel, Fascia, Arena, Footer, SceneRink, SceneWall, SceneGlow };
 struct Part {
   const char *texture;
   Surface surface;
@@ -145,6 +145,67 @@ void Tint(uint8_t *p, Surface surface) {
   }
 }
 
+// New main-menu scene, painted from each texture's own luminance so the
+// boards, crowd, spotlights and panel seams stay where the movie put them,
+// but in a night-rink palette: dark stands, a red LED ribbon, pale ice.
+// RinkSide red is 227, 32, 61, matching the focus bar and ticker.
+void PaintScene(Image &img, Surface surface) {
+  auto lum = [](const uint8_t *p) { return (p[0] * 54 + p[1] * 183 + p[2] * 19) >> 8; };
+  auto mix = [](uint8_t *p, int r, int g, int b, float t) {
+    p[0] = uint8_t(r + (p[0] - r) * (1.f - t));
+    p[1] = uint8_t(g + (p[1] - g) * (1.f - t));
+    p[2] = uint8_t(b + (p[2] - b) * (1.f - t));
+  };
+  const float w = float(img.w), h = float(img.h);
+  for (unsigned y = 0; y < img.h; ++y) {
+    for (unsigned x = 0; x < img.w; ++x) {
+      auto p = img.at(x, y);
+      if (!p[3]) continue;
+      const float t = float(lum(p)) / 255.f;
+      if (surface == Surface::SceneGlow) {
+        // Warm-white star/glow, keeping the original shape and alpha.
+        const float v = 0.55f + 0.45f * t;
+        p[0] = uint8_t(255 * v); p[1] = uint8_t(240 * v); p[2] = uint8_t(220 * v);
+      } else if (surface == Surface::SceneRink) {
+        const float horizon = 0.44f * h;
+        if (float(y) < horizon) {
+          // Stands: dark slate, bright original pixels become spotlights.
+          p[0] = uint8_t(12 + 26 * t); p[1] = uint8_t(16 + 32 * t); p[2] = uint8_t(22 + 40 * t);
+          if (t > 0.75f) mix(p, 255, 240, 220, (t - 0.75f) * 2.4f);
+          // LED ribbon along the boards.
+          if (float(y) > horizon - 0.035f * h) {
+            mix(p, 227, 32, 61, 0.85f);
+            if ((x % 160) < 24) mix(p, 255, 255, 255, 0.8f);
+          }
+        } else {
+          // Ice: pale, brightest toward the centre of the rink.
+          const float centre = 1.f - std::min(1.f, std::hypot(x - 0.5f * w, y - 0.72f * h) / (0.55f * w));
+          p[0] = uint8_t(90 + 110 * t + 30 * centre);
+          p[1] = uint8_t(110 + 105 * t + 30 * centre);
+          p[2] = uint8_t(130 + 98 * t + 27 * centre);
+          // Centre-ice ring and faceoff dots in RinkSide red.
+          const float ring = std::abs(std::hypot(x - 0.5f * w, y - 0.72f * h) - 0.16f * w);
+          if (ring < 6.f || std::hypot(x - 0.28f * w, y - 0.68f * h) < 0.03f * w ||
+              std::hypot(x - 0.72f * w, y - 0.68f * h) < 0.03f * w)
+            mix(p, 227, 32, 61, 0.9f);
+        }
+        // Vignette, so the edges fall away from the ice.
+        const float edge = std::min(1.f, std::hypot(x - 0.5f * w, y - 0.5f * h) / (0.62f * w));
+        if (edge > 0.75f) {
+          const float v = 1.f - 0.35f * (edge - 0.75f) * 4.f;
+          p[0] = uint8_t(p[0] * v); p[1] = uint8_t(p[1] * v); p[2] = uint8_t(p[2] * v);
+        }
+      } else {
+        // Wall: dark slate, original bright pixels become the red rail
+        // and spotlight pools.
+        p[0] = uint8_t(18 + 34 * t); p[1] = uint8_t(24 + 40 * t); p[2] = uint8_t(34 + 46 * t);
+        if (t > 0.68f) mix(p, 227, 32, 61, (t - 0.68f) * 2.2f);
+        if (float(y) < 0.12f * h && t > 0.55f) mix(p, 255, 240, 220, 0.85f);
+      }
+    }
+  }
+}
+
 // Each DXT5 block has two RGB565 endpoints stored as big-endian words.
 // Tint just those words, preserving all alpha, edge detail and blend indices.
 void TintDxt5(Bytes &texture, const Layout &layout, Surface surface) {
@@ -176,6 +237,11 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
       throw std::runtime_error("unexpected menu texture layout");
     if (surface == Surface::Focus || surface == Surface::Arrow) {
       DrawFocus(entries, texture, layout, surface == Surface::Arrow);
+    } else if (surface == Surface::SceneRink || surface == Surface::SceneWall ||
+               surface == Surface::SceneGlow) {
+      auto image = Decode(texture, layout);
+      PaintScene(image, surface);
+      Encode(texture, layout, image, 0, 0, layout.w, layout.h);
     } else if (layout.format == kDxt5) {
       TintDxt5(texture, layout, surface);
     } else {
@@ -320,11 +386,16 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
         {{"33", Focus}, {"37", Arrow}, {"7", Accent}, {"10", Accent}, {"13", Accent},
          {"50", Accent}, {"66", Panel}, {"69", Panel}, {"74", Panel}, {"126", Panel}}, Detail::Menu);
   patch("fe/ion/game/background/nhlmainmenubackground.big",
-        {{"14", Fascia}, {"15", Fascia}, {"16", Fascia}, {"17", Fascia}, {"18", Fascia},
-         {"19", Fascia}, {"27", Arena}, {"63", Arena}, {"75", Arena}, {"96", Arena}}, Detail::Arena);
+        {{"14", SceneWall}, {"15", SceneWall}, {"16", SceneWall}, {"17", SceneWall},
+         {"18", SceneWall}, {"19", SceneWall}, {"22", SceneWall}, {"84", SceneWall},
+         {"30", SceneWall}, {"31", SceneWall}, {"34", SceneWall}, {"35", SceneWall},
+         {"38", SceneWall}, {"39", SceneWall}, {"40", SceneWall}, {"43", SceneWall},
+         {"44", SceneWall}, {"50", SceneWall},
+         {"27", SceneGlow}, {"63", SceneGlow}, {"75", SceneGlow}, {"96", SceneGlow}},
+        Detail::Arena);
   patch("fe/ion/game/background/nhlshapes.big", {}, Detail::Shapes);
   patch("fe/ion/external/ion_sports07/components/stdcontrols.big", {}, Detail::Controls);
-  patch("fe/ion/game/background/nhlbluebackgroundcomponents.big", {{"2", Arena}});
+  patch("fe/ion/game/background/nhlbluebackgroundcomponents.big", {{"2", SceneRink}});
   patch("fe/ion/game/background/nhlbackgroundcompressedcomponents.big",
         {{"5", Arena}, {"6", Arena}, {"7", Arena}, {"8", Arena}, {"15", Arena}, {"16", Arena}});
   patch("fe/ion/game/components/nhltickerbackground.big", {{"3", Footer}});
