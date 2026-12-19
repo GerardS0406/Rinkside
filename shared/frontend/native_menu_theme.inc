@@ -1,7 +1,7 @@
 // Native ION menu artwork. Included by branding_assets.cpp after the BIG and XPR2 codecs.
 // Keep the original Apt movies, hit areas, text, team art and input glyphs.
 namespace native_menu {
-enum class Surface { Focus, Arrow, Accent, Panel, Arena, Footer };
+enum class Surface { Focus, Arrow, Accent, Panel, Arena };
 struct Part {
   const char *texture;
   Surface surface;
@@ -14,6 +14,21 @@ Entry &Find(std::vector<Entry> &entries, std::string_view id) {
 }
 
 #include "native_menu_detail.inc"
+
+// RinkSide's red-and-silver menu palette only. Leave startup, club crests
+// and controller button colors alone. Retain specular highlights in the ice.
+void MenuMark(Image &art) {
+  for (size_t i = 0; i < art.rgba.size(); i += 4) {
+    auto p = art.rgba.data() + i;
+    const int silver = (p[0] + 2 * p[1] + p[2]) / 4;
+    const int accent = std::max(0, int(p[2]) - p[0] - 55);
+    const int strength = std::min(200, accent * 2);
+    auto mix = [&](int channel) { return uint8_t((silver * (200 - strength) + channel * strength) / 200); };
+    p[0] = mix(227 * p[2] / 255);
+    p[1] = mix(32 * p[2] / 255);
+    p[2] = mix(61 * p[2] / 255);
+  }
+}
 
 bool Enabled() {
   const char *value = std::getenv("NHL_NATIVE_MENU_THEME");
@@ -61,7 +76,25 @@ void PrepareTicker(const std::filesystem::path &root, const std::filesystem::pat
   const Art logo(10204);
   const unsigned height = 18 * kArtScale;
   auto art = logo.Draw(unsigned(std::lround(height * logo.aspect())), height, false);
+  MenuMark(art);
   Find(entries, "64").bytes = RedrawQuad(entries, "64", "65", 128, -0.5f, 0, art, 123, 18);
+  // The music label stretches the middle texture between two end caps.
+  // Keep those native widths and remove the cyan glow outside the badge.
+  for (auto id : {"52", "54", "57"}) {
+    auto &part = Find(entries, id);
+    auto tex = Unpack(part.bytes);
+    auto l = Describe(tex);
+    if (l.w != 32 || l.h != 128 || l.max_level || l.format != kDxt5)
+      throw std::runtime_error("unexpected ticker label");
+    auto badge = Decode(tex, l);
+    for (size_t i = 0; i < badge.rgba.size(); i += 4) {
+      auto p = badge.rgba.data() + i;
+      p[0] = 192; p[1] = 19; p[2] = 46;
+      p[3] = uint8_t(std::clamp(3 * int(p[3]) - 480, 0, 255));
+    }
+    StoreLossless(tex, l, std::move(badge));
+    part.bytes = std::move(tex);
+  }
   Write(cache / path, Repack(original, entries));
 }
 
@@ -85,7 +118,7 @@ void DrawFocusPixel(uint8_t *p, float x, float y, bool arrow) {
   const float cut = x + 0.42f * (y - 31.f);
   const float red = std::max(coverage(x - 5.f), coverage(444.f - cut));
   const float stripe = coverage(std::abs(cut - 435.f) - 2.f);
-  const float paper = 255.f - 16.f * v - 28.f * stripe;
+  const float paper = 255.f - 5.f * v - 18.f * stripe;
   p[0] = uint8_t(std::lerp(paper, 227.f - 39.f * v, red));
   p[1] = uint8_t(std::lerp(paper, 32.f - 20.f * v, red));
   p[2] = uint8_t(std::lerp(paper - 3.f * v, 61.f - 20.f * v, red));
@@ -131,8 +164,7 @@ void Tint(uint8_t *p, Surface surface) {
     const int v = (light * 3 + p[2]) / 4;
     p[0] = uint8_t(v); p[1] = uint8_t(v); p[2] = uint8_t(v + (p[2] - v) / 5);
   } else {
-    const int v = surface == Surface::Panel ? 23 + light / 6 : 14 + light / 3;
-    p[0] = p[1] = uint8_t(v); p[2] = uint8_t(v - 1);
+    p[0] = p[1] = p[2] = uint8_t(23 + light / 6);
   }
 }
 
@@ -157,8 +189,9 @@ void TintDxt5(Bytes &texture, const Layout &layout, Surface surface) {
 
 #include "native_menu_arena.inc"
 #include "native_menu_matchup.inc"
+#include "native_menu_navigation.inc"
 
-enum class Detail { None, Menu, Arena, Matchup, Controls, Shapes };
+enum class Detail { None, Menu, Ticker, Arena, Matchup, Controls, Shapes };
 Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail detail = Detail::None) {
   auto entries = Parse(original);
   for (auto [id, surface] : parts) {
@@ -180,7 +213,10 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
     }
     entry.bytes = std::move(texture);
   }
-  if (detail == Detail::Menu) {
+  if (detail == Detail::Ticker) {
+    StyleTicker(entries);
+  } else if (detail == Detail::Menu) {
+    StyleNavigation(entries);
     for (unsigned id : {7, 10, 13, 44, 47, 50, 53, 66, 94, 101, 107, 110, 113, 122, 126})
       DoubleQuad(entries, id, {id + 1});
     DoubleQuad(entries, 69, {70, 72, 79, 83});
@@ -238,15 +274,16 @@ Bytes WithMenuLogo(const Bytes &original, bool dim, const Art &logo) {
   Store(data, 0x48, (Word(data, 0x48) & ~(0x1ffu << 22)) | (layout.pitch_div32 << 22));
   Store(data, 0x50, (Word(data, 0x50) & ~0x3ffffffu) |
                     ((layout.h - 1) << 13) | (layout.w - 1));
-  constexpr unsigned width = 520;
+  constexpr unsigned width = 354;
   const unsigned height = unsigned(width / logo.aspect() + 0.5);
   if (!height || height > 600) throw std::runtime_error("unexpected menu logo aspect");
   auto art = logo.Draw(width, height, false);
+  MenuMark(art);
   if (dim)
     for (size_t i = 0; i < art.rgba.size(); ++i)
-      if (i % 4 != 3) art.rgba[i] = uint8_t(art.rgba[i] * 2 / 5);
+      if (i % 4 != 3) art.rgba[i] = uint8_t(art.rgba[i] * 3 / 4);
   Image image{layout.w, layout.h, Bytes(size_t(size) * 4)};
-  const unsigned x = 420 - width / 2, y = 360 - height / 2;
+  const unsigned x = 420 - width / 2, y = 332 - height / 2;
   Over(image, art, x, y);
   Encode(data, layout, image, x, y, x + width, y + height);
   texture.bytes = std::move(data);
@@ -321,7 +358,7 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
   patch("fe/ion/game/background/nhlbluebackgroundcomponents.big", {{"2", Arena}});
   patch("fe/ion/game/background/nhlbackgroundcompressedcomponents.big",
         {{"5", Arena}, {"6", Arena}, {"7", Arena}, {"8", Arena}, {"15", Arena}, {"16", Arena}});
-  patch("fe/ion/game/components/nhltickerbackground.big", {{"3", Footer}});
+  patch("fe/ion/game/components/nhltickerbackground.big", {}, Detail::Ticker);
   return complete;
 }
 } // namespace native_menu

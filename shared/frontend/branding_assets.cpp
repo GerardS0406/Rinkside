@@ -887,14 +887,22 @@ void WriteNotification(const std::filesystem::path &root, const std::filesystem:
     // A recent ranked game replaces the welcome: a promotion, or the rating change.
     // Only an answer already in: the loose tree records every file's size when it
     // mounts, right after this, so the file must not change later.
-    std::string text = "Welcome to rinkside!";
+    std::string text = "Welcome to RinkSide!";
     if (g_ranked_message.valid() &&
         g_ranked_message.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       if (auto ranked = g_ranked_message.get()) text = *ranked;
     } else if (g_ranked_message.valid()) {
       REXLOG_INFO("[branding] last ranked game not fetched yet: the welcome is shown");
     }
-    Write(cache / notification, WithWelcomeMessage(Source(root, notification), text));
+    auto message = WithWelcomeMessage(Source(root, notification), text);
+    if (native_menu::Enabled() && !nhl::mods::Provides(RelText(notification))) {
+      try {
+        message = native_menu::StyleNotification(message);
+      } catch (const std::exception &e) {
+        REXLOG_WARN("[native-menu] message center kept: {}", e.what());
+      }
+    }
+    Write(cache / notification, message);
     REXLOG_INFO("[branding] menu notification: {}", text);
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());

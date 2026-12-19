@@ -375,7 +375,7 @@ Headers: `shared/frontend/branding.h` (`StartWelcomeFetch`, `PrepareAssets`, `Pa
    runs (all reads through `Read` / `Source` and writes through `Write` are recorded in `g_inputs`); the stamp is
    written only if everything succeeded (`complete`).
 2. `WriteNotification` (always, after the stamp logic): `fe/ion/game/components/nhl_proshopnotification.big` with
-   `WithWelcomeMessage`: text "Welcome to rinkside!" or the last ranked line (promotion / rating change).
+   `WithWelcomeMessage`: text "Welcome to RinkSide!" or the last ranked line (promotion / rating change).
 3. `LoadSpectateStateBase` (keeps `onlinepauselimited.big` for the state movies).
 4. `NHL_BRANDING_DUMP=<dir>`: writes every arena `.rx2` under `rendering/stadium|jumbotron|icesurface|puck|banner` redrawn
    to `<dir>` for inspection.

@@ -36,6 +36,17 @@ thin frame shared with video playback. Entries 9 and 10 draw the graphite backgr
 behind a scheduled matchup. The script still sets each crest, localized separator and
 date. The reflected date has zero opacity. The original video placeholder stays intact.
 
+[Native navigation](../../shared/frontend/native_menu_navigation.inc) styles the menu rows,
+section headings, ticker and message center. The notification style is applied after
+`WithWelcomeMessage` on each launch, including cache hits. The original scroll field,
+page and link controls stay in the movie.
+
+For a release-equivalent preview, set `--game_data_root` to the launcher's installed
+`game` folder and use a separate user and cache root. Check for
+`_mods/fe/ion/game/menus/mainmenuitems.big` there. The [menu pack builder](../../tools/content/ui_patch.py)
+provides Leaderboards, Lobby and the custom Featured list. The runtime's direct Lobby
+shortcut alone does not install those rows into a stock game.
+
 In `game/components/menu.big` under `fe/ion`, entries 33 and 37 hold the selection bar and arrow.
 The 512×64 bar has rounded corners and a red end behind the 64×64 white chevron. The arrow stays
 in its own movie so the original menu can control its visibility. The fill transforms in shapes 34 and 38 scale with them,
@@ -56,7 +67,7 @@ provides a target archive takes priority over the theme. An incompatible archive
 artwork and logs a `[native-menu]` warning.
 
 The artwork above Play comes from `fe/ion/artassets/playermenubackgrounds/<team>_<state>.big`.
-The native theme replaces the cup with the RinkSide ice logo in both the bright (0) and dim (1)
+The native theme replaces the cup with a compact red and silver RinkSide ice logo in both the bright (0) and dim (1)
 movies. The two shapes use doubled texture coordinates at the existing size. Identical copies across
 the 30 team slots share a generated file per state via hard links when supported. The separate team
 backdrop and in-game trophy artwork are unchanged.
@@ -271,7 +282,7 @@ Public API (`shared/frontend/branding.h`, namespace `nhl::branding`):
 6. `WithRankedPlayerNames` on `fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big` (`UserDisplayV8` assembles `_UpdateUserDisplay`): `panel[side].txtUserName` shows the server's label (name, Elo/placement) in the rank/role text color published by the Blaze server (`RankedPlayerDisplay` attributes, renamed `RS_displayName`, `RS_nameColor`, `textColor`). Skippable with `NHL_BRANDING_SKIP=teamselect`. See `documentation/online/ranked-team-select-elo.md`.
 7. `WithoutAutosaveNotice` on `fe/ion/external/fesaveload/main/saveloadmain.big` (read from `_compiled` directly, not through `Source()`): answers the Xbox autosave "Okay" dialog silently. Skippable with `NHL_BRANDING_SKIP=autosave`.
 
-Not part of `Generate()` (runs from `PrepareAssets` at every start, also when the stamp matched): `WriteNotification` writes `fe/ion/game/components/nhl_proshopnotification.big` via `WithWelcomeMessage` (default text "Welcome to rinkside!", or the last ranked game line from `StartWelcomeFetch`: a promotion or the Elo change, only if within 7 days). It never waits: if the fetch has not finished, the welcome text is used.
+Not part of `Generate()` (runs from `PrepareAssets` at every start, also when the stamp matched): `WriteNotification` writes `fe/ion/game/components/nhl_proshopnotification.big` via `WithWelcomeMessage` (default text "Welcome to RinkSide!", or the last ranked game line from `StartWelcomeFetch`: a promotion or the Elo change, only if within 7 days). It never waits: if the fetch has not finished, the welcome text is used.
 
 ### Spectator assets (`spectate_ui_assets.inc`, `PrepareSpectateAssets`)
 Patches (each appends an ActionScript block to an "Apt Data:1:7" movie without moving existing bytes): `fe/ion/online/screens/matchmaking/gamebrowser.big` (`WithLiveGames`, RSLIVE entries), scorebugs `fe/ion/game/overlays/overlay_0.big` / `overlay_27.big` (`WithSpectatingTag`), `onlinepauselimited.big` and `offlinepause.big` (`WithSpectatorMenu`), `fe/ion/external/ion_online/main/zoneonlinemain.big` (`WithWatchRequests`), plus state/command movies under `fe/ion/game/rinkside/` (`rsstate.big`, `rshud.big`, `rscmd_{cam0,cam1,cam2,next,prev,leave,notice}.big`). `NHL_SPECTATE_UI=0` serves stock movies. At runtime `SpectateStateMovie(state)` builds `rsstate.big`, whose action sets `_global.rsSpec`; `online/client/spectating/spectate_ui.cpp` answers it via `ServeAsset`. Full flow: [../online/spectating.md](../online/spectating.md) and `documentation/online/spectate-ui.md`.
