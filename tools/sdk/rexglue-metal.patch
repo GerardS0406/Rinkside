@@ -2631,3 +2631,28 @@ index 5c898c2..330e877 100644
              }
 +            std::fwrite(image.data.data(), 3, pixels, file);
              std::fclose(file);
+diff --git a/include/rex/platform/thread.h b/include/rex/platform/thread.h
+index 6cc87a4..87c6ea5 100644
+--- a/include/rex/platform/thread.h
++++ b/include/rex/platform/thread.h
+@@ -355,4 +355,7 @@ namespace rex {
+ /** Unwinds a thread that runs recompiled code to its entry when it stops or exits. */
+-struct ThreadStop {
+-  i32 exit_code = 0;
++struct REX_API ThreadStop {
++  explicit ThreadStop(i32 code = 0) : exit_code(code) {}
++  // Anchor RTTI in rexbase so the kernel can catch a stop thrown in XAM on macOS.
++  virtual ~ThreadStop();
++  i32 exit_code;
+ };
+diff --git a/src/base/threading.cpp b/src/base/threading.cpp
+index 9fcc807..ce6cc65 100644
+--- a/src/base/threading.cpp
++++ b/src/base/threading.cpp
+@@ -19,3 +19,5 @@
+ #include <rex/platform/thread.h>
+-
++
++rex::ThreadStop::~ThreadStop() = default;
++
+ namespace rex::platform {

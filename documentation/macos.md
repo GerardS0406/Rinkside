@@ -293,6 +293,9 @@ switch-table and job/replay corrections. A registration table keeps the same
 call order without compiling a single function with thousands of call sites.
 The local compatibility headers adapt ReXGlue's newer hook and logging API.
 The Metal patch handles module staging, render target resolves, readback and
-audio buffering. A second SDK patch merges read-only host directories without
+audio buffering. It also gives the thread-stop exception a single type
+identity in rexbase so the kernel can catch shutdown requests thrown by
+the XAM input module. Rebuild the SDK libraries together when applying
+this change. A second SDK patch merges read-only host directories without
 copying the game tree. The third patch supplies the optional Direct Play clock. The read-only rendering mount can supply same-size
 replacements to both file reads and mapped views for the arena art.
