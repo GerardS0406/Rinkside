@@ -16,10 +16,25 @@ Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxx
 
 ## Native menu colors and focus art
 
-[native_menu_theme.inc](../../shared/frontend/native_menu_theme.inc) updates five ION archives in
+[native_menu_theme.inc](../../shared/frontend/native_menu_theme.inc) updates ION archives in
 the generated cache during branding. It uses the website and launcher palette for the main menu,
 arena backdrops and ticker. The game still draws its own menus. The theme does not enable or
 require the full-screen overlay, change navigation or adjust the game's render resolution.
+
+The main menu uses [RinkSide Arena](../../shared/assets/branding/rinkside-arena.png), an original
+static rink scene. [BuildArena](../../shared/frontend/native_menu_arena.inc) replaces the decorative
+glow in `fe/ion/game/background/nhlmainmenubackground.big` with a continuous 1792×1008 image.
+Entry 57 holds the texture, 58 the two triangles and 0 the display list and shape bounds.
+The live TV sits at depth 147 above the rink at depth 146. The old scenery
+remains available to the movie's scripts with its drawing alpha zeroed. The game fonts stay
+unchanged. To check a replacement, inspect the stage edges, logo, matchup and footer at
+Play and in its submenu, then enter team selection and return to the main menu.
+
+[BuildMatchup](../../shared/frontend/native_menu_matchup.inc) changes the native
+`game/components/nhlbackgroundmovieplayer.big` under `fe/ion`. Entries 5 and 6 form the
+thin frame shared with video playback. Entries 9 and 10 draw the graphite background only
+behind a scheduled matchup. The script still sets each crest, localized separator and
+date. The reflected date has zero opacity. The original video placeholder stays intact.
 
 In `game/components/menu.big` under `fe/ion`, entries 33 and 37 hold the selection bar and arrow.
 The 512×64 bar has rounded corners and a red end behind the 64×64 white chevron. The arrow stays
