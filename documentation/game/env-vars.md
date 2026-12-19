@@ -98,6 +98,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_INPUT_POLL_MS` | Milliseconds a pad poll answer is reused (default 4; 0 = every call) | `shared/input/input_block.cpp` |
 | `NHL_PAD_TUNING_LOG` | `1`: log each changed pad 0 sample, raw -> tuned by the advanced controller settings | `shared/input/pad_tuning.cpp` |
 | `NHL_INPUT_FOCUS` | `1`: only the copy whose window is in front reads the real controller (two local copies) | `shared/input/input_block.cpp`, `shared/diagnostics/dev_pad.cpp` |
+| `NHL_COMPOSITE_SYNC_SHADERS` | `0` keeps the SDK's async shader compiler on during equipment composites (by default it is off from each composite's target texture to its Linearizer, so a cold pipeline cache cannot bake an empty, black gear texture; renderer.md 3.3) | `shared/media/composite_readback.cpp` |
 | `NHL_COMPOSITE_READBACK` | `0` disables the helmet/glove composite fix that forces `readback_resolve=full` during equipment composites | `shared/media/composite_readback.cpp` |
 | `NHL_CAM_LOCK` | `0` disables the camera director lock | `shared/gameplay/camera_director_lock.cpp` |
 | `NHL_SO_CAM_ORIG` | Any: keep the game's own shootout-camera orientation (comparison) | `shared/gameplay/shootout_camera.cpp` |

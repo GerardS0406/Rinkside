@@ -48,8 +48,21 @@
 // sub_83621610 (also sub_836244A0, sub_836380B0) runs the Linearizer after its fence,
 // so the same window opens at its entry. E2E: tools/e2e/pro_head_test.ps1.
 //
+// A gear piece all black for the whole match (seen: a goalie's blocker): the
+// composite was drawn while its shaders were still compiling. The SDK's
+// async_shader_compilation (on by default) draws with a placeholder pixel shader
+// until a new pipeline is ready; on screen that is one frame, but a composite is
+// drawn once and the Linearizer bakes what it got (all zeros: black, transparent)
+// into the texture used until the next load. Only with a cold pipeline cache: after
+// an update or a driver change, the first match. Measured (ANA @ EDM, fresh
+// cache): 2 of 43 composite readbacks all zero, Levi's blocker among them; warm
+// cache or async off: 0 of 43. So from the composite's target texture
+// (sub_836A2F28, called before its draws are queued) until its Linearizer, shaders
+// compile synchronously; gameplay keeps the async compiler.
+//
 // NHL_COMPOSITE_READBACK=0 turns it off (for comparison); NHL_COMPOSITE_SIZE_GATE=1
-// keeps only the size gate (jerseys as before the jersey fix).
+// keeps only the size gate (jerseys as before the jersey fix); NHL_COMPOSITE_SYNC_SHADERS=0
+// keeps the async shader compiler during composites.
 
 #include <atomic>
 #include <chrono>
@@ -70,6 +83,7 @@
 
 REXCVAR_DECLARE(std::string, readback_resolve);
 REXCVAR_DECLARE(bool, readback_resolve_ignore_size_gate);
+REXCVAR_DECLARE(bool, async_shader_compilation);
 
 REX_EXTERN(__imp__sub_836A2F28);  // composite target texture cache (r4: descriptor)
 REX_EXTERN(__imp__sub_836214A8);  // composite step 2: resolve into the TargetTexture
@@ -84,6 +98,8 @@ constexpr auto kWatchdog = std::chrono::seconds(5);
 std::mutex g_mutex;
 bool g_forced = false;       // readback_resolve is "full" because of us
 bool g_gate = false;         // readback_resolve_ignore_size_gate is on because of us
+bool g_sync = false;         // async_shader_compilation is off because of us
+uint64_t g_sync_count = 0;
 std::string g_previous;      // value to put back
 Clock::time_point g_deadline;
 uint64_t g_count = 0;
@@ -104,8 +120,20 @@ bool BypassSizeGate() {
   return bypass;
 }
 
+bool SyncShaders() {
+  static const bool sync = [] {
+    const char* e = std::getenv("NHL_COMPOSITE_SYNC_SHADERS");
+    return !(e && e[0] == '0');
+  }();
+  return sync;
+}
+
 // Caller holds g_mutex.
 void RestoreLocked(const char* why) {
+  if (g_sync) {
+    g_sync = false;
+    REXCVAR_SET(async_shader_compilation, true);
+  }
   if (g_gate) {
     g_gate = false;
     REXCVAR_SET(readback_resolve_ignore_size_gate, false);
@@ -126,7 +154,7 @@ void StartWatchdog() {
       for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         std::lock_guard lock(g_mutex);
-        if ((g_forced || g_gate) && Clock::now() >= g_deadline) {
+        if ((g_forced || g_gate || g_sync) && Clock::now() >= g_deadline) {
           REXLOG_WARN("[composite-readback] no Linearizer within 5 s");
           RestoreLocked("timed out");
         }
@@ -166,6 +194,21 @@ void RestoreReadback() {
   RestoreLocked("resolve fenced");
 }
 
+// Composite step 2 starts here, before its draws are queued: from now until its
+// Linearizer, new pipelines are built before the draw that needs them.
+void ForceSyncShaders() {
+  if (!Enabled() || !SyncShaders()) return;
+  std::lock_guard lock(g_mutex);
+  g_deadline = Clock::now() + kWatchdog;
+  if (g_sync || !REXCVAR_GET(async_shader_compilation)) return;
+  g_sync = true;
+  REXCVAR_SET(async_shader_compilation, false);
+  if (++g_sync_count <= 4) {
+    REXLOG_INFO("[composite-readback] composite #{}: shaders compile before its draws", g_sync_count);
+  }
+  StartWatchdog();
+}
+
 }  // namespace
 
 // Each distinct composite target size once (descriptor +4 width, +8 height), so a
@@ -181,6 +224,7 @@ extern "C" REX_FUNC(sub_836A2F28) {
                   uint64_t(width) * height * 4);
     }
   }
+  ForceSyncShaders();
   __imp__sub_836A2F28(ctx, base);
 }
 
