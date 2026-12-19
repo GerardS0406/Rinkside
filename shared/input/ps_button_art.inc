@@ -8,6 +8,45 @@
 // shared/assets/branding/ps); the shoulder, trigger and stick icons keep the game's white
 // shapes and get new lettering (LB -> L1, LS -> L, ...).
 namespace {
+// Render the Xbox keycaps directly at the target density. Coordinates are
+// relative to the cap radius, with a one-texel antialiasing band.
+Image XboxFace(char letter, unsigned size) {
+  const unsigned ink = letter == 'a' ? 0x83ed59 : letter == 'b' ? 0xff5659 :
+                       letter == 'x' ? 0x52afff : 0xffd340;
+  Image img{size, size, Bytes(size_t(size) * size * 4)};
+  const float step = 2.f / size;
+  auto coverage = [step](float d) { return std::clamp(.5f - d / step, 0.f, 1.f); };
+  for (unsigned j = 0; j < size; ++j) {
+    for (unsigned i = 0; i < size; ++i) {
+      const float x = (i + .5f) * step - 1, y = (j + .5f) * step - 1;
+      const float r = std::hypot(x, y);
+      auto line = [=](float a, float b, float c, float d) {
+        const float u = c - a, v = d - b;
+        const float t = std::clamp(((x - a) * u + (y - b) * v) / (u * u + v * v), 0.f, 1.f);
+        return std::hypot(x - a - t * u, y - b - t * v);
+      };
+      float dist;
+      if (letter == 'a') {
+        dist = std::min({line(-.41f,.49f,0,-.49f), line(.41f,.49f,0,-.49f),
+                         line(-.26f,.16f,.26f,.16f)});
+      } else if (letter == 'b') {
+        const float bowl = std::hypot(std::max(0.f, x - .06f), std::abs(y) - .245f);
+        dist = std::min(line(-.3f, -.49f, -.3f, .49f), std::max(-.3f - x, std::abs(bowl - .245f)));
+      } else if (letter == 'x') {
+        dist = std::min(line(-.38f,-.49f,.38f,.49f), line(.38f,-.49f,-.38f,.49f));
+      } else {
+        dist = std::min({line(-.41f,-.49f,0,.04f), line(.41f,-.49f,0,.04f), line(0,.04f,0,.49f)});
+      }
+      auto p = img.at(i,j);
+      const float base = std::lerp(34 - 19*y, 102 - 55*y, coverage(.91f - r));
+      for (unsigned k = 0; k < 3; ++k)
+        p[k] = uint8_t(std::lerp(base + k*4, float((ink >> (16 - k*8)) & 255), coverage(dist - .095f)));
+      p[3] = uint8_t(255 * coverage(r - .986f));
+    }
+  }
+  return img;
+}
+
 enum PsArt : unsigned {
   kCross, kCircle, kSquare, kTriangle, kOptions, kCreate, kPs,
   kLabelL, kLabelR, kLabelL1, kLabelR1, kLabelL2, kLabelR2, kLabelL3, kLabelR3, kPsArtCount

@@ -13,6 +13,56 @@ Entry &Find(std::vector<Entry> &entries, std::string_view id) {
   throw std::runtime_error("missing menu entry " + std::string(id));
 }
 
+bool Enabled() {
+  const char *value = std::getenv("NHL_NATIVE_MENU_THEME");
+  return !value || std::string_view(value) != "0";
+}
+
+// Redraw a single textured Apt quad from high-resolution artwork. Coordinates in
+// the fill are in texels, including the origin, so the layout stays unchanged.
+constexpr unsigned kArtScale = 4;
+Bytes RedrawQuad(std::vector<Entry> &entries, const char *textureId, const char *shapeId,
+                 unsigned originalWidth, float originX, float originY, const Image &art,
+                 unsigned visibleWidth, unsigned visibleHeight) {
+  auto &texture = Find(entries, textureId);
+  auto &shape = Find(entries, shapeId);
+  auto data = Unpack(texture.bytes);
+  auto geometry = Unpack(shape.bytes);
+  auto layout = Describe(data);
+  const float fill[] = {1, 0, 0, 1, originX, originY};
+  if (layout.w != originalWidth || layout.h != 32 || layout.max_level ||
+      layout.format != kDxt5 || geometry.size() != 288 || Word(geometry, 4) != 1 ||
+      Word(geometry, 0x34) != unsigned(std::stoul(textureId)) - 1 ||
+      art.w > visibleWidth * kArtScale || art.h > visibleHeight * kArtScale)
+    throw std::runtime_error("unexpected native menu quad");
+  for (unsigned i = 0; i < 6; ++i) {
+    if (Word(geometry, 0x40 + 4 * i) != std::bit_cast<uint32_t>(fill[i]))
+      throw std::runtime_error("unexpected native menu fill");
+    Store(geometry, 0x40 + 4 * i, std::bit_cast<uint32_t>(fill[i] * kArtScale));
+  }
+  layout.w *= kArtScale;
+  layout.h *= kArtScale;
+  Store(data, 0x50, (Word(data, 0x50) & ~0x3ffffffu) |
+                    ((layout.h - 1) << 13) | (layout.w - 1));
+  Image img{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
+  Over(img, art, (visibleWidth * kArtScale - art.w) / 2, (visibleHeight * kArtScale - art.h) / 2);
+  StoreLossless(data, layout, std::move(img));
+  shape.bytes = std::move(geometry);
+  return data;
+}
+
+void PrepareTicker(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  constexpr auto path = "fe/ion/external/ion_sports07/components/stdticker.big";
+  if (nhl::mods::Provides(path)) return;
+  const auto original = Source(root, path);
+  auto entries = Parse(original);
+  const Art logo(10204);
+  const unsigned height = 18 * kArtScale;
+  auto art = logo.Draw(unsigned(std::lround(height * logo.aspect())), height, false);
+  Find(entries, "64").bytes = RedrawQuad(entries, "64", "65", 128, -0.5f, 0, art, 123, 18);
+  Write(cache / path, Repack(original, entries));
+}
+
 // Only 498 x 62 texels of the bar and 24 x 30 of the arrow are visible.
 // Keep the arrow in its own movie so the game can hide it on leaf items.
 void DrawFocusPixel(uint8_t *p, float x, float y, bool arrow) {
@@ -212,9 +262,14 @@ void PrepareMenuLogos(const std::filesystem::path &root, const std::filesystem::
 }
 
 bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cache) {
-  const char *enabled = std::getenv("NHL_NATIVE_MENU_THEME");
-  if (enabled && std::string_view(enabled) == "0") return true;
+  if (!Enabled()) return true;
   bool complete = true;
+  try {
+    PrepareTicker(root, cache);
+  } catch (const std::exception &e) {
+    complete = false;
+    REXLOG_WARN("[native-menu] ticker wordmark kept: {}", e.what());
+  }
   try {
     PrepareMenuLogos(root, cache);
   } catch (const std::exception &e) {

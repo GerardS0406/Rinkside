@@ -38,10 +38,11 @@ std::shared_ptr<const std::vector<uint8_t>> GmcIceLogo(const std::vector<uint8_t
 // the Zamboni.gg icon or RinkSide's emblem over its name.
 enum class IcePartner { kNone, kZamboni, kRinkSide };
 std::shared_ptr<const std::vector<uint8_t>> IcePartnerLogo(const std::vector<uint8_t> &rx2, IcePartner partner);
-// A menu button icon (fe/ion/external/ion_sports07/platform/proxy/art/<stem>.big) drawn for a
-// PlayStation controller: face buttons, Start, Back and Guide as RinkSide's PlayStation pictures,
+bool NativeMenuThemeEnabled();
+// Native menu artwork for Xbox face buttons or PlayStation controls. Sony uses
+// RinkSide's artwork for face buttons, Start, Back and Guide,
 // shoulders, triggers and sticks relettered (L1, R2, L, ...). nullptr for an icon that stays (the
 // D-pad, the controller pictures) or cannot be redrawn (logged). Used by shared/input/ps_buttons.cpp.
-std::shared_ptr<const std::vector<uint8_t>> PlayStationButton(const std::vector<uint8_t> &big,
-                                                              std::string_view stem);
+std::shared_ptr<const std::vector<uint8_t>> ControllerButton(const std::vector<uint8_t> &big,
+                                                            std::string_view stem, bool sony);
 }

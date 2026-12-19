@@ -6,6 +6,7 @@
 #include "online/client/spectating/spectate_ui_assets.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -632,6 +633,8 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 
 #include "online/client/spectating/spectate_state_assets.inc"
 
+bool NativeMenuThemeEnabled() { return native_menu::Enabled(); }
+
 namespace {
 // What the generated files were made from and what was made: this exe (its code
 // and art), the dev switches below, every game file read and every file written,
@@ -1028,8 +1031,8 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
 
 #include "shared/frontend/menu_images.inc"
 
-std::shared_ptr<const std::vector<uint8_t>> PlayStationButton(const std::vector<uint8_t> &big,
-                                                              std::string_view stem) {
+std::shared_ptr<const std::vector<uint8_t>> ControllerButton(const std::vector<uint8_t> &big,
+                                                            std::string_view stem, bool sony) {
   const PsButton *button = nullptr;
   for (const auto &b : kPsButtons)
     if (stem.size() == std::strlen(b.stem) &&
@@ -1040,6 +1043,30 @@ std::shared_ptr<const std::vector<uint8_t>> PlayStationButton(const std::vector<
     return nullptr;
   try {
     auto entries = Parse(Bytes(big.begin(), big.end()));
+    if (button->w && native_menu::Enabled()) {
+      const bool face = button->w == 22;
+      const bool guide = button->w == 29;
+      const unsigned size = (button->h - 2) * native_menu::kArtScale;
+      Image art;
+      if (sony) {
+        auto &arts = PsArts();
+        std::lock_guard<std::mutex> guard(arts.draw);
+        const auto &picture = *arts.art[button->art];
+        const unsigned available = (button->w - 2) * native_menu::kArtScale;
+        const auto height = std::min(size, unsigned(std::lround(available / picture.aspect())));
+        const auto width = std::min(available, unsigned(std::lround(size * picture.aspect())));
+        art = picture.Draw(width, height, false);
+      } else if (face) {
+        art = XboxFace(button->stem[0], size);
+      } else {
+        return nullptr;
+      }
+      auto &tex = native_menu::Find(entries, "2");
+      tex.bytes = native_menu::RedrawQuad(entries, "2", "3", 32, face ? 10.f : guide ? 14.f : 13.f,
+                                          face ? 10.f : guide ? 15.f : 11.f, art, button->w, button->h);
+      return std::make_shared<Bytes>(Repack(big, entries));
+    }
+    if (!sony) return nullptr;
     unsigned textures = 0;
     for (auto &entry : entries) {
       if (entry.marker || entry.bytes.size() < 2 || entry.bytes[0] != 0x10 || entry.bytes[1] != 0xFB)
