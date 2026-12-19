@@ -16,6 +16,17 @@ Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxx
 
 ## Native menu colors and focus art
 
+The native theme uses white, transparent artwork for the emblem, lettering, stacked
+Press Start logo and horizontal ticker logo (resources 10238 through 10241).
+To refresh the exports, make `@resvg/resvg-js@2.6.2` available to Node and run
+`node tools/content/export_menu_logos.cjs`. Commit both the white SVGs and the PNG
+textures exported from the red vector originals. The client embeds the PNGs and
+needs no SVG runtime. `DrawSlotLogo` uses the alpha of these exports to render
+black logos on the boot splash and Play Now loading panels. The boot splash uses
+center-ice markings scaled to screen height. Press Start uses the main menu arena
+in entry 2 of `03_pressstart.big`, shaded behind the native prompt. Its logo,
+the sidebar logo and the footer stay white.
+
 [native_menu_theme.inc](../../shared/frontend/native_menu_theme.inc) updates ION archives in
 the generated cache during branding. It uses the website and launcher palette for the main menu,
 arena backdrops and ticker. The game still draws its own menus. The theme does not enable or
@@ -70,9 +81,10 @@ The setting participates in the cache stamp. Close all clients before switching.
 provides a target archive takes priority over the theme. An incompatible archive keeps its previous
 artwork and logs a `[native-menu]` warning.
 
-The native sidebar leaves the space above Play open to the arena. In both the bright and dim
-movies under `fe/ion/artassets/playermenubackgrounds/`, `ClearCup` zeroes the original DXT5
-texture blocks in the generated copy. Identical archives share a hard link per state when supported.
+The native sidebar displays the white stacked logo above Play. For both the bright and dim
+movies under `fe/ion/artassets/playermenubackgrounds/`, `WithMenuLogo` doubles the texture
+resolution and adjusts its fill without resizing the movie. Identical archives share a hard link
+per state when supported.
 The startup artwork, ticker and in-game trophy are independent. The standalone
 [red RinkSide emblem](../../shared/assets/branding/rinkside-red.svg) uses the launcher's
 proportions on a transparent square canvas and is not drawn in the sidebar.
@@ -279,9 +291,9 @@ Public API (`shared/frontend/branding.h`, namespace `nhl::branding`):
 `PrepareAssets` compares a stamp file `<cache>.inputs` (`InputsStamp`: the exe's size/time, dev env `NHL_BRANDING_SKIP`, `NHL_SPECTATE_UI`, `NHL_MENU_SPEED`, and every input and output file by size and time). Match: "generated files reused (inputs unchanged)" (~2 s saved). Otherwise `remove_all(cache)` and `Generate()`; the stamp is saved even when a step failed (`complete=false` is only logged): every file a step read is in the stamp, so a failing `_mods` archive is retried when it or the exe changes, not at every launch. A failure before any input is read (COM unavailable) is then retried only when the exe or an input changes. Freshness is decided by the stamp alone: an update changes the exe line, which regenerates everything. A second copy of the game on the same install (named mutex `Local\RinkSide-generated-<hash of cache path>`, owned while the files are made) waits up to 60 s for the first copy's generation, then leaves the generated tree and the notification untouched, because the first copy's loose tree recorded their sizes. Otherwise always `WriteNotification` (menu welcome/ranked line; it must be written before the loose tree mounts because the tree records file sizes at mount), `LoadSpectateStateBase`, and the optional `NHL_BRANDING_DUMP=<dir>` arena dump.
 
 `Generate()` steps (each in try/catch; a failure keeps the stock file and sets `complete=false`):
-1. PRESS START title: `fe/ion/game/screens/bootflow/03_pressstart.big` via `WithTitle` (texture entry 4 rebuilt at 1024x1024 from resource 10205, fill scale doubled), and `fe/ion/artassets/pressstart/pressstartlogo.big` via `Replace(... Resource(10202) ...)`.
+1. PRESS START title: `fe/ion/game/screens/bootflow/03_pressstart.big` via `WithTitle` (texture entry 4 rebuilt at 1024x1024 from resource 10240 with the native theme or 10205 otherwise, fill scale doubled), and `fe/ion/artassets/pressstart/pressstartlogo.big` via `Replace(... Resource(10202) ...)`.
 2. EA intro movie hidden: `fe/ion/external/ion_sports07/fw/main.big` via `WithInvisibleBootMovie` (sets `mcMoviePlayer._alpha = 0` instead of `_visible = true`; the menus' music only starts after a movie plays) and `fe/movies/ntsc/ealogo.vp6` replaced by the contents of `replaywipe.vp6`.
-3. `RedrawMenuLogos(root, cache)`: for each entry of `kSlots[]` (`Slot{archive, entry, ArtId, Fit, white, clip, area, fill, grow, lossless}`) redraws the EA art in that XPR2 texture with RinkSide art (`ArtId` = `kEmblem`/`kWordmark`/`kTitle`, decoded from RCDATA resources 10203/10204/10205). Clears the scoreboard corner roundels in `overlay_0/1/17/23/24/27/28/29`. Covers pause menu header, matchup panel, `overlay_33`, loading screens, game info, EASHL art, leaderboard card, ticker footer, boot splash (`rendering/boot/texlib_{0,1,5,6}.rx2`, `Fit::kSplash`), save indicator (`texlib_3.rx2`). `Fit` modes: stretch, contain, clear, plain, panel, backdrop, disc, bare disc, splash.
+3. `RedrawMenuLogos(root, cache)`: for each entry of `kSlots[]` (`Slot{archive, entry, ArtId, Fit, white, clip, area, fill, grow, lossless}`) redraws the EA art in that XPR2 texture with RinkSide art (`ArtId` = `kEmblem`/`kWordmark`/`kTitle`, decoded from RCDATA resources 10238/10239/10240 with the native theme or 10203/10204/10205 otherwise). Clears the scoreboard corner roundels in `overlay_0/1/17/23/24/27/28/29`. Covers pause menu header, matchup panel, `overlay_33`, loading screens, game info, EASHL art, leaderboard card, ticker footer, boot splash (`rendering/boot/texlib_{0,1,5,6}.rx2`, `Fit::kSplash`), save indicator (`texlib_3.rx2`). `Fit` modes: stretch, contain, clear, plain, panel, backdrop, disc, bare disc, splash.
 4. `PrepareSpectateAssets` (after the logos so the scorebug copies exist) and `PrepareMenuSpeedAssets`.
 5. `WriteRankIcons` (`fe/ion/artassets/ranks/<rank>.big` for `rookie`, `prospect`, `starter`, `all-star`, `hall of fame` (with spaces) from resources 10206-10210, and `unranked` from the RinkSide logo 10203: 256x256 ARGB movie from a team-logo template) and `WithRankCard` on `fe/ion/game/custom/leaderboardsummarycard/leaderboardplayercard.big`: the Community > Leaderboards player card shows gamertag, W-L, rank "All-Star (#2)", Elo, games played and a rank badge, read by cell position from the Blaze StatsComponent row (`# Player Status Rank Elo W L GP`).
 6. `WithRankedPlayerNames` on `fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big` (`UserDisplayV8` assembles `_UpdateUserDisplay`): `panel[side].txtUserName` shows the server's label (name, Elo/placement) in the rank/role text color published by the Blaze server (`RankedPlayerDisplay` attributes, renamed `RS_displayName`, `RS_nameColor`, `textColor`). Skippable with `NHL_BRANDING_SKIP=teamselect`. See `documentation/online/ranked-team-select-elo.md`.

@@ -726,7 +726,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     if (nhl::mods::Provides(RelText(title)))
       REXLOG_INFO("[branding] {} left to a mod", RelText(title));
     else
-      Write(cache / title, WithTitle(Source(root, title), Art(10205)));
+      Write(cache / title, WithTitle(Source(root, title), Art(NativeMenuThemeEnabled() ? kWhiteStacked : 10205)));
     if (nhl::mods::Provides(RelText(secondary)))
       REXLOG_INFO("[branding] {} left to a mod", RelText(secondary));
     else

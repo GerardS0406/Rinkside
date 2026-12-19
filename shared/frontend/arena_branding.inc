@@ -401,7 +401,9 @@ unsigned RedrawMenuLogos(const std::filesystem::path &root,
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   if (FAILED(com) && com != RPC_E_CHANGED_MODE)
     throw std::runtime_error("COM unavailable");
-  const Art art[] = {Art(10203), Art(10204), Art(10205)};
+  const bool themed = NativeMenuThemeEnabled();
+  const Art art[] = {Art(themed ? kWhiteEmblem : 10203), Art(themed ? kWhiteWordmark : 10204),
+                     Art(themed ? kWhiteStacked : 10205)};
   unsigned done = 0;
   for (size_t first = 0; first < std::size(kSlots);) {
     const std::string_view name = kSlots[first].archive;

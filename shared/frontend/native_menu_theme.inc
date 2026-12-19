@@ -15,21 +15,6 @@ Entry &Find(std::vector<Entry> &entries, std::string_view id) {
 
 #include "native_menu_detail.inc"
 
-// RinkSide's red-and-silver menu palette only. Leave startup, club crests
-// and controller button colors alone. Retain specular highlights in the ice.
-void MenuMark(Image &art) {
-  for (size_t i = 0; i < art.rgba.size(); i += 4) {
-    auto p = art.rgba.data() + i;
-    const int silver = (p[0] + 2 * p[1] + p[2]) / 4;
-    const int accent = std::max(0, int(p[2]) - p[0] - 55);
-    const int strength = std::min(200, accent * 2);
-    auto mix = [&](int channel) { return uint8_t((silver * (200 - strength) + channel * strength) / 200); };
-    p[0] = mix(227 * p[2] / 255);
-    p[1] = mix(32 * p[2] / 255);
-    p[2] = mix(61 * p[2] / 255);
-  }
-}
-
 bool Enabled() {
   const char *value = std::getenv("NHL_NATIVE_MENU_THEME");
   return !value || std::string_view(value) != "0";
@@ -73,10 +58,10 @@ void PrepareTicker(const std::filesystem::path &root, const std::filesystem::pat
   if (nhl::mods::Provides(path)) return;
   const auto original = Source(root, path);
   auto entries = Parse(original);
-  const Art logo(10204);
+  const Art logo(kWhiteHorizontal);
   const unsigned height = 18 * kArtScale;
   auto art = logo.Draw(unsigned(std::lround(height * logo.aspect())), height, false);
-  MenuMark(art);
+
   Find(entries, "64").bytes = RedrawQuad(entries, "64", "65", 128, -0.5f, 0, art, 123, 18);
   // The music label stretches the middle texture between two end caps.
   // Keep those native widths and remove the cyan glow outside the badge.
@@ -243,24 +228,56 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
   return Repack(original, entries);
 }
 
-// Keep both native movie states and their transitions, but leave the space
-// above Play open to the arena. A zero DXT5 block has zero alpha throughout.
-Bytes ClearCup(const Bytes &original, bool dim) {
+// The cup is a separate movie from the team backdrop. Both its lit and dim
+// versions use a 395 x 592 quad, with Play starting around source row 350.
+Bytes WithMenuLogo(const Bytes &original, bool dim, const Art &logo) {
   auto entries = Parse(original);
   auto &texture = Find(entries, dim ? "4" : "2");
+  auto &shape = Find(entries, dim ? "5" : "3");
   auto data = Unpack(texture.bytes);
-  const auto layout = Describe(data);
+  auto layout = Describe(data);
+  auto geometry = Unpack(shape.bytes);
   if (layout.format != kDxt5 || layout.w != 512 || layout.h != 1024 || layout.max_level ||
-      layout.data != 96 || data.size() != layout.data + layout.w * layout.h)
+      geometry.size() != 288 || Word(geometry, 4) != 1 ||
+      Word(geometry, 0x34) != (dim ? 3u : 1u) || Word(geometry, 0x40) != 0x3f800000 ||
+      Word(geometry, 0x44) || Word(geometry, 0x48) || Word(geometry, 0x4c) != 0x3f800000 ||
+      Word(geometry, 0x50) || Word(geometry, 0x54))
     throw std::runtime_error("unexpected main menu cup artwork");
-  std::fill(data.begin() + layout.data, data.end(), uint8_t(0));
+
+  // Sample twice as many texels without moving the original movie or its mask.
+  Store(geometry, 0x40, 0x40000000);
+  Store(geometry, 0x4c, 0x40000000);
+  shape.bytes = std::move(geometry);
+  layout.w *= 2;
+  layout.h *= 2;
+  layout.pitch = layout.w / 4;
+  layout.pitch_div32 = layout.w / 32;
+  const unsigned size = layout.w * layout.h; // DXT5, one byte per texel
+  data.resize(96);
+  data.resize(96 + size, 0);
+  Store(data, 8, size);
+  Store(data, 0x48, (Word(data, 0x48) & ~(0x1ffu << 22)) | (layout.pitch_div32 << 22));
+  Store(data, 0x50, (Word(data, 0x50) & ~0x3ffffffu) |
+                    ((layout.h - 1) << 13) | (layout.w - 1));
+  constexpr unsigned width = 320;
+  const unsigned height = unsigned(width / logo.aspect() + 0.5);
+  if (!height || height > 600) throw std::runtime_error("unexpected menu logo aspect");
+  auto art = logo.Draw(width, height, false);
+  if (dim)
+    for (size_t i = 0; i < art.rgba.size(); ++i)
+      if (i % 4 != 3) art.rgba[i] = uint8_t(art.rgba[i] * 3 / 4);
+  Image image{layout.w, layout.h, Bytes(size_t(size) * 4)};
+  const unsigned x = 420 - width / 2, y = 355 - height / 2;
+  Over(image, art, x, y);
+  Encode(data, layout, image, x, y, x + width, y + height);
   texture.bytes = std::move(data);
   return Repack(original, entries);
 }
 
 void PrepareSidebar(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  const Art logo(kWhiteStacked);
   for (bool dim : {false, true}) {
-    // All 30 stock teams share the same artwork. Clear once per state and
+    // All 30 stock teams share the same artwork. Encode once per state and
     // link identical generated files where supported. Never link to game data.
     Bytes source, result;
     std::filesystem::path first;
@@ -274,7 +291,7 @@ void PrepareSidebar(const std::filesystem::path &root, const std::filesystem::pa
       const auto output = cache / path;
       if (first.empty()) {
         source = original;
-        result = ClearCup(source, dim);
+        result = WithMenuLogo(source, dim, logo);
         Write(output, result);
         first = output;
       } else if (original == source) {
