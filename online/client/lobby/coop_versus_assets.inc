@@ -270,12 +270,42 @@ Bytes WithCoopVersusSwitch(const Bytes &original) {
   return FinishScript(file, at, a);
 }
 
+// Create real Apt fields on the owning timeline. They leave with the
+// screen and follow the native safe area and transition transforms.
+void LobbyField(Script &a, unsigned owner, const std::string &name, int depth,
+                int x, int y, int w, int size, int color, const char *text,
+                int background = -1) {
+  a.Int(size + 10).Int(w).Int(y).Int(x).Int(depth).S(name).Int(6).Reg(owner).CallPop("createTextField");
+  auto field = [&] { a.Reg(owner).Mem(name); };
+  field(); a.S("text").S(text).Op({K::kSetMember});
+  a.Int(size).S(kHudFont).Int(2).S("TextFormat").Op({K::kNewObject}).Int(1);
+  field(); a.CallPop("setTextFormat");
+  field(); a.S("textColor").Int(color).Op({K::kSetMember});
+  if (background >= 0) {
+    field(); a.S("backgroundColor").Int(background).Op({K::kSetMember});
+    field(); a.S("background").Op({K::kTrue,K::kSetMember});
+  }
+}
+
+// A controller button icon (the game's own cafe icon movies: x = cross / A,
+// t = triangle / Y, s = square / X, c = circle / B), loaded into a clip on
+// the owning timeline, as the welcome screen loads its mark. The proxy art
+// behind them is redrawn for PlayStation pads by ps_buttons, so the same
+// icon reads right for either controller.
+void LobbyIcon(Script &a, unsigned owner, const std::string &name, int depth,
+               int x, int y, const char *stem) {
+  a.Int(depth).S(name).Int(2).Reg(owner).S("createEmptyMovieClip").Op({K::kCallMethod}).Set(4);
+  a.Reg(4).S("_x").Int(x).Op({K::kSetMember});
+  a.Reg(4).S("_y").Int(y).Op({K::kSetMember});
+  a.S(std::string("external/cafe/artassets/icons/") + stem + ".swf").Int(1).Reg(4).CallPop("loadMovie");
+}
+
 // A format change reaches all copies as the game's Skaters attribute.
 // Use the local user's own asynchronous requests, never edit roster entries.
 // Poll separately from the ready countdown (it can stop while users wait).
 Bytes WithLiveFormat(const Bytes &original) {
   AptFile file(original);
-  Require(file, {"NHLSideSelectScreen", "_AnimateInComplete", "_OnExitScreen", "GetLocalUser",
+  Require(file, {"GetUserCount", "mainFrameTitle", "NHLSideSelectScreen", "_AnimateInComplete", "_OnExitScreen", "GetLocalUser",
                  "RequestGroup_Async", "RequestUnready_Async"}, "side select");
   const size_t at = file.Aligned();
   Script a(file, at);
@@ -331,7 +361,10 @@ Bytes WithLiveFormat(const Bytes &original) {
       a.Bind(clean);
       a.Reg(2).S("rsFormatTimer").Op({K::kUndefined, K::kSetMember});
       a.Reg(2).S("rsBoard").Op({K::kUndefined, K::kSetMember});
+      a.S("RSgrid:board 0").Op({0x26});
       if (start) {
+        a.Reg(1).Mem("mainFrameTitle").Set(3);
+        LobbyField(a,3,"rsFormat",16002,591,-1,380,17,0xc01132,"");
         a.Reg(2).S("rsBoard").Reg(1).Op({K::kSetMember});
         a.Reg(1).S("rsThree");
         CoopAllowed(a); // In OTP the native answers whether this session is 3v3.
@@ -350,6 +383,20 @@ Bytes WithLiveFormat(const Bytes &original) {
         a.Reg(3).Mem("mSession").Set(4);
         a.Reg(4).Op({K::kNot});
         a.Branch(K::kIf, out);
+        // Native menu users also announce readiness and the actual session
+        // count. The server checks all members again when applying a change.
+        a.S("RSgrid:board ").Int(0).Reg(4).Call("GetUserCount").Op({K::kAdd,0x26});
+        a.S("RSgrid:?format").Op({0x26});
+        CoopAllowed(a);
+        a.Set(6);
+        const auto unchanged = a.Label();
+        a.Reg(3).Mem("mainFrameTitle").Mem("rsFormat").Mem("text").Reg(6).Op({K::kEquals});
+        a.Branch(K::kIf, unchanged);
+        a.Reg(3).Mem("mainFrameTitle").Mem("rsFormat").S("text").Reg(6).Op({K::kSetMember});
+        a.Int(17).S(kHudFont).Int(2).S("TextFormat").Op({K::kNewObject}).Int(1);
+        a.Reg(3).Mem("mainFrameTitle").Mem("rsFormat").CallPop("setTextFormat");
+        a.Reg(3).Mem("mainFrameTitle").Mem("rsFormat").S("textColor").Int(0xc01132).Op({K::kSetMember});
+        a.Bind(unchanged);
         CoopAllowed(a);
         a.Set(5);
         a.Reg(3).Mem("rsThree").Reg(5).Op({K::kEquals});

@@ -102,27 +102,27 @@ Bytes WithLobbyForm(const Bytes &original, bool create) {
         LobbyField(a,3,"title",1,39,55,870,34,0xffffff,"DROP-IN  /  TEAM PLAY");
         LobbyField(a,3,"subtitle",2,40,99,875,18,0xd7d7db,
                    "Choose a room below, then join a session or start your own.");
-        query("RSgrid:?sony");
-        a.Set(4);
-        auto card = [&](int col, const char *ps, const char *xb, const char *label, const char *detail) {
+        // Keys are the game's own controller icons (x = cross / A,
+        // t = triangle / Y, s = square / X) beside the action word, as the
+        // footer shows them, not the button's name in words. No text field
+        // background: this Apt build draws one as noise, not a solid fill.
+        auto card = [&](int col, const char *label, const char *detail,
+                        std::initializer_list<std::pair<const char *, const char *>> keys) {
           const int x = 40 + 303*col, depth = 10 + col*4;
           const std::string id = "step"+std::to_string(col);
-          LobbyField(a,3,id,depth,x,153,290,20,0xffffff,label,0x29292d);
+          LobbyField(a,3,id,depth,x,153,290,20,0xffffff,label);
           LobbyField(a,3,id+"Info",depth+1,x,190,294,16,0xe1e1e3,detail);
-          LobbyField(a,3,id+"Key",depth+2,x,222,294,16,0xff5167,xb);
-          const auto xbox = a.Label();
-          a.Reg(4).Op({K::kNot});
-          a.Branch(K::kIf,xbox);
-          a.Reg(3).Mem(id+"Key").S("text").S(ps).Op({K::kSetMember});
-          a.Int(16).S(kHudFont).Int(2).S("TextFormat").Op({K::kNewObject}).Int(1);
-          a.Reg(3).Mem(id+"Key").CallPop("setTextFormat");
-          a.Reg(3).Mem(id+"Key").S("textColor").Int(0xff5167).Op({K::kSetMember});
-          a.Bind(xbox);
+          int kx = x, slot = 0;
+          for (auto [stem, word] : keys) {
+            LobbyIcon(a,3,id+"Icon"+std::to_string(slot),depth+2+slot*2,kx,218,stem);
+            LobbyField(a,3,id+"Key"+std::to_string(slot),depth+3+slot*2,kx+32,222,294,16,0xff5167,word);
+            kx += 32 + 76 * (slot == 0 && keys.size() > 1 ? 1 : 0) + 30 * (slot == 0 ? 0 : 1);
+            ++slot;
+          }
         };
-        card(0,"CROSS   /   JOIN","A   /   JOIN","  JOIN A ROOM","Pick Team Play or a custom room.");
-        card(1,"TRIANGLE   /   CREATE","Y   /   CREATE","  HOST A ROOM","Go public or set a password.");
-        card(2,"SQUARE  NEW     TRIANGLE  FIND","X  NEW     Y  FIND",
-             "  GAME SESSIONS","Start a game or find one to join.");
+        card(0,"  JOIN A ROOM","Pick Team Play or a custom room.",{{"x","JOIN"}});
+        card(1,"  HOST A ROOM","Go public or set a password.",{{"t","CREATE"}});
+        card(2,"  GAME SESSIONS","Start a game or find one to join.",{{"s","NEW"},{"t","FIND"}});
         a.Bind(built);
         a.End(intro);
         a.Op({K::kSetMember});
