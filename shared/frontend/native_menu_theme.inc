@@ -217,7 +217,7 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
     StyleTicker(entries);
   } else if (detail == Detail::Menu) {
     StyleNavigation(entries);
-    for (unsigned id : {7, 10, 13, 44, 47, 50, 53, 66, 94, 101, 107, 110, 113, 122, 126})
+    for (unsigned id : {7, 10, 13, 44, 47, 50, 53, 66, 94, 101, 122, 126})
       DoubleQuad(entries, id, {id + 1});
     DoubleQuad(entries, 69, {70, 72, 79, 83});
     DoubleQuad(entries, 74, {75, 77, 81, 85});

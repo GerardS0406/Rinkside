@@ -18,27 +18,47 @@ void StyleNavigation(std::vector<Entry> &entries) {
     throw std::runtime_error("unexpected menu palette");
   Store(data, 0xa523, 0xff4159);
   Store(data, 0xa508, 0x101319);
+  // The first strip spans the panel. Use it for one continuous fade so
+  // overlapping right and lower strips cannot leave dark rectangles.
+  auto &strip = Find(entries, "107");
+  auto &shape = Find(entries, "108");
+  auto tex = Unpack(strip.bytes);
+  auto fill = Unpack(shape.bytes);
+  auto l = Describe(tex);
+  if (l.format != kDxt5 || l.max_level || l.w != 32 || l.h != 512 ||
+      fill.size() != 288 || Word(fill, 0x34) != 106 || Word(fill, 0x40) != 0x3f800000 ||
+      Word(data, 16088) != 108 || Word(data, 16152) != 111 || Word(data, 16216) != 114)
+    throw std::runtime_error("unexpected navigation strips");
+  Store(data, 16076 + 40, 0xffffffff);
+  Store(data, 16076 + 44, 0);
+  for (unsigned p : {16140, 16204}) {
+    Store(data, p + 40, 0);
+    Store(data, p + 44, 0);
+  }
   movie.bytes = std::move(data);
 
-  // This panel is assembled from three overlapping strips. Use one finish
-  // across them so the skate marks cannot cut through the lower rows.
-  for (auto id : {"107", "110", "113"}) {
-    auto &e = Find(entries, id);
-    auto tex = Unpack(e.bytes);
-    auto l = Describe(tex);
-    if (l.format != kDxt5 || l.max_level || l.w > 256 || l.h > 512)
-      throw std::runtime_error("unexpected menu panel");
-    Image panel{l.w, l.h, Bytes(size_t(l.w) * l.h * 4)};
-    for (unsigned y = 0; y < l.h; ++y) {
-      for (unsigned x = 0; x < l.w; ++x) {
-        auto p = panel.at(x, y);
-        p[0] = p[1] = p[2] = 16;
-        p[3] = 245;
-      }
+  // The game stretches two source columns across the rail. Give the
+  // gradient a full texture, preserving the movie's original vertices.
+  l.w = 512;
+  Store(tex, 0x50, (Word(tex, 0x50) & ~0x1fffu) | (l.w - 1));
+  Store(fill, 0x40, std::bit_cast<uint32_t>(l.w / 2.f));
+  auto smooth = [](float t) {
+    t = std::clamp(t, 0.f, 1.f);
+    return t * t * (3 - 2 * t);
+  };
+  Image panel{l.w, l.h, Bytes(size_t(l.w) * l.h * 4)};
+  for (unsigned y = 0; y < l.h; ++y) {
+    const float rows = smooth((float(y) - 230) / 154);
+    for (unsigned x = 0; x < l.w; ++x) {
+      const float edge = smooth((float(x) - 414) / 96);
+      auto p = panel.at(x, y);
+      p[0] = p[1] = p[2] = 8;
+      p[3] = uint8_t((72 + 147 * rows) * (1 - edge * (1 - .58f * rows)));
     }
-    Encode(tex, l, panel, 0, 0, l.w, l.h);
-    e.bytes = std::move(tex);
   }
+  StoreLossless(tex, l, std::move(panel));
+  strip.bytes = std::move(tex);
+  shape.bytes = std::move(fill);
 }
 
 // The ticker repeats the base horizontally and draws a second tile below it.

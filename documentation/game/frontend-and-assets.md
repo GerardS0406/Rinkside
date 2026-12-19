@@ -37,7 +37,11 @@ behind a scheduled matchup. The script still sets each crest, localized separato
 date. The reflected date has zero opacity. The original video placeholder stays intact.
 
 [Native navigation](../../shared/frontend/native_menu_navigation.inc) styles the menu rows,
-section headings, ticker and message center. The notification style is applied after
+section headings, ticker and message center. The sidebar uses one continuous charcoal
+gradient in texture 107, fading into the arena near the logo and darkening behind the
+lower labels. Shape 108 maps the gradient across the original rail. The other two
+overlapping strips are transparent so their boundaries stay invisible.
+The notification style is applied after
 `WithWelcomeMessage` on each launch, including cache hits. The original scroll field,
 page and link controls stay in the movie.
 
