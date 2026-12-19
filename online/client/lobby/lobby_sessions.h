@@ -10,6 +10,7 @@ struct PPCContext;
 namespace nhl::online {
 
 void EnableFormatBoard();
+int NativeFormatPlayers();
 void SetFormatBoard(int players);
 bool FormatHost();
 int FormatPlayers();

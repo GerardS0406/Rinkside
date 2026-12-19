@@ -176,7 +176,9 @@ void TintDxt5(Bytes &texture, const Layout &layout, Surface surface) {
 #include "native_menu_matchup.inc"
 #include "native_menu_navigation.inc"
 
-enum class Detail { None, Boot, Menu, Ticker, Arena, Matchup, Controls, Shapes };
+#include "native_menu_panels.inc"
+
+enum class Detail { None, Frame, FrameTitle, Boot, Menu, Ticker, Arena, Matchup, Controls, Shapes };
 Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail detail = Detail::None) {
   auto entries = Parse(original);
   for (auto [id, surface] : parts) {
@@ -198,7 +200,11 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
     }
     entry.bytes = std::move(texture);
   }
-  if (detail == Detail::Boot) {
+  if (detail == Detail::Frame) {
+    StylePanel(entries, false);
+  } else if (detail == Detail::FrameTitle) {
+    StyleFrameTitle(entries);
+  } else if (detail == Detail::Boot) {
     // The language selector can also use this background. Leave its lower
     // third clear while the loader moves from the splash to the title.
     auto &entry = Find(entries, "2");
@@ -220,6 +226,7 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
     for (unsigned id : {2, 4, 7, 16, 18, 20, 22, 25, 66, 74, 79})
       DoubleQuad(entries, id, {id + 1});
   } else if (detail == Detail::Controls) {
+    StylePanel(entries, true);
     // Shared buttons, selectors, scrollbars and dialog artwork. Leave the
     // multi-fill shapes and their atlases at the original scale.
     for (unsigned id : {2, 5, 9, 26, 29, 32, 36, 41, 44, 57, 92, 96, 100, 104, 106, 108,
@@ -346,6 +353,8 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
   patch("fe/ion/game/background/nhlmainmenubackground.big", {}, Detail::Arena);
   patch("fe/ion/game/components/nhlbackgroundmovieplayer.big", {}, Detail::Matchup);
   patch("fe/ion/game/background/nhlshapes.big", {}, Detail::Shapes);
+  patch("fe/ion/game/components/nhlmainframe.big", {}, Detail::Frame);
+  patch("fe/ion/game/components/nhlmainframetitle.big", {}, Detail::FrameTitle);
   patch("fe/ion/external/ion_sports07/components/stdcontrols.big", {}, Detail::Controls);
   patch("fe/ion/game/background/nhlbluebackgroundcomponents.big", {{"2", Arena}});
   patch("fe/ion/game/background/nhlbackgroundcompressedcomponents.big",

@@ -53,6 +53,14 @@ section headings, ticker and message center. The sidebar uses one continuous cha
 gradient in texture 107, fading into the arena near the logo and darkening behind the
 lower labels. Shape 108 maps the gradient across the original rail. The other two
 overlapping strips are transparent so their boundaries stay invisible.
+
+[Native panel artwork](../../shared/frontend/native_menu_panels.inc) replaces the glass
+and metallic highlights in `nhlmainframe`, `nhlmainframetitle` and `stdcontrols`.
+The room browser and Team Play share these controls with other native menus.
+The focus row uses separate end caps so the red rail stays the same width as the row stretches.
+The [lobby guide](../online/community-lobby.md#native-lobbies-and-lobby-setup) uses Apt fields
+and the same controller detection as the footer.
+
 The notification style is applied after
 `WithWelcomeMessage` on each launch, including cache hits. The original scroll field,
 page and link controls stay in the movie.
