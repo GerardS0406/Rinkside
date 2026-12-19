@@ -31,6 +31,12 @@ The setting participates in the cache stamp. Close all clients before switching.
 provides a target archive takes priority over the theme. An incompatible archive keeps its previous
 artwork and logs a `[native-menu]` warning.
 
+The artwork above Play comes from `fe/ion/artassets/playermenubackgrounds/<team>_<state>.big`.
+The native theme replaces the cup with the RinkSide ice logo in both the bright (0) and dim (1)
+movies. The two shapes use doubled texture coordinates at the existing size. Identical copies across
+the 30 team slots share a generated file per state via hard links when supported. The separate team
+backdrop and in-game trophy artwork are unchanged.
+
 ## Where is ...
 
 | Concept / task | File and symbol |

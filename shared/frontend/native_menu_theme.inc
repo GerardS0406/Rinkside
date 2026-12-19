@@ -122,10 +122,91 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts) {
   return Repack(original, entries);
 }
 
+// The cup is a separate movie from the team backdrop. Both its lit and dim
+// versions use a 395 x 592 quad, with Play starting around source row 350.
+Bytes WithMenuLogo(const Bytes &original, bool dim, const Art &logo) {
+  auto entries = Parse(original);
+  auto &texture = Find(entries, dim ? "4" : "2");
+  auto &shape = Find(entries, dim ? "5" : "3");
+  auto data = Unpack(texture.bytes);
+  auto layout = Describe(data);
+  auto geometry = Unpack(shape.bytes);
+  if (layout.format != kDxt5 || layout.w != 512 || layout.h != 1024 || layout.max_level ||
+      geometry.size() != 288 || Word(geometry, 4) != 1 ||
+      Word(geometry, 0x34) != (dim ? 3u : 1u) || Word(geometry, 0x40) != 0x3f800000 ||
+      Word(geometry, 0x44) || Word(geometry, 0x48) || Word(geometry, 0x4c) != 0x3f800000 ||
+      Word(geometry, 0x50) || Word(geometry, 0x54))
+    throw std::runtime_error("unexpected main menu cup artwork");
+
+  // Sample twice as many texels without moving the original movie or its mask.
+  Store(geometry, 0x40, 0x40000000);
+  Store(geometry, 0x4c, 0x40000000);
+  shape.bytes = std::move(geometry);
+  layout.w *= 2;
+  layout.h *= 2;
+  layout.pitch = layout.w / 4;
+  layout.pitch_div32 = layout.w / 32;
+  const unsigned size = layout.w * layout.h; // DXT5, one byte per texel
+  data.resize(96);
+  data.resize(96 + size, 0);
+  Store(data, 8, size);
+  Store(data, 0x48, (Word(data, 0x48) & ~(0x1ffu << 22)) | (layout.pitch_div32 << 22));
+  Store(data, 0x50, (Word(data, 0x50) & ~0x3ffffffu) |
+                    ((layout.h - 1) << 13) | (layout.w - 1));
+  constexpr unsigned width = 520;
+  const unsigned height = unsigned(width / logo.aspect() + 0.5);
+  if (!height || height > 600) throw std::runtime_error("unexpected menu logo aspect");
+  auto art = logo.Draw(width, height, false);
+  if (dim)
+    for (size_t i = 0; i < art.rgba.size(); ++i)
+      if (i % 4 != 3) art.rgba[i] = uint8_t(art.rgba[i] * 2 / 5);
+  Image image{layout.w, layout.h, Bytes(size_t(size) * 4)};
+  const unsigned x = 420 - width / 2, y = 360 - height / 2;
+  Over(image, art, x, y);
+  Encode(data, layout, image, x, y, x + width, y + height);
+  texture.bytes = std::move(data);
+  return Repack(original, entries);
+}
+
+void PrepareMenuLogos(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  const Art logo(10236);
+  for (bool dim : {false, true}) {
+    // All 30 stock teams share the same artwork. Encode once per state and
+    // link identical generated files where supported. Never link to game data.
+    Bytes source, result;
+    std::filesystem::path first;
+    for (unsigned team = 0; team < 30; ++team) {
+      const auto path = "fe/ion/artassets/playermenubackgrounds/" + std::to_string(team) +
+                        (dim ? "_1.big" : "_0.big");
+      if (nhl::mods::Provides(path)) continue;
+      std::error_code ec;
+      if (!std::filesystem::is_regular_file(root / path, ec)) continue;
+      const auto original = Source(root, path);
+      const auto output = cache / path;
+      if (first.empty()) {
+        source = original;
+        result = WithMenuLogo(source, dim, logo);
+        Write(output, result);
+        first = output;
+      } else if (original == source) {
+        std::filesystem::create_hard_link(first, output, ec);
+        if (ec) Write(output, result);
+        else if (g_inputs) g_inputs->push_back(output);
+      }
+    }
+  }
+}
+
 bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cache) {
   const char *enabled = std::getenv("NHL_NATIVE_MENU_THEME");
   if (enabled && std::string_view(enabled) == "0") return true;
   bool complete = true;
+  try {
+    PrepareMenuLogos(root, cache);
+  } catch (const std::exception &e) {
+    complete = false;
+    REXLOG_WARN("[native-menu] main menu logo: {}", e.what());
+  }
   auto patch = [&](const char *path, std::initializer_list<Part> parts) {
     try {
       // The main menu already has the RinkSide title in entry 118.
