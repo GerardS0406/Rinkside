@@ -308,6 +308,25 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
 
 ---
 
+### 3.3 Equipment composites and the async shader compiler
+
+The game colours each piece of gear (helmets, gloves, goalie pads, blockers, trappers, jerseys) once per load: it
+draws the piece's zone template in the player's colours, resolves it, and the CPU (Linearizer) reads the result into
+the texture used until the next load (`shared/media/composite_readback.cpp` has the steps and guest addresses). The
+SDK's `async_shader_compilation` cvar (on by default) draws with a placeholder pixel shader while a new pipeline
+compiles. On screen that is one frame; in a composite it bakes an empty texture (all zeros) into the piece for the
+whole match: a black blocker. It happens only with a cold pipeline cache (first match after an update or a driver
+change). Measured 2026-12-19, ANA @ EDM, fresh cache: 2 of 43 composite readbacks all zero, Devon Levi's blocker
+(model 52) among them; warm cache, `--async_shader_compilation=false`, or the fix: 0 of 43.
+
+Fix: from the composite's target texture (`sub_836A2F28`, before its draws are queued) until its Linearizer
+(`sub_836213E0`) the cvar is off, so a new pipeline is built before the draw that needs it; the same window that
+forces `readback_resolve=full`, same 5 s watchdog. Gameplay keeps the async compiler. Logged
+`[composite-readback] composite #N: shaders compile before its draws` (first 4). `NHL_COMPOSITE_SYNC_SHADERS=0`
+turns it off. Check: a Play Now match with a fresh cache (`tools/e2e/bench_playnow.ps1 -Classic`) and
+`NHL_VK_READBACK_DUMP_DIR=<dir>`; decode the dumps with `tools/e2e/composite_readback_compare.py`'s `load()` and
+count the 512x512 / 1024x512 ones that are all zero (must be 0).
+
 ## 4. Input gate: `shared/renderer/core/nhl_input_gate.h`
 
 Two `inline std::atomic<bool>` globals in namespace `nhl`:
