@@ -145,31 +145,110 @@ void Tint(uint8_t *p, Surface surface) {
   }
 }
 
-// Flat main-menu background: one solid dark grey (24, 27, 32) everywhere,
-// glows fully transparent. Nothing of the old scene survives, so a
-// replacement image can be dropped in later without fighting old art.
+// New main-menu scene, painted from each texture's own luminance so the
+// boards, crowd, spotlights and panel seams stay where the movie put them,
+// but in a night-rink palette: dark stands, a red LED ribbon, pale ice.
+// RinkSide red is 227, 32, 61, matching the focus bar and ticker.
 void PaintScene(Image &img, Surface surface) {
+  auto lum = [](const uint8_t *p) { return (p[0] * 54 + p[1] * 183 + p[2] * 19) >> 8; };
+  auto mix = [](uint8_t *p, int r, int g, int b, float t) {
+    p[0] = uint8_t(r + (p[0] - r) * (1.f - t));
+    p[1] = uint8_t(g + (p[1] - g) * (1.f - t));
+    p[2] = uint8_t(b + (p[2] - b) * (1.f - t));
+  };
+  const float w = float(img.w), h = float(img.h);
   for (unsigned y = 0; y < img.h; ++y) {
     for (unsigned x = 0; x < img.w; ++x) {
       auto p = img.at(x, y);
+      if (!p[3]) continue;
+      const float t = float(lum(p)) / 255.f;
       if (surface == Surface::SceneGlow) {
-        p[3] = 0;
-      } else if (p[3]) {
-        p[0] = 24; p[1] = 27; p[2] = 32;
+        // Warm-white star/glow, keeping the original shape and alpha.
+        const float v = 0.55f + 0.45f * t;
+        p[0] = uint8_t(255 * v); p[1] = uint8_t(240 * v); p[2] = uint8_t(220 * v);
+      } else if (surface == Surface::SceneRink) {
+        const float horizon = 0.44f * h;
+        if (float(y) < horizon) {
+          // Stands: dark slate, bright original pixels become spotlights.
+          p[0] = uint8_t(12 + 26 * t); p[1] = uint8_t(16 + 32 * t); p[2] = uint8_t(22 + 40 * t);
+          if (t > 0.75f) mix(p, 255, 240, 220, (t - 0.75f) * 2.4f);
+          // LED ribbon along the boards.
+          if (float(y) > horizon - 0.035f * h) {
+            mix(p, 227, 32, 61, 0.85f);
+            if ((x % 160) < 24) mix(p, 255, 255, 255, 0.8f);
+          }
+        } else {
+          // Ice: pale, brightest toward the centre of the rink.
+          const float centre = 1.f - std::min(1.f, std::hypot(x - 0.5f * w, y - 0.65f * h) / (0.55f * w));
+          p[0] = uint8_t(90 + 110 * t + 30 * centre);
+          p[1] = uint8_t(110 + 105 * t + 30 * centre);
+          p[2] = uint8_t(130 + 98 * t + 27 * centre);
+          // Centre-ice ring and faceoff dots in RinkSide red.
+          const float ring = std::abs(std::hypot(x - 0.5f * w, y - 0.65f * h) - 0.14f * w);
+          if (ring < 6.f || std::hypot(x - 0.28f * w, y - 0.61f * h) < 0.03f * w ||
+              std::hypot(x - 0.72f * w, y - 0.61f * h) < 0.03f * w)
+            mix(p, 227, 32, 61, 0.9f);
+        }
+        // Vignette, so the edges fall away from the ice.
+        const float edge = std::min(1.f, std::hypot(x - 0.5f * w, y - 0.5f * h) / (0.62f * w));
+        if (edge > 0.75f) {
+          const float v = 1.f - 0.35f * (edge - 0.75f) * 4.f;
+          p[0] = uint8_t(p[0] * v); p[1] = uint8_t(p[1] * v); p[2] = uint8_t(p[2] * v);
+        }
+      } else if (surface == Surface::SceneEmblem) {
+        // Generic RinkSide roundel, replacing the NHL shield: dark field,
+        // red ring, pale centre. Position-based, so the old shield shape
+        // does not survive.
+        const float d = std::hypot(x - 0.5f * w, y - 0.5f * h);
+        p[0] = 14; p[1] = 18; p[2] = 26;
+        if (std::abs(d - 0.34f * h) < 5.f) { p[0] = 227; p[1] = 32; p[2] = 61; }
+        if (d < 0.14f * h) { p[0] = 210; p[1] = 220; p[2] = 230; }
+        if (std::abs(d - 0.14f * h) < 3.f) { p[0] = 227; p[1] = 32; p[2] = 61; }
+      } else {
+        // Wall: flat night-arena art by position, not by the old texture.
+        // Dark slate gradient, red LED ribbon near the top, two spotlight
+        // pools. The old truss, chevron and blue wall do not survive.
+        const float v = float(y) / h;
+        p[0] = uint8_t(16 + 26 * v); p[1] = uint8_t(20 + 30 * v); p[2] = uint8_t(28 + 38 * v);
+        if (v > 0.08f && v < 0.12f) {
+          p[0] = 227; p[1] = 32; p[2] = 61;
+          if ((x % 160) < 24) { p[0] = 255; p[1] = 255; p[2] = 255; }
+        }
+        for (float cx : {0.3f * w, 0.7f * w}) {
+          const float pool = 1.f - std::min(1.f, std::hypot(x - cx, y - 0.55f * h) / (0.22f * w));
+          if (pool > 0) {
+            p[0] = uint8_t(p[0] + 90 * pool); p[1] = uint8_t(p[1] + 90 * pool);
+            p[2] = uint8_t(p[2] + 100 * pool);
+          }
+        }
       }
     }
   }
 }
 
 // The favourite-team wall (artassets/playerbackgrounds/pb_*.big, one 1024x512
-// texture per team). Flat solid (24, 27, 32), matching PaintScene, so the
-// old blue wall and team logo do not survive; the matchup tile above it is
-// data, not art.
+// texture per team). Replaced outright with the flat night-arena scene:
+// dark slate, red LED ribbon, spotlight pools. The old blue wall and team
+// logo do not survive; the matchup tile above it is data, not art.
 void PaintWallImage(Image &img) {
+  const float w = float(img.w), h = float(img.h);
   for (unsigned y = 0; y < img.h; ++y) {
     for (unsigned x = 0; x < img.w; ++x) {
       auto p = img.at(x, y);
-      if (p[3]) { p[0] = 24; p[1] = 27; p[2] = 32; }
+      if (!p[3]) continue;
+      const float v = float(y) / h;
+      p[0] = uint8_t(16 + 26 * v); p[1] = uint8_t(20 + 30 * v); p[2] = uint8_t(28 + 38 * v);
+      if (v > 0.08f && v < 0.12f) {
+        p[0] = 227; p[1] = 32; p[2] = 61;
+        if ((x % 160) < 24) { p[0] = 255; p[1] = 255; p[2] = 255; }
+      }
+      for (float cx : {0.3f * w, 0.7f * w}) {
+        const float pool = 1.f - std::min(1.f, std::hypot(x - cx, y - 0.55f * h) / (0.22f * w));
+        if (pool > 0) {
+          p[0] = uint8_t(p[0] + 90 * pool); p[1] = uint8_t(p[1] + 90 * pool);
+          p[2] = uint8_t(p[2] + 100 * pool);
+        }
+      }
     }
   }
 }
