@@ -112,6 +112,24 @@ Bytes Splash(const Bytes &rx2, const Slot &slot, const Art &art) {
   return out;
 }
 
+void BootBackground(Entry &entry) {
+  auto data = Unpack(entry.bytes);
+  const auto layout = Describe(data);
+  if (layout.w != 2048 || layout.h != 1024 || layout.format != kDxt5 || layout.max_level)
+    throw std::runtime_error("unexpected boot background");
+  Image ice{1280, 720, Bytes(1280 * 720 * 4, 160)};
+  DrawBootIce(ice);
+  const Art logo(kWhiteStacked);
+  constexpr unsigned h = kBootLogoHeight;
+  const unsigned w = unsigned(h * logo.aspect() + .5);
+  const Slot boot{"", "2", kTitle, Fit::kSplash};
+  Over(ice, DrawSlotLogo(logo, boot, w, h), (ice.w - w) / 2, (ice.h - h) / 2);
+  Image canvas{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
+  Over(canvas, ice, 0, 0);
+  Encode(data, layout, canvas, 0, 0, ice.w, ice.h);
+  entry.bytes = std::move(data);
+}
+
 // PRESS START's title (03_pressstart.big): texture entry 4, a 512x512 DXT5
 // XPR2, drawn by shape entry 5, a 476x365 quad (-2.2..473.8, -1..364) whose
 // bitmap fill maps shape units to texels one to one (scale 1, offset 2.2, 1).
@@ -131,6 +149,39 @@ Bytes WithTitle(const Bytes &original, const Art &art) {
     return it;
   };
   const bool themed = NativeMenuThemeEnabled();
+  // Reuse the game's guarded, one-shot transitionDone callback. After
+  // NotifyScreenEntered run showPressStart() (sets readiness) and immediately
+  // startPressed(0) (hides the prompt and starts normal profile loading).
+  const char *speed = std::getenv("NHL_MENU_SPEED");
+  if (themed && (!speed || std::string_view(speed) != "0")) {
+    auto script = find("0");
+    auto actions = Unpack(script->bytes);
+    const Bytes guard{0xb9, 0x01, 0xaf, 0xca, 0x73, 0x49, 0x12,
+                      0x9d, 0, 0, 0, 0, 0, 0, 3, 0x59, 0xb0, 0xcb};
+    auto at = std::search(actions.begin(), actions.end(), guard.begin(), guard.end());
+    const Bytes handler{0xb9, 4, 0x5a, 0xb0, 0x4e, 0x76, 0x3e};
+    if (at != actions.end() &&
+        std::search(at + 1, actions.end(), guard.begin(), guard.end()) == actions.end() &&
+        std::search(actions.begin(), actions.end(), handler.begin(), handler.end()) != actions.end()) {
+      const Bytes enter{0x59, 0xb0, 0xcb,  // showPressStart()
+                        0x59, 0x5a, 0xb0, 0x4e,  // startPressed(0)
+                        0x76, 0x3e};  // return undefined
+      std::copy(enter.begin(), enter.end(), at);
+      script->bytes = Pack(actions);
+      BootBackground(*find("2"));
+      auto title = find("4");
+      auto pixels = Unpack(title->bytes);
+      const auto layout = Describe(pixels);
+      if (layout.format != kDxt5 || layout.data != 96 || pixels.size() != 96 + kOld * kOld)
+        throw std::runtime_error("unexpected title logo");
+      std::fill(pixels.begin() + layout.data, pixels.end(), 0);
+      title->bytes = std::move(pixels);
+      WithoutCopyright(entries);
+      REXLOG_INFO("[menu-speed] direct native startup enabled");
+      return Repack(original, entries);
+    }
+    REXLOG_WARN("[menu-speed] unknown title script, preserving Press Start");
+  }
   if (themed) {
     // Entry 2 already spans the 1280 x 720 stage. Use the same rink as the
     // main menu, shading the ice behind the game's blinking Start prompt.
@@ -152,35 +203,6 @@ Bytes WithTitle(const Bytes &original, const Art &art) {
     Over(canvas, rink, 0, 0);
     StoreLossless(data, layout, std::move(canvas));
     background->bytes = std::move(data);
-  }
-  // transitionDone normally skips showPressStart() unless QUICK_BOOT_FLOW is
-  // set. Fall through to the native prompt after NotifyScreenEntered, keeping
-  // the rest of initialization and the controller/sign-in checks intact.
-  const char *speed = std::getenv("NHL_MENU_SPEED");
-  if (themed && (!speed || std::string_view(speed) != "0")) {
-    auto script = find("0");
-    auto actions = Unpack(script->bytes);
-    const Bytes guard{0xb9, 0x01, 0xaf, 0xca, 0x73, 0x49, 0x12,
-                      0x9d, 0, 0, 0, 0, 0, 0, 3, 0x59, 0xb0, 0xcb};
-    auto at = std::search(actions.begin(), actions.end(), guard.begin(), guard.end());
-    if (at != actions.end() &&
-        std::search(at + 1, actions.end(), guard.begin(), guard.end()) == actions.end()) {
-      at[14] = 0;  // conditional branch distance, originally three bytes
-      // The localized image loads in initGUI. Let its movie play alongside
-      // the arena setup instead of stopping on an empty first frame. Match
-      // the show() tail, imgLoader name and loop before changing Stop to Play.
-      constexpr size_t prompt = 0x43d0;
-      const Bytes clip{0xb5, 2, 0x5a, 0xb9, 1, 0xa1, 0, 0, 0, 0, 0x4a, 0x54, 0x5d, 0, 0, 0,
-                       0x07, 0, 0, 0, 'i', 'm', 'g', 'L', 'o', 'a', 'd', 'e', 'r', 0, 0, 0,
-                       0x81, 0, 0, 0, 0, 0, 0, 11, 6, 0};
-      if (actions.size() >= prompt + clip.size() &&
-          std::equal(clip.begin(), clip.end(), actions.begin() + prompt))
-        actions[prompt + 16] = 0x06;
-      script->bytes = Pack(actions);
-      REXLOG_INFO("[menu-speed] native quick Start prompt enabled");
-    } else {
-      REXLOG_WARN("[menu-speed] unknown title script, preserving prompt timing");
-    }
   }
   auto tex = find("4"), shape = find("5");
   const auto texture = Unpack(tex->bytes);

@@ -202,21 +202,7 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
     // The language selector can also use this background. Leave its lower
     // third clear while the loader moves from the splash to the title.
     auto &entry = Find(entries, "2");
-    auto data = Unpack(entry.bytes);
-    const auto layout = Describe(data);
-    if (layout.w != 2048 || layout.h != 1024 || layout.format != kDxt5 || layout.max_level)
-      throw std::runtime_error("unexpected boot background");
-    Image ice{1280, 720, Bytes(1280 * 720 * 4, 160)};
-    DrawBootIce(ice);
-    const Art logo(kWhiteStacked);
-    constexpr unsigned h = kBootLogoHeight;
-    const unsigned w = unsigned(h * logo.aspect() + .5);
-    const Slot boot{"", "2", kTitle, Fit::kSplash};
-    Over(ice, DrawSlotLogo(logo, boot, w, h), (ice.w - w) / 2, (ice.h - h) / 2);
-    Image canvas{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
-    Over(canvas, ice, 0, 0);
-    Encode(data, layout, canvas, 0, 0, ice.w, ice.h);
-    entry.bytes = std::move(data);
+    BootBackground(entry);
   } else if (detail == Detail::Ticker) {
     StyleTicker(entries);
   } else if (detail == Detail::Menu) {

@@ -23,7 +23,8 @@ To refresh the exports, make `@resvg/resvg-js@2.6.2` available to Node and run
 textures exported from the red vector originals. The client embeds the PNGs and
 needs no SVG runtime. `DrawSlotLogo` uses the alpha of these exports to render
 black logos on the boot splash and Play Now loading panels. The boot splash uses
-center-ice markings scaled to screen height. Press Start uses the main menu arena
+center-ice markings scaled to screen height. Direct startup keeps the ice behind the title.
+The optional interactive Press Start screen uses the main menu arena
 in entry 2 of `03_pressstart.big`, shaded behind the native prompt. Its logo,
 the sidebar logo and the footer stay white.
 
@@ -272,15 +273,14 @@ mode pairs: each pair is a plain white panel with every mode's name and line cen
 All overlay graphics are drawn independently of the game's video output.
 
 ### `shared/app/fast_boot.h/.cpp`
-The native theme runs the guest clock at 4× during startup, pauses acceleration for
-language selection and returns to 1× before the music handoff and Press Start.
-With menu speed enabled, `WithTitle` lets the localized Press Start movie play
-on its first frame while the title initializes. The transition callback takes
-the existing `QUICK_BOOT_FLOW` branch to signal readiness after screen entry.
-Both edits check the expected Apt bytes in the generated title archive.
-The first button on the native title is held as a pending Start for that controller
-while the title initializes. Only after this press does the clock accelerate again.
-The first post-title front-end asset clears the queued input and restores 1×.
+The native theme runs the guest clock at 4x during startup, pauses acceleration for
+language selection and returns to 1x before the music handoff. By default,
+`WithTitle` keeps the ice splash visible and calls the native readiness and
+`startPressed(0)` handlers in the same guarded transition callback. Controller
+one becomes the lead. No input is simulated. Profile creation, language selection
+and required sign-in dialogs can still appear. Modded or unknown scripts retain
+their own behavior. With `NHL_MENU_SPEED=0`, Press Start remains interactive
+and early presses queue until the title accepts input.
 `NHL_FAST_BOOT=1` disables acceleration. An explicit value above 1 retains the
 test rigs' continuous speed override from module launch to the main menu background.
 
@@ -309,7 +309,7 @@ Public API (`shared/frontend/branding.h`, namespace `nhl::branding`):
 `PrepareAssets` compares a stamp file `<cache>.inputs` (`InputsStamp`: the exe's size/time, dev env `NHL_BRANDING_SKIP`, `NHL_SPECTATE_UI`, `NHL_MENU_SPEED`, and every input and output file by size and time). Match: "generated files reused (inputs unchanged)" (~2 s saved). Otherwise `remove_all(cache)` and `Generate()`; the stamp is saved even when a step failed (`complete=false` is only logged): every file a step read is in the stamp, so a failing `_mods` archive is retried when it or the exe changes, not at every launch. A failure before any input is read (COM unavailable) is then retried only when the exe or an input changes. Freshness is decided by the stamp alone: an update changes the exe line, which regenerates everything. A second copy of the game on the same install (named mutex `Local\RinkSide-generated-<hash of cache path>`, owned while the files are made) waits up to 60 s for the first copy's generation, then leaves the generated tree and the notification untouched, because the first copy's loose tree recorded their sizes. Otherwise always `WriteNotification` (menu welcome/ranked line; it must be written before the loose tree mounts because the tree records file sizes at mount), `LoadSpectateStateBase`, and the optional `NHL_BRANDING_DUMP=<dir>` arena dump.
 
 `Generate()` steps (each in try/catch; a failure keeps the stock file and sets `complete=false`):
-1. PRESS START title: `fe/ion/game/screens/bootflow/03_pressstart.big` via `WithTitle` (texture entry 4 rebuilt at 1024x1024 from resource 10240 with the native theme or 10205 otherwise, fill scale doubled), and `fe/ion/artassets/pressstart/pressstartlogo.big` via `Replace(... Resource(10202) ...)`.
+1. Native title (direct startup clears entry 4 and uses the boot ice in entry 2, interactive fallback described here): `fe/ion/game/screens/bootflow/03_pressstart.big` via `WithTitle` (texture entry 4 rebuilt at 1024x1024 from resource 10240 with the native theme or 10205 otherwise, fill scale doubled), and `fe/ion/artassets/pressstart/pressstartlogo.big` via `Replace(... Resource(10202) ...)`.
 2. EA intro movie hidden: `fe/ion/external/ion_sports07/fw/main.big` via `WithInvisibleBootMovie` (sets `mcMoviePlayer._alpha = 0` instead of `_visible = true`; the menus' music only starts after a movie plays) and `fe/movies/ntsc/ealogo.vp6` replaced by the contents of `replaywipe.vp6`.
 3. `RedrawMenuLogos(root, cache)`: for each entry of `kSlots[]` (`Slot{archive, entry, ArtId, Fit, white, clip, area, fill, grow, lossless}`) redraws the EA art in that XPR2 texture with RinkSide art (`ArtId` = `kEmblem`/`kWordmark`/`kTitle`, decoded from RCDATA resources 10238/10239/10240 with the native theme or 10203/10204/10205 otherwise). Clears the scoreboard corner roundels in `overlay_0/1/17/23/24/27/28/29`. Covers pause menu header, matchup panel, `overlay_33`, loading screens, game info, EASHL art, leaderboard card, ticker footer, boot splash (`rendering/boot/texlib_{0,1,5,6}.rx2`, `Fit::kSplash`), save indicator (`texlib_3.rx2`). `Fit` modes: stretch, contain, clear, plain, panel, backdrop, disc, bare disc, splash.
 4. `PrepareSpectateAssets` (after the logos so the scorebug copies exist) and `PrepareMenuSpeedAssets`.
