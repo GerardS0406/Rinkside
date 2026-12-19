@@ -206,19 +206,24 @@ void PaintScene(Image &img, Surface surface) {
         if (std::abs(d - 0.14f * h) < 3.f) { p[0] = 227; p[1] = 32; p[2] = 61; }
       } else {
         // Wall: flat night-arena art by position, not by the old texture.
-        // Dark slate gradient, red LED ribbon near the top, two spotlight
-        // pools. The old truss, chevron and blue wall do not survive.
+        // Dark slate gradient, red LED ribbons top and bottom, panel seams,
+        // two spotlight pools, and a faint centre ring. The old truss,
+        // chevron and blue wall do not survive.
         const float v = float(y) / h;
         p[0] = uint8_t(16 + 26 * v); p[1] = uint8_t(20 + 30 * v); p[2] = uint8_t(28 + 38 * v);
-        if (v > 0.08f && v < 0.12f) {
+        if ((v > 0.08f && v < 0.12f) || (v > 0.88f && v < 0.92f)) {
           p[0] = 227; p[1] = 32; p[2] = 61;
           if ((x % 160) < 24) { p[0] = 255; p[1] = 255; p[2] = 255; }
+        }
+        if ((x % 256) < 2) { p[0] = uint8_t(p[0] * 0.6f); p[1] = uint8_t(p[1] * 0.6f); p[2] = uint8_t(p[2] * 0.6f); }
+        if (std::abs(std::hypot(x - 0.5f * w, y - 0.5f * h) - 0.32f * h) < 3.f) {
+          p[0] = uint8_t(p[0] + 60); p[1] = uint8_t(p[1] + 20); p[2] = uint8_t(p[2] + 30);
         }
         for (float cx : {0.3f * w, 0.7f * w}) {
           const float pool = 1.f - std::min(1.f, std::hypot(x - cx, y - 0.55f * h) / (0.22f * w));
           if (pool > 0) {
-            p[0] = uint8_t(p[0] + 90 * pool); p[1] = uint8_t(p[1] + 90 * pool);
-            p[2] = uint8_t(p[2] + 100 * pool);
+            p[0] = uint8_t(p[0] + 130 * pool); p[1] = uint8_t(p[1] + 130 * pool);
+            p[2] = uint8_t(p[2] + 140 * pool);
           }
         }
       }
@@ -238,15 +243,19 @@ void PaintWallImage(Image &img) {
       if (!p[3]) continue;
       const float v = float(y) / h;
       p[0] = uint8_t(16 + 26 * v); p[1] = uint8_t(20 + 30 * v); p[2] = uint8_t(28 + 38 * v);
-      if (v > 0.08f && v < 0.12f) {
+      if ((v > 0.08f && v < 0.12f) || (v > 0.88f && v < 0.92f)) {
         p[0] = 227; p[1] = 32; p[2] = 61;
         if ((x % 160) < 24) { p[0] = 255; p[1] = 255; p[2] = 255; }
+      }
+      if ((x % 256) < 2) { p[0] = uint8_t(p[0] * 0.6f); p[1] = uint8_t(p[1] * 0.6f); p[2] = uint8_t(p[2] * 0.6f); }
+      if (std::abs(std::hypot(x - 0.5f * w, y - 0.5f * h) - 0.32f * h) < 3.f) {
+        p[0] = uint8_t(p[0] + 60); p[1] = uint8_t(p[1] + 20); p[2] = uint8_t(p[2] + 30);
       }
       for (float cx : {0.3f * w, 0.7f * w}) {
         const float pool = 1.f - std::min(1.f, std::hypot(x - cx, y - 0.55f * h) / (0.22f * w));
         if (pool > 0) {
-          p[0] = uint8_t(p[0] + 90 * pool); p[1] = uint8_t(p[1] + 90 * pool);
-          p[2] = uint8_t(p[2] + 100 * pool);
+          p[0] = uint8_t(p[0] + 130 * pool); p[1] = uint8_t(p[1] + 130 * pool);
+          p[2] = uint8_t(p[2] + 140 * pool);
         }
       }
     }
