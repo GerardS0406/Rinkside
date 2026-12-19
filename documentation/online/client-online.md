@@ -274,6 +274,12 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
 
 ## 1.4 Friends, invites, sessions
 
+On Apple Silicon, `shared/app/macos/invites.mm` presents the picker and
+incoming invitations on the AppKit main thread. The Metal SDK uses
+`StaticItemList` for friends and the title runtime notification broadcaster
+for accepted invites. The tunnel packet formats and session data are
+shared with Windows. See [Mac testing](../macos.md#friends-and-invitations).
+
 - `XFriendsCreateEnumerator` = `XMsgInProcessCall(0xFC, 0x58020)`: the first call waits in `FriendList()` (sends kind 5, waits
   1.5 s for kind 6); once a list has arrived, later calls return it at once and send kind 5 for the next one; entries
   written as `XONLINE_FRIEND` (0xC4 bytes, `WriteFriend`), presence text "Playing RinkSide". Title id constant `kTitleId = 0x454109EC`.

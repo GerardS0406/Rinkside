@@ -24,7 +24,8 @@
 #include "shared/input/keyboard_gamepad.h"
 #include "shared/app/macos/netplay.h"
 #include "online/client/netplay/netplay.h"
-#include "online/client/match/session_state.h"
+#include "online/client/network/online.h"
+void UpdateMacInvites();
 #include "shared/app/language.h"
 #include "shared/frontend/branding.h"
 #include "shared/frontend/ice_partners.h"
@@ -55,8 +56,7 @@ namespace {
 
 // Like LooseTreeDevice on Windows, redraw only the arena files the title actually opens.
 std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesystem::path& path) {
-  if (path.filename() == "nhlmainmenubackground.big")
-    nhl::online::detail::MainMenuOpened();
+  if (path.extension() == ".big") nhl::online::OnAssetOpen(path.string());
   if (path.extension() != ".rx2") return {};
   const auto folder = path.parent_path().filename();
   if (folder != "icesurface" && folder != "stadium" && folder != "jumbotron" &&
@@ -205,6 +205,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
       if (!RunFrame()) {
         return false;
       }
+      if (nhl::online::Enabled()) UpdateMacInvites();
       if (direct && !nhl::netplay::Active()) {
         return abort_session("Could not start direct play. Check the host address and UDP port.");
       }

@@ -21,7 +21,12 @@ if(REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
     list(APPEND REXGLUE_ENTRYPOINT_GENERATED_SOURCES "${table}")
 endif()
 
+enable_language(OBJCXX)
+set(CMAKE_OBJCXX_STANDARD 23)
+set_source_files_properties(shared/app/macos/invites.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 add_executable(nhllegacy shared/app/macos/main.cpp
+    shared/app/macos/invites.mm
+    online/client/social/friends_invites.cpp
     shared/app/language.cpp
     shared/input/pad_tuning.cpp
     shared/diagnostics/dev_bench_seed.cpp
@@ -61,6 +66,6 @@ rexglue_setup_target(nhllegacy)
 target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_DIR}/thirdparty/xxHash")
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)
 target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos
-    "-framework CoreGraphics" "-framework CoreFoundation")
-set_source_files_properties(online/client/network/xnet.cpp online/client/network/datagrams.cpp
+    "-framework AppKit" "-framework CoreGraphics" "-framework CoreFoundation")
+set_source_files_properties(online/client/social/friends_invites.cpp online/client/network/xnet.cpp online/client/network/datagrams.cpp
     PROPERTIES INCLUDE_DIRECTORIES "${REXSDK_DIR}/src")

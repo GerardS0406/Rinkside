@@ -198,9 +198,7 @@ constexpr uint32_t kArbitrationRegister = 0xB001A;  // XGI message
 NHL_SERVICE_HOOK(__imp__XMsgStartIORequest) {
   NHL_SDK(XMsgStartIORequest);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
-#ifndef __APPLE__
   if (Cfg().enabled && a[0] == 0xFB) OnSessionRequest(base, a[1], a[3]);
-#endif
   // XSessionArbitrationRegister: the SDK reports it done without writing the results, and the
   // session manager (sub_825A0740) then reads the registrant count from its uncleared buffer. The
   // request (sub_830D96A8 builds it) holds the results size at +20 (at least 3592, the wrapper
@@ -239,9 +237,7 @@ NHL_SERVICE_HOOK(__imp__XMsgStartIORequest) {
 NHL_SERVICE_HOOK(__imp__XMsgStartIORequestEx) {
   NHL_SDK(XMsgStartIORequestEx);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
-#ifndef __APPLE__
   if (Cfg().enabled && a[0] == 0xFB) OnSessionRequest(base, a[1], a[3]);
-#endif
   const uint64_t lr = ctx.lr;
   CallSdk();
   ctx.lr = lr;

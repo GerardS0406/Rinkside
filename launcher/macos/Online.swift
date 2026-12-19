@@ -27,7 +27,7 @@ private func hex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
 // RinkSide's DMI part format (launcher/core/src/hwid.rs). Apple Silicon
 // exposes the system UUID via IOPlatformExpertDevice instead of sysfs.
 // Only the official login and ticket requests receive the truncated digest.
-private func computerID() -> String? {
+func computerID() -> String? {
     let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
     guard service != 0 else { return nil }
     defer { IOObjectRelease(service) }

@@ -11,6 +11,7 @@ using PPCFn = void (*)(PPCContext&, uint8_t*);
 PPCFn SdkImport(const char* name);
 void TraceCaller(const char* name, uint32_t lr);
 void TraceCall(const char* name, const uint32_t (&args)[6], uint32_t ret);
+void CompleteRequest(uint32_t address, uint32_t result, uint32_t error, uint32_t length);
 void SignalEvent(uint32_t handle);
 void ForwardWsaError(PPCContext& ctx, uint8_t* base, int host_error);
 }  // namespace nhl::online::detail

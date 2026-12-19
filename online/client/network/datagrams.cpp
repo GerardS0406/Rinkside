@@ -370,9 +370,7 @@ void TunnelReceive() {
       continue;
     }
     if (buf[4] == 6 || buf[4] == 8 || buf[4] == 9 || buf[4] == 15) {
-#ifndef __APPLE__
       OnTunnelLive(buf.data(), n);
-#endif
       continue;
     }
     if (buf[4] == 11 || buf[4] == 13) {  // voice chat (online/client/social/voice.h)

@@ -12,6 +12,36 @@ hides the EA intro. The game uses a local cache under `cache/generated` in
 its profile. Source files in the installation stay unchanged. The shared
 arena code redraws board, ice and other arena textures as the game opens them.
 
+## Friends and invitations
+
+Sign in through **Play Online**. Both players need to be friends on RinkSide
+and signed into the game. Open **Online Versus → Play a Friend**, create a
+session, then press **F1** (Fn-F1 on some keyboards) or **Command-I**.
+Choose **Invite** next to the other player. A click on the left stick on
+game setup screens also opens the list. Use **Refresh** after adding a friend.
+The recipient can click **Accept** or **Decline** in a native floating panel.
+Invitation delivery and joining use the same game tunnel as on Windows.
+The companion window handles community chat separately.
+
+To reproduce locally, use the two-account private setup below. Add the
+accounts as friends on that server first. Leave player two at the main
+menu. Expect one friend in each `XFriendsCreateEnumerator` trace, then
+`delivered` on the host and `XInviteGetAcceptedInfo` on the guest after
+acceptance. Verify both players on the same team selection screen and
+two mesh connections for the same game in Blaze. These steps passed
+on two Mac clients. A public Windows opponent is still unverified.
+
+## Launcher integration
+
+The [Apple Silicon launcher branch](https://github.com/GerardS0406/rinkside-launcher/tree/macos-apple-silicon)
+packages a matching local build of this app as a helper. It supplies
+`RINKSIDE_GAME` and starts the helper with `--launcher-session`. Standard
+input is empty for offline play or carries a JSON object containing the
+release, community URL, profile identifiers, game ticket and account
+token. Keep that pipe private. The token stays with the chat companion
+and the guest receives only the ticket. The helper validates the disc
+and release and uses the same profile roots as a standalone launch.
+
 ## Build
 
 Use a dedicated checkout on Apple Silicon with Xcode, CMake 3.25 or newer, Ninja,
@@ -259,7 +289,7 @@ players through the dedicated relay and played past puck drop.
 These tests did not exercise remote
 latency, a Windows peer, a complete match or persistent results. Servers
 that enforce a supported release or machine ID may decline this experimental
-build. Public matchmaking, invites, voice, spectating, GM Connected, HUT
+build. Public matchmaking, cross-platform invites, voice, spectating, GM Connected, HUT
 and full club play are unverified or incomplete.
 The port does not include the Windows F1 overlay, the installer,
 automatic updates, save migration or arbitrary mod writes to guest memory.

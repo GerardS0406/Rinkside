@@ -11,6 +11,11 @@ let profile = env["RINKSIDE_PROFILE"].map { URL(fileURLWithPath: $0) }
 let savedPath = profile.appendingPathComponent("game-path.txt")
 let expected = "d818eb15775c1fee34b057b0fc494b211535d07123230ee45bd7d40991c55624"
 
+if CommandLine.arguments.dropFirst().first == "--launcher-device-header" {
+    if let header = computerID() { print(header) }
+    exit(0)
+}
+
 func validationError(_ game: URL) -> String? {
     guard let image = try? Data(contentsOf: game.appendingPathComponent("default.xex"),
                                 options: .mappedIfSafe) else {
@@ -310,9 +315,57 @@ func chooseMode() -> String? {
     }
 }
 
+// The Tauri launcher supplies an already authenticated account on a private
+// pipe. Do not pass a password or a long-lived token in argv or the game env.
+private struct LauncherSession: Decodable {
+    let version, server, name, id, ticket, token: String
+}
+
+@MainActor
+private func launcherMode() throws -> String? {
+    guard CommandLine.arguments.dropFirst().first == "--launcher-session" else {
+        return chooseMode()
+    }
+    NSApplication.shared.setActivationPolicy(.regular)
+    NSApp.finishLaunching()
+    let game = try chooseGame()
+    chosenGame = game
+    let data = try FileHandle.standardInput.read(upToCount: 65536) ?? Data()
+    if data.isEmpty { return nil }
+    let account = try JSONDecoder().decode(LauncherSession.self, from: data)
+    guard account.version == rinkSideRelease, account.server == community.absoluteString,
+          !account.ticket.isEmpty, !account.token.isEmpty,
+          !account.name.isEmpty, !account.id.isEmpty, account.id != ".", account.id != "..",
+          !account.id.contains("/"), !account.id.contains("\\") else {
+        throw ServiceError("The launcher and Mac game need matching releases and a valid RinkSide session.")
+    }
+    let service = RinkSideService()
+    let wait = NSAlert()
+    wait.messageText = "Checking the RinkSide roster…"
+    wait.addButton(withTitle: "Cancel")
+    var result: Result<URL, Error>?
+    let task = Task {
+        do {
+            let roster = try await service.prepare(game: game, cache: profile.appendingPathComponent("Rosters"))
+            result = .success(roster)
+        } catch { result = .failure(error) }
+    }
+    let modal = NSApp.beginModalSession(for: wait.window)
+    while result == nil && NSApp.runModalSession(modal) == .continue {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+    NSApp.endModalSession(modal)
+    wait.window.orderOut(nil)
+    guard let result else { task.cancel(); exit(0) }
+    let identity = GameIdentity(name: account.name, id: account.id, ticket: account.ticket, token: account.token)
+    onlineSession = Session(account: identity, service: service, host: community.host!, port: 47801,
+                            roster: try result.get())
+    return "Online/" + account.id.lowercased()
+}
+
 do {
     try files.createDirectory(at: profile, withIntermediateDirectories: true)
-    let mode = MainActor.assumeIsolated { chooseMode() }
+    let mode = try MainActor.assumeIsolated { try launcherMode() }
     let game = try chosenGame ?? chooseGame()
     let profile = env["RINKSIDE_PROFILE"] == nil
         ? mode.map { profile.appendingPathComponent($0) } ?? profile : profile
