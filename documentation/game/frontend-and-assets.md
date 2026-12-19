@@ -70,11 +70,12 @@ The setting participates in the cache stamp. Close all clients before switching.
 provides a target archive takes priority over the theme. An incompatible archive keeps its previous
 artwork and logs a `[native-menu]` warning.
 
-The artwork above Play comes from `fe/ion/artassets/playermenubackgrounds/<team>_<state>.big`.
-The native theme replaces the cup with a compact red and silver RinkSide ice logo in both the bright (0) and dim (1)
-movies. The two shapes use doubled texture coordinates at the existing size. Identical copies across
-the 30 team slots share a generated file per state via hard links when supported. The separate team
-backdrop and in-game trophy artwork are unchanged.
+The native sidebar leaves the space above Play open to the arena. In both the bright and dim
+movies under `fe/ion/artassets/playermenubackgrounds/`, `ClearCup` zeroes the original DXT5
+texture blocks in the generated copy. Identical archives share a hard link per state when supported.
+The startup artwork, ticker and in-game trophy are independent. The standalone
+[red RinkSide emblem](../../shared/assets/branding/rinkside-red.svg) uses the launcher's
+proportions on a transparent square canvas and is not drawn in the sidebar.
 
 ## Where is ...
 
