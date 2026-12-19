@@ -272,7 +272,21 @@ mode pairs: each pair is a plain white panel with every mode's name and line cen
 All overlay graphics are drawn independently of the game's video output.
 
 ### `shared/app/fast_boot.h/.cpp`
-`NHL_FAST_BOOT=<speed>` (> 1; off by default): `Start()` (from `OnPreLaunchModule`) calls `rex::chrono::Clock::set_guest_time_scalar(speed)`; `OnAssetOpen(path)` restores x1 when `nhlmainmenubackground.big` is opened. Reason: boot screens wait on the guest clock for ~15 s. Side effect: splash and title animation play faster.
+The native theme runs the guest clock at 4× during startup, pauses acceleration for
+language selection and returns to 1× before the music handoff and Press Start.
+The first button on the native title is held as a pending Start for that controller
+while the title initializes. Only after this press does the clock accelerate again.
+The first post-title front-end asset clears the queued input and restores 1×.
+`NHL_FAST_BOOT=1` disables acceleration. An explicit value above 1 retains the
+test rigs' continuous speed override from module launch to the main menu background.
+
+`PrepareMenuSpeedAssets` hides the stock notices in `01_legal.big` while keeping
+the screen-entered event and the short hidden intro movie needed for menu audio.
+The native background carries the ice and black logo through this step.
+`NHL_MENU_SPEED=0` restores the notices and stock menu waits. Mod-supplied
+movies take precedence. When generated assets are reused, a background reader
+warms up to 48 MiB of title and main menu files in the OS cache. It never opens
+guest handles. The game still loads the profile, roster and online state.
 
 ---
 

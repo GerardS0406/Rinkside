@@ -176,7 +176,7 @@ void TintDxt5(Bytes &texture, const Layout &layout, Surface surface) {
 #include "native_menu_matchup.inc"
 #include "native_menu_navigation.inc"
 
-enum class Detail { None, Menu, Ticker, Arena, Matchup, Controls, Shapes };
+enum class Detail { None, Boot, Menu, Ticker, Arena, Matchup, Controls, Shapes };
 Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail detail = Detail::None) {
   auto entries = Parse(original);
   for (auto [id, surface] : parts) {
@@ -198,7 +198,26 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
     }
     entry.bytes = std::move(texture);
   }
-  if (detail == Detail::Ticker) {
+  if (detail == Detail::Boot) {
+    // The language selector can also use this background. Leave its lower
+    // third clear while the loader moves from the splash to the title.
+    auto &entry = Find(entries, "2");
+    auto data = Unpack(entry.bytes);
+    const auto layout = Describe(data);
+    if (layout.w != 2048 || layout.h != 1024 || layout.format != kDxt5 || layout.max_level)
+      throw std::runtime_error("unexpected boot background");
+    Image ice{1280, 720, Bytes(1280 * 720 * 4, 160)};
+    DrawBootIce(ice);
+    const Art logo(kWhiteStacked);
+    constexpr unsigned h = kBootLogoHeight;
+    const unsigned w = unsigned(h * logo.aspect() + .5);
+    const Slot boot{"", "2", kTitle, Fit::kSplash};
+    Over(ice, DrawSlotLogo(logo, boot, w, h), (ice.w - w) / 2, (ice.h - h) / 2);
+    Image canvas{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
+    Over(canvas, ice, 0, 0);
+    Encode(data, layout, canvas, 0, 0, ice.w, ice.h);
+    entry.bytes = std::move(data);
+  } else if (detail == Detail::Ticker) {
     StyleTicker(entries);
   } else if (detail == Detail::Menu) {
     StyleNavigation(entries);
@@ -335,6 +354,9 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
   patch("fe/ion/game/components/menu.big",
         {{"33", Focus}, {"37", Arrow}, {"7", Accent}, {"10", Accent}, {"13", Accent},
          {"50", Accent}, {"66", Panel}, {"69", Panel}, {"74", Panel}, {"126", Panel}}, Detail::Menu);
+  const char *speed = std::getenv("NHL_MENU_SPEED");
+  if (!speed || std::string_view(speed) != "0")
+    patch("fe/ion/game/background/nhlbootflowbackground.big", {}, Detail::Boot);
   patch("fe/ion/game/background/nhlmainmenubackground.big", {}, Detail::Arena);
   patch("fe/ion/game/components/nhlbackgroundmovieplayer.big", {}, Detail::Matchup);
   patch("fe/ion/game/background/nhlshapes.big", {}, Detail::Shapes);

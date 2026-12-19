@@ -1,5 +1,8 @@
 // Included by shared/frontend/branding_assets.cpp with the private asset helpers in scope.
 
+// Match the two native splash stages, leaving room for the language selector.
+constexpr unsigned kBootLogoHeight = 224;
+
 // Face-off markings follow the screen height so the circle stays round at 4:3.
 void DrawBootIce(Image &image) {
   for (unsigned y = 0; y < image.h; ++y) {
@@ -82,6 +85,10 @@ Bytes Splash(const Bytes &rx2, const Slot &slot, const Art &art) {
   unsigned h = (c[3] - c[1]) * kScale, w = unsigned(h * art.aspect() + 0.5);
   if (w > (c[2] - c[0]) * kScale)
     w = (c[2] - c[0]) * kScale, h = unsigned(w / art.aspect() + 0.5);
+  if (NativeMenuThemeEnabled()) {
+    h = big.h * kBootLogoHeight / 720;
+    w = unsigned(h * art.aspect() + .5);
+  }
   Over(big, DrawSlotLogo(art, slot, w, h), (big.w - w) / 2, (big.h - h) / 2);
 
   // The larger raster: same format and tiling, pitch and height in whole

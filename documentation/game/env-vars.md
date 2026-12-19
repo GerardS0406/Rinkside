@@ -93,7 +93,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_FRAME_CSV` | `<file>`: one line per frame (`frame,t_ms,frame_ms,draws`), buffered, written once a second | `vk_backend.cpp` |
 | `NHL_PIN_PCORES` | `0`/`off`/`false`/`no` disables pinning the process to P-cores on Intel hybrid CPUs (default on) | `shared/performance/cpu_affinity.cpp`, `app.h` |
 | `NHL_TIMER_RESOLUTION` | `0` skips the Windows timer-resolution request | `shared/performance/cpu_affinity.cpp`, `app.h` |
-| `NHL_FAST_BOOT` | `<speed>` > 1: scale the guest clock until the main menu background asset opens | `shared/app/fast_boot.cpp` |
+| `NHL_FAST_BOOT` | Native default accelerates unattended startup and the wait after Start at 4×. Set 1 to disable or >1 for continuous speed until the main menu background opens | `shared/app/fast_boot.cpp` |
 | `NHL_NO_TASKBAR_FLASH` | Any non-empty value other than `0` disables online match/loading taskbar flashes | `online/client/match/attention.cpp` |
 | `NHL_FREELIST_LOCK` | `global` restores the old global-lock path for the allocator atomics (default lock-free hooks) | `shared/runtime/freelist_lock.cpp` |
 | `NHL_INPUT_POLL_MS` | Milliseconds a pad poll answer is reused (default 4; 0 = every call) | `shared/input/input_block.cpp` |

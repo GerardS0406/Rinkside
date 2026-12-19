@@ -944,6 +944,33 @@ void PrepareAssets(const std::filesystem::path &root,
   } else if (!stored.empty() && std::filesystem::is_directory(cache, ec) &&
              InputsStamp(StampInputs(stored)) == stored) {
     REXLOG_INFO("[branding] generated files reused (inputs unchanged)");
+    // Freshly generated files are already hot. On subsequent launches warm the
+    // OS file cache without opening guest handles or firing menu navigation hooks.
+    // Keep this speculative work bounded even for large replacement archives.
+    if (NativeMenuThemeEnabled()) {
+      try {
+        static std::jthread warm([cache](std::stop_token stop) {
+          try {
+            std::array<char, 64 * 1024> block;
+            size_t bytes = 0;
+            for (auto rel : {"screens/bootflow/03_pressstart.big", "components/menu.big",
+                             "background/nhlmainmenubackground.big", "components/nhlbackgroundmovieplayer.big",
+                             "menus/mainmenuitems.big", "components/nhl_proshopnotification.big"}) {
+              std::ifstream file(cache / "fe/ion/game" / rel, std::ios::binary);
+              while (file && !stop.stop_requested() && bytes < 48 * 1024 * 1024) {
+                file.read(block.data(), block.size());
+                bytes += size_t(file.gcount());
+              }
+            }
+            REXLOG_INFO("[branding] preloaded {} bytes of native menu assets", bytes);
+          } catch (const std::exception &) {
+            // The normal loader still resolves every file on demand.
+          }
+        });
+      } catch (const std::system_error &e) {
+        REXLOG_WARN("[branding] menu prefetch unavailable: {}", e.what());
+      }
+    }
   } else {
     std::filesystem::remove(stamp_path, ec);
     std::filesystem::remove_all(cache, ec);

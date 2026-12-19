@@ -1,5 +1,4 @@
-// Fast boot (NHL_FAST_BOOT=<speed>, off by default): the boot screens run on
-// the guest clock, so it is sped up from module launch until the main menu loads.
+// Native startup accelerates unattended loading. NHL_FAST_BOOT overrides it.
 #pragma once
 
 #include <string_view>
@@ -7,6 +6,8 @@
 namespace nhl::fast_boot {
 // At module launch: speeds the guest clock up when enabled.
 void Start();
-// Every loose asset the guest opens; the main menu's ends the speed-up.
+// From the first native Start press to the first post-title frontend asset.
+void SetTitleLoading(bool loading);
+// Pause for language selection and restore normal timing before the title.
 void OnAssetOpen(std::string_view path);
 }  // namespace nhl::fast_boot
