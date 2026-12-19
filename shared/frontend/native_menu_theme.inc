@@ -1,7 +1,7 @@
 // Native ION menu artwork. Included by branding_assets.cpp after the BIG and XPR2 codecs.
 // Keep the original Apt movies, hit areas, text, team art and input glyphs.
 namespace native_menu {
-enum class Surface { Focus, Arrow, Accent, Panel, Fascia, Arena, Footer, SceneRink, SceneWall, SceneGlow };
+enum class Surface { Focus, Arrow, Accent, Panel, Fascia, Arena, Footer, SceneRink, SceneWall, SceneGlow, SceneEmblem };
 struct Part {
   const char *texture;
   Surface surface;
@@ -195,33 +195,59 @@ void PaintScene(Image &img, Surface surface) {
           const float v = 1.f - 0.35f * (edge - 0.75f) * 4.f;
           p[0] = uint8_t(p[0] * v); p[1] = uint8_t(p[1] * v); p[2] = uint8_t(p[2] * v);
         }
+      } else if (surface == Surface::SceneEmblem) {
+        // Generic RinkSide roundel, replacing the NHL shield: dark field,
+        // red ring, pale centre. Position-based, so the old shield shape
+        // does not survive.
+        const float d = std::hypot(x - 0.5f * w, y - 0.5f * h);
+        p[0] = 14; p[1] = 18; p[2] = 26;
+        if (std::abs(d - 0.34f * h) < 5.f) { p[0] = 227; p[1] = 32; p[2] = 61; }
+        if (d < 0.14f * h) { p[0] = 210; p[1] = 220; p[2] = 230; }
+        if (std::abs(d - 0.14f * h) < 3.f) { p[0] = 227; p[1] = 32; p[2] = 61; }
       } else {
-        // Wall: dark slate, original bright pixels become the red rail
-        // and spotlight pools.
-        p[0] = uint8_t(18 + 34 * t); p[1] = uint8_t(24 + 40 * t); p[2] = uint8_t(34 + 46 * t);
-        if (t > 0.68f) mix(p, 227, 32, 61, (t - 0.68f) * 2.2f);
-        if (float(y) < 0.12f * h && t > 0.55f) mix(p, 255, 240, 220, 0.85f);
+        // Wall: flat night-arena art by position, not by the old texture.
+        // Dark slate gradient, red LED ribbon near the top, two spotlight
+        // pools. The old truss, chevron and blue wall do not survive.
+        const float v = float(y) / h;
+        p[0] = uint8_t(16 + 26 * v); p[1] = uint8_t(20 + 30 * v); p[2] = uint8_t(28 + 38 * v);
+        if (v > 0.08f && v < 0.12f) {
+          p[0] = 227; p[1] = 32; p[2] = 61;
+          if ((x % 160) < 24) { p[0] = 255; p[1] = 255; p[2] = 255; }
+        }
+        for (float cx : {0.3f * w, 0.7f * w}) {
+          const float pool = 1.f - std::min(1.f, std::hypot(x - cx, y - 0.55f * h) / (0.22f * w));
+          if (pool > 0) {
+            p[0] = uint8_t(p[0] + 90 * pool); p[1] = uint8_t(p[1] + 90 * pool);
+            p[2] = uint8_t(p[2] + 100 * pool);
+          }
+        }
       }
     }
   }
 }
 
 // The favourite-team wall (artassets/playerbackgrounds/pb_*.big, one 1024x512
-// texture per team). Only the blue wall is repainted; the team logo and the
-// spotlight cones keep their colours, so the wall changes scene without
-// losing which team it is.
+// texture per team). Replaced outright with the flat night-arena scene:
+// dark slate, red LED ribbon, spotlight pools. The old blue wall and team
+// logo do not survive; the matchup tile above it is data, not art.
 void PaintWallImage(Image &img) {
+  const float w = float(img.w), h = float(img.h);
   for (unsigned y = 0; y < img.h; ++y) {
     for (unsigned x = 0; x < img.w; ++x) {
       auto p = img.at(x, y);
-      if (!p[3] || !(p[2] > p[0] + 40 && p[2] > p[1] + 20)) continue;
-      const float t = float((p[0] * 54 + p[1] * 183 + p[2] * 19) >> 8) / 255.f;
-      p[0] = uint8_t(18 + 34 * t); p[1] = uint8_t(24 + 40 * t); p[2] = uint8_t(34 + 46 * t);
-      if (t > 0.68f) {
-        const float m = (t - 0.68f) * 2.2f;
-        p[0] = uint8_t(227 * m + p[0] * (1.f - m));
-        p[1] = uint8_t(32 * m + p[1] * (1.f - m));
-        p[2] = uint8_t(61 * m + p[2] * (1.f - m));
+      if (!p[3]) continue;
+      const float v = float(y) / h;
+      p[0] = uint8_t(16 + 26 * v); p[1] = uint8_t(20 + 30 * v); p[2] = uint8_t(28 + 38 * v);
+      if (v > 0.08f && v < 0.12f) {
+        p[0] = 227; p[1] = 32; p[2] = 61;
+        if ((x % 160) < 24) { p[0] = 255; p[1] = 255; p[2] = 255; }
+      }
+      for (float cx : {0.3f * w, 0.7f * w}) {
+        const float pool = 1.f - std::min(1.f, std::hypot(x - cx, y - 0.55f * h) / (0.22f * w));
+        if (pool > 0) {
+          p[0] = uint8_t(p[0] + 90 * pool); p[1] = uint8_t(p[1] + 90 * pool);
+          p[2] = uint8_t(p[2] + 100 * pool);
+        }
       }
     }
   }
@@ -286,7 +312,7 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
     if (surface == Surface::Focus || surface == Surface::Arrow) {
       DrawFocus(entries, texture, layout, surface == Surface::Arrow);
     } else if (surface == Surface::SceneRink || surface == Surface::SceneWall ||
-               surface == Surface::SceneGlow) {
+               surface == Surface::SceneGlow || surface == Surface::SceneEmblem) {
       auto image = Decode(texture, layout);
       PaintScene(image, surface);
       Encode(texture, layout, image, 0, 0, layout.w, layout.h);
@@ -447,7 +473,7 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
          {"18", SceneWall}, {"19", SceneWall}, {"22", SceneWall}, {"84", SceneWall},
          {"30", SceneWall}, {"31", SceneWall}, {"34", SceneWall}, {"35", SceneWall},
          {"38", SceneWall}, {"39", SceneWall}, {"40", SceneWall}, {"43", SceneWall},
-         {"44", SceneWall}, {"50", SceneWall}, {"53", SceneWall}, {"57", SceneGlow},
+         {"44", SceneWall}, {"50", SceneEmblem}, {"53", SceneWall}, {"57", SceneGlow},
          {"66", SceneWall}, {"69", SceneWall}, {"72", SceneGlow}, {"78", SceneWall},
          {"81", SceneWall}, {"87", SceneWall}, {"90", SceneWall}, {"93", SceneWall},
          {"27", SceneGlow}, {"63", SceneGlow}, {"75", SceneGlow}, {"96", SceneGlow}},
