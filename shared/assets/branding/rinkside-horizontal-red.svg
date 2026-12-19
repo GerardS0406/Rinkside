@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 936 208" width="936" height="208" role="img" aria-labelledby="title">
+  <title id="title">RinkSide</title>
+  <g id="emblem" fill="#E3203D" transform="translate(96 104) scale(.56)">
+    <path d="M-20 150.6785 A152 152 0 0 1 -20 -150.6785 V-122.3765 A124 124 0 0 0 -20 122.3765 Z"/>
+    <path d="M-24 113.4901 A116 116 0 0 1 -24 -113.4901 V-86.7410 A90 90 0 0 0 -24 86.7410 Z"/>
+    <path transform="scale(-1 1)" d="M-20 150.6785 A152 152 0 0 1 -20 -150.6785 V-122.3765 A124 124 0 0 0 -20 122.3765 Z"/>
+    <path transform="scale(-1 1)" d="M-24 113.4901 A116 116 0 0 1 -24 -113.4901 V-86.7410 A90 90 0 0 0 -24 86.7410 Z"/>
+    <rect x="-11" y="-166" width="22" height="332" rx="2"/>
+    <circle r="26"/>
+  </g>
+  <g id="wordmark" fill="#E3203D" fill-rule="evenodd" transform="translate(232 60)">
+    <path d="M0 0H77C94 0 103 10 103 28V31C103 49 93 58 76 58H69L104 88H68L37 58H25V88H0ZM25 23V40H71Q78 40 78 33V30Q78 23 71 23Z"/>
+    <path d="M118 0H143V88H118Z"/>
+    <path d="M159 0H184L238 50V0H263V88H239L184 38V88H159Z"/>
+    <path d="M277 0H302V34L337 0H372L327 41L373 88H337L302 52V88H277Z"/>
+    <path d="M458 0V22H404Q398 22 398 28Q398 34 404 34H431C450 34 460 43 460 60C460 78 449 88 430 88H386L370 66H428Q435 66 435 59Q435 53 428 53H401C383 53 373 44 373 27C373 10 384 0 402 0Z"/>
+    <path d="M472 0H496V88H472Z"/>
+    <path d="M512 0H568C591 0 603 13 603 36V52C603 75 591 88 568 88H512ZM537 22V66H561C573 66 578 61 578 50V38C578 27 573 22 561 22Z"/>
+    <path d="M615 0H695V22H640V35H689V53H640V66H696V88H615Z"/>
+  </g>
+</svg>
