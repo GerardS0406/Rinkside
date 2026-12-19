@@ -1,5 +1,5 @@
 // Native ION menu artwork. Included by branding_assets.cpp after the BIG and XPR2 codecs.
-// Keep the original Apt movies, hit areas, text, team art and input glyphs.
+// Keep the original Apt movies, hit areas, text metrics and controller bindings.
 namespace native_menu {
 enum class Surface { Focus, Arrow, Accent, Panel, Fascia, Arena, Footer };
 struct Part {
@@ -12,6 +12,9 @@ Entry &Find(std::vector<Entry> &entries, std::string_view id) {
     if (!e.marker && e.name == id) return e;
   throw std::runtime_error("missing menu entry " + std::string(id));
 }
+
+#include "native_menu_detail.inc"
+#include "native_menu_fonts.inc"
 
 bool Enabled() {
   const char *value = std::getenv("NHL_NATIVE_MENU_THEME");
@@ -162,7 +165,8 @@ void TintDxt5(Bytes &texture, const Layout &layout, Surface surface) {
   }
 }
 
-Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts) {
+enum class Detail { None, Menu, Arena, Controls, Shapes };
+Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail detail = Detail::None) {
   auto entries = Parse(original);
   for (auto [id, surface] : parts) {
     auto &entry = Find(entries, id);
@@ -182,6 +186,29 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts) {
       Encode(texture, layout, image, 0, 0, layout.w, layout.h);
     }
     entry.bytes = std::move(texture);
+  }
+  if (detail == Detail::Menu) {
+    for (unsigned id : {7, 10, 13, 44, 47, 50, 53, 66, 94, 101, 107, 110, 113, 122, 126})
+      DoubleQuad(entries, id, {id + 1});
+    DoubleQuad(entries, 69, {70, 72, 79, 83});
+    DoubleQuad(entries, 74, {75, 77, 81, 85});
+    DoubleQuad(entries, 91, {92, 97});
+  } else if (detail == Detail::Arena) {
+    for (unsigned id : {27, 50, 53, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96})
+      DoubleQuad(entries, id, {id + 1});
+  } else if (detail == Detail::Shapes) {
+    for (unsigned id : {2, 4, 7, 16, 18, 20, 22, 25, 66, 74, 79})
+      DoubleQuad(entries, id, {id + 1});
+  } else if (detail == Detail::Controls) {
+    // Shared buttons, selectors, scrollbars and dialog artwork. Leave the
+    // multi-fill shapes and their atlases at the original scale.
+    for (unsigned id : {2, 5, 9, 26, 29, 32, 36, 41, 44, 57, 92, 96, 100, 104, 106, 108,
+                        118, 129, 132, 135, 139, 142, 145, 148, 151, 157, 160, 163, 167, 170,
+                        173, 177, 180, 184, 187, 190, 199, 202, 205, 224, 241, 250, 259, 262,
+                        265, 291, 294, 297, 300, 303, 307, 310, 315, 318, 321, 332, 335, 338,
+                        341, 344, 362, 375, 379, 382, 385, 389, 420, 423, 426, 434, 437, 440,
+                        443, 446, 449, 452, 455})
+      DoubleQuad(entries, id, {id + 1});
   }
   return Repack(original, entries);
 }
@@ -264,6 +291,17 @@ void PrepareMenuLogos(const std::filesystem::path &root, const std::filesystem::
 bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cache) {
   if (!Enabled()) return true;
   bool complete = true;
+  unsigned resource = 10237;
+  for (auto suffix : {"conbol", "hv", "med"}) {
+    const auto id = resource++;
+    const auto path = std::string("fe/ion/fonts/eahelveticaneue") + suffix + "-mod.ttf";
+    if (nhl::mods::Provides(path)) continue;
+    try {
+      Write(cache / path, WithLettering(Source(root, path), RawResource(id)));
+    } catch (const std::exception &e) {
+      REXLOG_WARN("[native-menu] {} kept: {}", path, e.what());
+    }
+  }
   try {
     PrepareTicker(root, cache);
   } catch (const std::exception &e) {
@@ -276,14 +314,14 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
     complete = false;
     REXLOG_WARN("[native-menu] main menu logo: {}", e.what());
   }
-  auto patch = [&](const char *path, std::initializer_list<Part> parts) {
+  auto patch = [&](const char *path, std::initializer_list<Part> parts, Detail detail = Detail::None) {
     try {
       // The main menu already has the RinkSide title in entry 118.
       const auto output = cache / path;
       const auto generated = std::filesystem::exists(output);
       const auto original = generated ? Read(output) : Source(root, path);
       if (nhl::mods::Provides(path)) return;
-      Write(output, Reskin(original, parts));
+      Write(output, Reskin(original, parts, detail));
     } catch (const std::exception &e) {
       complete = false;
       REXLOG_WARN("[native-menu] {} kept: {}", path, e.what());
@@ -292,10 +330,12 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
   using enum Surface;
   patch("fe/ion/game/components/menu.big",
         {{"33", Focus}, {"37", Arrow}, {"7", Accent}, {"10", Accent}, {"13", Accent},
-         {"50", Accent}, {"66", Panel}, {"69", Panel}, {"74", Panel}, {"126", Panel}});
+         {"50", Accent}, {"66", Panel}, {"69", Panel}, {"74", Panel}, {"126", Panel}}, Detail::Menu);
   patch("fe/ion/game/background/nhlmainmenubackground.big",
         {{"14", Fascia}, {"15", Fascia}, {"16", Fascia}, {"17", Fascia}, {"18", Fascia},
-         {"19", Fascia}, {"27", Arena}, {"63", Arena}, {"75", Arena}, {"96", Arena}});
+         {"19", Fascia}, {"27", Arena}, {"63", Arena}, {"75", Arena}, {"96", Arena}}, Detail::Arena);
+  patch("fe/ion/game/background/nhlshapes.big", {}, Detail::Shapes);
+  patch("fe/ion/external/ion_sports07/components/stdcontrols.big", {}, Detail::Controls);
   patch("fe/ion/game/background/nhlbluebackgroundcomponents.big", {{"2", Arena}});
   patch("fe/ion/game/background/nhlbackgroundcompressedcomponents.big",
         {{"5", Arena}, {"6", Arena}, {"7", Arena}, {"8", Arena}, {"15", Arena}, {"16", Arena}});

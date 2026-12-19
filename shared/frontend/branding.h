@@ -39,6 +39,8 @@ std::shared_ptr<const std::vector<uint8_t>> GmcIceLogo(const std::vector<uint8_t
 enum class IcePartner { kNone, kZamboni, kRinkSide };
 std::shared_ptr<const std::vector<uint8_t>> IcePartnerLogo(const std::vector<uint8_t> &rx2, IcePartner partner);
 bool NativeMenuThemeEnabled();
+std::shared_ptr<const std::vector<uint8_t>> MenuLogo(std::string_view path,
+                                                    const std::filesystem::path &host);
 // Native menu artwork for Xbox face buttons or PlayStation controls. Sony uses
 // RinkSide's artwork for face buttons, Start, Back and Guide,
 // shoulders, triggers and sticks relettered (L1, R2, L, ...). nullptr for an icon that stays (the

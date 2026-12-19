@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <list>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -185,7 +186,7 @@ std::vector<Entry> Parse(const Bytes &input) {
     throw std::runtime_error("unexpected BIG directory size");
   return entries;
 }
-Bytes Resource(unsigned id) {
+Bytes RawResource(unsigned id) {
   auto module = GetModuleHandleW(nullptr);
   auto resource =
       FindResourceW(module, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
@@ -194,9 +195,14 @@ Bytes Resource(unsigned id) {
   const auto size = SizeofResource(module, resource);
   const auto data = static_cast<const uint8_t *>(
       LockResource(LoadResource(module, resource)));
-  if (!data || (size != 512 * 512 && size != 512 * 256))
-    throw std::runtime_error("Rinkside BC3 resource size invalid");
+  if (!data || !size) throw std::runtime_error("empty RinkSide resource");
   return Bytes(data, data + size);
+}
+Bytes Resource(unsigned id) {
+  auto bytes = RawResource(id);
+  if (bytes.size() != 512 * 512 && bytes.size() != 512 * 256)
+    throw std::runtime_error("Rinkside BC3 resource size invalid");
+  return bytes;
 }
 // Byte offset of element (x, y) in an Xbox 360 tiled 2D texture: pitch in
 // elements (blocks for DXT), 2^log2_bytes bytes per element. Same equation as
@@ -634,6 +640,33 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 #include "online/client/spectating/spectate_state_assets.inc"
 
 bool NativeMenuThemeEnabled() { return native_menu::Enabled(); }
+
+// Keep recently viewed logos in RAM. Prebuilding every team in every format
+// would create hundreds of megabytes of extra files on every install.
+std::shared_ptr<const Bytes> MenuLogo(std::string_view path, const std::filesystem::path &host) {
+  if (!NativeMenuThemeEnabled() || nhl::mods::Provides(path)) return {};
+  using Cached = std::pair<std::filesystem::path, std::shared_ptr<const Bytes>>;
+  static std::list<Cached> recent;
+  static std::mutex mutex;
+  {
+    std::lock_guard lock(mutex);
+    for (auto it = recent.begin(); it != recent.end(); ++it) {
+      if (it->first != host) continue;
+      recent.splice(recent.begin(), recent, it);
+      return recent.front().second;
+    }
+  }
+  std::shared_ptr<const Bytes> logo;
+  try {
+    logo = std::make_shared<Bytes>(native_menu::LogoArt(Read(host)));
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[native-menu] {} kept: {}", path, e.what());
+  }
+  std::lock_guard lock(mutex);
+  recent.emplace_front(host, logo);
+  if (recent.size() > 40) recent.pop_back();
+  return logo;
+}
 
 namespace {
 // What the generated files were made from and what was made: this exe (its code
