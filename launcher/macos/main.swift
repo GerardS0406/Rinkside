@@ -86,67 +86,35 @@ func localAddresses() -> String {
     return ips.isEmpty ? "" : "\n\nThis Mac  " + ips.joined(separator: "  ·  ")
 }
 
-// Keep credentials in the launcher. The game needs only the short-lived
-// game ticket and the two names the server uses for display and identity.
-final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
+struct Session {
+    let account: GameIdentity
+    let service: RinkSideService
+    let host: String
+    let port: UInt16
+    let roster: URL?
 }
-
-struct ServerLogin: Decodable {
-    let username: String
-    let id_name: String
-    let token: String
-}
-struct GameTicket: Decodable { let ticket: String }
-struct GameIdentity {
-    let name: String
-    let id: String
-    let ticket: String
-}
-
-func requestIdentity(server: URL, name: String, password: String) async throws -> GameIdentity {
-    let config = URLSessionConfiguration.ephemeral
-    config.timeoutIntervalForResource = 15
-    config.urlCredentialStorage = nil
-    let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
-    defer { session.invalidateAndCancel() }
-    func post<T: Decodable>(_ route: String, _ fields: [String: String], token: String? = nil) async throws -> T {
-        var request = URLRequest(url: server.appendingPathComponent(route))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        request.httpBody = try JSONEncoder().encode(fields)
-        let (data, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw URLError(.userAuthenticationRequired)
-        }
-        return try JSONDecoder().decode(T.self, from: data)
-    }
-    let login: ServerLogin = try await post("api/login", ["username": name, "password": password])
-    let result: GameTicket = try await post("api/game-ticket", ["platform": "macos", "version": "0.2"],
-                                            token: login.token)
-    guard login.username.caseInsensitiveCompare(name) == .orderedSame,
-          login.id_name.range(of: "^[A-Za-z0-9_]{1,15}$", options: .regularExpression) != nil,
-          (1...64).contains(result.ticket.utf8.count), !result.ticket.utf8.contains(0) else {
-        throw URLError(.cannotParseResponse)
-    }
-    return GameIdentity(name: login.username, id: login.id_name, ticket: result.ticket)
-}
+var onlineSession: Session?
+var chosenGame: URL?
 
 @MainActor
-func signIn(server: URL, name: String, password: String) -> GameIdentity? {
+func signIn(server: URL, name: String, password: String, game: URL? = nil) -> Session? {
+    let service = RinkSideService(server)
     let wait = NSAlert()
-    wait.messageText = "Signing in to RinkSide…"
+    wait.messageText = game == nil ? "Signing in to RinkSide…" : "Checking the release and online roster…"
     wait.informativeText = server.absoluteString
     wait.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-    var result: Result<GameIdentity, Error>?
+    var result: Result<Session, Error>?
     let task = Task {
-        do { result = .success(try await requestIdentity(server: server, name: name, password: password)) }
-        catch { result = .failure(error) }
+        do {
+            var roster: URL?
+            if let game {
+                roster = try await service.prepare(game: game, cache: profile.appendingPathComponent("Rosters"))
+            }
+            try Task.checkCancellation()
+            wait.messageText = "Signing in to RinkSide…"
+            let account = try await service.login(name, password)
+            result = .success(Session(account: account, service: service, host: server.host!, port: 47801, roster: roster))
+        } catch { result = .failure(error) }
     }
     let modal = NSApp.beginModalSession(for: wait.window)
     while result == nil && NSApp.runModalSession(modal) == .continue {
@@ -217,16 +185,55 @@ func chooseServer() -> String? {
             message.runModal()
             continue
         }
-        let identity = signIn(server: server, name: name, password: password.stringValue)
+        let login = signIn(server: server, name: name, password: password.stringValue)
         password.stringValue = ""
-        guard let identity else { continue }
-        setenv("NHL_ONLINE", "1", 1)
-        setenv("NHL_ONLINE_SERVER", ip, 1)
-        setenv("NHL_ONLINE_TUNNEL", ip + ":" + String(number), 1)
-        setenv("NHL_PROFILE_NAME", identity.name, 1)
-        setenv("NHL_ONLINE_TICKET", identity.ticket, 1)
-        setenv("NHL_PROFILE_ID", identity.id, 1)
-        return "Private Servers/" + ip + "/" + identity.id.lowercased()
+        guard let login else { continue }
+        onlineSession = Session(account: login.account, service: login.service, host: ip, port: number, roster: nil)
+        return "Private Servers/" + ip + "/" + login.account.id.lowercased()
+    }
+    return nil
+}
+
+@MainActor
+func chooseCommunity() -> String? {
+    let panel = NSAlert()
+    panel.messageText = "Play Online"
+    panel.informativeText = "Sign in to play.zamboni.gg with your RinkSide account. This experimental Mac port checks the online roster and sends a hashed device ID for RinkSide moderation. Your password isn’t saved."
+    let username = NSTextField()
+    username.placeholderString = "RinkSide username"
+    username.setAccessibilityLabel("RinkSide username")
+    let password = NSSecureTextField()
+    password.placeholderString = "Password"
+    password.setAccessibilityLabel("Password")
+    let fields = NSStackView(views: [username, password])
+    fields.orientation = .vertical
+    fields.alignment = .leading
+    for field in [username, password] {
+        field.widthAnchor.constraint(equalToConstant: 300).isActive = true
+    }
+    fields.frame = NSRect(x: 0, y: 0, width: 300, height: 60)
+    panel.accessoryView = fields
+    panel.addButton(withTitle: "Sign In and Play")
+    panel.addButton(withTitle: "Back").keyEquivalent = "\u{1b}"
+    panel.window.initialFirstResponder = username
+    while panel.runModal() == .alertFirstButtonReturn {
+        let name = username.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !password.stringValue.isEmpty else {
+            let alert = NSAlert()
+            alert.messageText = "Enter your RinkSide username and password."
+            alert.runModal()
+            continue
+        }
+        do {
+            let game = try chooseGame()
+            let login = signIn(server: community, name: name, password: password.stringValue, game: game)
+            password.stringValue = ""
+            if let login {
+                chosenGame = game
+                onlineSession = login
+                return "Online/" + login.account.id.lowercased()
+            }
+        } catch { NSAlert(error: error).runModal() }
     }
     return nil
 }
@@ -243,8 +250,10 @@ func chooseMode() -> String? {
     NSApp.activate(ignoringOtherApps: true)
     let launcher = NSAlert()
     launcher.messageText = "RinkSide"
-    launcher.informativeText = "Play locally, connect to a second player or join a private RinkSide server. Multiplayer is experimental."
+    launcher.informativeText = "Apple Silicon  •  RinkSide \(rinkSideRelease)\nChoose Play Online for RinkSide matchmaking."
+    launcher.addButton(withTitle: "Play Online…")
     launcher.addButton(withTitle: "Play Offline")
+    launcher.addButton(withTitle: "Live Lobbies…")
     launcher.addButton(withTitle: "Direct Play…")
     launcher.addButton(withTitle: "Private Server…")
     launcher.addButton(withTitle: "Quit").keyEquivalent = "\u{1b}"
@@ -267,9 +276,15 @@ func chooseMode() -> String? {
     panel.window.initialFirstResponder = address
     while true {
         switch launcher.runModal() {
-        case .alertFirstButtonReturn: return nil
-        case .alertSecondButtonReturn: break
+        case .alertFirstButtonReturn:
+            if let name = chooseCommunity() { return name }
+            continue
+        case .alertSecondButtonReturn: return nil
         case .alertThirdButtonReturn:
+            showLobby()
+            continue
+        case NSApplication.ModalResponse(rawValue: 1003): break
+        case NSApplication.ModalResponse(rawValue: 1004):
             if let name = chooseServer() { return name }
             continue
         default: exit(0)
@@ -298,7 +313,7 @@ func chooseMode() -> String? {
 do {
     try files.createDirectory(at: profile, withIntermediateDirectories: true)
     let mode = MainActor.assumeIsolated { chooseMode() }
-    let game = try chooseGame()
+    let game = try chosenGame ?? chooseGame()
     let profile = env["RINKSIDE_PROFILE"] == nil
         ? mode.map { profile.appendingPathComponent($0) } ?? profile : profile
     try files.createDirectory(at: profile, withIntermediateDirectories: true)
@@ -314,11 +329,9 @@ do {
         throw CocoaError(.fileWriteNoPermission)
     }
     // Two guest refresh ticks per replay frame, as in the 60 fps game setting.
-    setenv("REX_UI_VIDEO_MODE_REFRESH_RATE", "120", 0)
-    setenv("XE_METAL_RESOLVE_COMMIT_MIN_DRAWS", "96", 0)
-    setenv("XE_METAL_RESOLVE_WATCH_SCOPE", "range", 0)
-    setenv("XE_METAL_DEFER_RESOLVE_READBACK", "1", 0)
-    setenv("XE_METAL_ARCHIVE_SAVE_INTERVAL_S", "30", 0)
+    let graphics = ["REX_UI_VIDEO_MODE_REFRESH_RATE": "120", "XE_METAL_RESOLVE_COMMIT_MIN_DRAWS": "96",
+                    "XE_METAL_RESOLVE_WATCH_SCOPE": "range", "XE_METAL_DEFER_RESOLVE_READBACK": "1",
+                    "XE_METAL_ARCHIVE_SAVE_INTERVAL_S": "30"]
     let args = [
         executable, "--app.root=\(profile.path)", "--app.cache_root=\(profile.path)/cache",
         "--app.user_root=\(profile.path)/user", "--title.game_root=\(game.path)",
@@ -329,6 +342,37 @@ do {
         "--gpu.metal.gpu_allow_invalid_fetch_constants=true",
         "--ui.title=RinkSide", "--ui.window_width=640", "--ui.window_height=360"
     ]
+    if let session = onlineSession {
+        var environment = env.merging(graphics) { existing, _ in existing }
+        for key in environment.keys where key.hasPrefix("NHL_NETPLAY") || key.hasPrefix("NHL_ONLINE") {
+            environment.removeValue(forKey: key)
+        }
+        environment["NHL_ACCOUNT_TOKEN"] = nil
+        environment["NHL_ONLINE"] = "1"
+        environment["NHL_ONLINE_SERVER"] = session.host
+        environment["NHL_ONLINE_TUNNEL"] = session.host + ":" + String(session.port)
+        environment["NHL_MATCH_SERVER"] = session.service.server.absoluteString
+        environment["NHL_PROFILE_NAME"] = session.account.name
+        environment["NHL_PROFILE_ID"] = session.account.id
+        environment["NHL_ONLINE_TICKET"] = session.account.ticket
+        environment["NHL_RINKSIDE_VERSION"] = rinkSideRelease
+        environment["NHL_RINKSIDE_PLATFORM"] = "macos"
+        environment["RINKSIDE_ROSTER_ROOT"] = session.roster?.path
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: executable)
+        child.arguments = Array(args.dropFirst())
+        child.environment = environment
+        child.currentDirectoryURL = profile
+        child.terminationHandler = { _ in DispatchQueue.main.async { NSApp.terminate(nil) } }
+        try child.run()
+        MainActor.assumeIsolated {
+            let panel = CommunityWindow(identity: session.account, service: session.service)
+            NSApp.delegate = panel
+            withExtendedLifetime(panel) { NSApp.run() }
+        }
+        exit(child.terminationStatus)
+    }
+    for (key, value) in graphics { setenv(key, value, 0) }
     var argv = args.map { strdup($0) } + [nil]
     execv(executable, &argv)
     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

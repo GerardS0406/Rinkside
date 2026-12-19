@@ -86,6 +86,35 @@ window and use the keyboard.
 | 1 and 3 | Left and right triggers |
 | Return and Tab | Start and Back |
 
+## RinkSide matchmaking
+
+Choose **Live Lobbies** to see the current public rooms, member names,
+search queues and matches at [RinkSide](https://zamboni.gg/rinkside/#lobbies).
+Room membership can overlap with a match. A room count is not a count of
+players waiting for a game.
+
+Choose **Play Online** and sign in with an existing RinkSide username and
+password. The launcher connects to `https://play.zamboni.gg` over HTTPS.
+It checks the release and downloads the latest roster when necessary.
+It verifies the pack, original files and reconstructed files with SHA-256
+and stages the result under `RinkSide Mac/Rosters/<digest>`. The game mounts
+this roster ahead of the installed pack and skips optional mod folders.
+Offline saves and the original files stay in place. The Mac version follows
+the upstream gameplay release used to build this port. The server may require
+an update when that release changes.
+
+For moderation the launcher sends a truncated hash of the Mac platform UUID
+to the official service on sign-in and game ticket requests. The password
+and account token are not stored on disk. The launcher retains the session
+token in memory and passes the game a short-lived ticket. Online saves go
+under `RinkSide Mac/Online/<account>`. Click the launcher in the Dock to
+reopen the companion window with live lobbies and community chat. The chat
+is public to signed-in accounts. Private team chat is separate.
+
+Use **Play → Online → Online Versus Play → Ranked Quick Match** in the game.
+Public Windows interoperability still needs a live test with two accounts.
+The public release check alone does not guarantee admission to matchmaking.
+
 ## Online Versus on a private server
 
 This path uses the same login, game ticket, UDP tunnel, Blaze matchmaking
@@ -197,15 +226,18 @@ remains unverified.
 ## Data and feature coverage
 
 The game opens files through read-only host mounts. Enabled local mod folders
-take priority in reverse load order, then the installed `_mods` pack, then
+take priority offline in reverse load order, then the installed `_mods` pack, then
 `_compiled`. Directory contents merge by filename. The guest cache has its
 own writable directory. The league switch uses `_mods/db/teams32.txt` and
 `_mods/db/nhlng.db`. Use a matched roster and art pack. A stock installation
 leaves the game in its 30-team mode.
 
-Two native Mac processes have played Boston at Anaheim through private
-Ranked Quick Match on loopback. This exercised login, the roster check,
-matchmaking, team selection and live gameplay. It did not exercise remote
+Two native Mac processes reached live gameplay through private Ranked
+Quick Match on loopback. Both used the same roster reconstructed from
+the public service. The test exercised login, roster checks, the verified
+UDP tunnel, matchmaking and team selection. A separate test exercised
+the companion window with private server chat and lobby data.
+These tests did not exercise remote
 latency, a Windows peer, a complete match or persistent results. Servers
 that enforce a supported release or machine ID may decline this experimental
 build. Public matchmaking, invites, voice, spectating, GM Connected, HUT
@@ -216,6 +248,18 @@ Online options may still appear in the original menus. Leave existing saves
 in their original profile. Test franchise play with a new save.
 
 ## Verification
+
+To check the public service without signing in, run the following from the
+checkout. This reads the release, reconstructs and rechecks the roster in a
+temporary folder and prints live room counts. It does not post chat or join
+a queue.
+
+```sh
+swiftc -target arm64-apple-macos15.0 launcher/macos/Online.swift \
+  launcher/macos/Community.swift tools/e2e/macos_online.swift -o out/check-online
+out/check-online "$PWD/out/game"
+```
+
 
 Run `python3 tools/e2e/macos_smoke.py` from the checkout. It checks code signing
 and ARM64 slices, launches the packaged client, presses A through an SDL virtual

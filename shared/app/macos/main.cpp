@@ -126,10 +126,16 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     std::filesystem::create_directories(user, error);
     if (error) return std::unexpected(rex::Error(rex::ErrorCategory::kIO, error.message()));
     nhl::language::Initialize(user);
-    nhl::mods::Scan(game);
-    nhl::mods::ApplyDataPatches(title.GetMembase().GetBase());
-    nhl_gmc32_roster(std::filesystem::is_regular_file(game / "_mods/db/teams32.txt") &&
-                     std::filesystem::is_regular_file(game / "_mods/db/nhlng.db"));
+    // Keep local data patches and optional mod folders out of public matchmaking.
+    const char* installed = std::getenv("RINKSIDE_ROSTER_ROOT");
+    const bool online_roster = installed && *installed;
+    if (!online_roster) {
+      nhl::mods::Scan(game);
+      nhl::mods::ApplyDataPatches(title.GetMembase().GetBase());
+    }
+    const auto roster = online_roster ? std::filesystem::path(installed) : game / "_mods";
+    nhl_gmc32_roster(std::filesystem::is_regular_file(roster / "db/teams32.txt") &&
+                     std::filesystem::is_regular_file(roster / "db/nhlng.db"));
 
     // Each cache: resource directory is a read-only union. Mods win individual
     // files without hiding unmodified siblings in the installed pack or disc.
@@ -137,6 +143,10 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     nhl::branding::PrepareAssets(game / "_compiled", generated);
     auto roots = nhl::mods::FileRoots();
     roots.insert(roots.begin(), generated);
+    if (online_roster) {
+      roots.push_back(roster);
+      REXLOG_INFO("[macOS] Loaded online roster {}", roster.filename().string());
+    }
     roots.push_back(game / "_mods");
     roots.push_back(game / "_compiled");
     std::map<std::string, std::vector<std::filesystem::path>> directories;

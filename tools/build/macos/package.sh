@@ -25,7 +25,7 @@ for size in 16 32 128 256 512; do
     fi
 done
 iconutil -c icns "$icons" -o "$contents/Resources/RinkSide.icns"
-xcrun swiftc -O -target arm64-apple-macos15.0 launcher/macos/main.swift -o "$bin/RinkSide"
+xcrun swiftc -O -target arm64-apple-macos15.0 launcher/macos/*.swift -o "$bin/RinkSide"
 # ReXGlue discovers its driver modules beside the running executable.
 cp "$build/nhllegacy" "$build"/librex*.dylib "$build/libSDL3.0.dylib" \
    "$METAL_TOOLS/lib/libdxilconv.dylib" "$METAL_TOOLS/converter/lib/libmetalirconverter.dylib" "$bin/"

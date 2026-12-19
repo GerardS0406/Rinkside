@@ -8,6 +8,7 @@
 #include "online/client/profile/name_tags.h"
 #include "online/client/spectating/spectate_ui_assets.h"
 #endif
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -97,6 +98,13 @@ Bytes Source(const std::filesystem::path &root, const std::filesystem::path &rel
       g_inputs->push_back(mod_root / rel);
   if (const auto mod = nhl::mods::Find(RelText(rel)))
     return Read(*mod);
+#ifdef __APPLE__
+  if (const auto* roster = std::getenv("RINKSIDE_ROSTER_ROOT"); roster && *roster) {
+    const auto file = std::filesystem::path(roster) / rel;
+    if (g_inputs) g_inputs->push_back(file);
+    if (std::filesystem::is_regular_file(file)) return Read(file);
+  }
+#endif
   const auto mod = root.parent_path() / "_mods" / rel;
   if (g_inputs)
     g_inputs->push_back(mod); // a mod added later changes the source too
