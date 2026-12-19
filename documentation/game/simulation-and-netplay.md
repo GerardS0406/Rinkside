@@ -92,6 +92,7 @@ A guest function can have only one `REX_FUNC` / `REX_HOOK_RAW` definition, so se
 | `sub_83462E58` | NHLCameras vfn 0x280: "cut-in camera live" | `online/client/netplay/sim_camera_gate.cpp` | Sim |
 | `sub_834C6C90` | pre-faceoff cut-in creation | `online/client/netplay/sim_camera_gate.cpp` | Sim |
 | `sub_83462FE0` | NHLCameras vfn 0x1E8: requested (profile) camera id | `online/client/netplay/sim_camera_gate.cpp` | Sim |
+| `sub_83487298` | hybrid icing race after the goal-line crossing | `shared/gameplay/hybrid_icing.cpp` | Sim |
 | `sub_834665C0`, `sub_83468230`, `sub_83468D50`, `sub_834677A0`, `sub_83467988`, `sub_83454C70`, `sub_83454748` | camera director functions | `shared/gameplay/camera_director_lock.cpp` | Sim and render |
 | `sub_834469B0`, `sub_83447300`, `sub_83447C50` | shootout camera updates 1/2/3 | `shared/gameplay/shootout_camera.cpp` | Camera update, not sim state (thread inferred: render) |
 | `sub_8331B508`, `sub_83311140`, `sub_8330BEA0`, `sub_83384D08`, `sub_83322870`, `sub_833CCE18`, `sub_833CC3E0`, `sub_833FAE30`, `sub_829B3BB8`, `sub_83311BA8`, `sub_8331E470`, `sub_833C25B8`, `sub_8331A180`, `sub_83324440` | overtime, penalty box, lines | `shared/gameplay/overtime.cpp` | Sim (except `sub_829B3BB8`: HUD text, UI) |
@@ -279,7 +280,7 @@ Vulkan build only (alongside `shared/input/input_block.cpp`). Every override pas
 
 ---
 
-## 6. Rules: overtime, EASHL 3 on 3, pro unlocks
+## 6. Rules: overtime, EASHL 3 on 3, pro unlocks, hybrid icing
 
 ### 6.1 `shared/gameplay/overtime.cpp`
 
@@ -315,6 +316,61 @@ All open from the start; UI-side (frontend), but values are saved with the pro.
 - `sub_82A392B0(level, ?, full, out[3])`: total XP is `kPoolXp` per category when `full`, a level adds none.
 - `sub_82ABC138`: before the Edit Attributes table fills (owner at `*0x83BC8564`, 6 positions), pools in `(0, 1000000)` and not 2500 are set to 2500.
 - Hockey Shop: unlock store singleton at 0x82BDD2D0 (163 boost-type entries, 132 other items). Answers "unlocked": `sub_82BC2B48(store, item)` (0..162), `sub_82BC2B98(store, type, slot)` (always 1), `sub_82BC2238(store, item)` (0..131). The equipped-boost check `sub_82958E68` is therefore satisfied.
+
+---
+
+### 6.3 Hybrid icing
+
+`shared/gameplay/hybrid_icing.cpp` replaces the race decision in `sub_83487298`. The caller
+at 834877B0 checks the Hybrid setting, icing eligibility and goal-line crossing first.
+Other modes, shorthanded exemptions, touches and goalie waivers stay with the game.
+
+The original comparison subtracted `gAIRules_Hybrid_DefenceTolerance` from the defender's
+pickup tick. With the default six ticks, an attacker arriving at tick 20 lost to a defender
+arriving at tick 25. The new comparison waves off any strictly earlier offensive arrival.
+Equal pickup ticks go to the defense.
+
+`shared/gameplay/hybrid_icing.h` reads the following forecasts from the simulation.
+
+- The world at 83C1E89C points to the AI manager at offset 0x1A8. Its +0x20 module
+  holds the puck path at +0x30 and 14 player entries at +0xF40. The 150 positions
+  from 835E1D00 include slowing down and bouncing off the boards.
+- For each active non-goalie, compare the playable puck's 3D position on each tick
+  with the skater's projected centre and pickup radius from the manager's +0x1C module.
+  The first 60 samples account for skating momentum. After tick 59 the radius expands
+  at that skater's predicted speed. There is no extra stick-length adjustment.
+  Beyond the puck path, use the guest's long-range estimate. If skating predictions
+  are unavailable, compare the selected pair's pickup times. Without a usable race,
+  defer to the original routine.
+- Decide once either team's fastest skater reaches the line through the faceoff dots,
+  20 feet from the goal line. Body position approximates skate position. For a rim
+  returning up ice, being within 20 feet of the puck also qualifies. This works on
+  both wings without the original signed lateral test. The game signals pending or
+  waved off via `sub_83484E60` and calls icing via `sub_83484AA0`.
+
+#### Verification
+
+From a VS developer command prompt in the repo root, run the following.
+
+```bat
+if not exist out\hybrid-icing mkdir out\hybrid-icing
+cl /nologo /std:c++20 /EHsc /W4 /WX /O2 /fp:strict /I. /Foout\hybrid-icing\test.obj /Feout\hybrid-icing\test.exe tools\tests\test_hybrid_icing.cpp
+out\hybrid-icing\test.exe > out\hybrid-icing\checks.txt
+type out\hybrid-icing\checks.txt
+```
+
+The controlled forecasts exercise 91 cases. Check these failure modes when changing the rule.
+
+- Teams, ends or wings reversed, a trailing skater with more momentum, a skater moving
+  away, a one-tick win lost to the stock tolerance, or a tie waved off.
+- A stationary-puck shortcut, direction changes off the boards, a puck above playable
+  height, and a race beyond the skater or puck forecast.
+- An inactive player or goalie winning, a missed extra skater, or an early decision
+  from a slower teammate. Check co-leaders, both sides of the dots and returning rims.
+- Missing players, invalid pointers, disabled predictions, incomplete time estimates,
+  a stale phase or an invalid shooting side. Check the fallback for the same tie rule.
+- In game, check the pending signal, wave-off and whistle, and that unrelated modes and
+  goalie waivers still work. For lockstep, both peers need the same simulation code.
 
 ---
 

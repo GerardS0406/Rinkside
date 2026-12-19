@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**Count: 611 unique function addresses** (593 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
+**Count: 614 unique function addresses** (596 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -654,7 +654,10 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83478358` | sub_83478358 | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `834784D8` | sub_834784D8 | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `83481650` | sub_83481650(rules, player, penalty type): the game misconduct a major brings (32) or 0. | hooked | online/match_rules.cpp | session setup |
+| `83484AA0` | Call icing and start the stoppage. | called / referenced in code | shared/gameplay/hybrid_icing.cpp | sim (lockstep-sensitive) |
+| `83484E60` | Signal pending icing or a wave-off. | called / referenced in code | shared/gameplay/hybrid_icing.cpp | sim (lockstep-sensitive) |
 | `83485BD0` | Its caller (sub_83485BD0) ORs that into the penalty's flags, and the misconduct ejects the player: in EASHL a human who sat out a 5-minute major never came back and an AI took his place. | named in comments only | online/match_rules.cpp | session setup |
+| `83487298` | Compare hybrid icing pickup ticks after goal-line crossing. | hooked | shared/gameplay/hybrid_icing.cpp | sim (lockstep-sensitive) |
 | `834C6C90` | vfn 0x1E8: the requested (profile) camera id. sub_834C6C90 only tests it against 5/0xB. | hooked | online/observer_camera.cpp, sim_camera_gate.cpp | mixed render/sim threads |
 | `834C6388` | ScriptsManager presentation step; reads stopwatch delta and advances the script timeline. Direct caller in generated code: `sub_834D50D8`. The clock hook uses stream time only with the online input queue and rebases +0x580 when switching clock domains. | hooked | det_clock.cpp | presentation (lockstep-sensitive) |
 | `834D1F98` | sub_834D1F98(this): ScriptsManager constructor, run at match load (sub_828AD098 -> sub_834D22C0). | hooked | det_clock.cpp | sim (lockstep-sensitive) |
