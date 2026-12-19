@@ -307,6 +307,15 @@ The game reads a roster save (`<xuid>/454109EC/00000001/ROSTER <time>/ROSTER <ti
 - The game's load then re-sorts the roster entries and tidies the roster's own inconsistencies (free agents under contract, some lines), as it does for any roster.
 - Test: `tools/tests/test_old_roster_upgrade.ps1 -Exe <build> -GameRoot <game with the 32-team roster> -PuckPeak <checkout>` (results in `out/test-old-roster-upgrade`), checks with `tools/content/verify_roster_upgrade.py`.
 
+### 6.2 Roster saves from before a content update: `RefitRoster` (same files)
+
+The game sizes some tables of a roster save from the rows the roster lists, so a roster pack that adds rows changes the save size, and every roster saved before it shows "<save> appears to be damaged and cannot be used". 0.33.12's jersey pack (`tools/content/jersey_pack.py`) did this: `wgjx` (stockteamjerseys) went from 787 to 987 rows, so its room went from 843 to 1043; `vbHh` (stockteamequipmenttable, gear colours) went from 6000 to 6054 rows, so its room went from 6000 to 11880. The section went from 2,697,760 to 2,911,040 bytes.
+
+- At boot, after `ConvertSavesForPwhl`, `save_migration.cpp` `RefitRosterSaves` takes every roster save whose section is not the game's. When `IsOtherRoom` holds (the game's tables and fields, another room), `RefitRoster` rebuilds the save on the game's export: every table's records byte for byte, with its deleted-row chain (header 0x18..0x1B). The exceptions are `wgjx` and `vbHh`, which are game content and come from the game's roster: the saved copies list the old jerseys, and six Hometown Remix rows now point at the pack's versions. It is then deflated, `Rewrap`ped and written back the way the 32-team upgrade does it, and the original is kept in `roster-backups` (`.2` when that name is taken). Log: `[roster] <save>: saved with other content, upgraded (<old> -> <new> bytes; jerseys and gear colours from the game; ...)`. A save that is still another size is logged as `a roster save of another size (...), left as it is`.
+- The PWHL converter (`offline/pwhl/save_convert.cpp`) skips roster saves already at the game's size. Its built-in layout is 0.33.7's (`wgjx` room 843), so otherwise it would reject every roster saved on newer content, every boot.
+- Season, Be a GM and Be a Pro saves hold neither table, so this pass doesn't touch them.
+- Test: `tools/tests/test_roster_refit.ps1 -Exe <build> -GameRoot <new content> -OldGameRoot <content before> -PuckPeak <checkout>` (results in `out/test-roster-refit`). It makes a save on the old content through the game's own passes, boots on the new content, and checks it with `tools/content/verify_roster_refit.py`. 2026-12-19, 0.33.11 -> 0.33.12 roster packs: PASS.
+
 ---
 
 ## 7. `online/client/profile/account.h/.cpp` (`nhl::account`)
