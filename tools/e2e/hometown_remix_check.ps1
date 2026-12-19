@@ -15,6 +15,9 @@ param(
     [int]$Pick = -1,
     [int]$Presses = 15,
     [string]$Step = "DOWN",   # one jersey on, home side (d-pad; the right stick does nothing here)
+    [int]$TeamSteps = 0,      # presses of -TeamKey on Select Teams first (another home team)
+    [string]$TeamKey = "RIGHT",
+    [string]$Side = "",       # d-pad keys (comma list) on Select Jerseys before the survey ("RIGHT,RIGHT": the controller to the home side)
     [string]$Tag = ""
 )
 $ErrorActionPreference = "Stop"
@@ -57,8 +60,11 @@ while ((LastDraws) -lt 85) {
     Start-Sleep -Seconds 5
 }
 Send @("wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A", "wait 8000",
-       "shot 01_main_menu", "A", "wait 5000", "A", "wait 8000", "shot 02_teams", "A", "wait 10000", "shot jersey_00",
-       "mark jerseys")
+       "shot 01_main_menu", "A", "wait 5000", "A", "wait 8000", "shot 02_teams")
+$team = @(); if ($TeamSteps) { $team += @("wait 4000") }   # the screen drops input while it opens
+for ($i = 1; $i -le $TeamSteps; $i++) { $team += @($TeamKey, "wait 1200") }
+$side = @(); foreach ($k in ($Side -split "," | Where-Object { $_ })) { $side += @($k, "wait 1500") }
+Send ($team + @("shot 02_team_picked", "A", "wait 10000") + $side + @("shot jersey_00", "mark jerseys"))
 $jersey = @()
 for ($i = 1; $i -le $Presses; $i++) { $jersey += @($Step, "wait 1500", ("shot jersey_{0:D2}" -f $i)) }
 Send ($jersey + @("mark surveyed"))
@@ -72,7 +78,7 @@ Write-Host "[hometown] Select Jerseys surveyed ($Presses presses)"
 if ($Pick -lt 0) { $p.Kill(); Write-Host "[hometown] PASS (survey): $run"; exit 0 }
 # Back to the first jersey: the list has Presses+1 shots; go round to the pick.
 $steps = @(); for ($i = 0; $i -lt $Pick; $i++) { $steps += @($Step, "wait 1200") }
-Send (@("B", "wait 6000", "A", "wait 10000", "shot picked_00") + $steps + @("shot picked", "A", "wait 20000", "A",
+Send (@("B", "wait 6000") + $team + @("A", "wait 10000") + $side + @("shot picked_00") + $steps + @("shot picked", "A", "wait 20000", "A",
       "wait 30000", "START", "wait 15000", "A", "wait 2000", "A", "wait 15000", "shot ice_01", "wait 6000",
       "shot ice_02", "wait 6000", "shot ice_03", "wait 6000", "shot ice_04", "mark done"))
 $end = (Get-Date).AddSeconds(300)
