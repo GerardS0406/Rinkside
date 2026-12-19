@@ -186,7 +186,7 @@ std::vector<Entry> Parse(const Bytes &input) {
     throw std::runtime_error("unexpected BIG directory size");
   return entries;
 }
-Bytes RawResource(unsigned id) {
+Bytes Resource(unsigned id) {
   auto module = GetModuleHandleW(nullptr);
   auto resource =
       FindResourceW(module, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
@@ -195,14 +195,9 @@ Bytes RawResource(unsigned id) {
   const auto size = SizeofResource(module, resource);
   const auto data = static_cast<const uint8_t *>(
       LockResource(LoadResource(module, resource)));
-  if (!data || !size) throw std::runtime_error("empty RinkSide resource");
-  return Bytes(data, data + size);
-}
-Bytes Resource(unsigned id) {
-  auto bytes = RawResource(id);
-  if (bytes.size() != 512 * 512 && bytes.size() != 512 * 256)
+  if (!data || (size != 512 * 512 && size != 512 * 256))
     throw std::runtime_error("Rinkside BC3 resource size invalid");
-  return bytes;
+  return Bytes(data, data + size);
 }
 // Byte offset of element (x, y) in an Xbox 360 tiled 2D texture: pitch in
 // elements (blocks for DXT), 2^log2_bytes bytes per element. Same equation as

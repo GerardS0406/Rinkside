@@ -1,5 +1,5 @@
 // Native ION menu artwork. Included by branding_assets.cpp after the BIG and XPR2 codecs.
-// Keep the original Apt movies, hit areas, text metrics and controller bindings.
+// Keep the original Apt movies, hit areas, text, team art and input glyphs.
 namespace native_menu {
 enum class Surface { Focus, Arrow, Accent, Panel, Fascia, Arena, Footer };
 struct Part {
@@ -14,7 +14,6 @@ Entry &Find(std::vector<Entry> &entries, std::string_view id) {
 }
 
 #include "native_menu_detail.inc"
-#include "native_menu_fonts.inc"
 
 bool Enabled() {
   const char *value = std::getenv("NHL_NATIVE_MENU_THEME");
@@ -291,17 +290,6 @@ void PrepareMenuLogos(const std::filesystem::path &root, const std::filesystem::
 bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cache) {
   if (!Enabled()) return true;
   bool complete = true;
-  unsigned resource = 10237;
-  for (auto suffix : {"conbol", "hv", "med"}) {
-    const auto id = resource++;
-    const auto path = std::string("fe/ion/fonts/eahelveticaneue") + suffix + "-mod.ttf";
-    if (nhl::mods::Provides(path)) continue;
-    try {
-      Write(cache / path, WithLettering(Source(root, path), RawResource(id)));
-    } catch (const std::exception &e) {
-      REXLOG_WARN("[native-menu] {} kept: {}", path, e.what());
-    }
-  }
   try {
     PrepareTicker(root, cache);
   } catch (const std::exception &e) {
