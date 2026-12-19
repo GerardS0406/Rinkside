@@ -13,6 +13,33 @@ Entry &Find(std::vector<Entry> &entries, std::string_view id) {
   throw std::runtime_error("missing menu entry " + std::string(id));
 }
 
+// Only 498 x 62 texels of the bar and 24 x 30 of the arrow are visible.
+// Keep the arrow in its own movie so the game can hide it on leaf items.
+void DrawFocusPixel(uint8_t *p, float x, float y, bool arrow) {
+  const auto coverage = [](float distance) { return std::clamp(0.5f - distance, 0.f, 1.f); };
+  if (arrow) {
+    // Distance to the nearer arm of a chevron, including rounded ends.
+    const float dx = x - 16.5f, dy = std::abs(y - 15.f);
+    const float t = std::clamp((dy - dx) * 0.5f, 0.f, 10.f);
+    p[0] = p[1] = p[2] = 255;
+    p[3] = uint8_t(255 * coverage(std::hypot(dx + t, dy - t) - 2.6f));
+    return;
+  }
+
+  // A light face for native dark labels, with the launcher's angled red accent.
+  const float v = std::clamp(y / 62.f, 0.f, 1.f);
+  const float edge = std::hypot(std::max(0.f, std::abs(x - 249.f) - 239.f),
+                                std::max(0.f, std::abs(y - 31.f) - 21.f)) - 10.f;
+  const float cut = x + 0.42f * (y - 31.f);
+  const float red = std::max(coverage(x - 5.f), coverage(444.f - cut));
+  const float stripe = coverage(std::abs(cut - 435.f) - 2.f);
+  const float paper = 255.f - 16.f * v - 28.f * stripe;
+  p[0] = uint8_t(std::lerp(paper, 227.f - 39.f * v, red));
+  p[1] = uint8_t(std::lerp(paper, 32.f - 20.f * v, red));
+  p[2] = uint8_t(std::lerp(paper - 3.f * v, 61.f - 20.f * v, red));
+  p[3] = uint8_t(255 * coverage(edge));
+}
+
 // Like the press-start art, these shapes address texels, not normalized UVs.
 // Double the fill matrix and translation, leaving every vertex in place.
 void DrawFocus(std::vector<Entry> &entries, Bytes &texture, Layout layout, bool arrow) {
@@ -37,22 +64,9 @@ void DrawFocus(std::vector<Entry> &entries, Bytes &texture, Layout layout, bool 
   Store(texture, 0x50, (Word(texture, 0x50) & ~0x3ffffffu) |
                        ((layout.h - 1) << 13) | (layout.w - 1));
   Image img{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
-  for (unsigned y = 0; y < img.h; ++y) {
-    for (unsigned x = 0; x < img.w; ++x) {
-      auto p = img.at(x, y);
-      // Paper behind the original dark type, with a red rule at the leading edge.
-      const bool red = arrow || x < 8;
-      p[0] = red ? 200 : 245;
-      p[1] = red ? 16 : 245;
-      p[2] = red ? 46 : 242;
-      p[3] = 255;
-      if (arrow) {
-        // The visible part of the arrow is 24 by 30 texels.
-        const float edge = std::abs(float(x) - 18.f + std::abs(float(y) - 14.5f));
-        p[3] = uint8_t(255 * std::clamp(4.f - edge, 0.f, 1.f));
-      }
-    }
-  }
+  for (unsigned y = 0; y < img.h; ++y)
+    for (unsigned x = 0; x < img.w; ++x)
+      DrawFocusPixel(img.at(x, y), x + 0.5f, y + 0.5f, arrow);
   StoreLossless(texture, layout, std::move(img));
 }
 

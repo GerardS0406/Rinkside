@@ -22,7 +22,8 @@ arena backdrops and ticker. The game still draws its own menus. The theme does n
 require the full-screen overlay, change navigation or adjust the game's render resolution.
 
 In `game/components/menu.big` under `fe/ion`, entries 33 and 37 hold the selection bar and arrow.
-Their new textures are 512×64 and 64×64. The fill transforms in shapes 34 and 38 scale with them,
+The 512×64 bar has rounded corners and a red end behind the 64×64 white chevron. The arrow stays
+in its own movie so the original menu can control its visibility. The fill transforms in shapes 34 and 38 scale with them,
 leaving the original vertices, text and input targets in place. The theme runs after logo replacement
 so the generated title in entry 118 survives. The other surfaces keep their existing texture sizes.
 
