@@ -3748,6 +3748,7 @@ class Moderation:
         self.admin_ids = lambda: frozenset()
         self._state: dict = {"ban": {}, "chat": {}, "voice": {}}  # kind -> {user id: lower name}
         self._next_expiry = float("inf")
+        self._refreshed_at = 0.0
         with self._lock, self._db:
             self._db.executescript(
                 """
@@ -3793,13 +3794,18 @@ class Moderation:
                 state[kind][uid] = name.lower()
             if until:
                 next_expiry = min(next_expiry, until)
-        self._state, self._next_expiry = state, next_expiry
+        self._state, self._next_expiry, self._refreshed_at = state, next_expiry, now
         voice = frozenset(state["voice"]) | frozenset(state["ban"])
         for listener in self.listeners:
             listener(voice)
 
     def _current(self) -> dict:
-        if time.time() >= self._next_expiry:
+        # Also refresh on a short TTL, not only at the next expiry: a lift made
+        # outside this process (the CLI writes the database directly) must
+        # reach banned_names() and the player list, not just the DB-backed
+        # moderation page. A no-end ban has no expiry, so expiry alone never
+        # refreshed it.
+        if time.time() >= self._next_expiry or time.time() - self._refreshed_at >= 5.0:
             self.refresh()
         return self._state
 
