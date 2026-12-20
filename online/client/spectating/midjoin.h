@@ -71,7 +71,7 @@ struct SeatView {
   bool full = false;            // the match takes joins, and every position is a human's (RSOPEN "-")
 };
 // The spectator's pad while it chooses (observer_camera.cpp): BACK starts choosing or withdraws
-// a request, UP/DOWN change the team, LEFT/RIGHT the position on that team, A asks for it, B stops.
+// a request, LEFT/RIGHT pick the away / home team, UP/DOWN the position on it, A asks for it, B stops.
 enum class PickInput { kBack, kLeft, kRight, kConfirm, kCancel, kUp, kDown };
 // The humans each team has in the match now (this copy's lineups), home first.
 std::array<int, 2> TeamHumans();

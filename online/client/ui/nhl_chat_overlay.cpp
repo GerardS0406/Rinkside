@@ -27,6 +27,7 @@
 #include "shared/performance/frame_pacing.h"
 #include "online/client/profile/name_tags.h"
 #include "online/client/spectating/spectate_ui.h"
+#include "online/client/ui/nhl_join_chooser.h"
 #include "online/client/social/voice.h"
 #include "online/client/match/forfeit.h"
 #include "online/client/match/vote_kick.h"
@@ -662,9 +663,16 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
 // for, centred low on the screen (the game's own line by the scorebug is too small and pale to
 // read over ice or a crowd). While the copy replays the match up to live play the whole screen is
 // covered and the card centred: the player first sees the match at the current time.
-void DrawJoinCard(ImGuiIO& io) {
+void DrawJoinCard(ImGuiIO& io, rex::ui::ImGuiDrawer* drawer) {
   nhl::spectate_ui::JoinCard card;
   if (!nhl::spectate_ui::JoinCardNow(&card)) return;
+  if (card.chooser.on) {
+    // Choosing a position: the chooser (over the catch-up cover while the copy still replays).
+    ImDrawList* draw = ImGui::GetForegroundDrawList();
+    if (card.cover) draw->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 10, 14, 255));
+    nhl::ui::DrawJoinChooser(draw, drawer, io, card.chooser, card.cover && !card.lines.empty() ? card.lines.back().c_str() : nullptr);
+    return;
+  }
   const rinkside::Palette& p = Pal();
   const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
   const float title_size = (card.cover ? 34.0f : 26.0f) * scale, line_size = 20.0f * scale, pad = 22.0f * scale,
@@ -696,7 +704,7 @@ void DrawJoinCard(ImGuiIO& io) {
 }
 
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
-  DrawJoinCard(io);
+  DrawJoinCard(io, imgui_drawer());
   DrawMatchNotices(io, DrawUpdateNotice(io));
   DrawVoteKick(io);
   DrawWaiting(io);

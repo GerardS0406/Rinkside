@@ -1,4 +1,5 @@
 #include "shared/renderer/core/nhl_overlay.h"
+#include "shared/renderer/core/nhl_team_logo.h"
 
 #include <imgui.h>
 
@@ -507,6 +508,15 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
 // mouse is over one of RinkSide's own windows (ImGui only sees the keyboard and mouse while the game
 // window has focus).
 #include "shared/renderer/core/nhl_frontend.inc"
+
+std::string TeamLogoPath(std::string_view abbreviation) {
+  // The scorebug's short forms of the clubs list's abbreviations.
+  static constexpr std::pair<std::string_view, std::string_view> kShort[] = {
+      {"LA", "LAK"}, {"SJ", "SJS"}, {"TB", "TBL"}, {"NJ", "NJD"}, {"ARI", "UTA"}, {"PHX", "UTA"}, {"VEG", "VGK"}};
+  for (const auto& [short_form, full] : kShort)
+    if (abbreviation == short_form) abbreviation = full;
+  return ClubLogo(ClubIndex(abbreviation));
+}
 
 // Set each frame before FeedMenuKeys: a controller button or stick is in use.
 static bool g_pad_touched = false;

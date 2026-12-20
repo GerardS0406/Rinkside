@@ -124,10 +124,19 @@ bool AskSeat(int index) {
   return true;
 }
 
-// The spectator's pad (src/online/observer_camera.cpp): BACK starts choosing among the open
-// positions (or withdraws a request under way), LEFT/RIGHT go through them, A asks, B stops.
+// The spectator's pad (online/client/spectating/observer_camera.cpp): BACK starts choosing among
+// the open positions (or withdraws a request under way), LEFT picks the away team and RIGHT the
+// home team (the chooser shows away on the left), UP/DOWN go through that team's open positions,
+// A asks, B stops.
 namespace {
 int g_pick = -1;  // the position shown while choosing, -1 not choosing
+// A team's positions top to bottom as the chooser lists them: C, LW, RW, LD, RD, G.
+constexpr int kListed[6] = {4, 3, 5, 1, 2, 0};
+int ListedAt(int seat) {
+  for (int k = 0; k < 6; ++k)
+    if (kListed[k] == seat) return k;
+  return 0;
+}
 int Step(int from, int dir) {  // under g_mutex: the next open position from `from`
   for (int k = 1; k <= 12; ++k) {
     const int i = ((from + dir * k) % 12 + 12) % 12;
@@ -135,22 +144,30 @@ int Step(int from, int dir) {  // under g_mutex: the next open position from `fr
   }
   return -1;
 }
-// Under g_mutex: the next open position on `from`'s team (`from` itself when it is the only one).
+// Under g_mutex: the next open position on `from`'s team in list order (`from` itself when it is
+// the only one).
 int StepInTeam(int from, int dir) {
-  const int team = from / 6;
+  const int team = from / 6, at = ListedAt(from % 6);
   for (int k = 1; k <= 6; ++k) {
-    const int i = team * 6 + ((from % 6 + dir * k) % 6 + 6) % 6;
+    const int i = team * 6 + kListed[((at + dir * k) % 6 + 6) % 6];
     if (g_open[i]) return i;
   }
   return -1;
 }
-// Under g_mutex: the other team's position for `from`: the same position when it is open there,
-// else that team's first open one; `from` when the other team has none.
-int OtherTeam(int from) {
-  const int other = 1 - from / 6, same = other * 6 + from % 6;
-  if (g_open[same]) return same;
-  for (int s = 0; s < 6; ++s)
-    if (g_open[other * 6 + s]) return other * 6 + s;
+// Under g_mutex: where the chooser opens: the first open position in list order, home first.
+int FirstListed() {
+  for (int team : {0, 1})
+    for (int seat : kListed)
+      if (g_open[team * 6 + seat]) return team * 6 + seat;
+  return -1;
+}
+// Under g_mutex: `team`'s position for `from`: the same position when it is open there, else that
+// team's first open one in list order; `from` when that team has none.
+int ToTeam(int from, int team) {
+  if (from / 6 == team) return from;
+  if (g_open[team * 6 + from % 6]) return team * 6 + from % 6;
+  for (int seat : kListed)
+    if (g_open[team * 6 + seat]) return team * 6 + seat;
   return from;
 }
 }  // namespace
@@ -161,22 +178,23 @@ void PickButton(PickInput input) {
     std::lock_guard lock(g_mutex);
     const bool busy = g_joining || g_waiting || g_asked >= 0;
     if (g_pick >= 0 && !g_open[g_pick]) g_pick = Step(g_pick, 1);  // taken meanwhile
+    const int before = g_pick;
     switch (input) {
       case PickInput::kBack:
         if (g_joining) break;               // the hand-over is under way
         if (busy) { ask = -1; break; }      // withdraw
-        g_pick = g_pick >= 0 ? -1 : Step(-1, 1);
+        g_pick = g_pick >= 0 ? -1 : FirstListed();
         break;
       case PickInput::kLeft:
       case PickInput::kRight:
-        if (g_pick >= 0) {
-          const int next = StepInTeam(g_pick, input == PickInput::kRight ? 1 : -1);
-          if (next >= 0) g_pick = next;
-        }
+        if (g_pick >= 0) g_pick = ToTeam(g_pick, input == PickInput::kLeft ? 1 : 0);
         break;
       case PickInput::kUp:
       case PickInput::kDown:
-        if (g_pick >= 0) g_pick = OtherTeam(g_pick);
+        if (g_pick >= 0) {
+          const int next = StepInTeam(g_pick, input == PickInput::kDown ? 1 : -1);
+          if (next >= 0) g_pick = next;
+        }
         break;
       case PickInput::kConfirm:
         if (g_pick >= 0) ask = g_pick, g_pick = -1;
@@ -185,6 +203,7 @@ void PickButton(PickInput input) {
         g_pick = -1;
         break;
     }
+    if (g_pick >= 0 && g_pick != before) REXLOG_INFO("[seat] choosing {}", SeatText(g_pick));  // rigs steer by it
   }
   if (ask != -2) AskSeat(ask);
 }
@@ -232,11 +251,11 @@ void OfferChooser() {
     if (wanted >= 0 && g_open[wanted]) {
       ask = wanted;
     } else {
-      const int first = Step(-1, 1);
+      const int first = FirstListed();
       if (first < 0) return;
       g_pick = first;
-      REXLOG_INFO("[seat] joined from {}: choosing a position ({} first)", g_want ? "the lobby list" : "the game browser",
-                  SeatText(first));
+      REXLOG_INFO("[seat] joined from {}: choosing a position", g_want ? "the lobby list" : "the game browser");
+      REXLOG_INFO("[seat] choosing {}", SeatText(first));
     }
     g_auto_offered = true;
     g_want = false;

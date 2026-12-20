@@ -171,6 +171,10 @@ struct LiveGame {
   bool playing = false;
   int minutes = 0, capacity = 0;
   std::string board;  // "TOR 2 - 1 MTL, 2nd 12:31" when the players' scoreboards give one
+  struct Score {
+    std::string away, home, period, clock;  // away "" when there is no board
+    int away_score = 0, home_score = 0;
+  } score;
   std::vector<std::string> players;
   bool joinable = false, in_progress = false;
   std::string why;                // why it can't be joined now ("" when it can)

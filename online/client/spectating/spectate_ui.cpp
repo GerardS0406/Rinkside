@@ -16,6 +16,8 @@
 #include "online/client/spectating/midjoin.h"
 #include "online/client/social/chat.h"
 #include "online/client/match/forfeit.h"
+#include "online/client/match/live_score.h"
+#include "online/client/profile/account.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/spectating/spectate_ui_assets.h"
 
@@ -211,13 +213,32 @@ bool JoinCardNow(JoinCard* out) {
   auto seat = [](int i) {
     return i < 0 || i >= 12 ? std::string("that position") : std::string(i / 6 ? "Away " : "Home ") + kPosition[i % 6];
   };
+  out->chooser = {};
   if (seats.pick >= 0 && seats.pick < 12) {
-    const int team = seats.pick / 6;
     out->title = "Join the match";
-    out->lines = {fmt::format("Team: {} ({} playing)     UP / DOWN", team ? "Away" : "Home",
-                              nhl::midjoin::TeamHumans()[team]),
-                  fmt::format("Position: {}     LEFT / RIGHT", kPosition[seats.pick % 6]),
-                  "A  Join          B  Cancel"};
+    auto& c = out->chooser;
+    c.on = true;
+    c.open = seats.open;
+    c.pick = seats.pick;
+    c.humans = nhl::midjoin::TeamHumans();
+    // The score: the players' boards from the match server, as this copy may still be replaying
+    // the match behind them; this copy's own board once it plays live, or when the server has none.
+    static std::chrono::steady_clock::time_point asked;
+    if (const auto now = std::chrono::steady_clock::now(); now - asked > std::chrono::seconds(5)) {
+      asked = now;
+      nhl::account::RefreshLiveGames();
+    }
+    const std::string id = std::to_string(nhl::chat::GameId());
+    for (const auto& g : nhl::account::GetLiveGames().games)
+      if (g.id == id && !g.score.away.empty() && cover) {
+        c.away = g.score.away, c.home = g.score.home, c.period = g.score.period, c.clock = g.score.clock;
+        c.away_score = g.score.away_score, c.home_score = g.score.home_score;
+      }
+    if (c.away.empty())
+      if (const auto board = nhl::live_score::Shown()) {
+        c.away = board->away, c.home = board->home, c.period = board->period, c.clock = board->clock;
+        c.away_score = board->away_score, c.home_score = board->home_score;
+      }
   } else {
     switch (seats.state) {
       case V::kAsked:

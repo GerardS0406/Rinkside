@@ -99,8 +99,8 @@ void InputThread() {
     was_next = next;
     was_player = player;
     // Joining the match (online/client/spectating/seat_request.cpp): BACK (or J) chooses a position or withdraws
-    // the request, UP/DOWN change the team and LEFT/RIGHT the position (D-pad or arrow keys), A (Enter)
-    // asks, B (Backspace) stops.
+    // the request, LEFT/RIGHT pick the away / home team and UP/DOWN the position (D-pad or arrow keys),
+    // A (Enter) asks, B (Backspace) stops.
     using nhl::midjoin::PickInput;
     const std::pair<bool, PickInput> keys[] = {
         {(b & rex::input::X_INPUT_GAMEPAD_BACK) || (focused && Key('J')), PickInput::kBack},

@@ -8,6 +8,7 @@
 // player (next, prev) or to leave (leave); the open is the command.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -33,6 +34,17 @@ struct JoinCard {
   std::string title;
   std::vector<std::string> lines;
   bool cover = false;
+  // While choosing a position: the chooser (away on the left, home on the right, each team's open
+  // positions under its logo, the score above). Teams are the scorebug's abbreviations ("VAN"),
+  // empty when it isn't read; then no logos and no score.
+  struct Chooser {
+    bool on = false;
+    std::string away, home, period, clock;
+    int away_score = -1, home_score = -1;
+    std::array<bool, 12> open{};  // home 0..5, away 6..11: G, LD, RD, LW, C, RW
+    int pick = -1;
+    std::array<int, 2> humans{};  // home, away
+  } chooser;
 };
 bool JoinCardNow(JoinCard* out);
 

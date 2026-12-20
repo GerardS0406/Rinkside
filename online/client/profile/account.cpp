@@ -425,6 +425,8 @@ LiveGame ParseLiveGame(const Json& g) {
     for (const Json& e : *p)
       if (e.is_object()) out.players.push_back(StringOr(e, "username"));
   if (const auto s = g.find("score"); s != g.end() && s->is_object()) {
+    out.score = {StringOr(*s, "away"), StringOr(*s, "home"), StringOr(*s, "period"), StringOr(*s, "clock"),
+                 num(*s, "away_score"), num(*s, "home_score")};
     out.board = StringOr(*s, "away") + " " + std::to_string(num(*s, "away_score")) + " - " +
                 std::to_string(num(*s, "home_score")) + " " + StringOr(*s, "home");
     const std::string when = StringOr(*s, "period") + " " + StringOr(*s, "clock");

@@ -155,7 +155,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # under NHL_VK_BACKEND. Uses the SDK ImGui drawer (rexui/imgui, already linked).
     target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_overlay.cpp shared/renderer/core/nhl_overlay_lobbies.cpp)
     # In-game text chat box (online/client/social/chat.h); same drawer and input gate.
-    target_sources(nhllegacy PRIVATE online/client/ui/nhl_chat_overlay.cpp)
+    target_sources(nhllegacy PRIVATE online/client/ui/nhl_chat_overlay.cpp online/client/ui/nhl_join_chooser.cpp)
     # Post-game rating summary card (rank icons, rating change, progress).
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_rating_card.cpp)
     # EASHL scorer card (online/client/match/scorer_banner.h): a card over the scorer when a player scores; its backgrounds.
