@@ -47,6 +47,28 @@ pub struct Game {
     pub capacity: Value,
     pub players: Vec<String>,
     pub clubs: Option<Vec<Club>>,
+    /// Whether it can be joined now (a mid-match join or its lobby), as Blaze says (join()).
+    pub join: Value,
+}
+
+const SEAT_NAMES: [&str; 12] = ["H:G", "H:LD", "H:RD", "H:LW", "H:C", "H:RW", "A:G", "A:LD", "A:RD", "A:LW", "A:C", "A:RW"];
+
+/// Blaze's join info for a game, kept to its known shape: {ok, why, access, in_progress, open,
+/// waiting, spectators}; Null when it sent none.
+fn join(v: Option<&Value>) -> Value {
+    let Some(j) = v.and_then(Value::as_object) else { return Value::Null };
+    let access = j.get("access").and_then(Value::as_str).filter(|a| ["public", "password", "friends"].contains(a)).unwrap_or("friends");
+    let open: Vec<&str> = j.get("open").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(Value::as_str).filter(|s| SEAT_NAMES.contains(s)).take(12).collect();
+    json!({
+        "ok": j.get("ok") == Some(&Value::Bool(true)),
+        "why": str_or(j.get("why"), "", 80),
+        "access": access,
+        "in_progress": j.get("in_progress") == Some(&Value::Bool(true)),
+        "open": open,
+        "waiting": j.get("waiting").and_then(py::as_int).filter(|w| (0..=12).contains(w)).unwrap_or(0),
+        "spectators": names(j.get("spectators"), 64),
+    })
 }
 
 impl Room {
@@ -67,6 +89,7 @@ impl Game {
     pub fn to_json(&self, person: &dyn Fn(&str) -> Value) -> Map<String, Value> {
         let mut m = Map::new();
         m.insert("id".into(), json!(self.id));
+        m.insert("join".into(), self.join.clone());
         m.insert("mode".into(), json!(self.mode));
         m.insert("playing".into(), json!(self.playing));
         m.insert("minutes".into(), self.minutes.clone());
@@ -373,6 +396,7 @@ impl Presence {
                 capacity: capacity.unwrap_or(json!(0)),
                 players: found,
                 clubs,
+                join: join(g.get("join")),
             });
         }
         let count = statuses.len();

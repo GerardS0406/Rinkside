@@ -224,6 +224,63 @@ fn uploader(app: &App, req: &crate::http::Request, kind: &str) -> Result<(i64, S
     Ok((uid, name))
 }
 
+/// POST /api/join {"gameId", "seat"?, "password"?}: the launcher's or the in-game list's Join
+/// (documentation/online/mid-match-join.md). The game must say it can be joined now; a private
+/// game's password and a friends' game's friendship are checked with Blaze, which then admits this
+/// account. The account's running game takes the request as it takes the website's Watch
+/// (/api/spectate/pending): it joins the lobby, or watches the match and asks for `seat`.
+async fn join(app: &App, uid: i64, name: &str, b: &Map<String, Value>) -> Result<Resp> {
+    let game_id = get_str(b, "gameId", "");
+    let seat = get_str(b, "seat", "");
+    let password = get_str(b, "password", "");
+    let Some(game) = app.presence.games().into_iter().find(|g| g.id == game_id && !game_id.is_empty()) else {
+        return api(404, "that game is over");
+    };
+    let j = &game.join;
+    if j.is_null() {
+        return api(409, "that game can't be joined");
+    }
+    if j["ok"] != true {
+        return api(409, j["why"].as_str().filter(|w| !w.is_empty()).unwrap_or("that game can't be joined right now"));
+    }
+    let in_progress = j["in_progress"] == true;
+    if in_progress && !seat.is_empty() && !j["open"].as_array().is_some_and(|o| o.iter().any(|x| x.as_str() == Some(seat.as_str()))) {
+        return api(409, "that position was just taken");
+    }
+    if game.players.iter().any(|p| py::lower(p) == py::lower(name)) {
+        return api(409, "you are in that game already");
+    }
+    let wait = app.spectate_presses.wait(&uid.to_string());
+    if wait > 0 {
+        return Err(too_many(wait));
+    }
+    app.spectate_presses.add(&uid.to_string());
+    let access = j["access"].as_str().unwrap_or("friends").to_string();
+    if access != "public" {
+        let friend = access == "friends" && {
+            let mine: std::collections::HashSet<String> = app.friends.listing(uid)?.friends.iter().map(|f| py::lower(f)).collect();
+            game.players.iter().any(|p| mine.contains(&py::lower(p)))
+        };
+        if access == "friends" && !friend {
+            return api(403, "only friends of its players can join this game");
+        }
+        if access == "password" && password.is_empty() {
+            return api(403, "this game needs its lobby's password");
+        }
+        let (status, out) = crate::tunnelsplit::blocking(|| app.observers.grant(&game_id, name, &password, friend));
+        if status != 200 {
+            let why = out["error"].as_str().map(str::to_string).unwrap_or_else(|| "the game server did not answer".into());
+            info!("join: {name} refused for game {game_id}: {why}");
+            return api(if status == 0 { 503 } else { status }, why);
+        }
+    }
+    let mode = app.observers.watchable(&game_id).map(|w| w.mode).unwrap_or_else(|| "teamplay".into());
+    let out = app.remote.request(uid, &game_id, &mode, if in_progress { &seat } else { "" });
+    info!("join: {name} asked to join game {game_id}{} ({access}, {})", if seat.is_empty() { String::new() } else { format!(" at {seat}") },
+        out["status"].as_str().unwrap_or(""));
+    ok(out)
+}
+
 /// `_gmc_roster`: the account's GM Connected custom roster (GET, POST a roster save, DELETE).
 async fn gmc_roster(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>, file_name: &str) -> Result<Resp> {
     use crate::gmconnected::roster::{Refused, MAX_ROSTER_FILE};
@@ -752,9 +809,14 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             return Err(too_many(wait));
         }
         app.spectate_presses.add(&uid.to_string());
-        let out = app.remote.request(uid, &game_id, &info.mode);
+        let out = app.remote.request(uid, &game_id, &info.mode, "");
         info!("spectate: {name} asked to watch game {game_id} ({})", out["status"].as_str().unwrap_or(""));
         return ok(out);
+    }
+    if post && path == "/api/join" {
+        let b = body_json(body).await?;
+        let (uid, name) = user(app, req)?;
+        return join(app, uid, &name, &b).await;
     }
     if get_ && path == "/api/spectate/pending" {
         let (uid, _) = user(app, req)?;
