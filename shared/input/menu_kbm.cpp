@@ -7,6 +7,8 @@
 // queued so a fast spin isn't lost.
 
 #include "shared/input/menu_kbm.h"
+#include "shared/frontend/branding.h"
+#include "shared/app/fast_boot.h"
 
 #include <algorithm>
 #include <atomic>
@@ -186,6 +188,8 @@ std::atomic<MatchPhase> g_match_phase{MatchPhase::None};
 std::atomic<bool> g_request_arena{false}, g_present_arena{false};
 std::atomic<bool> g_title_overlay{false};
 std::atomic<int> g_start_user{-1};
+// Separate from the overlay, whose queue is cleared every native frame.
+std::atomic<int> g_native_start_user{-1};
 std::atomic<uint16_t> g_hidden[4];  // held when the title left: hidden until released
 std::atomic<uint16_t> g_on_title_held[4];
 }  // namespace
@@ -297,6 +301,7 @@ void OnAssetOpen(const char* path, size_t size) {
     if (!OnTitle() && has("nhlmainmenubackground.big")) g_boot = BootScreen::Finished;
   }
   if (has("03_pressstart.big")) {
+    if (!OnTitle()) g_native_start_user.store(-1);
     if (g_boot.exchange(BootScreen::Title) != BootScreen::Title) REXLOG_INFO("[menu-kbm] PRESS START: any button starts");
     return;
   }
@@ -306,6 +311,7 @@ void OnAssetOpen(const char* path, size_t size) {
     return;
   if (g_boot.exchange(BootScreen::Finished) == BootScreen::Title) {
     for (int i = 0; i < 4; ++i) g_hidden[i].store(g_on_title_held[i].load(std::memory_order_relaxed));
+    nhl::fast_boot::SetTitleLoading(false);
     REXLOG_INFO("[menu-kbm] PRESS START left");
   }
 }
@@ -423,7 +429,17 @@ void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* s
         REXLOG_INFO("[menu-kbm] title preload: START for controller 1, menu shows on the first press");
       }
     }
-    if (early || g_start_user.load() == int(user)) {
+    // The native title opens several seconds before it accepts Start.
+    // Retry a real press from the same controller until the title exits.
+    const bool native = phase == BootScreen::Title && !TitleOverlay() &&
+                        nhl::branding::NativeMenuThemeEnabled();
+    if (native && any) {
+      int none = -1;
+      if (g_native_start_user.compare_exchange_strong(none, int(user)))
+        nhl::fast_boot::SetTitleLoading(true);
+    }
+    if (early || g_start_user.load() == int(user) ||
+        (native && g_native_start_user.load() == int(user))) {
       const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now().time_since_epoch()).count();
       state->gamepad.buttons = uint16_t(!early && ms % 350 < 145 ? X_INPUT_GAMEPAD_START : 0);

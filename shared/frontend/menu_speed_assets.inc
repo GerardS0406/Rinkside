@@ -41,6 +41,11 @@ void PrepareMenuSpeedAssets(const std::filesystem::path &root, const std::filesy
   // Constant-pool indices are part of each pattern, so another version of a movie fails the
   // search and is served stock.
   const Patch patches[] = {
+      // transitionDone: replace the trace and updateText() with mcLegal._visible = false.
+      // Keep play() and NotifyScreenEntered so the loader and music advance normally.
+      {"fe/ion/game/screens/bootflow/01_legal.big",
+       {{{0xA2, 0x17, 0x26, 0x59, 0xB0, 0x18, 0x59, 0xAE, 0x09, 0xB2, 0x19},
+         {0xAE, 0x09, 0xA2, 0x0B, 0x74, 0x4F, 0x59, 0xAE, 0x09, 0xB2, 0x19}}}},
       // ... easeMove: "in", speedMove: 30 (PushByte 0x1E), 8 members, InitObject, SetMember
       {"fe/ion/main.big",
        {{{0xA2, 0x0F, 0xA2, 0x0E, 0xA2, 0x10, 0xA2, 0x0E, 0xA2, 0x11, 0xB5, 0x1E, 0xB5, 0x08, 0x43, 0x4F},
@@ -51,6 +56,7 @@ void PrepareMenuSpeedAssets(const std::filesystem::path &root, const std::filesy
          {0xB5, 0x01, 0xB5, 0x02, 0xB9, 0x02, 0xAF, 0x60, 0xB2, 0x61}}}},
   };
   for (const auto &p : patches) {
+    if (nhl::mods::Provides(p.rel)) continue;
     try {
       Write(cache / p.rel, WithScriptEdits(Source(root, p.rel), p.edits));
       REXLOG_INFO("[menu-speed] {} patched", p.rel);

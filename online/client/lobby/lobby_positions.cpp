@@ -60,6 +60,10 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/social/chat.h"
+#include "shared/input/ps_buttons.h"
+#include "shared/media/vp6_bridge.h"
+#include <atomic>
+#include <charconv>
 #include "online/client/network/online.h"
 
 namespace {
@@ -240,8 +244,40 @@ std::string g_target;
 std::chrono::steady_clock::time_point g_clicked;
 thread_local std::optional<std::string> g_text;
 thread_local int g_reply = -1;
+// One 250 ms heartbeat from the native side board. Expire it if the game
+// disconnects without delivering the timeline's normal exit callback.
+std::atomic<int> g_board_count{0};
+std::atomic<int64_t> g_board_expiry{0};
+int64_t BoardTime() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 void RoomTrace(std::string_view line) {
+  if (line.starts_with("recap ")) { BroadcastRecap(line.substr(6)); return; }
+  if (line == "?wipe") { g_reply = BroadcastWipeActive(); return; }
+  if (line == "?sony") { g_reply = nhl::ps_buttons::PlayStationPad(); return; }
+  if (line.starts_with("board ")) {
+    line.remove_prefix(6);
+    int count = 0;
+    auto [end, ec] = std::from_chars(line.data(), line.data()+line.size(), count);
+    if (ec != std::errc{} || end != line.data()+line.size() || count < 0 || count > 12) count = 0;
+    // This also registers clients reusing the generated movie on later launches.
+    EnableFormatBoard();
+    g_board_count = count;
+    g_board_expiry = count ? BoardTime() + 1500 : 0;
+    return;
+  }
+  if (line == "?format") {
+    std::string label;
+    if (OnlineTeamPlay() && LobbySessionClubRules() == 1 && NativeFormatPlayers()) {
+      label = ThreeOnThree() ? "3v3" : "5v5";
+      if (FormatHost()) label += nhl::ps_buttons::PlayStationPad()
+          ? "     CREATE / SHARE / F6    LOBBY SETUP" : "     VIEW / F6    LOBBY SETUP";
+    }
+    g_text = std::move(label);
+    return;
+  }
   std::lock_guard lock(g_room_mutex);
   if (line == "open" || line == "close") {
     g_room = {};
@@ -323,6 +359,11 @@ void RoomTrace(std::string_view line) {
     index = std::min(index+kRoomColumns,count-1);
 }
 }  // namespace
+
+int NativeFormatPlayers() {
+  const int players = g_board_count.load();
+  return players && BoardTime() < g_board_expiry.load() ? players : 0;
+}
 
 int TakeRoomReply() {
   const int result = g_reply;

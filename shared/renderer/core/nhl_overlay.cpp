@@ -691,7 +691,12 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   tile_navigation_ = false;
   pointer = {};
   const bool front = eligible && DrawFrontEnd(io, !visible_);
-  if (!front || !front_.online || front_.online->screen != "SIDE SELECT" || front_.rink_started >= 0)
+  const int native_players = !full_menu_ && !nhl::frame_pacing::InGameplay() &&
+      nhl::online::OnlineTeamPlay() && nhl::online::LobbySessionClubRules() == 1
+      ? nhl::online::NativeFormatPlayers() : 0;
+  if (native_players)
+    nhl::online::SetFormatBoard(native_players);
+  else if (!front || !front_.online || front_.online->screen != "SIDE SELECT" || front_.rink_started >= 0)
     nhl::online::SetFormatBoard(0);
   nhl::online::ShowRoomGrid(front && front_.online && SessionRoom(front_.online->screen), eligible);
   menu_kbm::RequestArena(front && !visible_ && front_.rink_started >= 0);
@@ -744,9 +749,14 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   const bool interactive = front && (tile_navigation_ || front_.online) && front_.rink_started < 0 &&
                            front_.dialog.empty() && !nhl::frame_pacing::InGameplay();
   g_menu_enter.store(front && (tile_navigation_ || front_.online || !front_.dialog.empty()) && front_.rink_started < 0);
-  const bool host = interactive && nhl::online::FormatHost();
+  const bool host = (interactive || native_players > 0) && nhl::online::FormatHost();
+  if (native_players && host) {
+    if (!front_art_) front_art_ = std::make_shared<FrontArt>();
+    front_art_->drawer = imgui_drawer();
+  }
   // Back opens the game's manual from the mode tiles; RinkSide's menus have no use for it there.
-  menu_kbm::ReserveButtons(interactive ? kPadStart | (host || tile_navigation_ ? kPadBack : 0) : 0);
+  menu_kbm::ReserveButtons((interactive ? kPadStart : 0) |
+                           (host || (interactive && tile_navigation_) ? kPadBack : 0));
   if (!host || prompt || visible_) setup_open_ = false;
   if (front_art_ && !prompt && !nhl::g_chat_typing.load() && !io.WantTextInput && !wait_for_release_) {
     FrontCanvas c{*front_art_};

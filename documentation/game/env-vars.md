@@ -73,7 +73,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_MENU_CLOCK` | `<x>`: guest clock speed while the RinkSide menu covers the native one (default 4, `1` off) | `shared/renderer/core/nhl_overlay.cpp` |
 | `NHL_MENU_REPEAT` | `<n>`: frontend update and ION script steps per call while the RinkSide menu covers the native one (default 4, `1` off) | `shared/renderer/core/nhl_overlay.cpp`, `shared/diagnostics/menu_probe.cpp` |
 | `NHL_TITLE_PRELOAD` | `0`: the title waits for the player's START instead of taking it for controller 1 and loading the main menu behind the RinkSide title | `shared/input/menu_kbm.cpp` |
-| `NHL_MENU_SPEED` | `0`: serve the stock movies instead of the menu-speed patched ones | `shared/frontend/branding_assets.cpp`, `shared/frontend/menu_speed_assets.inc` |
+| `NHL_MENU_SPEED` | `0`: restore notices, interactive Press Start and stock menu waits | `shared/frontend/branding_assets.cpp`, `shared/frontend/menu_speed_assets.inc` |
+| `NHL_NATIVE_MENU_THEME` | Set to `0` to disable the arena scene, matchup styling, menu recoloring, 2× selection art, 4× prompts and ticker, and Vulkan menu FXAA adjustment on the next launch. Enabled by default. | `shared/frontend/native_menu_theme.inc` |
 | `NHL_BRANDING_SKIP` | Comma list (e.g. `teamselect,autosave`): leave those archives unpatched | `shared/frontend/branding_assets.cpp` |
 | `NHL_BUTTON_ICONS` | `playstation` (or `ps`) / `xbox`: force the menus' button icons; unset, a connected Sony controller decides | `shared/input/ps_buttons.cpp` |
 | `NHL_PS_BUTTONS_DUMP` | `<dir>`: also write every button icon file served redrawn for a PlayStation controller there (`tools/e2e/ps_button_icons.ps1`) | `shared/input/ps_buttons.cpp` |
@@ -92,7 +93,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_FRAME_CSV` | `<file>`: one line per frame (`frame,t_ms,frame_ms,draws`), buffered, written once a second | `vk_backend.cpp` |
 | `NHL_PIN_PCORES` | `0`/`off`/`false`/`no` disables pinning the process to P-cores on Intel hybrid CPUs (default on) | `shared/performance/cpu_affinity.cpp`, `app.h` |
 | `NHL_TIMER_RESOLUTION` | `0` skips the Windows timer-resolution request | `shared/performance/cpu_affinity.cpp`, `app.h` |
-| `NHL_FAST_BOOT` | `<speed>` > 1: scale the guest clock until the main menu background asset opens | `shared/app/fast_boot.cpp` |
+| `NHL_FAST_BOOT` | Native default accelerates unattended startup at 4x. Set 1 to disable or >1 for continuous speed until the main menu background opens | `shared/app/fast_boot.cpp` |
 | `NHL_NO_TASKBAR_FLASH` | Any non-empty value other than `0` disables online match/loading taskbar flashes | `online/client/match/attention.cpp` |
 | `NHL_FREELIST_LOCK` | `global` restores the old global-lock path for the allocator atomics (default lock-free hooks) | `shared/runtime/freelist_lock.cpp` |
 | `NHL_INPUT_POLL_MS` | Milliseconds a pad poll answer is reused (default 4; 0 = every call) | `shared/input/input_block.cpp` |

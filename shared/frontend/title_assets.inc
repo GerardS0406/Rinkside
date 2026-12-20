@@ -1,5 +1,30 @@
 // Included by shared/frontend/branding_assets.cpp with the private asset helpers in scope.
 
+// Match the two native splash stages, leaving room for the language selector.
+constexpr unsigned kBootLogoHeight = 224;
+
+// Face-off markings follow the screen height so the circle stays round at 4:3.
+void DrawBootIce(Image &image) {
+  for (unsigned y = 0; y < image.h; ++y) {
+    const float v = (float(y) - image.h * .5f) / image.h;
+    for (unsigned x = 0; x < image.w; ++x) {
+      const float u = std::abs(float(x) - image.w * .5f) / image.h;
+      const float radius = std::sqrt(u * u + v * v);
+      const float edge = std::min(radius * radius, 1.f);
+      auto *pixel = image.at(x, y);
+      const int frost = 249 - int(34 * edge) + (int(pixel[0]) - 160) / 14;
+      const bool ring = std::abs(radius - .348f) < .003f;
+      const bool line = u < .012f && radius > .35f;
+      const bool zone = std::abs(u - .575f) < .009f;
+      const int red = ring ? 29 : line ? 52 : 0;
+      pixel[0] = uint8_t(frost - (zone ? 24 : 0));
+      pixel[1] = uint8_t(frost - red - (zone ? 16 : 0));
+      pixel[2] = uint8_t(std::min(255, frost + 3 - red * 3 / 4));
+      pixel[3] = 255;
+    }
+  }
+}
+
 // The boot splash (shown before language select) is a 1280x720 DXT1 picture
 // (640x480 for 4:3) stretched to the screen, so a logo drawn into it at its own
 // size comes out blocky. Rebuilt here at twice the size: the picture is
@@ -54,11 +79,17 @@ Bytes Splash(const Bytes &rx2, const Slot &slot, const Art &art) {
     }
   }
 
+  if (NativeMenuThemeEnabled()) DrawBootIce(big);
+
   // The art: as tall as the old logo was (the clip's height), centred.
   unsigned h = (c[3] - c[1]) * kScale, w = unsigned(h * art.aspect() + 0.5);
   if (w > (c[2] - c[0]) * kScale)
     w = (c[2] - c[0]) * kScale, h = unsigned(w / art.aspect() + 0.5);
-  Over(big, art.Draw(w, h, slot.white), (big.w - w) / 2, (big.h - h) / 2);
+  if (NativeMenuThemeEnabled()) {
+    h = big.h * kBootLogoHeight / 720;
+    w = unsigned(h * art.aspect() + .5);
+  }
+  Over(big, DrawSlotLogo(art, slot, w, h), (big.w - w) / 2, (big.h - h) / 2);
 
   // The larger raster: same format and tiling, pitch and height in whole
   // 32-block tiles as the guest lays them out.
@@ -81,6 +112,24 @@ Bytes Splash(const Bytes &rx2, const Slot &slot, const Art &art) {
   return out;
 }
 
+void BootBackground(Entry &entry) {
+  auto data = Unpack(entry.bytes);
+  const auto layout = Describe(data);
+  if (layout.w != 2048 || layout.h != 1024 || layout.format != kDxt5 || layout.max_level)
+    throw std::runtime_error("unexpected boot background");
+  Image ice{1280, 720, Bytes(1280 * 720 * 4, 160)};
+  DrawBootIce(ice);
+  const Art logo(kWhiteStacked);
+  constexpr unsigned h = kBootLogoHeight;
+  const unsigned w = unsigned(h * logo.aspect() + .5);
+  const Slot boot{"", "2", kTitle, Fit::kSplash};
+  Over(ice, DrawSlotLogo(logo, boot, w, h), (ice.w - w) / 2, (ice.h - h) / 2);
+  Image canvas{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
+  Over(canvas, ice, 0, 0);
+  Encode(data, layout, canvas, 0, 0, ice.w, ice.h);
+  entry.bytes = std::move(data);
+}
+
 // PRESS START's title (03_pressstart.big): texture entry 4, a 512x512 DXT5
 // XPR2, drawn by shape entry 5, a 476x365 quad (-2.2..473.8, -1..364) whose
 // bitmap fill maps shape units to texels one to one (scale 1, offset 2.2, 1).
@@ -99,6 +148,62 @@ Bytes WithTitle(const Bytes &original, const Art &art) {
       throw std::runtime_error(std::string("title entry ") + name + " missing");
     return it;
   };
+  const bool themed = NativeMenuThemeEnabled();
+  // Reuse the game's guarded, one-shot transitionDone callback. After
+  // NotifyScreenEntered run showPressStart() (sets readiness) and immediately
+  // startPressed(0) (hides the prompt and starts normal profile loading).
+  const char *speed = std::getenv("NHL_MENU_SPEED");
+  if (themed && (!speed || std::string_view(speed) != "0")) {
+    auto script = find("0");
+    auto actions = Unpack(script->bytes);
+    const Bytes guard{0xb9, 0x01, 0xaf, 0xca, 0x73, 0x49, 0x12,
+                      0x9d, 0, 0, 0, 0, 0, 0, 3, 0x59, 0xb0, 0xcb};
+    auto at = std::search(actions.begin(), actions.end(), guard.begin(), guard.end());
+    const Bytes handler{0xb9, 4, 0x5a, 0xb0, 0x4e, 0x76, 0x3e};
+    if (at != actions.end() &&
+        std::search(at + 1, actions.end(), guard.begin(), guard.end()) == actions.end() &&
+        std::search(actions.begin(), actions.end(), handler.begin(), handler.end()) != actions.end()) {
+      const Bytes enter{0x59, 0xb0, 0xcb,  // showPressStart()
+                        0x59, 0x5a, 0xb0, 0x4e,  // startPressed(0)
+                        0x76, 0x3e};  // return undefined
+      std::copy(enter.begin(), enter.end(), at);
+      script->bytes = Pack(actions);
+      BootBackground(*find("2"));
+      auto title = find("4");
+      auto pixels = Unpack(title->bytes);
+      const auto layout = Describe(pixels);
+      if (layout.format != kDxt5 || layout.data != 96 || pixels.size() != 96 + kOld * kOld)
+        throw std::runtime_error("unexpected title logo");
+      std::fill(pixels.begin() + layout.data, pixels.end(), 0);
+      title->bytes = std::move(pixels);
+      WithoutCopyright(entries);
+      REXLOG_INFO("[menu-speed] direct native startup enabled");
+      return Repack(original, entries);
+    }
+    REXLOG_WARN("[menu-speed] unknown title script, preserving Press Start");
+  }
+  if (themed) {
+    // Entry 2 already spans the 1280 x 720 stage. Use the same rink as the
+    // main menu, shading the ice behind the game's blinking Start prompt.
+    auto background = find("2");
+    auto data = Unpack(background->bytes);
+    const auto layout = Describe(data);
+    if (layout.w != 2048 || layout.h != 1024 || layout.format != kDxt5 || layout.max_level)
+      throw std::runtime_error("unexpected title background");
+    auto rink = Art(10237).Draw(1280, 720, false);
+    for (unsigned y = 0; y < rink.h; ++y) {
+      const float shade = .78f - .57f * std::clamp((float(y) - 310.f) / 250.f, 0.f, 1.f);
+      for (unsigned x = 0; x < rink.w; ++x) {
+        auto *pixel = rink.at(x, y);
+        const float light = shade * (.56f + .44f * std::min(1.f, std::abs(float(x) - 640) / 480));
+        for (unsigned k = 0; k < 3; ++k) pixel[k] = uint8_t(pixel[k] * light);
+      }
+    }
+    Image canvas{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
+    Over(canvas, rink, 0, 0);
+    StoreLossless(data, layout, std::move(canvas));
+    background->bytes = std::move(data);
+  }
   auto tex = find("4"), shape = find("5");
   const auto texture = Unpack(tex->bytes);
   if (texture.size() != 96 + kOld * kOld || Word(texture, 0) != 0x58505232 ||
@@ -119,7 +224,7 @@ Bytes WithTitle(const Bytes &original, const Art &art) {
   shape->bytes = std::move(geometry);
 
   Image img{kSize, kSize, Bytes(size_t(kSize) * kSize * 4, 0)};
-  unsigned h = 290 * kScale, w = unsigned(h * art.aspect() + 0.5);
+  unsigned h = (themed ? 244 : 290) * kScale, w = unsigned(h * art.aspect() + 0.5);
   if (w > 440 * kScale)
     w = 440 * kScale, h = unsigned(w / art.aspect() + 0.5);
   const float cx = 238.0f * kScale, cy = 163.0f * kScale;

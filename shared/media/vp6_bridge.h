@@ -3,9 +3,14 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 
 // Movie setup (sub_8277ABB8): consume NHL_VP6_LAST_OPEN and spawn the decoder.
 void Vp6BridgeOnMovieSetup();
+
+// True only while the player is publishing a RinkSide replay wipe.
+bool BroadcastWipeActive();
+void BroadcastRecap(std::string_view lines);
 
 // Plane publish (sub_8277CC98, after the guest copy): overwrite the ring
 // slot's planes with the next host-decoded frame. Pointers are HOST pointers

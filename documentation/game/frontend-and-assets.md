@@ -14,6 +14,90 @@ Summary
 
 Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxxxxx` = guest function by its Xbox 360 address. "UI only" = does not run in or change the match simulation. Env vars are `NHL_*`; most are set by the launcher or by test rigs ([../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
 
+## Native menu colors and focus art
+
+The native theme uses white, transparent artwork for the emblem, lettering, stacked
+Press Start logo and horizontal ticker logo (resources 10238 through 10241).
+To refresh the exports, make `@resvg/resvg-js@2.6.2` available to Node and run
+`node tools/content/export_menu_logos.cjs`. Commit both the white SVGs and the PNG
+textures exported from the red vector originals. The client embeds the PNGs and
+needs no SVG runtime. `DrawSlotLogo` uses the alpha of these exports to render
+black logos on the boot splash and Play Now loading panels. The boot splash uses
+center-ice markings scaled to screen height. Direct startup keeps the ice behind the title.
+The optional interactive Press Start screen uses the main menu arena
+in entry 2 of `03_pressstart.big`, shaded behind the native prompt. Its logo,
+the sidebar logo and the footer stay white.
+
+[native_menu_theme.inc](../../shared/frontend/native_menu_theme.inc) updates ION archives in
+the generated cache during branding. It uses the website and launcher palette for the main menu,
+arena backdrops and ticker. The game still draws its own menus. The theme does not enable or
+require the full-screen overlay, change navigation or adjust the game's render resolution.
+
+The main menu uses [RinkSide Arena](../../shared/assets/branding/rinkside-arena.png), an original
+static rink scene. [BuildArena](../../shared/frontend/native_menu_arena.inc) replaces the decorative
+glow in `fe/ion/game/background/nhlmainmenubackground.big` with a continuous 1792×1008 image.
+Entry 57 holds the texture, 58 the two triangles and 0 the display list and shape bounds.
+The live TV sits at depth 147 above the rink at depth 146. The old scenery
+remains available to the movie's scripts with its drawing alpha zeroed. The game fonts stay
+unchanged. To check a replacement, inspect the stage edges, logo, matchup and footer at
+Play and in its submenu, then enter team selection and return to the main menu.
+
+[BuildMatchup](../../shared/frontend/native_menu_matchup.inc) changes the native
+`game/components/nhlbackgroundmovieplayer.big` under `fe/ion`. Entries 5 and 6 form the
+thin frame shared with video playback. Entries 9 and 10 draw the graphite background only
+behind a scheduled matchup. The script still sets each crest, localized separator and
+date. The reflected date has zero opacity. The original video placeholder stays intact.
+
+[Native navigation](../../shared/frontend/native_menu_navigation.inc) styles the menu rows,
+section headings, ticker and message center. The sidebar uses one continuous charcoal
+gradient in texture 107, fading into the arena near the logo and darkening behind the
+lower labels. Shape 108 maps the gradient across the original rail. The other two
+overlapping strips are transparent so their boundaries stay invisible.
+
+[Native panel artwork](../../shared/frontend/native_menu_panels.inc) replaces the glass
+and metallic highlights in `nhlmainframe`, `nhlmainframetitle` and `stdcontrols`.
+The room browser and Team Play share these controls with other native menus.
+The focus row uses separate end caps so the red rail stays the same width as the row stretches.
+The [lobby guide](../online/community-lobby.md#native-lobbies-and-lobby-setup) uses Apt fields
+and the same controller detection as the footer.
+
+The notification style is applied after
+`WithWelcomeMessage` on each launch, including cache hits. The original scroll field,
+page and link controls stay in the movie.
+
+For a release-equivalent preview, set `--game_data_root` to the launcher's installed
+`game` folder and use a separate user and cache root. Check for
+`_mods/fe/ion/game/menus/mainmenuitems.big` there. The [menu pack builder](../../tools/content/ui_patch.py)
+provides Leaderboards, Lobby and the custom Featured list. The runtime's direct Lobby
+shortcut alone does not install those rows into a stock game.
+
+In `game/components/menu.big` under `fe/ion`, entries 33 and 37 hold the selection bar and arrow.
+The 512×64 bar has rounded corners and a red end behind the 64×64 white chevron. The arrow stays
+in its own movie so the original menu can control its visibility. The fill transforms in shapes 34 and 38 scale with them,
+leaving the original vertices, text and input targets in place. The theme runs after logo replacement
+so the generated title in entry 118 survives. The native theme also redraws the footer wordmark and controller face buttons at 4×
+resolution on both axes. PlayStation Options, Create and Guide use the same scale.
+`RedrawQuad` verifies the original texture and fill transform, scales the fill including
+its origin and stores lossless pixels. Screen positions and input targets stay fixed.
+Xbox ABXY caps are rendered procedurally. The icon cache keys include the controller family.
+
+On Vulkan, the theme suspends standard FXAA during menu frames to preserve fine text.
+The renderer restores it when match loading or gameplay begins. The extreme preset
+and the saved graphics settings stay unchanged.
+
+Set `NHL_NATIVE_MENU_THEME=0` before starting the client to compare the original colors.
+The setting participates in the cache stamp. Close all clients before switching. A player mod that
+provides a target archive takes priority over the theme. An incompatible archive keeps its previous
+artwork and logs a `[native-menu]` warning.
+
+The native sidebar displays the white stacked logo above Play. For both the bright and dim
+movies under `fe/ion/artassets/playermenubackgrounds/`, `WithMenuLogo` doubles the texture
+resolution and adjusts its fill without resizing the movie. Identical archives share a hard link
+per state when supported.
+The startup artwork, ticker and in-game trophy are independent. The standalone
+[red RinkSide emblem](../../shared/assets/branding/rinkside-red.svg) uses the launcher's
+proportions on a transparent square canvas and is not drawn in the sidebar.
+
 ## Where is ...
 
 | Concept / task | File and symbol |
@@ -157,7 +241,7 @@ Summary: the game opens files as `cache:\<logical path>` and falls back to the `
 - Per-open hooks (host side, in the entry's `Open`):
   - `nhl::observer::OnAssetOpen(path)` (observer menu walk), `nhl::spectate_ui::ServeAsset(path)` (returns bytes for `rsstate.big` / `rscmd_*.big`, [../online/spectating.md](../online/spectating.md)), `nhl::fast_boot::OnAssetOpen(path)`, `nhl::online::OnAssetOpen(path)` (main menu: own roster again), `nhl::menu_probe::Log("open ...")` / `"close ..."`.
   - Arena branding: `.rx2` under `rendering/stadium|jumbotron|icesurface|puck|banner` are served through `nhl::branding::PatchArenaTextures`; files without EA art are remembered and streamed. The patched copy lives while a handle holds it (`weak_ptr`), so a later open patches again; the per-entry state is guarded by one of 64 shared mutexes (`BrandingMutex(entry)`).
-  - PlayStation button icons: while a Sony HID game controller is connected (Raw Input, vendor 054C: DualShock 3/4, DualSense; `NHL_BUTTON_ICONS=playstation|xbox` forces), the menus' button icons `fe/ion/external/ion_sports07/platform/proxy/art/<button>.big` are served through `nhl::ps_buttons::Serve` -> `nhl::branding::PlayStationButton`: A/B/X/Y become cross/circle/square/triangle, Start/Back/Guide Options/Create/PS (RinkSide's own art, resources 10220-10226), and the game's white LB/RB/LT/RT/LS/RS shapes are relettered L1/R1/L2/R2/L/R (L3/R3 for clicks; resources 10227-10234). Relettering (`Reletter`) erases only the old letters (dark texels grown from the ones enclosed by light shape texels, plus a texel of anti-aliased rim, never the outline within two texels of a see-through one) and refills them with each row's average light shading, so the shape's notches and gradient stay. Each redrawn icon is stored as uncompressed 8888 (`StoreLossless`, pitch rewritten to the 8888 width): re-encoding as DXT5 left block noise on the glyphs. The redrawn file is larger than the one on disk, so the entry reports the served size (`disk_size_` restores the disk's when the game's own icon is served again): with the disk size the game read a cut archive and the front end stopped loading. The D-pad and controller pictures stay. The game keeps a loaded screen's icons, so a controller plugged in later shows from the next screens on. Every UI script imports the `proxy` art (the `xenon` copy is unused). Rig: `tools/e2e/ps_button_icons.ps1`.
+  - PlayStation button icons: while a Sony HID game controller is connected (Raw Input, vendor 054C: DualShock 3/4, DualSense; `NHL_BUTTON_ICONS=playstation|xbox` forces), the menus' button icons `fe/ion/external/ion_sports07/platform/proxy/art/<button>.big` are served through `nhl::ps_buttons::Serve` -> `nhl::branding::ControllerButton`: A/B/X/Y become cross/circle/square/triangle, Start/Back/Guide Options/Create/PS (RinkSide's own art, resources 10220-10226), and the game's white LB/RB/LT/RT/LS/RS shapes are relettered L1/R1/L2/R2/L/R (L3/R3 for clicks; resources 10227-10234). Relettering (`Reletter`) erases only the old letters (dark texels grown from the ones enclosed by light shape texels, plus a texel of anti-aliased rim, never the outline within two texels of a see-through one) and refills them with each row's average light shading, so the shape's notches and gradient stay. Each redrawn icon is stored as uncompressed 8888 (`StoreLossless`, pitch rewritten to the 8888 width): re-encoding as DXT5 left block noise on the glyphs. The redrawn file is larger than the one on disk, so the entry reports the served size (`disk_size_` restores the disk's when the game's own icon is served again): with the disk size the game read a cut archive and the front end stopped loading. The D-pad and controller pictures stay. The game keeps a loaded screen's icons, so a controller plugged in later shows from the next screens on. Every UI script imports the `proxy` art (the `xenon` copy is unused). Rig: `tools/e2e/ps_button_icons.ps1`.
   - Centre-ice partner logos (every mode, every ice): ad slots 3 and 6 of the ice pieces (`ice_hotspot_0_<id>`, beside the center circle) take ad ids 40 and 42 (Swiss arena ads no NHL rink uses; any other slot holding those ids gets the blank ad), and those files are served through `nhl::branding::IcePartnerLogo`: the Zamboni.gg icon (`shared/assets/branding/zamboni-icon.png`, RCDATA 10217) on id 40, RinkSide's emblem over its name (`rinkside-title.png`) on id 42, each at 3/4 of the decal. With the center line across the screen, slot 3 is the top right ad and slot 6 the bottom left (4 top left, 5 bottom right; rig 2026-12-12). On the 3 on 3 outdoor rink they are laid onto the ice white too. `NHL_ICE_PARTNERS=0` turns them off; `NHL_ICE_PROBE=1` logs each slot's id. See `shared/frontend/ice_partners.cpp`.
   - EASHL 3 on 3 outdoor rink: while that mode is active, the ice decals in `kOutdoorIceDecals` (`ice_hotspot_0_0_cm.rx2`, `ice_hotspot_1_0_cm.rx2`, `centerlogo_510_cm.rx2`) are served through `nhl::branding::OntoOutdoorIce` (opaque, over ice white). See `online/client/match/three_on_three.cpp`.
   - `.vp6` opens set the process env var `NHL_VP6_LAST_OPEN_HOST` to the host path, for the VP6 bridge (section 16).
@@ -197,7 +281,24 @@ mode pairs: each pair is a plain white panel with every mode's name and line cen
 All overlay graphics are drawn independently of the game's video output.
 
 ### `shared/app/fast_boot.h/.cpp`
-`NHL_FAST_BOOT=<speed>` (> 1; off by default): `Start()` (from `OnPreLaunchModule`) calls `rex::chrono::Clock::set_guest_time_scalar(speed)`; `OnAssetOpen(path)` restores x1 when `nhlmainmenubackground.big` is opened. Reason: boot screens wait on the guest clock for ~15 s. Side effect: splash and title animation play faster.
+The native theme runs the guest clock at 4x during startup, pauses acceleration for
+language selection and returns to 1x before the music handoff. By default,
+`WithTitle` keeps the ice splash visible and calls the native readiness and
+`startPressed(0)` handlers in the same guarded transition callback. Controller
+one becomes the lead. No input is simulated. Profile creation, language selection
+and required sign-in dialogs can still appear. Modded or unknown scripts retain
+their own behavior. With `NHL_MENU_SPEED=0`, Press Start remains interactive
+and early presses queue until the title accepts input.
+`NHL_FAST_BOOT=1` disables acceleration. An explicit value above 1 retains the
+test rigs' continuous speed override from module launch to the main menu background.
+
+`PrepareMenuSpeedAssets` hides the stock notices in `01_legal.big` while keeping
+the screen-entered event and the short hidden intro movie needed for menu audio.
+The native background carries the ice and black logo through this step.
+`NHL_MENU_SPEED=0` restores the notices and stock menu waits. Mod-supplied
+movies take precedence. When generated assets are reused, a background reader
+warms up to 48 MiB of title and main menu files in the OS cache. It never opens
+guest handles. The game still loads the profile, roster and online state.
 
 ---
 
@@ -216,15 +317,15 @@ Public API (`shared/frontend/branding.h`, namespace `nhl::branding`):
 `PrepareAssets` compares a stamp file `<cache>.inputs` (`InputsStamp`: the exe's size/time, dev env `NHL_BRANDING_SKIP`, `NHL_SPECTATE_UI`, `NHL_MENU_SPEED`, and every input and output file by size and time). Match: "generated files reused (inputs unchanged)" (~2 s saved). Otherwise `remove_all(cache)` and `Generate()`; the stamp is saved even when a step failed (`complete=false` is only logged): every file a step read is in the stamp, so a failing `_mods` archive is retried when it or the exe changes, not at every launch. A failure before any input is read (COM unavailable) is then retried only when the exe or an input changes. Freshness is decided by the stamp alone: an update changes the exe line, which regenerates everything. A second copy of the game on the same install (named mutex `Local\RinkSide-generated-<hash of cache path>`, owned while the files are made) waits up to 60 s for the first copy's generation, then leaves the generated tree and the notification untouched, because the first copy's loose tree recorded their sizes. Otherwise always `WriteNotification` (menu welcome/ranked line; it must be written before the loose tree mounts because the tree records file sizes at mount), `LoadSpectateStateBase`, and the optional `NHL_BRANDING_DUMP=<dir>` arena dump.
 
 `Generate()` steps (each in try/catch; a failure keeps the stock file and sets `complete=false`):
-1. PRESS START title: `fe/ion/game/screens/bootflow/03_pressstart.big` via `WithTitle` (texture entry 4 rebuilt at 1024x1024 from resource 10205, fill scale doubled), and `fe/ion/artassets/pressstart/pressstartlogo.big` via `Replace(... Resource(10202) ...)`.
+1. Native title (direct startup clears entry 4 and uses the boot ice in entry 2, interactive fallback described here): `fe/ion/game/screens/bootflow/03_pressstart.big` via `WithTitle` (texture entry 4 rebuilt at 1024x1024 from resource 10240 with the native theme or 10205 otherwise, fill scale doubled), and `fe/ion/artassets/pressstart/pressstartlogo.big` via `Replace(... Resource(10202) ...)`.
 2. EA intro movie hidden: `fe/ion/external/ion_sports07/fw/main.big` via `WithInvisibleBootMovie` (sets `mcMoviePlayer._alpha = 0` instead of `_visible = true`; the menus' music only starts after a movie plays) and `fe/movies/ntsc/ealogo.vp6` replaced by the contents of `replaywipe.vp6`.
-3. `RedrawMenuLogos(root, cache)`: for each entry of `kSlots[]` (`Slot{archive, entry, ArtId, Fit, white, clip, area, fill, grow, lossless}`) redraws the EA art in that XPR2 texture with RinkSide art (`ArtId` = `kEmblem`/`kWordmark`/`kTitle`, decoded from RCDATA resources 10203/10204/10205). Clears the scoreboard corner roundels in `overlay_0/1/17/23/24/27/28/29`. Covers pause menu header, matchup panel, `overlay_33`, loading screens, game info, EASHL art, leaderboard card, ticker footer, boot splash (`rendering/boot/texlib_{0,1,5,6}.rx2`, `Fit::kSplash`), save indicator (`texlib_3.rx2`). `Fit` modes: stretch, contain, clear, plain, panel, backdrop, disc, bare disc, splash.
+3. `RedrawMenuLogos(root, cache)`: for each entry of `kSlots[]` (`Slot{archive, entry, ArtId, Fit, white, clip, area, fill, grow, lossless}`) redraws the EA art in that XPR2 texture with RinkSide art (`ArtId` = `kEmblem`/`kWordmark`/`kTitle`, decoded from RCDATA resources 10238/10239/10240 with the native theme or 10203/10204/10205 otherwise). Clears the scoreboard corner roundels in `overlay_0/1/17/23/24/27/28/29`. Covers pause menu header, matchup panel, `overlay_33`, loading screens, game info, EASHL art, leaderboard card, ticker footer, boot splash (`rendering/boot/texlib_{0,1,5,6}.rx2`, `Fit::kSplash`), save indicator (`texlib_3.rx2`). `Fit` modes: stretch, contain, clear, plain, panel, backdrop, disc, bare disc, splash.
 4. `PrepareSpectateAssets` (after the logos so the scorebug copies exist) and `PrepareMenuSpeedAssets`.
 5. `WriteRankIcons` (`fe/ion/artassets/ranks/<rank>.big` for `rookie`, `prospect`, `starter`, `all-star`, `hall of fame` (with spaces) from resources 10206-10210, and `unranked` from the RinkSide logo 10203: 256x256 ARGB movie from a team-logo template) and `WithRankCard` on `fe/ion/game/custom/leaderboardsummarycard/leaderboardplayercard.big`: the Community > Leaderboards player card shows gamertag, W-L, rank "All-Star (#2)", Elo, games played and a rank badge, read by cell position from the Blaze StatsComponent row (`# Player Status Rank Elo W L GP`).
 6. `WithRankedPlayerNames` on `fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big` (`UserDisplayV8` assembles `_UpdateUserDisplay`): `panel[side].txtUserName` shows the server's label (name, Elo/placement) in the rank/role text color published by the Blaze server (`RankedPlayerDisplay` attributes, renamed `RS_displayName`, `RS_nameColor`, `textColor`). Skippable with `NHL_BRANDING_SKIP=teamselect`. See `documentation/online/ranked-team-select-elo.md`.
 7. `WithoutAutosaveNotice` on `fe/ion/external/fesaveload/main/saveloadmain.big` (read from `_compiled` directly, not through `Source()`): answers the Xbox autosave "Okay" dialog silently. Skippable with `NHL_BRANDING_SKIP=autosave`.
 
-Not part of `Generate()` (runs from `PrepareAssets` at every start, also when the stamp matched): `WriteNotification` writes `fe/ion/game/components/nhl_proshopnotification.big` via `WithWelcomeMessage` (default text "Welcome to rinkside!", or the last ranked game line from `StartWelcomeFetch`: a promotion or the Elo change, only if within 7 days). It never waits: if the fetch has not finished, the welcome text is used.
+Not part of `Generate()` (runs from `PrepareAssets` at every start, also when the stamp matched): `WriteNotification` writes `fe/ion/game/components/nhl_proshopnotification.big` via `WithWelcomeMessage` (default text "Welcome to RinkSide!", or the last ranked game line from `StartWelcomeFetch`: a promotion or the Elo change, only if within 7 days). It never waits: if the fetch has not finished, the welcome text is used.
 
 ### Spectator assets (`spectate_ui_assets.inc`, `PrepareSpectateAssets`)
 Patches (each appends an ActionScript block to an "Apt Data:1:7" movie without moving existing bytes): `fe/ion/online/screens/matchmaking/gamebrowser.big` (`WithLiveGames`, RSLIVE entries), scorebugs `fe/ion/game/overlays/overlay_0.big` / `overlay_27.big` (`WithSpectatingTag`), `onlinepauselimited.big` and `offlinepause.big` (`WithSpectatorMenu`), `fe/ion/external/ion_online/main/zoneonlinemain.big` (`WithWatchRequests`), plus state/command movies under `fe/ion/game/rinkside/` (`rsstate.big`, `rshud.big`, `rscmd_{cam0,cam1,cam2,next,prev,leave,notice}.big`). `NHL_SPECTATE_UI=0` serves stock movies. At runtime `SpectateStateMovie(state)` builds `rsstate.big`, whose action sets `_global.rsSpec`; `online/client/spectating/spectate_ui.cpp` answers it via `ServeAsset`. Full flow: [../online/spectating.md](../online/spectating.md) and `documentation/online/spectate-ui.md`.
@@ -311,7 +412,7 @@ The game reads a roster save (`<xuid>/454109EC/00000001/ROSTER <time>/ROSTER <ti
 
 The game sizes some tables of a roster save from the rows the roster lists, so a roster pack that adds rows changes the save size, and every roster saved before it shows "<save> appears to be damaged and cannot be used". 0.33.12's jersey pack (`tools/content/jersey_pack.py`) did this: `wgjx` (stockteamjerseys) went from 787 to 987 rows, so its room went from 843 to 1043; `vbHh` (stockteamequipmenttable, gear colours) went from 6000 to 6054 rows, so its room went from 6000 to 11880. The section went from 2,697,760 to 2,911,040 bytes.
 
-- At boot, after `ConvertSavesForPwhl`, `save_migration.cpp` `RefitRosterSaves` takes every roster save whose section is not the game's. When `IsOtherRoom` holds (the game's tables and fields, another room), `RefitRoster` rebuilds the save on the game's export: every table's records byte for byte, with its deleted-row chain (header 0x18..0x1B). The exceptions are `wgjx` and `vbHh`, which are game content and come from the game's roster: the saved copies list the old jerseys, and six Hometown Remix rows now point at the pack's versions. It is then deflated, `Rewrap`ped and written back the way the 32-team upgrade does it, and the original is kept in `roster-backups` (`.2` when that name is taken). Log: `[roster] <save>: saved with other content, upgraded (<old> -> <new> bytes; jerseys and gear colours from the game; ...)`. A save that is still another size is logged as `a roster save of another size (...), left as it is`.
+- At boot, after `ConvertSavesForPwhl`, `save_migration.cpp` `RefitRosterSaves` takes every roster save whose section is not the game's. When `IsOtherRoom` holds (the game's tables and fields, another room; tables are matched by tag, because the game's export lists them in another order than saves written on earlier content: 0.33.11's saves start with `caBZ`, 0.33.13's export with `OEtS`, and 0.33.13 matched by position and left every such save as it was), `RefitRoster` rebuilds the save on the game's export: every table's records byte for byte, with its deleted-row chain (header 0x18..0x1B). The exceptions are `wgjx` and `vbHh`, which are game content and come from the game's roster: the saved copies list the old jerseys, and six Hometown Remix rows now point at the pack's versions. It is then deflated, `Rewrap`ped and written back the way the 32-team upgrade does it, and the original is kept in `roster-backups` (`.2` when that name is taken). Log: `[roster] <save>: saved with other content, upgraded (<old> -> <new> bytes; jerseys and gear colours from the game; ...)`. A save that is still another size is logged as `a roster save of another size (<file> bytes, section <n>, the game's <m>), left as it is: <reason>`, the reason being the first difference `IsOtherRoom` found (table count, a table's tag, record length, fields, or a field's type/offset/bits).
 - The PWHL converter (`offline/pwhl/save_convert.cpp`) skips roster saves already at the game's size. Its built-in layout is 0.33.7's (`wgjx` room 843), so otherwise it would reject every roster saved on newer content, every boot.
 - Season, Be a GM and Be a Pro saves hold neither table, so this pass doesn't touch them.
 - Test: `tools/tests/test_roster_refit.ps1 -Exe <build> -GameRoot <new content> -OldGameRoot <content before> -PuckPeak <checkout>` (results in `out/test-roster-refit`). It makes a save on the old content through the game's own passes, boots on the new content, and checks it with `tools/content/verify_roster_refit.py`. 2026-12-19, 0.33.11 -> 0.33.12 roster packs: PASS.
@@ -550,6 +651,10 @@ The same window opens at `sub_83621610`, the screenshot resolve, for the EASHL p
 ---
 
 ## 16. `shared/media/vp6_bridge.h/.cpp`
+
+For the four supported Classic [replay transitions](broadcast-overlays.md#replay-transitions),
+the native theme draws each frame directly and pauses caption visibility
+while the wipe covers the picture. The following decoder path handles other movies.
 
 Replaces the decoded pixels of VP6 menu movies with frames decoded by ffmpeg on the host, because the recompiled VP6 decoder has an unfixed VMX128 float IDCT bug (green/black striping; `documentation/archive/vp6-fork-investigation.md`). On by default; `NHL_VP6_BRIDGE=0` turns it off. Falls back to guest frames if ffmpeg or the loose movie files are missing.
 - Input: the host path in env `NHL_VP6_LAST_OPEN_HOST` (set by `LooseTreeDevice` on each `.vp6` open) is used first; otherwise the guest path the SDK's `NtCreateFile` exports in `NHL_VP6_LAST_OPEN`; `Vp6BridgeOnMovieSetup()` (called from the movie-setup hook `sub_8277ABB8` in `shared/media/vp6_hooks.cpp`) maps it to a host file under `--game_data_root` and spawns `ffmpeg.exe` (PATH or `NHL_VP6_FFMPEG`) with raw yuv420p to a pipe; a reader thread buffers frames (bounded); respawned at EOF so looping movies keep playing.
