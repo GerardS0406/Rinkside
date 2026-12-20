@@ -207,6 +207,7 @@ void Run() {
                              board->period + "\",\"clock\":\"" + board->clock + "\"" +
                              (side == 0 ? ",\"side\":\"home\"" : side == 1 ? ",\"side\":\"away\"" : "") + "}";
     account::PostLiveScore(body);
+    if (LogOn()) REXLOG_INFO("[live-score] sent {}", body);
     sent = board;
     sent_side = side;
     sent_at = now;
