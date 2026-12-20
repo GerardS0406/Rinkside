@@ -724,7 +724,10 @@ function ToRoom([int[]]$who) {
     Go "direct room list" $who @("wait 1200", "Y") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete" 20
     foreach ($n in $who) {
         $route = ((LogFrom $n $start[$n]) -split 'roomlistscreen\.big',2)[0]
-        if ([regex]::Matches($route, 'onKeyDown\(\)').Count -ne 1 -or $route -notmatch 'gLoadRoomListCb') {
+        # Under load one Y can log two key-downs ~30 ms apart (runs r41-r43): fine while the
+        # room list opened once.
+        $keys = [regex]::Matches($route, 'onKeyDown\(\)').Count
+        if ($keys -lt 1 -or $keys -gt 2 -or [regex]::Matches($route, 'gLoadRoomListCb').Count -ne 1) {
             throw "Player$n did not open Lobby with a single Y event"
         }
     }
