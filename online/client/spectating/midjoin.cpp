@@ -116,6 +116,14 @@ std::atomic<int> g_own_team{-1};     // the joiner's copy, once in: its team (th
 int32_t g_frozen = -1;    // the joiner's copy: the feeder's live count until its own input comes
 int32_t g_after_give = -1;  // stagings since the hand-over (the controller dump)
 int32_t g_repeat_roster = -1;  // RepeatHandOvers: the skater the players' copies gave (Give)
+bool g_repeat_quiet = false;   // a hand-over this copy makes after the players announced it: no notice
+// A join the players announced but had not handed over when they took this copy's starting
+// checkpoint (RepeatHandOvers), with the game index its slot gets here (-1 until it enters).
+struct Other {
+  Join join;
+  int32_t slot = -1;
+};
+Other g_other;
 uint32_t g_seen_type = 0;  // the last message type logged for the slot that is not live
 
 uint32_t Qm(uint8_t* base) {
@@ -313,7 +321,7 @@ void Give(PPCContext& ctx, uint8_t* base) {
   }
   REXLOG_INFO("[midjoin] record {}: team {} entry {} is {}'s (slot {}{})", nhl::probe::StreamIndex(), g_join.team, g_join.entry, g_join.name, g_slot,
               own ? ", this copy" : g_repeat_roster >= 0 ? ", repeated from the checkpoint" : "");
-  if (g_repeat_roster >= 0) return;  // an old hand-over: no notice, and the players sent its lineup
+  if (g_repeat_roster >= 0 || g_repeat_quiet) return;  // an old hand-over: no notice, and the players sent its lineup
   // Everyone's top-right corner (renderer/core/nhl_chat_overlay.cpp): who came in, and where.
   {
     static constexpr const char* kEntryNames[6] = {"Center", "Right Wing", "Left Wing", "Right Defense",
@@ -515,6 +523,10 @@ std::vector<nhl::c1::HumanEntry> HumanEntries(uint8_t* base) {
       out.push_back({uint8_t(team), uint8_t(e), uint8_t(slot), uint8_t(REX_LOAD_U32(at + 0x28)), name});
     }
   }
+  // The join announced and not yet handed over: a copy starting here makes its hand-over when
+  // the players do (slot 0xFF; run r47: the players took the checkpoint 2 s before the hand-over).
+  if (g_join.set && !g_given && std::none_of(out.begin(), out.end(), [](const auto& h) { return h.name == g_join.name; }))
+    out.push_back({uint8_t(g_join.team), uint8_t(g_join.entry), 0xFF, 0, g_join.name});
   return out;
 }
 
@@ -524,6 +536,15 @@ std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::
   if (!gd) return done;
   for (const auto& h : humans) {
     if (h.team > 1 || h.entry > 5) continue;
+    if (h.slot == 0xFF) {
+      // Still to be handed over: by this copy too, when its slot enters (NoteOther), unless it is
+      // this copy's announced join already.
+      if ((!g_join.set || h.name != g_join.name) && !g_other.join.set) {
+        g_other = Other{Join{true, false, h.team, h.entry, h.name, ""}, -1};
+        REXLOG_INFO("[midjoin] the checkpoint has {}'s hand-over still to come (team {} entry {})", h.name, h.team, h.entry);
+      }
+      continue;
+    }
     // The announced join (this copy's own, or one whose hand-over this copy is about to make)
     // comes by its own hand-over: twice would change the lineup twice.
     if (g_join.set && h.name == g_join.name) continue;
@@ -652,6 +673,14 @@ void JoinerStart(PPCContext& ctx, uint8_t* base) {
   REXLOG_INFO("[midjoin] this copy plays slot {} from here: its inputs go out", slot);
 }
 
+// An entry this copy has no announced join for: the checkpoint's join still to be handed over,
+// if any, is its (Blaze announces one join at a time).
+void NoteOther(uint32_t index) {
+  if (!g_other.join.set || g_other.slot >= 0) return;
+  g_other.slot = int32_t(index);
+  REXLOG_INFO("[midjoin] game index {} is {}'s, whose hand-over the players had still to make", index, g_other.join.name);
+}
+
 int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
   // Before this copy's starting checkpoint (the records it drops on its way there) an entry is
   // someone else's, made before it watched, never this copy's join (run r26 2026-12-20: Player4,
@@ -674,6 +703,7 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
     if (!g_playing && REX_LOAD_U8(kLocalSlot) == index) MoveOwnIndex(base, index + 1, "an earlier joiner has it");
     AddSlot(ctx, base, qm);
     REXLOG_INFO("[midjoin] relay slot {} is game index {}: an entry from before this copy's checkpoint", relay_slot, index);
+    NoteOther(index);
     return int32_t(index);
   }
   if (!g_join.set || g_slot >= 0) return -1;
@@ -694,6 +724,7 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
     // r24/r29: Player4 took a quitter's entry for its own).
     if (g_join.self) {
       REXLOG_INFO("[midjoin] relay slot {} is game index {}: an earlier joiner's", relay_slot, index);
+      NoteOther(index);
       return int32_t(index);
     }
   }
@@ -712,6 +743,7 @@ void Reset() {
   g_own_team = -1;
   g_slot = g_frozen = g_after_give = -1;
   g_early.fill(false);
+  g_other = Other{};
   g_count_floor = 0;
   if (!g_env_join) g_join = Join{};  // the next match's RSJOIN, when it has one
   ResetSeats();
@@ -863,6 +895,27 @@ extern "C" REX_FUNC(sub_8360E7D8) {
       const uint32_t list = c.r3.u32;
       const uint32_t n = list ? std::min<uint32_t>(REX_LOAD_U32(list), 16) : 0;
       REXLOG_INFO("[midjoin] localdump users {:08X} ({:08X}) count {}: {}", manager, list, n, hex(list, 4 + 12 * n));
+    }
+  }
+  if (g_other.join.set && g_other.slot >= 0) {
+    const uint32_t input = REX_LOAD_U32(kInputSystem);
+    if (input && REX_LOAD_U8(input + 0x14 + 8 * uint32_t(g_other.slot) + 4)) {
+      // As the players' copies did on this record: Give works on the announced join, put back after.
+      const Join join = g_join;
+      const int32_t slot = g_slot, after = g_after_give;
+      const bool given = g_given;
+      const int64_t given_ms = g_given_ms;
+      g_join = g_other.join;
+      g_slot = g_other.slot;
+      g_repeat_quiet = true;
+      Give(ctx, base);
+      g_repeat_quiet = false;
+      g_join = join;
+      g_slot = slot;
+      g_after_give = after;
+      g_given = given;
+      g_given_ms = given_ms;
+      g_other = Other{};
     }
   }
   if (!g_join.set || g_given || g_slot < 0) return;

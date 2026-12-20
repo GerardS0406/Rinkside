@@ -1595,6 +1595,10 @@ try {
                            ForEach-Object { "Player$n " + $_.Matches[0].Groups[1].Value })
         }
         Verdict "no stoppage waited for its fallback ([story-barrier])" ($fallbacks.Count -eq 0) (($fallbacks | Select-Object -First 4) -join ", ")
+        # The relay's own vote sees every slot, a joiner's too, which the players' logs do not
+        # call out (run r47: a rejoiner out of step 37 times, the players' verdict passed).
+        $relayDesync = @(Select-String -Path (Join-Path $Out "blaze.log") -Pattern "DESYNC .* out of step" -ErrorAction SilentlyContinue)
+        Verdict "no player out of step at the relay (DESYNC)" ($relayDesync.Count -eq 0) "$($relayDesync.Count) line(s)"
     }
     if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
     if ($SwitchAt -ge 0) {
