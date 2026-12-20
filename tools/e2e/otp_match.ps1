@@ -1524,7 +1524,7 @@ try {
     if (-not $Versus) {
         $rosters = @{}
         foreach ($n in 1, 2) {
-            $lines = @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[match-roster\] game id \d+ slot \d+ (team \d+:.*)" -ErrorAction SilentlyContinue |
+            $lines = @(Select-String -Path @((Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") | Where-Object { Test-Path $_ }) -Pattern "\[match-roster\] game id \d+ slot \d+ (team \d+:.*)" -ErrorAction SilentlyContinue |
                        ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Last 2)
             $rosters[$n] = $lines -join "`n"
         }
@@ -1534,7 +1534,7 @@ try {
         Verdict "both copies built the same teams ([match-roster])" $same $detail
         $outOfStep = 0
         foreach ($n in 1, 2) {
-            $outOfStep += @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[sync-check\] record .*out of step|\[sync-vote\].*out of step" -ErrorAction SilentlyContinue).Count
+            $outOfStep += @(Select-String -Path @((Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") | Where-Object { Test-Path $_ }) -Pattern "\[sync-check\] record .*out of step|\[sync-vote\].*out of step" -ErrorAction SilentlyContinue).Count
         }
         Verdict "no copy out of step ([sync-check] / [sync-vote])" ($outOfStep -eq 0) "$outOfStep line(s)"
     }

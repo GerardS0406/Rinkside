@@ -73,6 +73,10 @@ struct Rooms {
     /// room when the match started (refresh_playing; C# RoomsComponent.Playing), so a member can
     /// pick one and Join Game Session mid-match (documentation/online/mid-match-join.md).
     playing: BTreeMap<u32, HashMap<i64, (Arc<Player>, RoomMemberData)>>,
+    /// Passwords of locked player rooms that closed. A room empties as its players go to their
+    /// match, yet the match stays locked by its room's password (join_access; run r15 2026-12-20:
+    /// with the room gone, its match counted as public). Room ids are never reused.
+    closed_passwords: BTreeMap<u32, String>,
 }
 
 type Attrs = Vec<(String, String)>;
@@ -92,7 +96,7 @@ fn s(v: &str) -> Option<String> {
 }
 
 static STATE: LazyLock<Mutex<Rooms>> = LazyLock::new(|| {
-    let mut r = Rooms { categories: BTreeMap::new(), rooms: BTreeMap::new(), watchers: HashSet::new(), last_room: 0, sent_population: BTreeMap::new(), playing: BTreeMap::new() };
+    let mut r = Rooms { categories: BTreeMap::new(), rooms: BTreeMap::new(), watchers: HashSet::new(), last_room: 0, sent_population: BTreeMap::new(), playing: BTreeMap::new(), closed_passwords: BTreeMap::new() };
     for (id, name, description, user) in [(OTP_CATEGORY, "Online Team Play", "Team up: up to six a side.", false),
         (USER_CATEGORY, "Player Rooms", "Rooms players made.", true)] {
         r.categories.insert(id, RoomCategoryData {
@@ -322,7 +326,13 @@ fn leave(srv: &Server, r: &mut Rooms, id: u32, p: &Arc<Player>, kicked: bool, tp
     later(to, N_MEMBER_LEFT, RoomMemberRemoved { room_id: id, user_id: p.user.blaze_id });
     if room.data.is_user_created && room.members.is_empty() {
         log_info!("RoomsComponent", "room {id} \"{}\" closed (empty)", room.data.name.as_deref().unwrap_or(""));
-        r.rooms.remove(&id);
+        if let Some(pw) = r.rooms.remove(&id).and_then(|x| x.data.password).filter(|p| !p.is_empty()) {
+            r.closed_passwords.insert(id, pw);
+            // Old enough rooms' matches are long over.
+            while r.closed_passwords.len() > 1000 {
+                r.closed_passwords.pop_first();
+            }
+        }
         later(watchers(srv, r), N_ROOM_REMOVED, RoomRemoved { room_id: id });
     } else if room.data.host_user_id == p.user.blaze_id && !room.members.is_empty() {
         let host = room.members[0].0.clone();
@@ -389,7 +399,9 @@ pub fn players_of(room: u64) -> Vec<Arc<Player>> {
 
 /// A room's password ("" when it has none); None when there is no such room.
 pub fn password_of(room: u64) -> Option<String> {
-    STATE.lock().unwrap().rooms.get(&(room as u32)).map(|x| x.data.password.clone().unwrap_or_default())
+    let r = STATE.lock().unwrap();
+    r.rooms.get(&(room as u32)).map(|x| x.data.password.clone().unwrap_or_default())
+        .or_else(|| r.closed_passwords.get(&(room as u32)).cloned())
 }
 
 /// The members of the room this player is in (the audience of their session's game list).
