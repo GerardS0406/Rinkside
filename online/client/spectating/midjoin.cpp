@@ -559,8 +559,9 @@ void Reset() {
 
 }  // namespace nhl::midjoin
 
-// The QueueManager's input handler (r3 QM, r4 message {type, length, bytes}, r5 slot).
-extern "C" REX_FUNC(sub_8313E540) {
+// The QueueManager's input handler (r3 QM, r4 message {type, length, bytes}, r5 slot), from its
+// one hook (online/client/diagnostics/probe.cpp, after the slot guard).
+void nhl::midjoin::QmInput(PPCContext& ctx, uint8_t* base) {
   const uint32_t qm = ctx.r3.u32, msg = ctx.r4.u32, slot = ctx.r5.u32;
   const uint32_t type = REX_LOAD_U32(msg);
   if (type != 3 && type != 4 && type != 6) return __imp__sub_8313E540(ctx, base);

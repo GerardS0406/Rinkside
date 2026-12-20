@@ -35,6 +35,9 @@ void Reset();
 // the joiner will get its row.
 void BeforeReceive(uint8_t* base, uint32_t comm);
 uint32_t Comm();
+// The QueueManager's input handler sub_8313E540 (its hook in probe.cpp calls this, which calls
+// the original): a joiner's first input makes its slot live.
+void QmInput(PPCContext& ctx, uint8_t* base);
 
 // The spectator feeder (observer_feed.cpp).
 // The slots its merge waits for, from the QueueManager's count.

@@ -49,9 +49,9 @@
 #include "online/client/profile/account.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/netplay/sim_pass.h"
+#include "online/client/spectating/midjoin.h"
 
 REX_EXTERN(__imp__sub_8360E5B0);
-REX_EXTERN(__imp__sub_8313E540);
 REX_EXTERN(__imp__sub_82583288);
 REX_EXTERN(__imp__sub_82E292F0);
 REX_EXTERN(__imp__sub_83371880);
@@ -455,7 +455,7 @@ extern "C" REX_FUNC(sub_8313E540) {
     drop(ctx.r5.s32);
     return;
   }
-  if (!trace) return __imp__sub_8313E540(ctx, base);
+  if (!trace) return nhl::midjoin::QmInput(ctx, base);
   const uint32_t qm = ctx.r3.u32, msg = ctx.r4.u32, slot = ctx.r5.u32;
   const uint32_t type = REX_LOAD_U32(msg), len = REX_LOAD_U32(msg + 4);
   const uint32_t hold = REX_LOAD_U32(qm + 4), lag = REX_LOAD_U32(qm + 0x3C);
@@ -486,7 +486,7 @@ extern "C" REX_FUNC(sub_8313E540) {
   uint8_t before[0x40] = {};
   if (candidate)
     for (uint32_t i = 0; i < 0x40; ++i) before[i] = REX_LOAD_U8(q + i);
-  __imp__sub_8313E540(ctx, base);
+  nhl::midjoin::QmInput(ctx, base);
   {
     // Once a match, and at the first not-queued post: the slot queue object, to identify it.
     static uint32_t dumped = 0;
