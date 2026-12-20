@@ -187,16 +187,44 @@ void PickButton(PickInput input) {
 // places a claim only once its game plays live). A website Watch only watches: BACK opens it.
 namespace {
 bool g_auto_offered = false;  // under g_mutex
+// A join from the launcher or the in-game lobby list (WantSeat): the position picked there ("*":
+// none picked). Kept across the match's reset, used once.
+bool g_want = false;
+std::string g_wanted;
 }  // namespace
 
-void OfferChooser() {
+void WantSeat(const std::string& seat) {
   std::lock_guard lock(g_mutex);
-  if (g_auto_offered || g_pick >= 0 || g_asked >= 0 || g_waiting || g_joining) return;
-  const int first = Step(-1, 1);
-  if (first < 0) return;
-  g_auto_offered = true;
-  g_pick = first;
-  REXLOG_INFO("[seat] joined from the game browser: choosing a position ({} first)", SeatText(first));
+  g_want = true;
+  g_wanted = seat;
+  g_auto_offered = false;
+  REXLOG_INFO("[seat] joining from the lobby list: {}", seat == "*" ? std::string("any position") : seat);
+}
+
+bool WantsSeat() {
+  std::lock_guard lock(g_mutex);
+  return g_want;
+}
+
+void OfferChooser() {
+  int ask = -1;
+  {
+    std::lock_guard lock(g_mutex);
+    if (g_auto_offered || g_pick >= 0 || g_asked >= 0 || g_waiting || g_joining) return;
+    const int wanted = g_want ? Index(g_wanted) : -1;
+    if (wanted >= 0 && g_open[wanted]) {
+      ask = wanted;
+    } else {
+      const int first = Step(-1, 1);
+      if (first < 0) return;
+      g_pick = first;
+      REXLOG_INFO("[seat] joined from {}: choosing a position ({} first)", g_want ? "the lobby list" : "the game browser",
+                  SeatText(first));
+    }
+    g_auto_offered = true;
+    g_want = false;
+  }
+  if (ask >= 0) AskSeat(ask);
 }
 
 SeatView Seats() {

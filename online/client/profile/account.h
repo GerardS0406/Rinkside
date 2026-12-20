@@ -160,8 +160,33 @@ struct SpectateAsk {
   std::string id;
   uint64_t game_id = 0;
   std::string mode;
+  std::string seat;  // a join's position ("H:LW", "*" any, "lobby" a lobby); "" a Watch
 };
 int WaitSpectateRequest(int wait_seconds, SpectateAsk* out);
+
+// The games going on and being set up (GET /api/lobbies), for the F1 menu's Lobbies page, with
+// whether this player can join each now (documentation/online/mid-match-join.md).
+struct LiveGame {
+  std::string id, mode;
+  bool playing = false;
+  int minutes = 0, capacity = 0;
+  std::string board;  // "TOR 2 - 1 MTL, 2nd 12:31" when the players' scoreboards give one
+  std::vector<std::string> players;
+  bool joinable = false, in_progress = false;
+  std::string why;                // why it can't be joined now ("" when it can)
+  std::string access;             // "public", "password" or "friends"
+  std::vector<std::string> open;  // the positions free in the match ("H:LW")
+};
+struct LiveGames {
+  bool loaded = false;
+  std::vector<LiveGame> games;
+};
+void RefreshLiveGames();
+LiveGames GetLiveGames();
+// Join a game from the list (POST /api/join): the running game then joins its lobby, or watches
+// the match and asks for `seat` ("" lets the player choose). JoinStatus() says how it went.
+void JoinLiveGame(const std::string& game_id, const std::string& seat, const std::string& password);
+std::string JoinStatus();
 // What became of it: "joined", "busy", "not_online" or "failed" (POST /api/spectate/ack).
 // Both block: call them from the poller's own thread.
 bool AckSpectate(const std::string& id, const std::string& result);

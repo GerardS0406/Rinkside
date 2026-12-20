@@ -275,7 +275,10 @@ async fn join(app: &App, uid: i64, name: &str, b: &Map<String, Value>) -> Result
         }
     }
     let mode = app.observers.watchable(&game_id).map(|w| w.mode).unwrap_or_else(|| "teamplay".into());
-    let out = app.remote.request(uid, &game_id, &mode, if in_progress { &seat } else { "" });
+    // In progress: the position to ask for, or "*" (the game opens its position chooser); a
+    // lobby: "lobby" (a Watch sends "").
+    let wanted = if !in_progress { "lobby" } else if seat.is_empty() { "*" } else { seat.as_str() };
+    let out = app.remote.request(uid, &game_id, &mode, wanted);
     info!("join: {name} asked to join game {game_id}{} ({access}, {})", if seat.is_empty() { String::new() } else { format!(" at {seat}") },
         out["status"].as_str().unwrap_or(""));
     ok(out)

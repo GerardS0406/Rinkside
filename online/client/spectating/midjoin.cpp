@@ -420,7 +420,7 @@ void OnFeed(uint8_t* base, bool live) {
     const char* v = std::getenv("NHL_SPECTATOR_PAD");
     return v && *v == '1';
   }();
-  if (!g_playing && !nhl::observer::FromWebsiteWatch()) OfferChooser();
+  if (!g_playing && (!nhl::observer::FromWebsiteWatch() || WantsSeat())) OfferChooser();
   if (spectator_pad && !g_playing)
     if (const uint32_t local = REX_LOAD_U32(kNhlLocal); local && !REX_LOAD_U8(local + 432)) {
       REX_STORE_U8(local + 432, 1);

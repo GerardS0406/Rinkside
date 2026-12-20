@@ -70,6 +70,10 @@ bool AskSeat(int index);
 SeatView Seats();
 // Opens the chooser on the first open position, once a match (a join from the game browser).
 void OfferChooser();
+// A join from the launcher or the in-game lobby list: ask for `seat` ("H:LW") once it is open,
+// or ("*", or taken meanwhile) open the chooser.
+void WantSeat(const std::string& seat);
+bool WantsSeat();
 std::string SeatText(int index);  // 11 -> "H:RW"
 void ResetSeats();
 
