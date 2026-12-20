@@ -8,16 +8,53 @@
 // call. Same code on every copy, so online games stay in step.
 
 #include <cstdint>
+#include <cstdlib>
 
 #include <rex/logging.h>
 
 #include "generated/default/nhllegacy_init.h"
 
-// Called from sub_8331B1B0 for a type 13 call; `stock` is the game's own answer. Answers 1: held.
+// Called from sub_8331B1B0 for a type 13 call; `stock` is the game's own answer. Answers 1: held
+// (NHL_TEST_GI_STOCK=1, a rig's control run: the game's answer).
 extern "C" uint32_t nhl_goalie_interference_hold(uint8_t* base, uint32_t offender, uint32_t stock) {
-  const bool cpu = REX_LOAD_U8(offender + 556) >= 128;
-  const int team = int8_t(REX_LOAD_U8(offender + 57));
-  REXLOG_INFO("[goalie interference] team {} {} offender: held until a goal (game: {})", team, cpu ? "CPU" : "human",
-              stock ? "held" : "penalty now");
-  return 1;
+  static const bool test_stock = [] {
+    const char* v = std::getenv("NHL_TEST_GI_STOCK");
+    return v && *v == '1';
+  }();
+  const bool cpu = REX_LOAD_U8(offender + 556) >= 128;  // +556 the controller id, 0xFF none
+  const int index = int8_t(REX_LOAD_U8(offender + 57));  // team * 20 + roster
+  const bool held = test_stock ? stock != 0 : true;
+  REXLOG_INFO("[goalie interference] team {} {} offender (player {}): {} (game: {})", index / 20, cpu ? "CPU" : "human",
+              index % 20, held ? "held until a goal" : "penalty now", stock ? "held" : "penalty now");
+  return held ? 1 : 0;
+}
+
+// Test (NHL_TEST_GI_HUMAN=1, tools/e2e/goalie_interference_test.ps1): a CPU's goalie interference is decided as a
+// human's. sub_83485BD0(_, offender, victim, flags, type, info, may_hold) calls a penalty; for a type 13 call it
+// may still hold, the offender's controller byte (+556, the only human/CPU difference sub_8331B1B0 reads) reads
+// as controller 0 for the call. The goal's call (sub_83488448, may_hold 0) is left alone.
+REX_EXTERN(__imp__sub_83485BD0);
+extern "C" REX_FUNC(sub_83485BD0) {
+  static const bool as_human = [] {
+    const char* v = std::getenv("NHL_TEST_GI_HUMAN");
+    return v && *v == '1';
+  }();
+  const uint32_t offender = ctx.r4.u32;
+  if (!as_human || ctx.r7.s32 != 13 || !(ctx.r9.u32 & 0xFF) || !offender || REX_LOAD_U8(offender + 556) < 128)
+    return __imp__sub_83485BD0(ctx, base);
+  const uint8_t controller = REX_LOAD_U8(offender + 556);
+  REX_STORE_U8(offender + 556, 0);
+  REXLOG_INFO("[goalie interference] test: a CPU offender's call decided as a human's");
+  __imp__sub_83485BD0(ctx, base);
+  REX_STORE_U8(offender + 556, controller);
+}
+// sub_83488448(_, offender, victim, flags, type, info): sub_83485BD0 with nothing held; its one caller is
+// sub_83310E68, which calls a held penalty after a goal. Logged so the rig sees the goal half.
+REX_EXTERN(__imp__sub_83488448);
+extern "C" REX_FUNC(sub_83488448) {
+  const uint32_t offender = ctx.r4.u32;
+  const int index = offender ? int8_t(REX_LOAD_U8(offender + 57)) : -1;
+  REXLOG_INFO("[goalie interference] goal: held penalty type {} called on team {} {} offender (player {})", ctx.r7.s32,
+              index / 20, offender && REX_LOAD_U8(offender + 556) >= 128 ? "CPU" : "human", index % 20);
+  __imp__sub_83488448(ctx, base);
 }

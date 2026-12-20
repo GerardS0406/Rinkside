@@ -728,6 +728,7 @@ and the headers listed in section 12 were read in full.
 | `shared/diagnostics/menu_probe.cpp` | `sub_826FBD68 sub_8299B4A8` (FE update) |
 | `online/client/profile/name_tag_hooks.cpp` | `sub_82E2CE90 sub_82E302D0 sub_83610A68 sub_83614068 sub_836589C8 sub_83665BC0` |
 | `shared/gameplay/goalie_interference.gen.cpp` (`tools/codegen/goalie_interference_gen.py`) | `sub_8331B1B0` |
+| `shared/gameplay/goalie_interference.cpp` | `sub_83488448` (log a held penalty a goal calls), `sub_83485BD0` (rig switch `NHL_TEST_GI_HUMAN`) |
 | `shared/gameplay/overtime.cpp` | `sub_829B3BB8 sub_8330BEA0 sub_83311140 sub_83311BA8 sub_8331A180 sub_8331B508 sub_8331E470 sub_83322870 sub_83324440 sub_83384D08 sub_833C25B8 sub_833CC3E0 sub_833CCE18 sub_833FAE30` |
 | `shared/gameplay/pro_unlocks.cpp` | `sub_82966270 sub_82A392B0 sub_82ABC138 sub_82BC2238 sub_82BC2B48 sub_82BC2B98` |
 | `shared/gameplay/shootout_camera.cpp` | `sub_834469B0 sub_83447300 sub_83447C50` |
