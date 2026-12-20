@@ -1,6 +1,6 @@
 //! GM Connected trades, waivers and injuries as the players see them (player reports 2026-12-11/12): an offer only
 //! in its recipient's mailbox, an accepted trade the commissioner can turn down before the advance carries it out,
-//! a waiver only in the commissioner's mailbox, and injured players who come back on their injury's end date.
+//! a waiver in every GM's mailbox and a GM's claim on it carried out by the advance, and injured players who come back on their injury's end date.
 
 use super::gmc::{arr, int, template, Gm, P};
 use crate::check::{Check, Ctx};
@@ -19,6 +19,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.trade_accept_copy", run: accept_copy, covers: &[] },
         Check { name: "gmc.trade_big_offer", run: big_offer, covers: &[] },
         Check { name: "gmc.waiver_recipients", run: waiver_recipients, covers: &[] },
+        Check { name: "gmc.waiver_claim", run: waiver_claim, covers: &[] },
         Check { name: "gmc.game_mail_recipients", run: game_mail_recipients, covers: &[] },
         Check { name: "gmc.injuries_heal", run: injuries_heal, covers: &[] },
         Check { name: "gmc.stale_injuries_heal_on_open", run: stale_injuries, covers: &[] },
@@ -183,17 +184,54 @@ fn big_offer(c: &Ctx) -> R {
     Ok(())
 }
 
-/// A waiver the game posts for the commissioner is not in the other GMs' mailboxes.
-fn waiver_recipients(c: &Ctx) -> R {
-    let s = league(c)?;
+fn waiver(s: &League, from: &P, team: i64, player: i64) -> R<i64> {
     let cid = int(&s.g.lg(&s.u7, s.l, "member/info", None)?["member"][0]["id"]);
     let body = json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_WAIVER", "senderType": "",
                       "senderId": -1, "recipientType": "", "recipientId": cid, "status": "",
-                      "metaData": json!([{"teamid": 1, "playerid": 10}]).to_string()});
-    let wid = int(&s.g.lg(&s.u9, s.l, "waiver/add?endoftick=true", Some(body))?["mailBoxItemId"]);
+                      "metaData": json!([{"teamid": team, "playerid": player}]).to_string()});
+    Ok(int(&s.g.lg(from, s.l, "waiver/add?endoftick=true", Some(body))?["mailBoxItemId"]))
+}
+
+/// A waiver is in every GM's mailbox: any of them may claim it (the game names member 1, the commissioner, for every
+/// waiver). Listed only to the commissioner, no other GM could claim one (player report 2026-12-20).
+fn waiver_recipients(c: &Ctx) -> R {
+    let s = league(c)?;
+    let wid = waiver(&s, &s.u9, 1, 10)?;
     eq!((s.listed(&s.u7, "waiver_request")?, s.listed(&s.u8, "waiver_request")?, s.listed(&s.u9, "waiver_request")?),
-        (vec![wid], vec![], vec![]));
-    eq!((s.unread(&s.u8)?, s.unread(&s.u9)?), (0, 0));
+        (vec![wid], vec![wid], vec![wid]));
+    eq!((s.unread(&s.u7)?, s.unread(&s.u8)?, s.unread(&s.u9)?), (1, 1, 1));
+    Ok(())
+}
+
+/// A GM's claim (`waiver/<id>/accept`) is a `waiver_accept` mail from his member id with the waiver's pieces: the
+/// advance's waiver step lists those with the waivers, finds the claiming team through `member/list?role=gm`
+/// (sub_83173BD0) and moves the player. Its processtick of both types then drops the claims, which the next day's
+/// step would carry out again, and leaves the waivers (the game deletes one once its player left the team). The
+/// claim was unhandled, so claimed players stayed on their teams (player report 2026-12-20).
+fn waiver_claim(c: &Ctx) -> R {
+    let s = league(c)?;
+    let m8 = int(&s.g.lg(&s.u8, s.l, "member/info", None)?["member"][0]["id"]);
+    let wid = waiver(&s, &s.u7, 1, 10)?;
+    eq!(s.status(&s.u8, &format!("waiver/{}/accept", wid + 100))?, 404, "a claim on no waiver");
+    for _ in 0..2 {
+        eq!(s.status(&s.u8, &format!("waiver/{wid}/accept"))?, 200, "GM 8 claims the waiver");
+    }
+    let claims = s.listed(&s.u7, "waiver_accept")?;
+    eq!(claims.len(), 1, "one claim however often he claims: {claims:?}");
+    eq!((s.listed(&s.u8, "waiver_accept")?, s.listed(&s.u9, "waiver_accept")?), (claims.clone(), vec![]),
+        "the claimer's and the commissioner's");
+    let claim = arr(&s.g.lg(&s.u7, s.l, "mailboxitem/list?mailBoxItemType=waiver_accept", None)?["mailBoxItem"])[0].clone();
+    eq!((int(&claim["senderId"]), claim["metaData"].clone()),
+        (m8, json!(json!([{"teamid": 1, "playerid": 10}]).to_string())), "from the claimer's member id, the waiver's pieces");
+    let gms = arr(&s.g.lg(&s.u7, s.l, "member/list?role=gm", None)?["member"]);
+    ensure!(gms.iter().any(|m| int(&m["id"]) == m8 && int(&m["teamid"]) == 2),
+        "the advance finds the claiming team (2) by the sender in member/list?role=gm: {gms:?}");
+    // the trades' processtick leaves the claims
+    s.g.lg(&s.u7, s.l, "mailboxitem/processtick", Some(json!({"listString": ["fa_offer_accept", "trade_request", "trade_gm_accept"]})))?;
+    eq!(s.listed(&s.u7, "waiver_accept")?, claims.clone());
+    s.g.lg(&s.u7, s.l, "mailboxitem/processtick", Some(json!({"listString": ["waiver_request", "waiver_accept"]})))?;
+    eq!((s.listed(&s.u7, "waiver_accept")?, s.listed(&s.u7, "waiver_request")?), (vec![], vec![wid]),
+        "the claim carried out, the waiver left to the game");
     Ok(())
 }
 

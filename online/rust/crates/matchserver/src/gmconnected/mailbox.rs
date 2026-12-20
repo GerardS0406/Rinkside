@@ -13,6 +13,9 @@ pub(crate) const TRADE_DONE: &str = "trade_accept";
 /// The game's own type for a trade its commissioner turned down (TXT_TRADE_COMMISH_REJECT).
 pub(crate) const TRADE_COMMISH_REJECT: &str = "trade_commish_reject";
 pub(crate) const WAIVER_REQUEST: &str = "waiver_request";
+/// A GM's claim on a waiver (`waiver/<id>/accept`): the advance's waiver step lists these with the waivers and moves
+/// each claimed player to the team of the member in `senderId` (sub_83173BD0 matches it to `member/list?role=gm`).
+pub(crate) const WAIVER_CLAIM: &str = "waiver_accept";
 /// The advance's own mail (mailboxitem/add from the commissioner's game).
 const FA_ANSWERS: [&str; 2] = ["fa_offer_accept", "fa_offer_reject"];
 const TRADE_TURNED_DOWN: [&str; 2] = ["trade_league_reject", "trade_gm_reject"];
@@ -91,7 +94,8 @@ fn parties(members: &[J], item: &J, me: i64) -> R<bool> {
 /// Whether `me` sees `item` in his mailbox: a join request is the commissioner's; a trade offer only its
 /// recipients' (it showed in every GM's mailbox, and its sender accepted it for the other GM); an accepted or
 /// processed trade its two GMs' and the commissioner's (who may turn it down before the advance carries it out);
-/// one the commissioner turned down, its two GMs'; a waiver the member it names and the commissioner; a free agent's
+/// one the commissioner turned down, its two GMs'; a waiver every member's (any GM may claim it; the game names
+/// member 1 for every waiver); a claim its sender's and the commissioner's (whose game runs the advance); a free agent's
 /// answer the GM of the team that made the offer (the game names member 1, the commissioner, for every team), a CPU
 /// team's the commissioner; a trade the league or a GM turned down the member it names, else the other team's GM.
 /// Everything else is everyone's.
@@ -105,8 +109,8 @@ pub(crate) fn sees(members: &[J], item: &J, me: i64, commish: bool) -> R<bool> {
         commish || parties(members, item, me)?
     } else if eq_s(kind, TRADE_COMMISH_REJECT) {
         parties(members, item, me)?
-    } else if eq_s(kind, WAIVER_REQUEST) {
-        commish || named(members, item).contains(&me)
+    } else if eq_s(kind, WAIVER_CLAIM) {
+        commish || sender(members, item) == Some(me)
     } else if FA_ANSWERS.iter().any(|k| eq_s(kind, k)) {
         let gms = offer_gms(members, item);
         gms.contains(&me) || (gms.is_empty() && commish)
