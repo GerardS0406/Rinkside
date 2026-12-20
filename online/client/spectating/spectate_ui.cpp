@@ -194,9 +194,15 @@ std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path) {
 }
 
 bool JoinCardNow(JoinCard* out) {
+  static bool covered = false;  // render thread only
+  const bool cover = nhl::observer::Active() && !nhl::midjoin::Playing() && nhl::observer::CatchingUp();
+  if (cover != covered) {
+    covered = cover;
+    REXLOG_INFO("[join-card] catch-up cover {}", cover ? "on" : "off");  // rigs: otp_match.ps1
+  }
   if (!nhl::observer::Active() || nhl::midjoin::Playing()) return false;
   const bool joining = nhl::midjoin::WantsSeat() || !nhl::observer::FromWebsiteWatch();
-  out->cover = nhl::observer::CatchingUp();
+  out->cover = cover;
   out->lines.clear();
   const nhl::midjoin::SeatView seats = nhl::midjoin::Seats();
   using V = nhl::midjoin::SeatView;

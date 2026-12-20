@@ -1504,6 +1504,11 @@ try {
                 Verdict "the other joiner chose again" ($reoffered[3] -or $reoffered[4])
             }
         }
+        # The catch-up (x8 from the last faceoff) is hidden behind the join card, gone before the joiner plays.
+        $p3log = foreach ($f in "nhllegacy_p3.1.log", "nhllegacy_p3.log") { $x = Join-Path $Out $f; if (Test-Path $x) { Get-Content $x } }
+        $on = @($p3log | Select-String "\[join-card\] catch-up cover on").Count
+        $off = @($p3log | Select-String "\[join-card\] catch-up cover off").Count
+        Verdict "Player3's catch-up was covered, then shown live" ($on -ge 1 -and $off -ge $on) "$on on, $off off"
         if ($JoinSeat -and $JoinSeat -ne "any" -and $SecondJoiner -ne $JoinSeat) {
             Verdict "Player3 got $JoinSeat" (Blaze "player=@?Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")
         }
