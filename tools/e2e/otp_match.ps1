@@ -1642,7 +1642,8 @@ try {
     } elseif ($watch -and ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3")) {
         $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
         Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })
-        if ($ColdJoin) { Verdict "Join went out with no game running, which took it once started" (($joinAnswer -like "*no_client*") -and [bool]$plays) $joinAnswer }
+        # "sent" too: the closed game's held poll counts as an open game for a while.
+        if ($ColdJoin) { Verdict "Join pressed with Player3's game closed: the game started after took it" (($joinAnswer -like "ok *") -and [bool]$plays) $joinAnswer }
         if ($SecondJoiner) {
             $plays4 = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player4.* plays in slot (\d+)"
             Verdict "Player4 took a position mid-match" ([bool]$plays4) $(if ($plays4) { "slot $($plays4.Groups[1].Value)" })

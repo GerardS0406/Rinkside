@@ -269,9 +269,16 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
   if (at + kXWindow < g_c1->x) return JoinAct::kDrop;
   const uint32_t seq = REX_LOAD_U8(merged + 2);
   const bool barrier = AllValidHave(base, merged + 0xC, 0x10);
-  if (seq != g_c1->seq_x || !barrier) {
-    // What the window held, for the error below: record:sequence, '*' on all-valid 0x10.
-    g_window += fmt::format(" {}:{}{}", at, seq, barrier ? "*" : "");
+  // The sequence byte is the first present slot's, so a neighbour whose first present slot is
+  // another can carry X's too (run r37 2026-12-20: record 198 taken for X 199, and the copy ran a
+  // record behind the players all match). X also has the checkpoint's valid slots.
+  bool slots = true;
+  for (uint32_t i = 0; i < 12; ++i)
+    slots &= (REX_LOAD_U8(merged + 0xC + 8 * i + 4) != 0) == (g_c1->staged[8 * i + 4] != 0);
+  if (seq != g_c1->seq_x || !barrier || !slots) {
+    // What the window held, for the error below: record:sequence, '*' on all-valid 0x10, '~' on
+    // other valid slots than X's.
+    g_window += fmt::format(" {}:{}{}{}", at, seq, barrier ? "*" : "", slots ? "" : "~");
     if (at <= g_c1->x + kXWindow) return JoinAct::kDrop;
     REXLOG_ERROR("[join] no X for checkpoint {} (sequence {}) by record {}: waiting for the next one; window{}",
                  g_c1->x, g_c1->seq_x, at, g_window);
