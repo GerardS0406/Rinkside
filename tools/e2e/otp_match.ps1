@@ -1528,7 +1528,7 @@ try {
         if ($ToEnd) {
             # The match's results (midmatch_results.rs): each joiner there at the end "came in" (a win
             # counts, a loss does not), a joiner who quit "left".
-            $res = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "\[MidMatch\]\[INFO\]: game \d+: (.*(came in|left).*)"
+            $res = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "\[MidMatch\]\[INFO\]: game \d+: (\d+ (came in|left).*)"
             $line = if ($res) { $res.Groups[1].Value } else { "" }
             $cameIn = ([regex]::Matches($line, "came in")).Count
             $want = @(3, 4 | Where-Object { $copies -contains $_ -and -not ($_ -eq 3 -and $quitDone) -and (Blaze "Observer \[?@Player$_.* plays in slot") }).Count
@@ -1539,7 +1539,8 @@ try {
         $p3log = foreach ($f in "nhllegacy_p3.1.log", "nhllegacy_p3.log") { $x = Join-Path $Out $f; if (Test-Path $x) { Get-Content $x } }
         $on = @($p3log | Select-String "\[join-card\] catch-up cover on").Count
         $off = @($p3log | Select-String "\[join-card\] catch-up cover off").Count
-        Verdict "Player3's catch-up was covered, then shown live" ($on -ge 1 -and $off -ge $on) "$on on, $off off"
+        # A killed joiner (-JoinerQuitAfter) may die with the cover on (a later catch-up, e.g. at a period start).
+        Verdict "Player3's catch-up was covered, then shown live" ($on -ge 1 -and $off -ge $on - [int][bool]$quitDone) "$on on, $off off"
         if ($JoinSeat -and $JoinSeat -ne "any" -and $SecondJoiner -ne $JoinSeat) {
             Verdict "Player3 got $JoinSeat" (Blaze "player=@?Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")
         }
