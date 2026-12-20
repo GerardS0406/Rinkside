@@ -259,7 +259,7 @@ pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         // Reached from a friend's invite or session (not the game browser): a friends' game
         // takes them (join_access).
         if found != Some(r.game_id as u64) && game.data.game_state == GameState::IN_GAME {
-            srv.join_grants.add(p.id(), id);
+            srv.join_grants.add(&p.name, id);
         }
         let admitted = crate::state::join_access::may_join(srv, game, &p);
         // A position asked for in an EASHL match in progress (RSSEAT, e.g. "H:LW"; or the rigs'

@@ -19,18 +19,19 @@ use crate::components::rooms;
 
 const GRANT_TTL: Duration = Duration::from_secs(15 * 60);
 
-/// (player, game) -> when granted.
+/// (gamertag lowercased, game) -> when granted. By name, not persona: the launcher's Join asks for
+/// the grant before it starts the game, so the player may not be signed in yet.
 #[derive(Default)]
-pub struct Grants(std::sync::Mutex<HashMap<(i64, u64), Instant>>);
+pub struct Grants(std::sync::Mutex<HashMap<(String, u64), Instant>>);
 
 impl Grants {
-    pub fn add(&self, player: i64, game: u64) {
+    pub fn add(&self, player: &str, game: u64) {
         let mut g = self.0.lock().unwrap();
         g.retain(|_, at| at.elapsed() < GRANT_TTL);
-        g.insert((player, game), Instant::now());
+        g.insert((player.to_lowercase(), game), Instant::now());
     }
-    fn has(&self, player: i64, game: u64) -> bool {
-        self.0.lock().unwrap().get(&(player, game)).is_some_and(|at| at.elapsed() < GRANT_TTL)
+    fn has(&self, player: &str, game: u64) -> bool {
+        self.0.lock().unwrap().get(&(player.to_lowercase(), game)).is_some_and(|at| at.elapsed() < GRANT_TTL)
     }
 }
 
@@ -59,7 +60,7 @@ pub fn access(g: &Game) -> Access {
 pub fn may_join(srv: &Server, g: &Game, p: &Player) -> bool {
     match access(g) {
         Access::Public => true,
-        _ if srv.join_grants.has(p.id(), g.id()) => true,
+        _ if srv.join_grants.has(&p.name, g.id()) => true,
         Access::Password => room_of(g).is_some_and(|r| rooms::players_of(r).iter().any(|m| m.id() == p.id())),
         Access::Friends => false,
     }
@@ -67,7 +68,9 @@ pub fn may_join(srv: &Server, g: &Game, p: &Player) -> bool {
 
 /// Why a grant is refused (the API's status and message).
 pub fn grant(srv: &Arc<Server>, player: &str, game: u64, password: &str, friend: bool) -> Result<Access, (u16, &'static str)> {
-    let p = srv.player_by_name(player).ok_or((404, "that player is not signed in to the game"))?;
+    if player.is_empty() || player.len() > 40 {
+        return Err((400, "no player"));
+    }
     let gm = srv.gm.lock().unwrap();
     let g = gm.games.get(&game).ok_or((404, "no such game"))?;
     let a = access(g);
@@ -82,6 +85,6 @@ pub fn grant(srv: &Arc<Server>, player: &str, game: u64, password: &str, friend:
             _ => (403, "only friends of its players can join this game"),
         });
     }
-    srv.join_grants.add(p.id(), game);
+    srv.join_grants.add(player, game);
     Ok(a)
 }
