@@ -48,9 +48,18 @@ fn room_of(g: &Game) -> Option<u64> {
     g.attr("OSDK_roomId").and_then(|r| r.parse::<u64>().ok()).filter(|r| *r != 0)
 }
 
+/// The game's room's password. Rigs only: RINKSIDE_TEST_PASSWORD gives every game that one, as
+/// a room made with a password would (the rig cannot type into a second copy's prompt).
+fn password(g: &Game) -> Option<String> {
+    if let Some(pw) = std::env::var("RINKSIDE_TEST_PASSWORD").ok().filter(|p| !p.is_empty()) {
+        return Some(pw);
+    }
+    room_of(g).and_then(rooms::password_of)
+}
+
 /// The kind of game it is, for joining.
 pub fn access(g: &Game) -> Access {
-    if room_of(g).and_then(rooms::password_of).is_some_and(|p| !p.is_empty()) {
+    if password(g).is_some_and(|p| !p.is_empty()) {
         return Access::Password;
     }
     let open = GameSettings::OpenToBrowsing.0 | GameSettings::OpenToMatchmaking.0;
@@ -76,7 +85,7 @@ pub fn grant(srv: &Arc<Server>, player: &str, game: u64, password: &str, friend:
     let a = access(g);
     let ok = match a {
         Access::Public => true,
-        Access::Password => room_of(g).and_then(rooms::password_of).is_some_and(|pw| pw == password),
+        Access::Password => self::password(g).is_some_and(|pw| pw == password),
         Access::Friends => friend,
     };
     if !ok {
