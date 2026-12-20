@@ -50,6 +50,12 @@ pub fn refuse_new_game(srv: &Server, name: &str, rpc: &str) -> Result<(), Fail> 
     Err(Fail::Code(GM_ERR_PROTOCOL_MISMATCH))
 }
 
+/// A member the match server calls outdated. Players in a match are not signed out until it ends,
+/// so a game made before a release can still be open on it; nobody may join it.
+pub fn outdated_member(srv: &Server, g: &Game) -> Option<String> {
+    g.members.iter().find(|m| srv.is_outdated(&m.player.name)).map(|m| m.player.name.clone())
+}
+
 // ---- BlazePolicy: a rule answers None when the call is allowed, else why not ----
 
 fn host_only(member: bool, privileged: bool) -> Option<&'static str> {
@@ -244,6 +250,10 @@ pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
             found.map_or("no such game".to_string(), |g| format!("game {g}")));
         let id = found.ok_or(code(GM_ERR_INVALID_GAME_ID))?;
         let game = &gm.games[&id];
+        if let Some(old) = outdated_member(srv, game) {
+            log_info!("Slots", "{}: joinGame {id} refused (member {old} is outdated)", p.name);
+            return Err(code(GM_ERR_PROTOCOL_MISMATCH));
+        }
         // C8: a player in no game joining a match in progress that takes spectators watches it.
         if gm.game_of(&p).is_none() && r.game_protocol_version_string == game.data.game_protocol_version_string
             && observers::spectatable(&srv.cfg, game) {
