@@ -1,20 +1,20 @@
-# Publishes a packaged release (release\package_online.ps1) as an update every
+# Publishes a packaged release (tools\release\package_online.ps1) as an update every
 # launcher installs on its next start: the files go to the server's
 # /opt/nhl/updates/<version>/ (plus .gz copies Caddy serves to the launcher), and
 # /opt/nhl/updates/manifest.json, written last, lists each file's SHA-256 so
-# launchers download only what changed (tools/launcher/updater.h).
+# launchers download only what changed (launcher/core/src/updater.rs).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.8.3
 #     -Stage  <dir>        the unpacked release (default out\release\RinkSide-<Version>)
-#     -Ssh    user@host    the server (default ubuntu@nhllegacy.duckdns.org)
-#     -Key    <file>       SSH key (default ~\.ssh\nhl_oracle; "" = the SSH config's)
+#     -Ssh    user@host    the server (default $env:NHL_PROD_SSH; one of the two is required)
+#     -Key    <file>       SSH key (default $env:NHL_PROD_KEY; "" or neither = the SSH config's)
 #     -Root   <dir>        the server's update folder (default /opt/nhl/updates;
-#                          scripts\stage.ps1 publishes to the staging VPS's)
+#                          tools\release\stage.ps1 publishes to the staging VPS's)
 #     -Zip    <file>       also the install zip for new players, served at
 #                          https://<server>/updates/download/RinkSide.zip
 #     -Setup  <file>       also RinkSide-Setup.exe (the single file players share), at
 #                          https://<server>/updates/download/RinkSide-Setup.exe
-#     -Platform linux      the Linux release (release\package_linux.ps1) instead: its
+#     -Platform linux      the Linux release (tools\release\package_linux.ps1) instead: its
 #                          files and manifest go to /opt/nhl/updates/linux/ (the Rust
 #                          launcher's Linux update folder), -Zip is the .tar.gz served as
 #                          /updates/download/RinkSide-linux.tar.gz and -Setup the Linux
@@ -24,12 +24,13 @@ param(
     [string]$Stage = "",
     [string]$Zip = "",
     [string]$Setup = "",
-    [string]$Ssh = "ubuntu@nhllegacy.duckdns.org",
-    [string]$Key = "$HOME\.ssh\nhl_oracle",
+    [string]$Ssh = $env:NHL_PROD_SSH,
+    [string]$Key = $env:NHL_PROD_KEY,
     [ValidateSet("windows", "linux")][string]$Platform = "windows",
     [string]$Root = "/opt/nhl/updates"
 )
 $ErrorActionPreference = "Stop"
+if (-not $Ssh) { throw "no server: pass -Ssh user@host or set NHL_PROD_SSH" }
 # -Key "" uses the SSH config's key for -Ssh (an alias such as the staging VPS's). Kept an
 # array: an empty if-branch gives $null, which splats as one empty argument.
 $keyArgs = @(if ($Key) { "-i"; $Key })
@@ -40,7 +41,7 @@ if (-not $Stage) { $Stage = Join-Path $repo ("out\release\RinkSide-$Version" + $
 $remote = if ($linux) { "$Root/linux" } else { $Root }
 $zipName = if ($linux) { "RinkSide-linux.tar.gz" } else { "RinkSide.zip" }
 $setupName = if ($linux) { "rinkside-setup-linux" } else { "RinkSide-Setup.exe" }
-if (-not (Test-Path $Stage)) { throw "no release at $Stage (run release\package_online.ps1 -Version $Version)" }
+if (-not (Test-Path $Stage)) { throw "no release at $Stage (run tools\release\package_online.ps1 -Version $Version)" }
 # Absolute, without a trailing slash: each file's path in the manifest is cut
 # from its full path at this length (a relative -Stage once published
 # "cy-recomp/out/release/..." paths).
@@ -72,12 +73,21 @@ if (-not $LASTEXITCODE -and $liveJson) {
 # server.txt is each player's own setting; everything else is the release.
 $files = @()
 $kept = @()
+# The Visual C++ runtime (tools/release/package_online.ps1) is listed apart, in "vc_runtime", not in
+# "files": every launcher downloads "files", and only a PC without a recent runtime should
+# get these (the launcher's updater::ensure_vc_runtime fetches them before Play).
+$vcNames = "msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll"
+$vcRuntime = @()
 foreach ($f in Get-ChildItem -Recurse -File $Stage) {
     $rel = $f.FullName.Substring($Stage.Length + 1).Replace('\', '/')
     if ($rel -eq "server.txt") { continue }
     $sha = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower()
-    $files += [ordered]@{ path = $rel; sha256 = $sha; size = $f.Length }
-    if ($live.ContainsKey($rel) -and $live[$rel] -eq $sha) { $kept += $rel; continue }
+    if ($rel -in ($vcNames | ForEach-Object { "payload/$_" })) {
+        $vcRuntime += [ordered]@{ path = $rel; sha256 = $sha; size = $f.Length }
+    } else {
+        $files += [ordered]@{ path = $rel; sha256 = $sha; size = $f.Length }
+        if ($live.ContainsKey($rel) -and $live[$rel] -eq $sha) { $kept += $rel; continue }
+    }
     $dest = Join-Path $dir $rel
     New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
     Copy-Item $f.FullName $dest
@@ -95,6 +105,7 @@ $install = [ordered]@{
 }
 $manifest = [ordered]@{
     version = $Version; published = (Get-Date).ToUniversalTime().ToString("o"); files = $files; install = $install
+    vc_runtime = $vcRuntime
 }
 [IO.File]::WriteAllText((Join-Path $out "manifest.json"), ($manifest | ConvertTo-Json -Depth 5))
 
@@ -113,12 +124,15 @@ if ($LASTEXITCODE) { throw "tar failed" }
 scp @keyArgs -o BatchMode=yes -o StrictHostKeyChecking=accept-new $tar "${Ssh}:update.tar"
 if ($LASTEXITCODE) { throw "upload failed" }
 # Unpack the version first; replacing manifest.json is the switch to it.
+# Republishing the live version (a re-run release, a staging rebuild) renames its folder aside
+# instead of deleting it first: launchers starting meanwhile see it gone only between two renames.
 # Old versions are removed (all but the newest other one, by version order); only
 # folders named like a version count, not download, art or linux.
-ssh @sshArgs ("mkdir -p $remote && cd $remote && rm -rf $Version.new && mkdir $Version.new && " +
-    "tar -xf ~/update.tar -C $Version.new && $link" + "rm -rf $Version && mv $Version.new/$Version $Version && " +
+ssh @sshArgs ("mkdir -p $remote && cd $remote && rm -rf $Version.new $Version.old && mkdir $Version.new && " +
+    "tar -xf ~/update.tar -C $Version.new && $link" + "(test ! -e $Version || mv $Version $Version.old) && " +
+    "mv $Version.new/$Version $Version && " +
     "mv $Version.new/manifest.json manifest.json.new && mv manifest.json.new manifest.json && " +
-    "rm -rf $Version.new ~/update.tar && ls -1d */ | grep -E '^[0-9]' | grep -vxF '$Version/' | sort -V | head -n -1 | xargs -r rm -rf")
+    "rm -rf $Version.new $Version.old ~/update.tar && ls -1d */ | grep -E '^[0-9]' | grep -vxF '$Version/' | sort -V | head -n -1 | xargs -r rm -rf")
 if ($LASTEXITCODE) { throw "installing the update on the server failed" }
 Remove-Item $tar
 if ($Zip) {

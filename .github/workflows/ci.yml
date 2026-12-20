@@ -16,6 +16,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  rust-services:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Rust services and harnesses
+        working-directory: online/rust
+        run: cargo build --locked --workspace --all-targets
+
   matchserver:
     runs-on: ubuntu-latest
     steps:
@@ -24,15 +32,16 @@ jobs:
         with:
           python-version: "3.12"
       - name: Match server tests
-        run: python -m unittest discover -s tools/matchserver -v
+        run: python -m unittest discover -s online/matchserver -v
       - name: Python tools compile
-        run: python -m py_compile tools/roster_xbox.py tools/roster_default.py tools/roster_pack.py tools/gen_import_trace.py tools/ui_patch.py tools/xpr2.py tools/art_x360.py tools/art_pack.py
+        run: python -m py_compile tools/content/roster_xbox.py tools/content/roster_default.py tools/content/roster_pack.py tools/codegen/gen_import_trace.py tools/content/ui_patch.py tools/content/xpr2.py tools/content/art_x360.py tools/content/art_pack.py
       - name: Deploy script syntax
         run: bash -n tools/deploy/setup.sh
       # The tools' tests that need no game files (the rest take --game/--game-root).
       - name: Tools tests
-        working-directory: tools
-        run: python -m unittest test_bench_pair test_rig_report test_spectate_texts test_digest_compare test_probe_ticks
+        run: |
+          (cd tools/analysis && python -m unittest test_bench_pair test_rig_report test_digest_compare test_probe_ticks)
+          (cd tools/content && python -m unittest test_spectate_texts)
 
   # Windows-only test drivers (C#: csc + .NET 8). test_favorite_schedule.ps1 is not
   # here: it compiles against a header from the SDK checkout (third_party/rexglue-sdk).
@@ -47,13 +56,13 @@ jobs:
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          powershell -ExecutionPolicy Bypass -File tools/test_ranked_player_display.ps1 -Compiler "$vs\MSBuild\Current\Bin\Roslyn\csc.exe"
+          powershell -ExecutionPolicy Bypass -File tools/tests/test_ranked_player_display.ps1 -Compiler "$vs\MSBuild\Current\Bin\Roslyn\csc.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   blazeserver:
     runs-on: ubuntu-latest
     steps:
-      # tools/blazeserver references its dependencies as siblings of this repo.
+      # online/blazeserver references its dependencies as siblings of this repo.
       - uses: actions/checkout@v4
         with:
           path: nhl-legacy-recomp
@@ -76,7 +85,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
       - name: Build (linux-x64 and linux-arm64, as the server package)
-        working-directory: nhl-legacy-recomp/tools/blazeserver
+        working-directory: nhl-legacy-recomp/online/blazeserver
         run: |
           dotnet publish BlazeServer.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/x64
           dotnet publish BlazeServer.csproj -c Release -r linux-arm64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/arm64

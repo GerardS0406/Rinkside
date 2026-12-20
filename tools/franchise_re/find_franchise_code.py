@@ -20,7 +20,7 @@ in .rodata. Pipeline:
             than the lis, so src and dest regs are tracked independently.
 
 Two image sources work (both flat, base 0x82000000):
-  - the offline decompressed exe: H:/Emulators/games/XBOX/default.decompressed.exe
+  - the offline decompressed exe: default.decompressed.exe
   - a runtime dump: NHL_DUMP_IMAGE=1 <game exe>  -> guest_image_dump.bin
 
 Usage:

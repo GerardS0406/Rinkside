@@ -1,0 +1,960 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>RinkSide Admin</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script>
+  // The site's theme before the first paint.
+  try {
+    var p = localStorage.getItem("rs-theme") || "light";
+    var d = p === "dark" || (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = d ? "dark" : "light";
+  } catch (e) {}
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --ground: #f5f5f2; --ground-2: #ecece7; --ground-3: #e1e1db; --paper: #fbfbf9;
+    --ink: #111; --ink-2: #4a4a47; --ink-3: #77776f;
+    --rule: rgba(17, 17, 17, .12); --rule-2: rgba(17, 17, 17, .28);
+    --red: #c8102e; --blue: #0033a0; --good: #137a4b; --warn: #9a6400; --bad: #c8102e;
+    --hover: rgba(17, 17, 17, .05);
+    --r-m: 12px; --r-l: 18px;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #0e0e0d; --ground-2: #171716; --ground-3: #232321; --paper: #1a1a19;
+    --ink: #f2f2ee; --ink-2: #b4b4ad; --ink-3: #828279;
+    --rule: rgba(242, 242, 238, .1); --rule-2: rgba(242, 242, 238, .26);
+    --red: #e3203d; --blue: #5482ff; --good: #3ddc97; --warn: #f0b429; --bad: #ff5a6e;
+    --hover: rgba(242, 242, 238, .06);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.45 Archivo, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: inherit; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
+
+  /* Top bar */
+  .top { position: sticky; top: 0; z-index: 10; background: var(--ground); border-bottom: 1px solid var(--rule); }
+  .top .wrap { display: flex; align-items: center; gap: 24px; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; text-decoration: none; }
+  .brand img { width: 28px; height: 28px; }
+  .brand span { color: var(--ink-3); font-weight: 700; }
+  .tabs { display: flex; gap: 2px; flex: 1; }
+  .tabs button { height: 38px; padding: 0 14px; border: 0; border-radius: 999px; background: none; font-weight: 600; color: var(--ink-2); }
+  .tabs button:hover { background: var(--hover); color: var(--ink); }
+  .tabs button.on { background: var(--ground-3); color: var(--ink); }
+  .who { display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--ink-2); white-space: nowrap; }
+  .who a { font-weight: 600; }
+
+  main.wrap { padding: 40px 28px 80px; }
+  h1 { margin: 0; font-size: 40px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+  h2 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -.01em; }
+  .sub { margin: 4px 0 0; font-size: 13px; color: var(--ink-3); }
+  .head-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+  .updated { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+  /* Stat tiles */
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .tile { padding: 16px 18px; border-radius: var(--r-l); background: var(--ground-2); }
+  .tile .label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+  .tile .value { margin-top: 4px; font-size: 32px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .tile .note { margin-top: 2px; font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .tile.alert .note { color: var(--bad); font-weight: 700; }
+
+  /* Cards and charts */
+  .grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+  @media (max-width: 960px) { .grid2 { grid-template-columns: 1fr; } }
+  .card { padding: 20px 22px; border-radius: var(--r-l); background: var(--ground-2); margin-top: 12px; min-width: 0; }
+  .grid2 .card { margin-top: 0; }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--ground-3); }
+  .seg button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: none; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+  .seg button.on { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .chart .axis text { font-size: 11px; fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .chart .grid line { stroke: var(--rule); stroke-width: 1; }
+  .chart .base { stroke: var(--rule-2); stroke-width: 1; }
+  .chart .line { fill: none; stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .area { fill: var(--blue); opacity: .1; }
+  .chart .bar { fill: var(--blue); }
+  .chart .bar.hot { opacity: .75; }
+  .chart .cross { stroke: var(--ink-3); stroke-width: 1; }
+  .chart .dot { fill: var(--blue); stroke: var(--ground-2); stroke-width: 2; }
+  .chart .empty { font-size: 14px; color: var(--ink-3); padding: 40px 0; text-align: center; }
+  .tip { position: absolute; z-index: 5; pointer-events: none; padding: 8px 10px; border-radius: 10px; background: var(--paper);
+    box-shadow: 0 8px 24px -8px rgba(0, 0, 0, .35), 0 0 0 1px var(--rule); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tip b { display: block; font-size: 12px; font-weight: 600; color: var(--ink-3); margin-bottom: 2px; }
+  .tip div { display: flex; justify-content: space-between; gap: 18px; }
+  .tip span { color: var(--ink-2); }
+  .bars { display: grid; gap: 10px; }
+  .bars .row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 48px; align-items: center; gap: 10px; font-size: 14px; }
+  .bars .track { height: 14px; }
+  .bars .fill { height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--blue); }
+  .bars .n { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  /* Tables */
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .field { height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--rule-2); min-width: 0; }
+  .field:focus { outline: none; box-shadow: inset 0 0 0 2px var(--ink); }
+  select.field { padding-right: 8px; }
+  .btn { height: 34px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--ink); color: var(--ground); font-size: 13px; font-weight: 700; white-space: nowrap; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .btn.line { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--rule-2); }
+  .btn.line:hover:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .btn.danger { background: none; color: var(--bad); box-shadow: inset 0 0 0 1.5px currentColor; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); padding: 0 10px 10px; white-space: nowrap; }
+  td { padding: 10px; border-top: 1px solid var(--rule); vertical-align: middle; }
+  td.num, th.num { text-align: right; }
+  tr.editing td { background: var(--hover); }
+  .person { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; text-decoration: none; }
+  a.person:hover span:last-child, a.person:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .avatar { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 50%; overflow: hidden;
+    background: var(--ink); color: var(--ground); font-size: 11px; font-weight: 800; }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+  .state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .state.confirmed { color: var(--good); }
+  .state.disputed { color: var(--bad); }
+  .state.reported { color: var(--warn); }
+  .state.voided, .state.playing { color: var(--ink-3); }
+  .muted { color: var(--ink-3); }
+  .pos { color: var(--good); } .neg { color: var(--bad); }
+  .score { font-weight: 800; white-space: nowrap; }
+  .editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .editor input { width: 64px; text-align: center; }
+  .editor input[type="color"] { width: 40px; height: 30px; padding: 0; border: 0; background: none; vertical-align: middle; }
+  .role-preview { font-weight: 800; padding: 4px 10px; border-radius: 6px; background: #e9ecef; }
+  .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 6px; border: 1px solid rgba(0,0,0,.15); }
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 13px; color: var(--ink-3); }
+  .pager div { display: flex; gap: 8px; }
+  .msg { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
+  .msg.bad { color: var(--bad); } .msg.ok { color: var(--good); }
+  .online { font-size: 13px; font-weight: 600; color: var(--good); }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap;
+    box-shadow: inset 0 0 0 1.5px currentColor; margin: 1px 4px 1px 0; }
+  .tag.bad { color: var(--bad); } .tag.warn { color: var(--warn); }
+
+  /* Moderation dialog */
+  dialog.mod { border: 0; padding: 0; border-radius: var(--r-l); background: var(--paper); color: var(--ink); width: min(680px, 94vw);
+    max-height: 90vh; box-shadow: 0 24px 64px -16px rgba(0, 0, 0, .45), 0 0 0 1px var(--rule); }
+  dialog.mod::backdrop { background: rgba(0, 0, 0, .45); }
+  .mod-body { padding: 22px 24px; overflow-y: auto; max-height: 90vh; box-sizing: border-box; }
+  .mod-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+  .mod-head h2 { margin: 0; font-size: 24px; }
+  .mod-sec { padding: 14px 0; border-top: 1px solid var(--rule); }
+  .mod-sec:first-of-type { border-top: 0; }
+  .mod-sec h3 { margin: 0 0 10px; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+  .mod-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .mod-row + .mod-row { margin-top: 10px; }
+  .mod-row label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+  .mod-now { font-size: 14px; line-height: 1.5; }
+  .mod-now div + div { margin-top: 4px; }
+  .mod-hist { font-size: 13px; }
+  .mod-hist td { padding: 6px 8px; }
+
+  /* Gate */
+  .gate { max-width: 520px; margin: 12vh auto 0; padding: 0 28px; }
+  .gate h1 { font-size: 48px; }
+  .gate p { color: var(--ink-2); font-size: 17px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header class="top" id="top" hidden>
+  <div class="wrap">
+    <a class="brand" href="/"><img src="rinkside.png" alt="">RinkSide <span>Admin</span></a>
+    <nav class="tabs" id="tabs" aria-label="Sections">
+      <button type="button" data-tab="overview" class="on">Overview</button>
+      <button type="button" data-tab="matches">Matches</button>
+      <button type="button" data-tab="players">Players</button>
+      <button type="button" data-tab="roles">Roles</button>
+      <button type="button" data-tab="log">Log</button>
+    </nav>
+    <div class="who"><span id="me"></span><a href="/">Back to the site</a></div>
+  </div>
+</header>
+
+<div class="gate" id="gate" hidden>
+  <h1>Admin</h1>
+  <p id="gateText"></p>
+  <p><a class="btn" id="gateBtn" href="/#signin" style="display:inline-flex;align-items:center;text-decoration:none">Sign in</a></p>
+</div>
+
+<main class="wrap" id="app" hidden>
+  <!-- Overview -->
+  <section data-panel="overview">
+    <div class="head-row">
+      <div><h1>Overview</h1><p class="sub">Live numbers refresh every 20 seconds.</p></div>
+      <span class="updated" id="updated"></span>
+    </div>
+    <div class="tiles" id="tiles"></div>
+    <div class="card">
+      <div class="card-head">
+        <div><h2>Players online</h2><p class="sub" id="onlineSub">Signed in on RinkSide or in the game, the busiest minute of each stretch.</p></div>
+        <div class="seg" id="range" role="group" aria-label="Time range">
+          <button type="button" data-days="1" class="on">24 hours</button>
+          <button type="button" data-days="7">7 days</button>
+          <button type="button" data-days="30">30 days</button>
+          <button type="button" data-days="90">90 days</button>
+        </div>
+      </div>
+      <div class="chart" id="onlineChart"></div>
+    </div>
+    <div class="grid2" style="margin-top:12px">
+      <div class="card">
+        <div class="card-head"><div><h2>Games per day</h2><p class="sub">Counted matches and EASHL club games, last 30 days (UTC).</p></div></div>
+        <div class="chart" id="dayChart"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div><h2>Matches by mode</h2><p class="sub">Counted, last 7 days.</p></div></div>
+        <div class="bars" id="modeBars"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h2>Server restart warning</h2><p class="sub" id="restartSub">Before a deploy: every game shows "The servers restart in N minutes" in its corner, counting down, and the menus' chat says it once. The match server starting again clears it.</p></div></div>
+      <div class="editor"><input class="field" type="number" min="1" max="1440" id="restartMinutes" value="15" aria-label="Minutes until the restart">
+        <span class="muted">minutes</span>
+        <button type="button" class="btn" id="restartWarn">Warn players</button>
+        <button type="button" class="btn line" id="restartCancel" hidden>Take it back</button></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h2>Games on now</h2><p class="sub">From the Blaze server, with the live score once a player's game sends it.</p></div></div>
+      <div class="table-wrap" id="liveTable"></div>
+    </div>
+  </section>
+
+  <!-- Matches -->
+  <section data-panel="matches" hidden>
+    <div class="head-row"><div><h1>Matches</h1><p class="sub">Change a score or void a match: every rating and record is then counted again from the whole history. Each change goes in the log.</p></div></div>
+    <div class="filters">
+      <select class="field" id="mStatus" aria-label="Status">
+        <option value="">Any status</option><option value="disputed">Disputed</option><option value="reported">Waiting on the guest</option>
+        <option value="confirmed">Counted</option><option value="voided">Voided</option><option value="playing">Being played</option>
+      </select>
+      <select class="field" id="mMode" aria-label="Mode">
+        <option value="">Any mode</option><option value="ranked_versus">Ranked</option><option value="versus">Versus</option>
+      </select>
+      <input class="field" id="mPlayer" placeholder="Player" aria-label="Player" maxlength="15" spellcheck="false">
+      <button type="button" class="btn line" id="mClubs">EASHL club games</button>
+    </div>
+    <div class="card" style="margin-top:0">
+      <div class="table-wrap" id="matchTable"></div>
+      <p class="msg" id="matchMsg" role="status"></p>
+      <div class="pager"><span id="matchCount"></span><div><button type="button" class="btn line" id="mPrev">Newer</button><button type="button" class="btn line" id="mNext">Older</button></div></div>
+    </div>
+  </section>
+
+  <!-- Players -->
+  <section data-panel="players" hidden>
+    <div class="head-row"><div><h1>Players</h1><p class="sub" id="playerCount"></p></div></div>
+    <div class="filters">
+      <input class="field" id="pSearch" placeholder="Username or Discord name" aria-label="Search players" spellcheck="false" style="width:260px">
+      <select class="field" id="pSort" aria-label="Sort">
+        <option value="joined">Newest first</option><option value="rating">Best rating</option><option value="games">Most ranked games</option>
+      </select>
+      <select class="field" id="pOnly" aria-label="Show">
+        <option value="">All accounts</option><option value="sanctioned">Banned or muted</option>
+      </select>
+    </div>
+    <div class="card" style="margin-top:0">
+      <div class="table-wrap" id="playerTable"></div>
+      <p class="msg" id="playerMsg" role="status"></p>
+    </div>
+    <dialog class="mod" id="modDialog" aria-labelledby="modName">
+      <div class="mod-body">
+        <div class="mod-head"><h2 id="modName"></h2><button type="button" class="btn line" id="modClose">Close</button></div>
+        <p class="sub" id="modHw"></p>
+        <div class="mod-sec"><h3>In force</h3><div class="mod-now" id="modNow"></div></div>
+        <div class="mod-sec">
+          <h3>Ban</h3>
+          <div class="mod-row">
+            <select class="field" id="banFor" aria-label="Ban length"></select>
+            <input class="field" id="banWhy" placeholder="Reason (shown to the player)" maxlength="200" style="flex:1;min-width:200px">
+          </div>
+          <div class="mod-row">
+            <label><input type="checkbox" id="banHw" checked> Hardware ban: also blocks this computer and bans every account seen on it</label>
+          </div>
+          <div class="mod-row">
+            <button type="button" class="btn danger" id="banGo">Ban</button>
+            <button type="button" class="btn line" id="banLift" hidden>Lift ban</button>
+          </div>
+        </div>
+        <div class="mod-sec">
+          <h3>Mute</h3>
+          <div class="mod-row">
+            <label><input type="checkbox" id="muteChat" checked> Chat (menus and game)</label>
+            <label><input type="checkbox" id="muteVoice"> Voice</label>
+          </div>
+          <div class="mod-row">
+            <select class="field" id="muteFor" aria-label="Mute length"></select>
+            <input class="field" id="muteWhy" placeholder="Reason" maxlength="200" style="flex:1;min-width:200px">
+          </div>
+          <div class="mod-row">
+            <button type="button" class="btn danger" id="muteGo">Mute</button>
+            <button type="button" class="btn line" id="unmuteChat" hidden>Unmute chat</button>
+            <button type="button" class="btn line" id="unmuteVoice" hidden>Unmute voice</button>
+          </div>
+        </div>
+        <div class="mod-sec"><h3>Accounts on the same computer</h3><div id="modLinked"></div></div>
+        <div class="mod-sec"><h3>History</h3><div class="table-wrap" id="modHist"></div></div>
+        <p class="msg" id="modMsg" role="status"></p>
+      </div>
+    </dialog>
+    <dialog class="mod" id="cardDialog" aria-labelledby="cardName">
+      <div class="mod-body">
+        <div class="mod-head"><h2 id="cardName"></h2><button type="button" class="btn line" id="cardClose">Close</button></div>
+        <p class="sub">Scorer card backgrounds granted to this player. A granted card is unlocked in the game within a minute, whatever its challenge; the others still unlock by playing.</p>
+        <div class="mod-sec" id="cardList"></div>
+        <p class="msg" id="cardMsg" role="status"></p>
+      </div>
+    </dialog>
+  </section>
+
+  <!-- Log -->
+  <!-- Roles -->
+  <section data-panel="roles" hidden>
+    <div class="head-row"><div><h1>Roles</h1><p class="sub">A role colours its players' gamertag in game and shows on their website profile. Give one from the Players tab.</p></div></div>
+    <div class="card" style="margin-top:0">
+      <h3 id="roleFormTitle">New role</h3>
+      <div class="editor" style="margin-top:8px">
+        <input class="field" id="roleName" placeholder="Role name" maxlength="20" style="width:200px" spellcheck="false" aria-label="Role name">
+        <label class="muted">Colour <input type="color" id="roleColor" value="#3b82f6" aria-label="Gamertag colour"></label>
+        <label class="muted"><input type="checkbox" id="roleGlowOn"> Glow</label>
+        <input type="color" id="roleGlow" value="#3b82f6" aria-label="Glow colour" disabled>
+        <span class="role-preview" id="rolePreview">Gamertag</span>
+        <button type="button" class="btn" id="roleSave">Add role</button>
+        <button type="button" class="btn line" id="roleCancel" hidden>Cancel</button>
+      </div>
+      <p class="msg" id="roleMsg" role="status"></p>
+    </div>
+    <div class="card"><div class="table-wrap" id="roleTable"></div></div>
+  </section>
+
+  <section data-panel="log" hidden>
+    <div class="head-row"><div><h1>Log</h1><p class="sub">What admins changed, newest first.</p></div></div>
+    <div class="card" style="margin-top:0"><div class="table-wrap" id="logTable"></div></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => [...document.querySelectorAll(s)];
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const int = (v) => Number.isFinite(+v) ? Math.trunc(+v) : 0;
+  const num = (v) => int(v).toLocaleString("en-US");
+  const MODES = { ranked_versus: "Ranked", versus: "Versus" };
+  const STATUS = { confirmed: "Counted", reported: "Waiting", disputed: "Disputed", voided: "Voided", playing: "Playing" };
+  const when = (t) => t ? new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  const day = (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const av = (name, pic) => `<span class="avatar">${pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : esc((name || "?")[0].toUpperCase())}</span>`;
+
+  // --- The session: the site's sign-in (localStorage), checked against the admin list ---
+  let token = "";
+  try { token = (JSON.parse(localStorage.getItem("rs-session") || "null") || {}).token || ""; } catch (e) {}
+  function call(method, path, body) {
+    return fetch(path, { method, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: body ? JSON.stringify(body) : undefined }).then((r) => r.json().catch(() => ({})).then((d) => {
+      if (!r.ok) { const e = new Error(d.error || `The server said no (${r.status})`); e.status = r.status; throw e; }
+      return d;
+    }));
+  }
+  function gate(text, signIn) {
+    $("#gate").hidden = false;
+    $("#gateText").textContent = text;
+    $("#gateBtn").hidden = !signIn;
+  }
+  if (!token) { gate("Sign in on the site with the Discord account on the admin list.", true); return; }
+  call("GET", "/api/admin/me").then((me) => {
+    $("#me").textContent = me.username;
+    $("#top").hidden = false;
+    $("#app").hidden = false;
+    start();
+  }).catch((e) => {
+    if (e.status === 401) gate("Your sign-in has expired. Sign in on the site again.", true);
+    else if (e.status === 403) gate("This account isn't on the admin list. Admins are allowed by their linked Discord account.", false);
+    else gate("Couldn't reach the server. Refresh to try again.", false);
+  });
+
+  // --- Tabs ---
+  let tab = "overview";
+  function show(t) {
+    tab = t;
+    $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+    $$("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== t; });
+    if (t === "overview") loadOverview();
+    if (t === "matches") loadMatches();
+    if (t === "players") loadPlayers();
+    if (t === "roles") loadRoles();
+    if (t === "log") loadLog();
+    history.replaceState(null, "", "/admin#" + t);
+  }
+  $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) show(b.dataset.tab); });
+
+  // --- Charts (one series each: no legend; the title names it) ---
+  const SVG = "http://www.w3.org/2000/svg";
+  // The axis top: four equal whole-number steps that reach v (round ones past 10 a step).
+  function niceMax(v) {
+    const raw = Math.max(1, v) / 4;
+    if (raw <= 10) return 4 * Math.ceil(raw);
+    const p = 10 ** Math.floor(Math.log10(raw));
+    for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= raw) return 4 * m * p;
+    return 40 * p;
+  }
+  function frame(el, h) {
+    el.innerHTML = "";
+    const w = Math.max(280, el.clientWidth);
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.setAttribute("height", h);
+    el.appendChild(svg);
+    const tip = document.createElement("div");
+    tip.className = "tip";
+    tip.hidden = true;
+    el.appendChild(tip);
+    return { svg, tip, w, h };
+  }
+  const node = (svg, tag, attrs, text) => {
+    const n = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (text !== undefined) n.textContent = text;
+    svg.appendChild(n);
+    return n;
+  };
+  function yAxis(svg, w, top, bottom, left, max) {
+    const g = node(svg, "g", { class: "grid" });
+    const ax = node(svg, "g", { class: "axis" });
+    for (let i = 1; i <= 4; i++) {
+      const y = bottom - (bottom - top) * i / 4;
+      const l = document.createElementNS(SVG, "line");
+      l.setAttribute("x1", left); l.setAttribute("x2", w); l.setAttribute("y1", y); l.setAttribute("y2", y);
+      g.appendChild(l);
+      const t = document.createElementNS(SVG, "text");
+      t.setAttribute("x", left - 8); t.setAttribute("y", y + 4); t.setAttribute("text-anchor", "end");
+      t.textContent = num(max * i / 4);
+      ax.appendChild(t);
+    }
+    node(svg, "line", { class: "base", x1: left, x2: w, y1: bottom, y2: bottom });
+    return ax;
+  }
+  function placeTip(el, tip, x, y, html) {
+    tip.innerHTML = html;
+    tip.hidden = false;
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.min(Math.max(0, x - tw / 2), el.clientWidth - tw) + "px";
+    tip.style.top = Math.max(0, y - tip.offsetHeight - 14) + "px";
+  }
+
+  // Players online over time: a line with a 10% area wash; crosshair and tooltip on hover.
+  function onlineChart(el, data) {
+    const pts = data.points || [];
+    if (!pts.length) { el.innerHTML = `<p class="empty">No samples yet. The server takes one each minute.</p>`; return; }
+    const { svg, tip, w, h } = frame(el, 240);
+    const left = 36, top = 10, bottom = h - 26;
+    const t0 = pts[0].t, t1 = Math.max(pts[pts.length - 1].t, t0 + 60);
+    const max = niceMax(Math.max(...pts.map((p) => p.online)));
+    const X = (t) => left + (w - left) * (t - t0) / (t1 - t0);
+    const Y = (v) => bottom - (bottom - top) * v / max;
+    const ax = yAxis(svg, w, top, bottom, left, max);
+    const ticks = 5;
+    for (let i = 0; i <= ticks; i++) {
+      const t = t0 + (t1 - t0) * i / ticks;
+      const d = new Date(t * 1000);
+      const label = data.days <= 1 ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : day(t);
+      node(ax, "text", { x: X(t), y: h - 6, "text-anchor": i === 0 ? "start" : i === ticks ? "end" : "middle" }, label);
+    }
+    const line = pts.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)},${Y(p.online).toFixed(1)}`).join("");
+    node(svg, "path", { class: "area", d: `${line}L${X(pts[pts.length - 1].t).toFixed(1)},${bottom}L${X(pts[0].t).toFixed(1)},${bottom}Z` });
+    node(svg, "path", { class: "line", d: line });
+    const cross = node(svg, "line", { class: "cross", y1: top, y2: bottom, visibility: "hidden" });
+    const dot = node(svg, "circle", { class: "dot", r: 4, visibility: "hidden" });
+    const hit = node(svg, "rect", { x: left, y: 0, width: w - left, height: h, fill: "transparent" });
+    hit.addEventListener("mousemove", (e) => {
+      const box = svg.getBoundingClientRect();
+      const x = (e.clientX - box.left) * w / box.width;
+      const t = t0 + (t1 - t0) * (x - left) / (w - left);
+      let best = pts[0];
+      for (const p of pts) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+      const px = X(best.t), py = Y(best.online);
+      cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", px); dot.setAttribute("cy", py); dot.setAttribute("visibility", "visible");
+      placeTip(el, tip, px * box.width / w, py * box.height / h, `<b>${esc(when(best.t))}</b>
+        <div><span>Online</span>${num(best.online)}</div><div><span>In a game</span>${num(best.in_game)}</div>
+        <div><span>Games on</span>${num(best.games)}</div>`);
+    });
+    hit.addEventListener("mouseleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+  }
+
+  // Games per day: columns (at most 24 px, rounded ends, a 2 px gap), a tooltip each.
+  function dayChart(el, days) {
+    const { svg, tip, w, h } = frame(el, 220);
+    const left = 30, top = 10, bottom = h - 26;
+    const totals = days.map((d) => d.matches + d.club_games);
+    const max = niceMax(Math.max(1, ...totals));
+    const ax = yAxis(svg, w, top, bottom, left, max);
+    const slot = (w - left) / days.length;
+    const bw = Math.min(24, slot - 2);
+    days.forEach((d, i) => {
+      const v = totals[i];
+      const x = left + slot * i + (slot - bw) / 2;
+      const y = bottom - (bottom - top) * v / max;
+      const r = Math.min(4, bw / 2, bottom - y);
+      if (v > 0) {
+        node(svg, "path", { class: "bar", d: `M${x},${bottom}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${bottom}Z` });
+      }
+      if (i % 5 === 4 || i === days.length - 1) {
+        node(ax, "text", { x: x + bw / 2, y: h - 6, "text-anchor": "middle" },
+          new Date(d.day + "T12:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+      }
+      const hit = node(svg, "rect", { x: left + slot * i, y: top, width: slot, height: bottom - top, fill: "transparent" });
+      hit.addEventListener("mouseenter", () => {
+        const box = svg.getBoundingClientRect();
+        placeTip(el, tip, (x + bw / 2) * box.width / w, y * box.height / h,
+          `<b>${esc(new Date(d.day + "T12:00:00Z").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))}</b>
+          <div><span>Matches</span>${num(d.matches)}</div><div><span>Club games</span>${num(d.club_games)}</div>`);
+      });
+      hit.addEventListener("mouseleave", () => { tip.hidden = true; });
+    });
+  }
+
+  // --- Overview ---
+  let days = 1, overviewTimer = 0;
+  function tile(label, value, note, alert) {
+    return `<div class="tile${alert ? " alert" : ""}"><div class="label">${esc(label)}</div><div class="value">${value}</div>${note ? `<div class="note">${note}</div>` : ""}</div>`;
+  }
+  // poll: the 20 s refresh, which leaves the (large) history chart alone.
+  function loadOverview(poll) {
+    clearTimeout(overviewTimer);
+    if (poll && document.hidden) {
+      overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(true); }, 20000);
+      return;
+    }
+    call("GET", "/api/admin/overview").then((d) => {
+      const n = d.now, t = d.totals;
+      const waiting = int(t.reported) + int(t.disputed);
+      $("#tiles").innerHTML = [
+        tile("Online now", num(n.online), `${num(n.in_game)} in a game`),
+        tile("Games on", num(n.games), `${num(n.setting_up)} being set up`),
+        tile("Searching", num(n.searching), "in a queue"),
+        tile("Accounts", num(t.accounts), `${num(t.new_7d)} new this week, ${num(t.new_24h)} today`),
+        tile("Matches today", num(t.matches_24h), `${num(t.matches_7d)} this week, ${num(t.matches)} in all, ${num(t.voided_7d)} voided this week`),
+        tile("Waiting on a result", num(waiting), int(t.disputed) ? `${num(t.disputed)} disputed` : "none disputed", int(t.disputed) > 0),
+        tile("Placed in ranked", num(t.ranked_placed), `${num(t.discord_linked)} linked to Discord`),
+        tile("EASHL club games", num(t.club_games_7d), "this week"),
+      ].join("");
+      dayChart($("#dayChart"), d.per_day);
+      const most = Math.max(1, ...d.modes_7d.map((m) => int(m.matches)));
+      $("#modeBars").innerHTML = d.modes_7d.length ? d.modes_7d.map((m) =>
+        `<div class="row"><span>${esc(MODES[m.mode] || m.mode)}</span><div class="track"><div class="fill" style="width:${(100 * int(m.matches) / most).toFixed(1)}%"></div></div><span class="n">${num(m.matches)}</span></div>`).join("")
+        : `<p class="muted">No counted matches this week.</p>`;
+      $("#liveTable").innerHTML = d.games_on.length ? `<table><thead><tr><th>Mode</th><th>State</th><th>Score</th><th class="num">Minutes</th><th>Players</th></tr></thead><tbody>${
+        d.games_on.map((g) => {
+          const s = g.score;
+          const score = s ? `<span class="score">${esc(s.away)} ${int(s.away_score)} - ${int(s.home_score)} ${esc(s.home)}</span> <span class="muted">${esc(s.period)} ${esc(s.clock)}</span>` : `<span class="muted">No score yet</span>`;
+          const who = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => `${esc(c.name || "No club")} (${(c.players || []).map(esc).join(", ")})`).join(" vs ")
+            : (g.players || []).map(esc).join(", ");
+          return `<tr><td>${esc(g.mode)}</td><td>${g.playing ? '<span class="state confirmed">Playing</span>' : '<span class="state voided">Setting up</span>'}</td>
+            <td>${g.playing ? score : ""}</td><td class="num">${num(g.minutes)}</td><td>${who}</td></tr>`;
+        }).join("")}</tbody></table>` : `<p class="muted">No games right now.</p>`;
+      showRestart(d.restart_at);
+      $("#updated").textContent = "Updated " + new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    }).catch((e) => { $("#updated").textContent = e.message; });
+    if (!poll) loadHistory();
+    overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(true); }, 20000);
+  }
+  function showRestart(at) {
+    $("#restartCancel").hidden = !at;
+    $("#restartSub").textContent = at
+      ? `Players are warned: the servers restart at ${new Date(at * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}${at * 1000 < Date.now() ? " (passed: games say they are restarting now)" : ""}.`
+      : `Before a deploy: every game shows "The servers restart in N minutes" in its corner, counting down, and the menus' chat says it once. The match server starting again clears it.`;
+  }
+  function setRestart(minutes) {
+    call("POST", "/api/admin/restart", { minutes }).then((d) => showRestart(d.restart_at))
+      .catch((e) => { $("#restartSub").textContent = e.message; });
+  }
+  $("#restartWarn").addEventListener("click", () => {
+    const m = Number($("#restartMinutes").value);
+    if (!(m >= 1 && m <= 1440)) { $("#restartSub").textContent = "Give 1 to 1440 minutes."; return; }
+    setRestart(m);
+  });
+  $("#restartCancel").addEventListener("click", () => setRestart(0));
+  function loadHistory() {
+    call("GET", "/api/admin/history?days=" + days).then((d) => {
+      onlineChart($("#onlineChart"), d);
+      $("#onlineSub").textContent = d.peak
+        ? `Peak ${num(d.peak.online)} online on ${when(d.peak.t)}, ${num(d.peak_in_game)} in a game at most. Signed in on RinkSide or in the game.`
+        : "Signed in on RinkSide or in the game, the busiest minute of each stretch.";
+    }).catch(() => {});
+  }
+  $("#range").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-days]");
+    if (!b) return;
+    days = +b.dataset.days;
+    $$("#range button").forEach((x) => x.classList.toggle("on", x === b));
+    loadHistory();
+  });
+  let resizeTimer = 0;
+  addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (tab === "overview") loadOverview(); }, 250); });
+
+  // --- Matches ---
+  let mOffset = 0, mTotal = 0, editing = "", clubs = false;
+  const PAGE = 50;
+  const elo = (v) => v === null || v === undefined ? "" : `<span class="${v >= 0 ? "pos" : "neg"}">${v >= 0 ? "+" : ""}${Math.round(v)}</span>`;
+  function loadMatches() {
+    if (clubs) return loadClubGames();
+    const q = new URLSearchParams({ limit: PAGE, offset: mOffset });
+    if ($("#mStatus").value) q.set("status", $("#mStatus").value);
+    if ($("#mMode").value) q.set("mode", $("#mMode").value);
+    if ($("#mPlayer").value.trim()) q.set("player", $("#mPlayer").value.trim());
+    call("GET", "/api/admin/matches?" + q).then((d) => {
+      mTotal = d.total;
+      $("#matchTable").innerHTML = d.matches.length ? `<table><thead><tr><th>When</th><th>Mode</th><th>Host</th><th>Score</th><th>Guest</th><th>Status</th><th class="num">Elo (host)</th><th></th></tr></thead><tbody>${
+        d.matches.map((m) => {
+          const edit = editing === m.id;
+          const score = m.host_score === null ? '<span class="muted">-</span>' : `<span class="score">${int(m.host_score)} - ${int(m.guest_score)}</span>`;
+          const forfeit = m.forfeit_by ? ` <span class="muted">${esc(m.forfeit_by)} left</span>` : "";
+          const action = edit
+            ? `<div class="editor"><input class="field" type="number" min="0" max="99" id="eHost" value="${m.host_score ?? ""}" aria-label="${esc(m.host)}'s goals">
+                <input class="field" type="number" min="0" max="99" id="eGuest" value="${m.guest_score ?? ""}" aria-label="${esc(m.guest)}'s goals">
+                <button type="button" class="btn" data-save="${esc(m.id)}">Save score</button>
+                ${m.status !== "voided" ? `<button type="button" class="btn danger" data-void="${esc(m.id)}">Void</button>` : ""}
+                <button type="button" class="btn line" data-cancel>Cancel</button></div>`
+            : `<button type="button" class="btn line" data-edit="${esc(m.id)}">Edit</button>`;
+          return `<tr class="${edit ? "editing" : ""}"><td>${esc(when(m.created))}</td><td>${esc(MODES[m.mode] || m.mode)}</td>
+            <td>${esc(m.host)}</td><td>${score}</td><td>${esc(m.guest)}${forfeit}</td>
+            <td><span class="state ${esc(m.status)}">${esc(STATUS[m.status] || m.status)}</span></td>
+            <td class="num">${elo(m.host_elo_change)}</td><td>${action}</td></tr>`;
+        }).join("")}</tbody></table>` : `<p class="muted">No matches like that.</p>`;
+      $("#matchCount").textContent = mTotal ? `${num(mOffset + 1)}-${num(Math.min(mOffset + PAGE, mTotal))} of ${num(mTotal)}` : "";
+      $("#mPrev").disabled = mOffset === 0;
+      $("#mNext").disabled = mOffset + PAGE >= mTotal;
+      $("#mPrev").hidden = $("#mNext").hidden = false;
+    }).catch((e) => { $("#matchMsg").textContent = e.message; $("#matchMsg").className = "msg bad"; });
+  }
+  function loadClubGames() {
+    call("GET", "/api/admin/club-games").then((d) => {
+      $("#matchTable").innerHTML = d.games.length ? `<table><thead><tr><th>When</th><th>Home</th><th>Score</th><th>Away</th><th></th></tr></thead><tbody>${
+        d.games.map((g) => `<tr><td>${esc(when(g.created))}</td><td>${esc(g.home)}</td><td><span class="score">${int(g.home_score)} - ${int(g.away_score)}</span></td>
+          <td>${esc(g.away)}</td><td class="muted">${g.overtime ? "Overtime" : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No club games yet.</p>`;
+      $("#matchCount").textContent = `${num(d.games.length)} most recent`;
+      $("#mPrev").hidden = $("#mNext").hidden = true;
+    }).catch((e) => { $("#matchMsg").textContent = e.message; $("#matchMsg").className = "msg bad"; });
+  }
+  function matchMsg(text, ok) { $("#matchMsg").textContent = text; $("#matchMsg").className = "msg " + (ok ? "ok" : "bad"); }
+  $("#matchTable").addEventListener("click", (e) => {
+    const t = e.target.closest("button");
+    if (!t) return;
+    if (t.dataset.edit) { editing = t.dataset.edit; matchMsg("", true); loadMatches(); return; }
+    if (t.hasAttribute("data-cancel")) { editing = ""; loadMatches(); return; }
+    if (t.dataset.save) {
+      const hs = $("#eHost").value, gs = $("#eGuest").value;
+      if (!/^\d{1,2}$/.test(hs) || !/^\d{1,2}$/.test(gs)) return matchMsg("Enter both scores as whole numbers, 0 to 99.");
+      if (!confirm(`Set match ${t.dataset.save} to ${hs}-${gs}? Every rating is counted again.`)) return;
+      t.disabled = true;
+      call("POST", "/api/admin/matches/" + encodeURIComponent(t.dataset.save), { action: "score", host_score: +hs, guest_score: +gs })
+        .then(() => { editing = ""; matchMsg("Score saved. Ratings counted again.", true); loadMatches(); })
+        .catch((err) => { t.disabled = false; matchMsg(err.message); });
+    }
+    if (t.dataset.void) {
+      if (!confirm(`Void match ${t.dataset.void}? It comes off both players' records.`)) return;
+      t.disabled = true;
+      call("POST", "/api/admin/matches/" + encodeURIComponent(t.dataset.void), { action: "void" })
+        .then(() => { editing = ""; matchMsg("Match voided. Ratings counted again.", true); loadMatches(); })
+        .catch((err) => { t.disabled = false; matchMsg(err.message); });
+    }
+  });
+  const refilter = () => { mOffset = 0; editing = ""; loadMatches(); };
+  $("#mStatus").addEventListener("change", refilter);
+  $("#mMode").addEventListener("change", refilter);
+  let typeTimer = 0;
+  $("#mPlayer").addEventListener("input", () => { clearTimeout(typeTimer); typeTimer = setTimeout(refilter, 300); });
+  $("#mPrev").addEventListener("click", () => { mOffset = Math.max(0, mOffset - PAGE); loadMatches(); });
+  $("#mNext").addEventListener("click", () => { mOffset += PAGE; loadMatches(); });
+  $("#mClubs").addEventListener("click", () => {
+    clubs = !clubs;
+    $("#mClubs").textContent = clubs ? "Versus matches" : "EASHL club games";
+    for (const id of ["#mStatus", "#mMode", "#mPlayer"]) $(id).hidden = clubs;
+    matchMsg("", true);
+    loadMatches();
+  });
+
+  // --- Players ---
+  let ROLES = ["", "dev", "donator"];
+  function refreshRoleNames() {
+    return call("GET", "/api/admin/roles").then((d) => { ROLES = ["", ...d.roles.map((r) => r.name)]; return d.roles; });
+  }
+  function loadPlayers() {
+    refreshRoleNames().catch(() => {}).finally(loadPlayersTable);
+  }
+  function loadPlayersTable() {
+    const q = new URLSearchParams({ sort: $("#pSort").value, limit: 200 });
+    if ($("#pSearch").value.trim()) q.set("q", $("#pSearch").value.trim());
+    if ($("#pOnly").value) q.set("only", $("#pOnly").value);
+    call("GET", "/api/admin/players?" + q).then((d) => {
+      $("#playerCount").textContent = `${num(d.total)} accounts. Showing up to 200.`;
+      $("#playerTable").innerHTML = d.players.length ? `<table><thead><tr><th>Player</th><th>Joined</th><th class="num">Rating</th><th class="num">Ranked games</th><th class="num">W-L-D</th><th>Discord</th><th>Online</th><th>Status</th><th>Role</th><th>Verified</th><th>Reset</th><th>Moderate</th></tr></thead><tbody>${
+        d.players.map((p) => `<tr><td><a class="person" href="/#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></td>
+          <td>${esc(day(p.joined))}</td><td class="num">${p.placed ? num(p.rating) : `<span class="muted">${num(p.rating)}</span>`}</td>
+          <td class="num">${num(p.ranked_games)}</td><td class="num">${num(p.wins)}-${num(p.losses)}-${num(p.draws)}</td>
+          <td>${p.discord ? esc(p.discord) : '<span class="muted">-</span>'}</td>
+          <td>${p.online ? `<span class="online">${p.online === "game" ? "In the game" : "In RinkSide"}</span>` : ""}</td>
+          <td>${statusTags(p.sanctions)}</td>
+          <td><select class="field" data-role="${esc(p.username)}" aria-label="${esc(p.username)}'s role">${ROLES.map((r) =>
+            `<option value="${r}"${(p.role || "") === r ? " selected" : ""}>${r || "None"}</option>`).join("")}</select></td>
+          <td><input type="checkbox" data-verified="${esc(p.username)}" aria-label="${esc(p.username)} is verified"${p.verified ? " checked" : ""}></td>
+          <td><div class="editor"><button class="btn line" data-edit-name="${esc(p.username)}">Edit name</button>
+            <button class="btn danger" data-reset-name="${esc(p.username)}">Reset name</button>
+            <button class="btn danger" data-reset-pic="${esc(p.username)}"${p.avatar ? "" : " disabled"}>Picture</button></div></td>
+          <td><div class="editor"><button class="btn line" data-moderate="${esc(p.username)}">Moderate</button>
+            <button class="btn line" data-cards="${esc(p.username)}">Cards</button></div></td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">Nobody like that.</p>`;
+    }).catch((e) => { $("#playerMsg").textContent = e.message; $("#playerMsg").className = "msg bad"; });
+  }
+  $("#playerTable").addEventListener("change", (e) => {
+    const v = e.target.closest("input[data-verified]");
+    if (v) {
+      v.disabled = true;
+      call("POST", `/api/admin/players/${encodeURIComponent(v.dataset.verified)}/verified`, { verified: v.checked })
+        .then((d) => { $("#playerMsg").textContent = `${d.username} is ${d.verified ? "now verified" : "no longer verified"}.`; $("#playerMsg").className = "msg ok"; })
+        .catch((err) => { $("#playerMsg").textContent = err.message; $("#playerMsg").className = "msg bad"; loadPlayers(); })
+        .finally(() => { v.disabled = false; });
+      return;
+    }
+    const s = e.target.closest("select[data-role]");
+    if (!s) return;
+    s.disabled = true;
+    call("POST", `/api/admin/players/${encodeURIComponent(s.dataset.role)}/role`, { role: s.value })
+      .then((d) => { $("#playerMsg").textContent = `${d.username}'s role is now ${d.role || "none"}.`; $("#playerMsg").className = "msg ok"; })
+      .catch((err) => { $("#playerMsg").textContent = err.message; $("#playerMsg").className = "msg bad"; loadPlayers(); })
+      .finally(() => { s.disabled = false; });
+  });
+  $("#playerTable").addEventListener("click", (e) => {
+    const m = e.target.closest("button[data-moderate]");
+    if (m) { openModeration(m.dataset.moderate); return; }
+    const c = e.target.closest("button[data-cards]");
+    if (c) { openCards(c.dataset.cards); return; }
+    const ed = e.target.closest("button[data-edit-name]");
+    if (ed) {
+      const old = ed.dataset.editName;
+      const wanted = (prompt(`New username for ${old}:`, old) || "").trim();
+      if (!wanted || wanted === old) return;
+      ed.disabled = true;
+      call("POST", `/api/admin/players/${encodeURIComponent(old)}/username`, { username: wanted })
+        .then((d) => { $("#playerMsg").textContent = `${d.old} is now ${d.username}. If they are in the game and not in a match, it signs them out of online play so they come back under the new name.`; $("#playerMsg").className = "msg ok"; loadPlayers(); })
+        .catch((err) => { $("#playerMsg").textContent = err.message; $("#playerMsg").className = "msg bad"; ed.disabled = false; });
+      return;
+    }
+    const b = e.target.closest("button[data-reset-name], button[data-reset-pic]");
+    if (!b) return;
+    const pic = "resetPic" in b.dataset, name = pic ? b.dataset.resetPic : b.dataset.resetName;
+    const ask = pic ? `Remove ${name}'s profile picture? It stays off until they set a new one on Discord.`
+      : `Reset ${name}'s username? They become "Player" plus digits, can pick a new name right away, and "${name}" can never be used again.`;
+    if (!confirm(ask)) return;
+    b.disabled = true;
+    call("POST", `/api/admin/players/${encodeURIComponent(name)}/${pic ? "reset-avatar" : "reset-username"}`)
+      .then((d) => { $("#playerMsg").textContent = pic ? `${d.username}'s picture was removed.` : `${d.old} is now ${d.username}.`; $("#playerMsg").className = "msg ok"; loadPlayers(); })
+      .catch((err) => { $("#playerMsg").textContent = err.message; $("#playerMsg").className = "msg bad"; b.disabled = false; });
+  });
+  let searchTimer = 0;
+  $("#pSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadPlayers, 300); });
+  $("#pSort").addEventListener("change", loadPlayers);
+  $("#pOnly").addEventListener("change", loadPlayers);
+
+  // --- Scorer cards: grants per player ---
+  const CARD_NAMES = { frozen_pond: "Frozen Pond", retro_arcade: "Retro Arcade", neon: "Neon", zamboni: "Zamboni",
+    broadcast: "Broadcast", tournament_champion: "Tournament Champion", frutiger_aero: "Frutiger Aero",
+    frutiger_metro: "Frutiger Metro", y2k_chrome: "Y2K Chrome", vaporwave: "Vaporwave", northern_lights: "Northern Lights",
+    goal_light: "Goal Light", piracy_screen: "Piracy Screen (secret)" };
+  let cardFor = "";
+  function cardMsg(text, ok) { $("#cardMsg").textContent = text; $("#cardMsg").className = ok ? "msg ok" : "msg bad"; }
+  function drawCards(all, held) {
+    $("#cardList").innerHTML = all.map((c) => `<label class="check"><input type="checkbox" data-card="${esc(c)}"${held.includes(c) ? " checked" : ""}> ${esc(CARD_NAMES[c] || c)}</label>`).join("<br>");
+  }
+  function openCards(name) {
+    cardFor = name;
+    $("#cardName").textContent = `${name}: scorer cards`;
+    $("#cardList").textContent = "Loading...";
+    cardMsg("", true);
+    if (!$("#cardDialog").open) $("#cardDialog").showModal();
+    Promise.all([call("GET", "/api/admin/scorer-cards"), call("GET", `/api/players/${encodeURIComponent(name)}`)])
+      .then(([all, p]) => drawCards(all.cards, p.scorer_cards || []))
+      .catch((err) => cardMsg(err.message, false));
+  }
+  $("#cardList").addEventListener("change", (e) => {
+    const box = e.target.closest("input[data-card]");
+    if (!box) return;
+    box.disabled = true;
+    const card = box.dataset.card;
+    call("POST", `/api/admin/players/${encodeURIComponent(cardFor)}/${box.checked ? "grant" : "revoke"}-card`, { card })
+      .then((d) => cardMsg(`${CARD_NAMES[card] || card} ${d.scorer_cards.includes(card) ? "granted to" : "taken from"} ${d.username}.`, true))
+      .catch((err) => { box.checked = !box.checked; cardMsg(err.message, false); })
+      .finally(() => { box.disabled = false; });
+  });
+  $("#cardClose").addEventListener("click", () => $("#cardDialog").close());
+
+  // --- Moderation: bans (account or hardware) and chat / voice mutes ---
+  const LENGTHS = [["60", "1 hour"], ["1440", "1 day"], ["10080", "7 days"], ["43200", "30 days"], ["0", "No end (until lifted)"]];
+  for (const id of ["#banFor", "#muteFor"]) $(id).innerHTML = LENGTHS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+  $("#banFor").value = "0";
+  $("#muteFor").value = "1440";
+  const KIND_NAMES = { ban: "Banned", chat: "Chat muted", voice: "Voice muted" };
+  function statusTags(s) {
+    if (!s) return "";
+    return [s.ban ? '<span class="tag bad">Banned</span>' : "", s.chat ? '<span class="tag warn">Chat muted</span>' : "",
+      s.voice ? '<span class="tag warn">Voice muted</span>' : ""].join("");
+  }
+  const until = (t) => t ? `until ${when(t)}` : "no end";
+  let modName = "";
+  function modMsg(text, ok) { $("#modMsg").textContent = text; $("#modMsg").className = ok ? "msg ok" : "msg bad"; }
+  function openModeration(name) {
+    modName = name;
+    $("#modName").textContent = name;
+    modMsg("", true);
+    $("#banWhy").value = ""; $("#muteWhy").value = "";
+    if (!$("#modDialog").open) $("#modDialog").showModal();
+    loadModeration();
+  }
+  function loadModeration() {
+    call("GET", `/api/admin/players/${encodeURIComponent(modName)}/moderation`).then((d) => {
+      modName = d.username;
+      $("#modName").textContent = d.username;
+      $("#modHw").textContent = d.hardware_parts ? `Hardware ID: ${d.hardware_parts} part${d.hardware_parts === 1 ? "" : "s"} on record, last seen ${when(d.hardware_seen)}.`
+        : "No hardware ID on record yet (it is recorded at the next sign-in from a current launcher).";
+      const now = Object.entries(d.active).filter(([, s]) => s).map(([k, s]) =>
+        `<div><span class="tag ${k === "ban" ? "bad" : "warn"}">${KIND_NAMES[k]}</span> ${esc(until(s.until))}${k === "ban" && s.hwid ? ", hardware" : ""}`
+        + `${s.reason ? `: ${esc(s.reason)}` : ""} <span class="muted">(by ${esc(s.admin)}, ${esc(when(s.created))})</span></div>`);
+      $("#modNow").innerHTML = now.length ? now.join("") : '<span class="muted">Nothing. This player can sign in, chat and talk.</span>';
+      $("#banLift").hidden = !d.active.ban;
+      $("#banGo").textContent = d.active.ban ? "Change ban" : "Ban";
+      $("#unmuteChat").hidden = !d.active.chat;
+      $("#unmuteVoice").hidden = !d.active.voice;
+      $("#modLinked").innerHTML = d.linked.length ? d.linked.map((l) =>
+        `<span class="person" style="margin-right:12px">${esc(l.username)}${l.banned ? ' <span class="tag bad">Banned</span>' : ""}</span>`).join("")
+        : '<span class="muted">None seen.</span>';
+      $("#modHist").innerHTML = d.history.length ? `<table class="mod-hist"><thead><tr><th>What</th><th>When</th><th>Length</th><th>Reason</th><th>By</th><th>Lifted</th></tr></thead><tbody>${
+        d.history.map((s) => `<tr><td>${KIND_NAMES[s.kind] || esc(s.kind)}${s.hwid ? " (hardware)" : ""}${s.linked_to ? " (same computer)" : ""}</td>
+          <td>${esc(when(s.created))}</td><td>${esc(until(s.until))}</td><td>${esc(s.reason) || '<span class="muted">-</span>'}</td>
+          <td>${esc(s.admin)}</td><td>${s.lifted ? `${esc(when(s.lifted))} by ${esc(s.lifted_by)}` : s.active ? '<span class="muted">In force</span>' : '<span class="muted">Ran out</span>'}</td></tr>`).join("")}</tbody></table>`
+        : '<p class="muted">No bans or mutes before.</p>';
+    }).catch((e) => modMsg(e.message, false));
+  }
+  function moderate(button, action, body, ask, done) {
+    if (ask && !confirm(ask)) return;
+    button.disabled = true;
+    call("POST", `/api/admin/players/${encodeURIComponent(modName)}/${action}`, body)
+      .then((d) => { modMsg(done(d), true); loadModeration(); loadPlayers(); })
+      .catch((e) => modMsg(e.message, false))
+      .finally(() => { button.disabled = false; });
+  }
+  const minutes = (id) => Number($(id).value) || 0;
+  const lengthText = (id) => $(id).selectedOptions[0].textContent.toLowerCase();
+  $("#banGo").addEventListener("click", (e) => {
+    const hwid = $("#banHw").checked;
+    moderate(e.currentTarget, "ban", { minutes: minutes("#banFor"), reason: $("#banWhy").value, hwid },
+      `Ban ${modName} (${lengthText("#banFor")})?${hwid ? " Their computer is blocked too, and every account seen on it is banned with them." : ""} Their sessions end now.`,
+      (d) => `${d.username} is banned${d.until ? ` until ${when(d.until)}` : ""}.${d.linked.length ? ` Also banned: ${d.linked.join(", ")}.` : ""}`);
+  });
+  $("#banLift").addEventListener("click", (e) => moderate(e.currentTarget, "unban", {}, `Lift ${modName}'s ban? Accounts banned along with it are unbanned too.`,
+    (d) => `${d.username} is no longer banned.${d.linked.length ? ` Also unbanned: ${d.linked.join(", ")}.` : ""}`));
+  $("#muteGo").addEventListener("click", (e) => {
+    const chat = $("#muteChat").checked, voice = $("#muteVoice").checked;
+    if (!chat && !voice) { modMsg("Pick chat, voice or both.", false); return; }
+    moderate(e.currentTarget, "mute", { chat, voice, minutes: minutes("#muteFor"), reason: $("#muteWhy").value }, null,
+      (d) => `${d.username} is muted (${[d.chat ? "chat" : "", d.voice ? "voice" : ""].filter(Boolean).join(" and ")})${d.until ? ` until ${when(d.until)}` : ""}.`);
+  });
+  $("#unmuteChat").addEventListener("click", (e) => moderate(e.currentTarget, "unmute", { chat: true, voice: false }, null, (d) => `${d.username} can chat again.`));
+  $("#unmuteVoice").addEventListener("click", (e) => moderate(e.currentTarget, "unmute", { chat: false, voice: true }, null, (d) => `${d.username} can talk again.`));
+  $("#modClose").addEventListener("click", () => $("#modDialog").close());
+
+  // --- Log ---
+  // --- Roles ---
+  const hex = (n) => "#" + (int(n) & 0xffffff).toString(16).padStart(6, "0");
+  const rgbOf = (h) => parseInt(h.slice(1), 16);
+  let roleEditing = "";
+  function rolePreview() {
+    const p = $("#rolePreview"), c = $("#roleColor").value;
+    p.style.color = c;
+    p.style.textShadow = $("#roleGlowOn").checked ? `0 0 6px ${$("#roleGlow").value}, 0 0 10px ${$("#roleGlow").value}` : "none";
+    p.textContent = $("#roleName").value.trim() || "Gamertag";
+  }
+  function roleForm(r) {
+    roleEditing = r ? r.name : "";
+    $("#roleFormTitle").textContent = r ? `Edit ${r.name}` : "New role";
+    $("#roleName").value = r ? r.name : "";
+    $("#roleName").disabled = !!(r && r.builtin);
+    $("#roleColor").value = r ? hex(r.color) : "#3b82f6";
+    $("#roleGlowOn").checked = !!(r && r.glow != null);
+    $("#roleGlow").value = r && r.glow != null ? hex(r.glow) : $("#roleColor").value;
+    $("#roleGlow").disabled = !$("#roleGlowOn").checked;
+    $("#roleSave").textContent = r ? "Save" : "Add role";
+    $("#roleCancel").hidden = !r;
+    rolePreview();
+  }
+  function drawRoles(roles) {
+    $("#roleTable").innerHTML = `<table><thead><tr><th>Role</th><th>Colour</th><th>Glow</th><th class="num">Players</th><th></th></tr></thead><tbody>${
+      roles.map((r) => `<tr><td><b style="color:${hex(r.color)}">${esc(r.name)}</b>${r.builtin ? ' <span class="muted">built-in</span>' : ""}</td>
+        <td><span class="swatch" style="background:${hex(r.color)}"></span>${hex(r.color).toUpperCase()}</td>
+        <td>${r.glow != null ? `<span class="swatch" style="background:${hex(r.glow)}"></span>${hex(r.glow).toUpperCase()}` : '<span class="muted">-</span>'}</td>
+        <td class="num">${num(r.players)}</td>
+        <td><div class="editor"><button class="btn line" data-role-edit="${esc(r.name)}">Edit</button>${r.builtin ? "" : `<button class="btn danger" data-role-del="${esc(r.name)}">Delete</button>`}</div></td></tr>`).join("")
+    }</tbody></table>`;
+    $("#roleTable")._roles = roles;
+  }
+  function loadRoles() { refreshRoleNames().then(drawRoles).catch((err) => { $("#roleMsg").textContent = err.message; $("#roleMsg").className = "msg bad"; }); }
+  ["#roleName", "#roleColor", "#roleGlow"].forEach((s) => $(s).addEventListener("input", rolePreview));
+  $("#roleGlowOn").addEventListener("change", () => { $("#roleGlow").disabled = !$("#roleGlowOn").checked; rolePreview(); });
+  $("#roleCancel").addEventListener("click", () => roleForm(null));
+  $("#roleSave").addEventListener("click", () => {
+    const body = { old: roleEditing, name: $("#roleName").value.trim(), color: rgbOf($("#roleColor").value),
+                   glow: $("#roleGlowOn").checked ? rgbOf($("#roleGlow").value) : null };
+    $("#roleSave").disabled = true;
+    call("POST", "/api/admin/roles", body)
+      .then((d) => { $("#roleMsg").textContent = roleEditing ? `Saved ${d.name}.` : `Added ${d.name}.`; $("#roleMsg").className = "msg ok"; ROLES = ["", ...d.roles.map((r) => r.name)]; drawRoles(d.roles); roleForm(null); })
+      .catch((err) => { $("#roleMsg").textContent = err.message; $("#roleMsg").className = "msg bad"; })
+      .finally(() => { $("#roleSave").disabled = false; });
+  });
+  $("#roleTable").addEventListener("click", (e) => {
+    const ed = e.target.closest("button[data-role-edit]"), del = e.target.closest("button[data-role-del]");
+    const roles = $("#roleTable")._roles || [];
+    if (ed) { roleForm(roles.find((r) => r.name === ed.dataset.roleEdit)); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+    if (!del) return;
+    const r = roles.find((x) => x.name === del.dataset.roleDel);
+    if (!confirm(`Delete the ${r.name} role? ${r.players ? `${r.players} player(s) lose it.` : "Nobody has it."}`)) return;
+    del.disabled = true;
+    call("POST", "/api/admin/roles/delete", { name: r.name })
+      .then((d) => { $("#roleMsg").textContent = `Deleted ${r.name}.`; $("#roleMsg").className = "msg ok"; ROLES = ["", ...d.roles.map((x) => x.name)]; drawRoles(d.roles); if (roleEditing === r.name) roleForm(null); })
+      .catch((err) => { $("#roleMsg").textContent = err.message; $("#roleMsg").className = "msg bad"; del.disabled = false; });
+  });
+  rolePreview();
+
+  function loadLog() {
+    call("GET", "/api/admin/log").then((d) => {
+      $("#logTable").innerHTML = d.entries.length ? `<table><thead><tr><th>When</th><th>Admin</th><th>Change</th><th>What</th><th>Details</th></tr></thead><tbody>${
+        d.entries.map((e) => `<tr><td>${esc(when(e.t))}</td><td>${esc(e.admin)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td><td class="muted">${esc(e.detail)}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">No changes yet.</p>`;
+    }).catch(() => {});
+  }
+
+  function start() {
+    const first = location.hash.slice(1);
+    show(["overview", "matches", "players", "roles", "log"].includes(first) ? first : "overview");
+  }
+})();
+</script>
+</body>
+</html>

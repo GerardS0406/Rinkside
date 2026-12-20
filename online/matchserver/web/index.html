@@ -1,0 +1,1610 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RinkSide</title>
+<meta name="description" content="NHL Legacy for the Xbox 360, on your PC, with today's rosters and online play. Free. You need your own disc image.">
+<link rel="icon" type="image/png" href="favicon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RinkSide">
+<meta property="og:title" content="RinkSide: NHL Legacy, on your PC">
+<meta property="og:description" content="NHL Legacy for the Xbox 360, on your PC, with today's rosters and online play. Free.">
+<meta property="og:url" content="https://zamboni.gg/rinkside/">
+<meta property="og:image" content="https://zamboni.gg/rinkside/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The RinkSide logo next to the words NHL Legacy, on your PC.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="RinkSide: NHL Legacy, on your PC">
+<meta name="twitter:description" content="NHL Legacy for the Xbox 360, on your PC, with today's rosters and online play. Free.">
+<meta name="twitter:image" content="https://zamboni.gg/rinkside/og-image.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script>
+  // The visitor's theme before the first paint, so the page never flashes the other one.
+  try {
+    var p = localStorage.getItem("rs-theme") || "light";
+    var d = p === "dark" || (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = d ? "dark" : "light";
+  } catch (e) {}
+</script>
+<style>
+  /* RinkSide's website, drawn like the launcher: big flush-left type on a plain
+     ground, rink markings (centre circle, red line, blue line, goal line) as the
+     only pictures, soft rounded controls. Light and dark share every rule. */
+  :root {
+    color-scheme: light;
+    --ground: #f5f5f2; --ground-2: #ecece7; --ground-3: #e1e1db; --paper: #fbfbf9;
+    --ink: #111; --ink-2: #4a4a47; --ink-3: #77776f;
+    --rule: rgba(17, 17, 17, .12); --rule-2: rgba(17, 17, 17, .28);
+    --red: #c8102e; --blue: #0033a0; --good: #137a4b; --bad: #c8102e; --discord: #5865f2;
+    --hover: rgba(17, 17, 17, .055);
+    --shadow: 0 22px 48px -18px rgba(17, 17, 17, .3), 0 2px 8px rgba(17, 17, 17, .06);
+    --nav-bg: rgba(245, 245, 242, .78);
+    --rank-0: #5b6b7c; --rank-1: #127a55; --rank-2: #0b5fc4; --rank-3: #7a3fc0; --rank-4: #a07000;
+    --ease: cubic-bezier(.2, .8, .2, 1); --ease-io: cubic-bezier(.65, 0, .35, 1); --spring: cubic-bezier(.34, 1.45, .64, 1);
+    --r-s: 8px; --r-m: 12px; --r-l: 18px; --r-xl: 28px;
+    --gut: clamp(20px, 5vw, 56px);
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #0e0e0d; --ground-2: #171716; --ground-3: #232321; --paper: #1a1a19;
+    --ink: #f2f2ee; --ink-2: #b4b4ad; --ink-3: #828279;
+    --rule: rgba(242, 242, 238, .1); --rule-2: rgba(242, 242, 238, .26);
+    --red: #e3203d; --blue: #5482ff; --good: #3ddc97; --bad: #ff5a6e;
+    --hover: rgba(242, 242, 238, .06);
+    --shadow: 0 22px 48px -18px rgba(0, 0, 0, .8), 0 2px 8px rgba(0, 0, 0, .4);
+    --nav-bg: rgba(14, 14, 13, .78);
+    --rank-0: #a6b8cc; --rank-1: #66d6ad; --rank-2: #66b8ff; --rank-3: #c294f5; --rank-4: #f0bf59;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 80px; -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--ground); color: var(--ink);
+    font: 400 16px/1.55 Archivo, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  h1, h2, h3, p, dl, dd, ol, ul, figure { margin: 0; }
+  a { color: inherit; }
+  img, svg { display: block; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  ::selection { background: var(--red); color: #fff; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+  /* Headings focused for screen readers (a profile opening) aren't controls: no ring. */
+  [tabindex="-1"]:focus { outline: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding-inline: var(--gut); }
+  .muted { color: var(--ink-2); }
+  .fine { font-size: 13px; color: var(--ink-3); }
+  .ic { width: 18px; height: 18px; flex: none; }
+
+  /* Switching theme: a circle of the new one grows from the switch (or colours fade). */
+  .theming, .theming * { transition: background-color .4s var(--ease), color .4s var(--ease), border-color .4s, box-shadow .4s !important; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+  ::view-transition-new(root) { animation: wipe .7s var(--ease-io); }
+  @keyframes wipe { from { clip-path: circle(0 at var(--vx, 50%) var(--vy, 0)); } to { clip-path: circle(var(--vr, 150%) at var(--vx, 50%) var(--vy, 0)); } }
+
+  /* --- Top bar --- */
+  .nav { position: sticky; top: 0; z-index: 30; background: var(--nav-bg); backdrop-filter: saturate(1.4) blur(16px); -webkit-backdrop-filter: saturate(1.4) blur(16px); border-bottom: 1px solid transparent; transition: border-color .3s; }
+  .nav.scrolled { border-bottom-color: var(--rule); }
+  .nav .wrap { display: flex; align-items: center; gap: 8px; height: 68px; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-right: 18px; text-decoration: none; font-size: 20px; font-weight: 800; letter-spacing: -.03em; }
+  .brand img { width: 32px; height: 32px; }
+  :root:not([data-theme="dark"]) .brand img, :root:not([data-theme="dark"]) .foot-logo { filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .4)) drop-shadow(0 0 .5px rgba(0, 0, 0, .5)); }
+  .links { display: flex; gap: 2px; list-style: none; padding: 0; }
+  .links a { display: inline-flex; align-items: center; height: 38px; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 15px; font-weight: 600; color: var(--ink-2); transition: background-color .2s, color .2s; }
+  .links a:hover { background: var(--hover); color: var(--ink); }
+  .grow { flex: 1; }
+
+  .seg { position: relative; display: inline-grid; grid-auto-flow: column; padding: 4px; border-radius: 999px; background: var(--ground-3); }
+  .seg button { position: relative; z-index: 1; display: grid; place-items: center; width: 36px; height: 30px; border-radius: 999px; color: var(--ink-3); transition: color .3s; }
+  .seg button:hover { color: var(--ink); }
+  .seg button.on { color: var(--ink); }
+  .seg button .ic { width: 16px; height: 16px; }
+  .seg-ink { position: absolute; top: 4px; bottom: 4px; left: 0; width: 36px; border-radius: 999px; background: var(--paper); box-shadow: 0 2px 8px rgba(0, 0, 0, .14); transition: transform .45s var(--spring); }
+
+  /* --- Buttons --- */
+  .pill {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 18px;
+    border-radius: 999px; background: var(--ink); color: var(--ground); text-decoration: none; font-size: 15px; font-weight: 700; white-space: nowrap;
+    transition: opacity .2s, transform .2s var(--spring);
+  }
+  .pill:hover { opacity: .86; }
+  .pill:active { transform: scale(.97); }
+  .pill.line { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--rule-2); }
+  .pill.line:hover { opacity: 1; background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .slab {
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 32px;
+    min-width: 320px; min-height: 68px; padding: 0 24px 0 30px; border-radius: var(--r-l);
+    background: var(--red); color: #fff; text-decoration: none; font-size: 22px; font-weight: 700; letter-spacing: -.015em;
+    transition: transform .3s var(--spring), box-shadow .35s var(--ease);
+  }
+  .slab .ic { width: 26px; height: 26px; transition: transform .35s var(--spring); }
+  .slab:hover { transform: translateY(-2px); box-shadow: 0 16px 32px -14px color-mix(in srgb, var(--red) 75%, transparent); }
+  .slab:hover .ic { transform: translateY(3px); }
+  .slab:active { transform: scale(.98); box-shadow: none; }
+  .slab.discord { background: var(--discord); }
+  .slab.discord:hover { box-shadow: 0 16px 32px -14px color-mix(in srgb, var(--discord) 75%, transparent); }
+  .slab.discord:hover .ic { transform: translateX(4px); }
+
+  /* --- Hero: the first screen is only this --- */
+  .hero { position: relative; min-height: calc(100svh - 68px); display: grid; align-items: center; padding-block: 48px 96px; }
+  .hero .wrap { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); align-items: center; gap: clamp(48px, 6vw, 96px); width: 100%; }
+  .live { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .live .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 50%, transparent); animation: ping 2.2s var(--ease) infinite; }
+  @keyframes ping { 70%, 100% { box-shadow: 0 0 0 9px transparent; } }
+  .live b { color: var(--ink); font-weight: 800; }
+  .hero h1 { margin: 22px 0 0 -.05em; font-size: clamp(64px, 9vw, 148px); font-weight: 800; line-height: .84; letter-spacing: -.055em; }
+  .hero .line { margin-top: 26px; font-size: clamp(20px, 2.2vw, 28px); font-weight: 600; line-height: 1.25; letter-spacing: -.02em; max-width: 26ch; }
+  .hero .go { margin-top: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+  .hero .go a.other { font-size: 15px; font-weight: 600; color: var(--ink-2); text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: .25em; }
+  .hero .go a.other:hover { color: var(--ink); }
+  .hero .fine { margin-top: 18px; max-width: 46ch; line-height: 1.5; }
+  /* Centre ice, whole: the circle fits its column, the red line runs through it. */
+  .ice { position: relative; justify-self: end; width: min(100%, 480px); aspect-ratio: 1; }
+  .ice .redline { position: absolute; left: calc(50% - 5px); top: -6%; bottom: -6%; width: 10px; border-radius: 999px; background: var(--red); transform-origin: top; animation: down 1s var(--ease) both .15s; }
+  .ice svg { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--ink); overflow: visible; }
+  .ice .ring { stroke-dasharray: 620; stroke-dashoffset: 620; animation: draw 1.5s var(--ease-io) forwards .25s; }
+  @keyframes down { from { transform: scaleY(0); } }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  .scroll-cue { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); text-decoration: none; }
+  .scroll-cue .ic { animation: nudge 2s var(--ease-io) infinite; }
+  @keyframes nudge { 50% { transform: translateY(5px); } }
+
+  /* --- Sections --- */
+  section { padding-block: 104px; }
+  .mark { height: 10px; border-radius: 999px; margin-bottom: 48px; transform-origin: left; }
+  .mark.blue { background: var(--blue); }
+  .mark.red { background: var(--red); }
+  h2 { font-size: clamp(48px, 7.4vw, 112px); font-weight: 800; line-height: .9; letter-spacing: -.05em; margin-left: -.04em; }
+  h3 { font-size: 22px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
+  .lede { margin-top: 20px; font-size: 20px; line-height: 1.45; max-width: 40ch; color: var(--ink-2); }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; margin-top: 48px; }
+  .card { padding: 28px; border-radius: var(--r-xl); background: var(--ground-2); }
+
+  /* Reveal on scroll. */
+  .reveal { opacity: 0; transform: translateY(18px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
+  .reveal.in { opacity: 1; transform: none; }
+
+  /* Ranks: five cards, Rookie to Hall of Fame. */
+  .ranks { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 44px; }
+  .ranks li { display: grid; justify-items: center; gap: 2px; padding: 26px 10px 22px; border-radius: var(--r-l); background: var(--ground-2); text-align: center; transition: transform .35s var(--spring); }
+  .ranks li:hover { transform: translateY(-4px); }
+  .ranks img { width: 84px; height: 84px; object-fit: contain; margin-bottom: 12px; }
+  .ranks b { font-size: 16px; font-weight: 800; color: var(--rank-c); }
+  .ranks span { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .ranks li.unranked { background: none; box-shadow: inset 0 0 0 1.5px var(--rule-2); align-content: center; }
+  .ranks li.unranked b { color: var(--ink); }
+
+  .who h3 { margin-bottom: 4px; }
+  .people { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; list-style: none; padding: 0; }
+  .people a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 5px; border-radius: 999px; background: var(--paper); text-decoration: none; font-weight: 600; font-size: 14px; box-shadow: inset 0 0 0 1px var(--rule); transition: box-shadow .2s, transform .2s var(--spring); }
+  .people a:hover { box-shadow: inset 0 0 0 1.5px var(--ink); transform: translateY(-1px); }
+  .people .tag { font-size: 11px; font-weight: 800; color: var(--good); }
+  /* --- Lobbies: Community > Lobby's rooms and who is in them --- */
+  .rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; margin-top: 16px; }
+  .sub-h { margin-top: 44px; font-size: 22px; }
+  .queues { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px; }
+  .queues:empty { display: none; }
+  .queues { gap: 8px 28px; }
+  .queue { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; color: var(--ink-2); }
+  .queue b { font-size: 20px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .queue .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--good); animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; transform: scale(.8); } }
+  @media (prefers-reduced-motion: reduce) { .queue .dot { animation: none; } }
+  .game .room-count { font-size: 14px; font-weight: 700; }
+  .game .live { color: var(--good); }
+  .scoreboard { display: grid; gap: 4px; margin-top: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
+  .b-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+  .b-row .abbr { font-size: 15px; font-weight: 800; letter-spacing: .04em; }
+  .b-row .team { font-size: 14px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .b-row .goals { font-size: 32px; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .b-row.trail .abbr, .b-row.trail .goals { color: var(--ink-3); }
+  /* Goals so far, in the board's columns: team, when, the score after it. */
+  .goal-list { list-style: none; padding: 0 0 12px; margin-top: 12px; display: grid; gap: 2px; border-bottom: 1px solid var(--rule); font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .goal-list li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 12px; }
+  .goal-list b { font-weight: 800; letter-spacing: .04em; color: var(--ink-2); }
+  .goal-list .after { font-weight: 700; color: var(--ink-2); }
+  .conn-team { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .versus { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 12px; margin-top: 18px; }
+  .versus .vs { align-self: center; font-size: 13px; font-weight: 800; letter-spacing: .08em; color: var(--ink-3); }
+  .side h4 { margin: 0 0 8px; font-size: 14px; font-weight: 800; overflow-wrap: anywhere; }
+  .side .people { margin-top: 0; flex-direction: column; align-items: flex-start; }
+  .side.right { text-align: right; } .side.right .people { align-items: flex-end; }
+  /* The right side mirrored (name, then picture), so its pictures line up along the edge. */
+  .side.right .people a { flex-direction: row-reverse; }
+  /* Watching: a game card's how-to line, watcher count and Live rink button, and the rink itself (metres, x along
+     the length; markings at their NHL distances from centre ice). */
+  .watch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: auto; padding-top: 18px; }
+  .watch-row .pill { min-height: 44px; }
+  .watch-row .count { font-size: 13px; font-weight: 700; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .watch-how { margin-top: auto; padding-top: 18px; font-size: 14px; color: var(--ink-2); }
+  .watch-how + .watch-row { margin-top: 0; padding-top: 10px; }
+  .watch-note { margin-top: 14px; max-width: 64ch; font-size: 14px; color: var(--ink-2); }
+  .watch-note a { font-weight: 700; color: var(--ink); text-underline-offset: .2em; }
+  .rink-panel { margin-top: 16px; }
+  .rink-panel .room-head .pill { min-height: 44px; }
+  .rink-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 8px; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .rink-line b { color: var(--ink); font-weight: 800; }
+  .rink-line .team { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+  .rink-line .team::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--team-c); }
+  .rink { width: 100%; height: auto; margin-top: 16px; }
+  .rink .boards { fill: var(--paper); stroke: var(--rule-2); stroke-width: .3; }
+  .rink .mk { fill: none; stroke-width: .3; }
+  .rink .red { stroke: var(--red); } .rink .blue { stroke: var(--blue); }
+  .rink .p0 { fill: var(--blue); } .rink .p1 { fill: var(--red); } .rink .puck { fill: var(--ink); }
+  .room { display: flex; flex-direction: column; min-height: 168px; }
+  .room-head { display: flex; align-items: baseline; gap: 12px; }
+  .room-head h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .room-count { font-size: 15px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .room-count b { font-size: 26px; font-weight: 800; color: var(--ink); letter-spacing: -.02em; }
+  .room-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--ink-3); }
+  .kind { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 800; color: var(--kind-c, var(--ink-2)); }
+  .kind::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .room-kind .ic { width: 14px; height: 14px; }
+  .room .people { margin-top: 18px; gap: 10px 18px; }
+  .room .people a { flex-direction: row; padding: 0; background: none; box-shadow: none; font-size: 15px; }
+  .room .people a:hover { box-shadow: none; text-decoration: underline; text-underline-offset: .2em; }
+  .room .people small { font-size: 12px; font-weight: 600; color: var(--ink-3); margin-left: 2px; }
+  .room .people .busy { color: var(--good); }
+  .room-empty { margin-top: auto; padding-top: 18px; font-size: 14px; color: var(--ink-3); }
+  .av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--ground); font-size: 13px; font-weight: 800; flex: none; overflow: hidden; }
+  .av img { width: 100%; height: 100%; object-fit: cover; }
+  .who-cell { display: inline-flex; align-items: center; gap: 10px; }
+  .who-cell .av { width: 24px; height: 24px; font-size: 11px; }
+
+  /* Tables. */
+  .table-box { margin-top: 36px; overflow-x: auto; border-radius: var(--r-xl); background: var(--ground-2); padding: 8px 24px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th { text-align: left; font-size: 12px; font-weight: 700; color: var(--ink-3); padding: 16px 12px 10px 0; border-bottom: 1px solid var(--rule-2); }
+  td { height: 54px; padding: 0 12px 0 0; border-bottom: 1px solid var(--rule); }
+  tbody tr:last-child td { border-bottom: 0; }
+  .n { text-align: right; }
+  .pos { width: 44px; color: var(--ink-3); font-weight: 700; }
+  .strong { font-weight: 800; font-size: 18px; letter-spacing: -.02em; }
+  .board tbody tr { cursor: pointer; transition: background-color .15s; }
+  .board tbody tr:hover td { background: var(--hover); }
+  .board tbody tr:hover .pos { color: var(--red); }
+  td.msg { white-space: normal; height: 80px; color: var(--ink-2); }
+  .name { text-decoration: none; font-weight: 600; }
+  .name:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .won { font-weight: 800; }
+  .gain { color: var(--good); font-weight: 700; } .loss { color: var(--bad); font-weight: 700; }
+  .rk { font-weight: 700; font-size: 14px; }
+
+  .find { display: flex; gap: 10px; margin-top: 32px; max-width: 520px; }
+  .field { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 0 18px; border-radius: var(--r-m); background: var(--ground-2); box-shadow: inset 0 0 0 1px var(--rule); color: var(--ink-3); transition: box-shadow .25s, background-color .2s; }
+  .field:focus-within { background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--ink), 0 0 0 4px var(--hover); color: var(--ink); }
+  .field input { flex: 1; min-width: 0; border: 0; outline: none; background: none; font-size: 16px; font-weight: 500; color: var(--ink); caret-color: var(--red); }
+  .field input::placeholder { color: var(--ink-3); }
+  .find .pill { min-height: 50px; padding: 0 22px; }
+  .find .field { min-width: 0; }
+
+  .feed { list-style: none; padding: 0; display: grid; gap: 10px; margin-top: 20px; font-variant-numeric: tabular-nums; }
+  .feed li { padding: 14px 18px; border-radius: var(--r-l); background: var(--ground-2); }
+  .feed .row { display: flex; justify-content: space-between; gap: 12px; }
+  .feed .row span { overflow-wrap: anywhere; }
+  .feed .meta { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
+
+  /* Get started. */
+  .steps { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 48px; }
+  .steps li { padding: 28px; border-radius: var(--r-xl); background: var(--ground-2); }
+  .steps .num { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--blue); color: #fff; font-size: 22px; font-weight: 800; margin-bottom: 22px; }
+  .steps p { margin-top: 8px; color: var(--ink-2); }
+  .steps code { font: 600 .92em Archivo, sans-serif; background: var(--ground-3); padding: 1px 6px; border-radius: 6px; }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; margin-top: 64px; }
+  .facts div { padding: 22px 0; border-top: 1px solid var(--rule); }
+  .facts dt { font-size: 20px; font-weight: 800; letter-spacing: -.02em; }
+  .facts dd { margin-top: 6px; color: var(--ink-2); max-width: 52ch; }
+
+  /* Discord. */
+  .band { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 32px; padding: clamp(32px, 5vw, 64px); border-radius: var(--r-xl); background: var(--ground-2); }
+  .band h2 { font-size: clamp(44px, 6vw, 88px); }
+  .band .lede { margin-top: 14px; }
+  .band .arc { position: absolute; right: -120px; bottom: -220px; width: 440px; height: 440px; border-radius: 50%; box-shadow: inset 0 0 0 14px var(--red); opacity: .9; pointer-events: none; z-index: 0; }
+  .band > :not(.arc) { position: relative; z-index: 1; }
+
+  footer { padding-block: 56px 72px; border-top: 1px solid var(--rule); font-size: 14px; color: var(--ink-2); }
+  footer .wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 28px; align-items: start; }
+  .foot-logo { width: 48px; height: 48px; }
+  footer p + p { margin-top: 10px; }
+  footer .links-row a { font-weight: 600; color: var(--ink); }
+
+  /* --- Player profile (/player/<name>) --- */
+  .profile { padding-block: 40px 104px; min-height: calc(100svh - 68px); }
+  .back { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px 0 12px; border-radius: 999px; background: var(--ground-2); font-weight: 700; font-size: 14px; transition: background-color .2s, transform .2s var(--spring); }
+  .back:hover { background: var(--ground-3); }
+  .back:active { transform: scale(.97); }
+  .p-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 28px; margin-top: 36px; }
+  .p-badge { position: relative; }
+  .p-badge .rank-img { display: block; width: 120px; height: 120px; object-fit: contain; }
+  .p-head .av { width: 104px; height: 104px; font-size: 46px; }
+  .p-head .av.corner { position: absolute; right: -6px; bottom: -2px; width: 44px; height: 44px; box-shadow: 0 0 0 3px var(--ground); }
+  .p-head h2 { font-size: clamp(44px, 7vw, 96px); overflow-wrap: anywhere; }
+  .p-head .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
+  .chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 800; color: var(--rank-c, var(--ink-2)); background: color-mix(in srgb, currentColor 12%, transparent); }
+  /* The server's name tag: its colour and glow in both themes; on the light ground the
+     glow is kept faint so the letters stay crisp. */
+  .p-head h2.tagged { color: var(--tag); text-shadow: 0 0 4px color-mix(in srgb, var(--glow-c) 55%, transparent), 0 0 14px color-mix(in srgb, var(--glow-c) 40%, transparent); }
+  :root[data-theme="dark"] .p-head h2.tagged { color: var(--tag); text-shadow: 0 0 18px var(--glow-c); }
+  .chip.role { color: color-mix(in srgb, var(--tag) 75%, var(--ink)); }
+  :root[data-theme="dark"] .chip.role { color: var(--tag); }
+  .p-elo { text-align: right; }
+  .p-elo b { display: block; font-size: clamp(56px, 8vw, 104px); font-weight: 800; line-height: .85; letter-spacing: -.05em; color: var(--rank-c, var(--ink)); font-variant-numeric: tabular-nums; }
+  .p-elo small { display: block; margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--ink-3); }
+  .p-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 40px; font-variant-numeric: tabular-nums; }
+  .p-stats div { padding: 18px 20px; border-radius: var(--r-l); background: var(--ground-2); }
+  .p-stats dt { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+  .p-stats dd { font-size: clamp(28px, 3.4vw, 40px); font-weight: 800; letter-spacing: -.03em; line-height: 1.15; white-space: nowrap; }
+  .p-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+  .p-grid h3 { margin-bottom: 14px; }
+  .graph { width: 100%; height: auto; overflow: visible; font: 600 12px Archivo, sans-serif; }
+  .graph .ref { stroke: var(--rule-2); stroke-width: 1; stroke-dasharray: 4 4; }
+  .graph .refl { fill: var(--ink-3); }
+  .graph .line { fill: none; stroke: var(--blue); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+  .graph .area { fill: color-mix(in srgb, var(--blue) 12%, transparent); }
+  .res { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-weight: 800; font-size: 13px; }
+  .res.w { background: var(--ink); color: var(--ground); }
+  .res.l, .res.d { box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .p-games { margin-top: 16px; }
+
+  /* --- Account: the top bar's chip, the sign-in page, your account on your profile --- */
+  .me-chip { display: inline-flex; align-items: center; gap: 9px; height: 40px; padding: 0 14px 0 6px; border-radius: 999px; text-decoration: none; font-size: 15px; font-weight: 700; transition: background-color .2s; }
+  .me-chip:hover { background: var(--hover); }
+  .me-chip .av { position: relative; overflow: visible; }
+  .me-chip .av img { border-radius: 50%; }
+  .me-chip .av::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 2px var(--ground); }
+  .auth { padding-block: 40px 96px; min-height: calc(100svh - 68px); display: grid; align-items: center; }
+  .auth-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: clamp(40px, 7vw, 112px); align-items: center; width: 100%; }
+  .auth-logo { width: 56px; height: 56px; margin-bottom: 22px; }
+  .auth h2 { font-size: clamp(52px, 7vw, 96px); }
+  .slab.wide { width: 100%; min-width: 0; min-height: 56px; font-size: 18px; }
+  .slab.wide.center { justify-content: center; gap: 12px; padding: 0 24px; }
+  .slab.wide.center .ic { width: 22px; height: 22px; }
+  .slab.discord.center:hover .ic { transform: none; }
+  .slab:disabled { opacity: .55; cursor: default; transform: none; box-shadow: none; }
+  .or { display: flex; align-items: center; gap: 14px; margin: 22px 0 4px; color: var(--ink-3); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+  .lbl { display: flex; justify-content: space-between; align-items: baseline; margin: 16px 0 8px; font-size: 14px; font-weight: 700; }
+  .lbl small { font-size: 12px; font-weight: 500; color: var(--ink-3); }
+  .forgot { margin-top: 10px; font-size: 14px; }
+  .forgot small { color: var(--ink-3); font-size: 13px; }
+  .form-err { min-height: 22px; margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--bad); }
+  .form-ok { color: var(--good); }
+  .switch-line { margin-top: 14px; color: var(--ink-2); font-size: 15px; }
+  .link { color: var(--red); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .2em; }
+  .link:hover { text-decoration-thickness: 3px; }
+  .wait { margin-top: 14px; }
+  .wait .code { margin: 4px 0 6px; font: 800 30px/1.1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .08em; }
+  .acct { margin-top: 16px; }
+  .acct h3 { margin-bottom: 4px; }
+  .acct-rows { display: grid; gap: 0; margin-top: 10px; }
+  .acct-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 16px 0; border-top: 1px solid var(--rule); }
+  .acct-row:first-child { border-top: 0; }
+  .acct-row .txt { flex: 1; min-width: 200px; }
+  .acct-row .txt b { display: block; }
+  .acct-row .txt span { font-size: 14px; color: var(--ink-2); }
+  .acct-row .av { width: 40px; height: 40px; }
+  .p-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 18px; min-height: 40px; }
+  .p-actions .chip { height: 34px; padding: 0 14px; font-size: 14px; color: var(--good); }
+  .pill:disabled { opacity: .55; cursor: default; transform: none; }
+  .pill .ic { width: 16px; height: 16px; }
+  .fr-list { display: grid; margin-top: 6px; }
+  .fr-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--rule); }
+  .fr-row:first-child { border-top: 0; }
+  .fr-row .av { width: 36px; height: 36px; position: relative; overflow: visible; }
+  .fr-row .av img { border-radius: 50%; }
+  .fr-row .av.on::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 2px var(--ground-2); }
+  .fr-row .txt { flex: 1; min-width: 0; line-height: 1.3; }
+  .fr-row .txt a { font-weight: 700; text-decoration: none; }
+  .fr-row .txt a:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .fr-row .txt span { display: block; font-size: 13px; color: var(--ink-3); }
+  .fr-row .txt span.good { color: var(--good); }
+  .fr-row .pill { min-height: 34px; padding: 0 14px; font-size: 14px; }
+  .fr-head { margin-top: 18px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+  .pw { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; flex-basis: 100%; }
+  .pw .field { min-height: 46px; }
+
+  /* --- Smaller screens --- */
+  @media (max-width: 980px) {
+    .links { display: none; }
+    .hero .wrap { grid-template-columns: 1fr; gap: 40px; }
+    .ice { width: min(56vw, 340px); justify-self: center; }
+    .two, .p-grid { grid-template-columns: 1fr; }
+    .ranks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .steps { grid-template-columns: 1fr; }
+    .facts { grid-template-columns: 1fr; }
+    .band { grid-template-columns: 1fr; }
+    footer .wrap { grid-template-columns: 1fr; }
+    .scroll-cue { display: none; }
+    .auth-grid { grid-template-columns: 1fr; gap: 32px; }
+  }
+  @media (max-width: 620px) {
+    section { padding-block: 72px; }
+    .slab { min-width: 0; width: 100%; }
+    .ranks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .p-head { grid-template-columns: auto minmax(0, 1fr); }
+    .p-elo { grid-column: 1 / -1; text-align: left; }
+    .p-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hide-sm { display: none; }
+    .table-box { padding: 4px 14px; }
+    .nav .pill.dl span { display: none; }
+    .me-chip span { display: none; }
+    .nav .wrap { gap: 6px; }
+    .brand { margin-right: auto; }
+    #navSignIn { padding: 0 14px; }
+    .me-chip { padding: 0 6px; }
+  }
+  /* Phones: the top bar keeps the theme switch and your account; the page has its own Download. */
+  @media (max-width: 480px) {
+    .nav .pill.dl { display: none; }
+    .nav .wrap { padding-inline: 16px; }
+    .seg button { width: 32px; }
+  }
+  @media (max-width: 380px) {
+    .brand-name { display: none; }
+  }
+  /* Something too wide would make a phone lay the whole page out wider than its screen
+     (the top bar's Sign in then sat past the edge): it's cut off instead. */
+  body { overflow-x: clip; }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<nav class="nav" id="nav" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="#top" data-home><img src="logo.svg" alt="" width="32" height="32"><span class="brand-name">RinkSide</span></a>
+    <ul class="links">
+      <li><a href="#online" data-home>Online</a></li>
+      <li><a href="#lobbies" data-home>Lobbies</a></li>
+      <li><a href="#standings" data-home>Standings</a></li>
+      <li><a href="#clubs" data-home>Clubs</a></li>
+      <li><a href="#results" data-home>Results</a></li>
+      <li><a href="#start" data-home>Get started</a></li>
+      <li id="navAdmin" hidden><a href="/admin">Admin</a></li>
+    </ul>
+    <span class="grow"></span>
+    <div class="seg" id="theme" role="radiogroup" aria-label="Theme">
+      <span class="seg-ink" aria-hidden="true"></span>
+      <button type="button" role="radio" data-v="light" aria-label="Light" title="Light"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg></button>
+      <button type="button" role="radio" data-v="dark" aria-label="Dark" title="Dark"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
+      <button type="button" role="radio" data-v="system" aria-label="Match your system" title="Match your system"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+    </div>
+    <a class="pill line" id="navSignIn" href="#signin">Sign in</a>
+    <a class="me-chip" id="navMe" href="#" hidden></a>
+    <a class="pill dl" href="/download/windows"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Download</span></a>
+  </div>
+</nav>
+
+<div id="home">
+<header class="hero" id="top">
+  <div class="wrap">
+    <div>
+      <p class="live"><span class="dot" aria-hidden="true"></span><span id="live">Checking who's online</span></p>
+      <h1>RinkSide</h1>
+      <p class="line">NHL Legacy for the Xbox 360, on your PC, with online play.</p>
+      <div class="go">
+        <a class="slab dl" href="/download/windows"><span class="os-label">Download for Windows</span><svg class="ic" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3"><path d="M16 3v21M7 15l9 9 9-9M4 29h24"/></svg></a>
+        <a class="other" id="other" href="/download/linux">Download for Linux</a>
+      </div>
+      <p class="fine" id="fine">Free. Windows 10/11, about 100 MB. You need your own copy of NHL Legacy (Xbox 360) as a disc image: RinkSide doesn't include any game files.</p>
+    </div>
+    <div class="ice" aria-hidden="true">
+      <span class="redline"></span>
+      <svg viewBox="0 0 200 200"><circle class="ring" cx="100" cy="100" r="98" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="100" cy="100" r="4" fill="currentColor"/></svg>
+    </div>
+  </div>
+  <a class="scroll-cue" href="#online"><span>Online versus</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></a>
+</header>
+
+<main>
+<section id="online" aria-labelledby="h-online">
+  <div class="wrap">
+    <div class="mark blue reveal" aria-hidden="true"></div>
+    <h2 id="h-online" class="reveal">Online versus</h2>
+    <p class="lede reveal">Ranked games move your rating. After 5 placement games you get a rank.</p>
+    <ol class="ranks reveal" aria-label="Ranks by rating">
+      <li style="--rank-c:var(--rank-0)"><img src="ranks/rookie.png" alt=""><b>Rookie</b><span>Below 900</span></li>
+      <li style="--rank-c:var(--rank-1)"><img src="ranks/prospect.png" alt=""><b>Prospect</b><span>900 to 1099</span></li>
+      <li style="--rank-c:var(--rank-2)"><img src="ranks/starter.png" alt=""><b>Starter</b><span>1100 to 1299</span></li>
+      <li style="--rank-c:var(--rank-3)"><img src="ranks/all-star.png" alt=""><b>All-Star</b><span>1300 to 1499</span></li>
+      <li style="--rank-c:var(--rank-4)"><img src="ranks/hall-of-fame.png" alt=""><b>Hall of Fame</b><span>1500 and up</span></li>
+    </ol>
+    <div class="card who reveal" style="margin-top:16px">
+      <h3>Who's online now</h3>
+      <p class="muted" id="counts">Loading.</p>
+      <ul class="people" id="people"></ul>
+    </div>
+  </div>
+</section>
+
+<section id="lobbies" aria-labelledby="h-lobbies">
+  <div class="wrap">
+    <div class="mark blue reveal" aria-hidden="true"></div>
+    <h2 id="h-lobbies" class="reveal">Lobbies</h2>
+    <p class="lede reveal">Games going on right now, and who's hanging out in the game's Community &gt; Lobby rooms.</p>
+    <div class="queues reveal" id="queues" aria-live="polite"></div>
+    <h3 class="sub-h reveal">Games on now</h3>
+    <p class="watch-note" id="watchNote" aria-live="polite" hidden></p>
+    <div class="card rink-panel" id="rinkPanel" hidden>
+      <div class="room-head"><h3 id="rinkTitle">Live rink</h3><button type="button" class="pill line" id="rinkClose">Close</button></div>
+      <p class="rink-line" id="rinkLine" aria-live="polite">Connecting.</p>
+      <svg class="rink" viewBox="-31.5 -14 63 28" role="img" aria-label="The rink from above: the puck and every player on the ice">
+        <rect class="boards" x="-30.48" y="-12.95" width="60.96" height="25.9" rx="8.53"/>
+        <line class="mk red" x1="0" y1="-12.95" x2="0" y2="12.95"/>
+        <line class="mk blue" x1="-7.62" y1="-12.95" x2="-7.62" y2="12.95"/><line class="mk blue" x1="7.62" y1="-12.95" x2="7.62" y2="12.95"/>
+        <line class="mk red" x1="-27.13" y1="-11.6" x2="-27.13" y2="11.6"/><line class="mk red" x1="27.13" y1="-11.6" x2="27.13" y2="11.6"/>
+        <circle class="mk blue" cx="0" cy="0" r="4.57"/>
+        <g id="rinkDots"></g>
+      </svg>
+    </div>
+    <div class="rooms reveal" id="games" aria-live="polite"><p class="muted">Loading.</p></div>
+    <h3 class="sub-h reveal">Rooms</h3>
+    <div class="rooms reveal" id="rooms" aria-live="polite"><p class="muted">Loading.</p></div>
+  </div>
+</section>
+
+<section id="standings" aria-labelledby="h-standings">
+  <span id="leaderboard" aria-hidden="true"></span>
+  <div class="wrap">
+    <div class="mark red reveal" aria-hidden="true"></div>
+    <h2 id="h-standings" class="reveal">Standings</h2>
+    <form class="find reveal" id="find" role="search">
+      <label class="field"><span class="sr">Find a player</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="q" autocomplete="off" spellcheck="false" placeholder="Find a player"></label>
+      <button class="pill" type="submit">Open profile</button>
+    </form>
+    <div class="table-box reveal">
+      <table class="board">
+        <caption class="sr">Ranked leaderboard. Select a player to open their profile.</caption>
+        <thead><tr><th class="pos" scope="col">#</th><th scope="col">Player</th><th class="n" scope="col">Rating</th><th scope="col">Rank</th>
+          <th class="n" scope="col"><abbr title="Games played">GP</abbr></th><th class="n" scope="col"><abbr title="Wins">W</abbr></th><th class="n" scope="col"><abbr title="Losses">L</abbr></th>
+          <th class="n hide-sm" scope="col"><abbr title="Goals for">GF</abbr></th><th class="n hide-sm" scope="col"><abbr title="Goals against">GA</abbr></th><th class="n hide-sm" scope="col">+/-</th></tr></thead>
+        <tbody id="board"><tr><td class="msg" colspan="10">Loading the standings.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="clubs" aria-labelledby="h-clubs">
+  <span id="eashl" aria-hidden="true"></span>
+  <div class="wrap">
+    <div class="mark blue reveal" aria-hidden="true"></div>
+    <h2 id="h-clubs" class="reveal">EASHL clubs</h2>
+    <div class="two">
+      <div class="reveal">
+        <div class="table-box" style="margin-top:0">
+          <table>
+            <caption class="sr">EASHL club standings</caption>
+            <thead><tr><th class="pos" scope="col">#</th><th scope="col">Club</th><th class="n" scope="col"><abbr title="Points">PTS</abbr></th>
+              <th class="n" scope="col"><abbr title="Games played">GP</abbr></th><th class="n" scope="col"><abbr title="Wins">W</abbr></th><th class="n" scope="col"><abbr title="Losses">L</abbr></th>
+              <th class="n" scope="col"><abbr title="Overtime losses">OTL</abbr></th><th class="n hide-sm" scope="col"><abbr title="Goals for">GF</abbr></th><th class="n hide-sm" scope="col"><abbr title="Goals against">GA</abbr></th><th class="n hide-sm" scope="col">+/-</th></tr></thead>
+            <tbody id="clubtable"><tr><td class="msg" colspan="10">Loading the club standings.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="reveal">
+        <h3>Recent club games</h3>
+        <ol class="feed" id="clubgames"><li>Loading.</li></ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="results" aria-labelledby="h-results">
+  <div class="wrap">
+    <div class="mark red reveal" aria-hidden="true"></div>
+    <h2 id="h-results" class="reveal">Results</h2>
+    <p class="lede reveal" id="totals"></p>
+    <div class="table-box reveal">
+      <table>
+        <caption class="sr">Recent 1v1 games</caption>
+        <thead><tr><th scope="col" class="n">Home</th><th scope="col" style="text-align:center">Score</th><th scope="col">Away</th><th scope="col">Mode</th><th scope="col" class="hide-sm">When</th></tr></thead>
+        <tbody id="recent"><tr><td class="msg" colspan="5">Loading recent games.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="start" aria-labelledby="h-start">
+  <span id="features" aria-hidden="true"></span>
+  <div class="wrap">
+    <div class="mark blue reveal" aria-hidden="true"></div>
+    <h2 id="h-start" class="reveal">Get started</h2>
+    <ol class="steps">
+      <li class="reveal"><span class="num">1</span><h3>Download</h3><p id="step1">Run RinkSide-Setup.exe. It installs the RinkSide launcher and opens it.</p></li>
+      <li class="reveal"><span class="num">2</span><h3>Make an account</h3><p>Your username is your name in the game and on the standings.</p></li>
+      <li class="reveal"><span class="num">3</span><h3>Install and play</h3><p>Pick your NHL Legacy disc image and install. It takes a few minutes and needs about 10 GB. Then press Play online.</p></li>
+    </ol>
+    <dl class="facts reveal">
+      <div><dt>2026-27 rosters</dt><dd>Every player on his current team, with current ratings and photos. The launcher updates them before you play.</dd></div>
+      <div><dt>Online versus</dt><dd>Ranked quick matches, or invite a friend into your game. No router setup.</dd></div>
+      <div><dt>Today's rules</dt><dd>3-on-3 overtime, a skater added for the power play, then the shootout. Utah, Seattle and Vegas in their own colours.</dd></div>
+      <div><dt>Keeps itself current</dt><dd>The launcher keeps the game, rosters and pictures up to date. Your settings and saves stay put.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="discord" aria-labelledby="h-discord" style="padding-top:0">
+  <div class="wrap">
+    <div class="band reveal">
+      <div>
+        <h2 id="h-discord">Discord</h2>
+        <p class="lede">Players set up games, share tips and hear about updates first.</p>
+      </div>
+      <a class="slab discord" href="https://zamboni.gg/discord" target="_blank" rel="noopener">Join the Discord<svg class="ic" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3"><path d="M3 16h24M18 7l9 9-9 9"/></svg></a>
+      <span class="arc" aria-hidden="true"></span>
+    </div>
+  </div>
+</section>
+</main>
+</div>
+
+<div id="signinwall" hidden>
+  <section class="auth" aria-labelledby="authTitle">
+    <div class="wrap auth-grid">
+      <div>
+        <img class="auth-logo" src="logo.svg" alt="" width="56" height="56">
+        <h2 id="authTitle" tabindex="-1">Sign in</h2>
+        <p class="lede" id="authLede"></p>
+      </div>
+      <div>
+        <button type="button" class="slab discord wide center" id="authDiscord"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189z"/></svg><span id="authDiscordText">Continue with Discord</span></button>
+        <div class="wait" id="authWait" hidden>
+          <p class="fine">Finish in the Discord window. Only confirm there if it shows this code:</p>
+          <p class="code" id="authCode"></p>
+          <button type="button" class="link" id="authCancel">Cancel</button>
+        </div>
+        <div class="or" aria-hidden="true"><span>or</span></div>
+        <form id="authForm" autocomplete="on" novalidate>
+          <label class="lbl" for="authUser">Username</label>
+          <div class="field"><input id="authUser" name="username" autocomplete="username" spellcheck="false" autocapitalize="off"></div>
+          <label class="lbl" for="authPass">Password <small id="authPassNote"></small></label>
+          <div class="field"><input id="authPass" name="password" type="password" autocomplete="current-password"></div>
+          <p class="forgot" id="authForgotLine"><button type="button" class="link" id="authForgot">Forgot password?</button> <small>Uses your linked Discord account.</small></p>
+          <div id="authAgainBox" hidden>
+            <label class="lbl" for="authAgain">Confirm password</label>
+            <div class="field"><input id="authAgain" type="password" autocomplete="new-password"></div>
+          </div>
+          <p class="form-err" id="authErr" role="alert"></p>
+          <button type="submit" class="slab wide" id="authSubmit"><span id="authSubmitText">Sign in</span><svg class="ic" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M3 16h24M18 7l9 9-9 9"/></svg></button>
+        </form>
+        <p class="switch-line"><span id="authSwitchText"></span> <button type="button" class="link" id="authSwitch"></button></p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="profilewall" hidden>
+  <section class="profile" id="profile" aria-live="polite"></section>
+</div>
+
+<footer>
+  <div class="wrap">
+    <img class="foot-logo" src="logo.svg" alt="RinkSide" width="48" height="48">
+    <div>
+      <p>RinkSide is a fan project. It ships no game files: you need your own copy of NHL Legacy (Xbox 360). Not affiliated with or endorsed by EA, the NHL or Microsoft. Team names and logos belong to their owners.</p>
+      <p class="links-row"><a class="dl" href="/download/windows">Download</a> &middot; <a href="https://zamboni.gg/discord" target="_blank" rel="noopener">Discord</a> <span class="fine" id="colover"></span></p>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const api = (path) => fetch(path).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+  const num = (n) => Number(n).toLocaleString("en-US");
+  const signed = (d) => (d > 0 ? "+" : "") + d;
+  const fail = (what) => `Couldn't load ${what}. Refresh to try again.`;
+  // A profile's address is /player/<name>: the server gives that link its preview picture.
+  const purl = (n) => "/player/" + encodeURIComponent(n);
+  const plink = (n) => `<a class="name" href="${purl(n)}">${esc(n)}</a>`;
+  // A player's circle: their Discord picture, or the first letter of their name.
+  const av = (name, pic, cls = "") => `<span class="av ${cls}">${typeof pic === "string" && pic.startsWith("https://")
+    ? `<img src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-i="${esc((name || "?")[0].toUpperCase())}">`
+    : esc((name || "?")[0].toUpperCase())}</span>`;
+  // A picture that won't load (Discord drops old ones): the letter instead, or no corner circle.
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || img.dataset.i === undefined) return;
+    if (img.parentElement && img.parentElement.classList.contains("corner")) img.parentElement.remove();
+    else img.replaceWith(document.createTextNode(img.dataset.i || "?"));
+  }, true);
+  // --- Your account: the same one as the launcher. The session lives in this browser. ---
+  const SESSION = "rs-session";
+  let me = null; // {token, username, discord, has_password}
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION) || "null");
+    if (saved && saved.token) me = { token: saved.token, username: saved.username };
+  } catch (e) {}
+  function saveSession() {
+    try {
+      if (me) localStorage.setItem(SESSION, JSON.stringify({ token: me.token, username: me.username }));
+      else localStorage.removeItem(SESSION);
+    } catch (e) {}
+  }
+  const isMe = (name) => !!me && !!name && name.toLowerCase() === me.username.toLowerCase();
+  // A signed-in call: the server's error message on failure. A refused session signs out here.
+  function call(method, path, body) {
+    const headers = {};
+    if (body) headers["Content-Type"] = "application/json";
+    if (me) headers.Authorization = "Bearer " + me.token;
+    return fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined }).then(async (r) => {
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) return d;
+      if (r.status === 401 && me && headers.Authorization) { me = null; saveSession(); renderNav(); }
+      const err = new Error(d.error ? d.error.charAt(0).toUpperCase() + d.error.slice(1) + "." : "Couldn't reach the server. Try again.");
+      err.status = r.status;
+      throw err;
+    }, () => { throw new Error("Couldn't reach the server. Check your connection, then try again."); });
+  }
+  function renderNav() {
+    $("#navSignIn").hidden = !!me;
+    $("#navAdmin").hidden = !(me && me.admin);
+    const chip = $("#navMe");
+    chip.hidden = !me;
+    if (me) {
+      chip.href = purl(me.username);
+      chip.title = "Your profile";
+      chip.innerHTML = av(me.username, me.discord && me.discord.avatar) + `<span>${esc(me.username)}</span>`;
+    }
+  }
+  function refreshMe() {
+    if (!me) { renderNav(); return Promise.resolve(); }
+    return call("GET", "/api/me").then((d) => {
+      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password, next_rename: d.next_rename || 0,
+             admin: !!d.admin };
+      saveSession();
+      renderNav();
+      if (!friends) loadFriends();
+    }).catch(() => renderNav());
+  }
+  // Friends: the same list as the launcher's (GET /api/friends).
+  let friends = null;
+  // After "Forgot password?": the one-time key that sets a new password without the old one.
+  let resetKey = "";
+  function loadFriends() {
+    if (!me) { friends = null; return Promise.resolve(); }
+    return call("GET", "/api/friends").then((d) => { friends = d; }).catch(() => {}).then(redrawFriends);
+  }
+  const lower = (n) => String(n || "").toLowerCase();
+  function relation(name) {
+    if (!friends) return null;
+    const n = lower(name);
+    if (friends.friends.some((f) => lower(f.username) === n)) return "friend";
+    if (friends.incoming.some((x) => lower(x) === n)) return "incoming";
+    if (friends.outgoing.some((x) => lower(x) === n)) return "outgoing";
+    return "";
+  }
+  function friendBox(name) {
+    if (isMe(name)) return "";
+    if (!me) return `<a class="pill line" href="#signin">Sign in to add ${esc(name)} as a friend</a>`;
+    const n = esc(name);
+    switch (relation(name)) {
+      case "friend": return `<span class="chip">Friends</span><button type="button" class="link" data-fr="remove" data-n="${n}">Remove friend</button>`;
+      case "incoming": return `<button type="button" class="pill" data-fr="add" data-n="${n}">Accept friend request</button><button type="button" class="link" data-fr="remove" data-n="${n}">Decline</button>`;
+      case "outgoing": return `<button type="button" class="pill line" disabled>Request sent</button><button type="button" class="link" data-fr="remove" data-n="${n}">Cancel request</button>`;
+      case "": return `<button type="button" class="pill" data-fr="add" data-n="${n}">Add friend</button>`;
+      default: return "";
+    }
+  }
+  function friendsCard() {
+    if (!friends) return `<div class="card acct" id="friendsCard"><h3>Friends</h3><p class="muted">Loading your friends.</p></div>`;
+    const row = (name, pic, sub, tone, acts, online) => `<div class="fr-row">${av(name, pic, online ? "on" : "")}
+      <div class="txt">${plink(name)}${sub ? `<span class="${tone || ""}">${esc(sub)}</span>` : ""}</div>${acts}</div>`;
+    const btn = (what, name, label, line) => `<button type="button" class="pill${line ? " line" : ""}" data-fr="${what}" data-n="${esc(name)}">${label}</button>`;
+    const pics = friends.avatars || {};
+    const h = [];
+    if (friends.incoming.length) {
+      h.push(`<p class="fr-head">Requests</p><div class="fr-list">`);
+      for (const n of friends.incoming) h.push(row(n, pics[n], "Wants to be friends", "", btn("add", n, "Accept") + btn("remove", n, "Decline", true)));
+      h.push(`</div>`);
+    }
+    if (friends.outgoing.length) {
+      h.push(`<p class="fr-head">Sent</p><div class="fr-list">`);
+      for (const n of friends.outgoing) h.push(row(n, pics[n], "Request sent", "", btn("remove", n, "Cancel", true)));
+      h.push(`</div>`);
+    }
+    const list = [...friends.friends].sort((a, b) => (b.status ? 1 : 0) - (a.status ? 1 : 0));
+    h.push(`<p class="fr-head">Friends</p>`);
+    h.push(list.length ? `<div class="fr-list">${list.map((f) => row(f.username, f.avatar, f.status || "Offline", f.status ? "good" : "", "", !!f.status)).join("")}</div>`
+      : `<p class="muted" style="margin-top:6px">No friends yet. Open a player's profile and press Add friend.</p>`);
+    return `<div class="card acct" id="friendsCard"><h3>Friends</h3>${h.join("")}</div>`;
+  }
+  function redrawFriends() {
+    const box = $("#friendBox");
+    if (box) box.innerHTML = friendBox(box.dataset.name);
+    const card = $("#friendsCard");
+    if (card) card.outerHTML = friendsCard();
+  }
+
+  function signedIn(token, username) {
+    me = { token, username };
+    saveSession();
+    refreshMe().then(() => go(purl(me ? me.username : username)));
+  }
+  function signOut() {
+    const was = me;
+    if (was) call("POST", "/api/logout", {}).catch(() => {});
+    me = null;
+    friends = null;
+    resetKey = "";
+    saveSession();
+    renderNav();
+    go("/#top");
+  }
+
+  // Discord: a window opens on Discord, this page waits for the outcome (like the launcher).
+  const DISCORD = '<svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189z"/></svg>';
+  let flow = null; // {poll, win, mode, until, timer}
+  function discordStart(mode, onCode, onDone, onFail) {
+    if (flow) return;
+    // Opened now, while the click still counts, so pop-up blockers let it through.
+    const win = window.open("about:blank", "rs-discord", "popup,width=520,height=780");
+    call("POST", "/api/discord/start", { mode }).then((d) => {
+      if (!String(d.url).startsWith("https://discord.com/")) throw new Error("The server sent an unexpected sign-in address.");
+      flow = { poll: d.poll, win, mode, until: Date.now() + 10 * 60 * 1000, onDone, onFail };
+      if (win && !win.closed) win.location.href = d.url; else window.open(d.url, "_blank");
+      onCode(d.code);
+      flow.timer = setTimeout(discordTick, 1500);
+    }).catch((e) => { if (win) win.close(); onFail(e.message); });
+  }
+  function discordEnd() {
+    if (!flow) return null;
+    clearTimeout(flow.timer);
+    const f = flow;
+    flow = null;
+    return f;
+  }
+  function discordCancel() {
+    const f = discordEnd();
+    if (f && f.win && !f.win.closed) f.win.close();
+  }
+  function discordTick() {
+    if (!flow) return;
+    if (Date.now() > flow.until) { const f = discordEnd(); f.onFail("The Discord sign-in timed out. Try again."); return; }
+    call("POST", "/api/discord/poll", { poll: flow.poll }).then((d) => {
+      if (!flow) return;
+      if (d.status === "pending") { flow.timer = setTimeout(discordTick, 1500); return; }
+      const f = discordEnd();
+      if (f.win && !f.win.closed) setTimeout(() => { try { f.win.close(); } catch (e) {} }, 1200);
+      f.onDone(d);
+    }).catch((e) => {
+      // A dropped connection (no HTTP status) is retried until the flow times out.
+      if (flow && !e.status) { flow.timer = setTimeout(discordTick, 1500); return; }
+      const f = discordEnd(); if (f) f.onFail(e.message);
+    });
+  }
+
+  const modeName = (m) => (m === "ranked_versus" ? "Ranked" : "Versus");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  function ago(t) {
+    const s = Date.now() / 1000 - t;
+    if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} d ago`;
+  }
+  const RANKS = [[900, "Prospect"], [1100, "Starter"], [1300, "All-Star"], [1500, "Hall of Fame"]];
+  const RANK_INDEX = { "Rookie": 0, "Prospect": 1, "Starter": 2, "All-Star": 3, "Hall of Fame": 4 };
+  const RANK_IMG = ["rookie", "prospect", "starter", "all-star", "hall-of-fame"];
+
+  // --- Theme: light, dark or the visitor's system --------------------------------
+  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+  let pref = (() => { try { return localStorage.getItem("rs-theme") || "light"; } catch (e) { return "light"; } })();
+  const seg = $("#theme");
+  function paintSeg() {
+    seg.querySelectorAll("button").forEach((b, i) => {
+      const on = b.dataset.v === pref;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+      if (on) {
+        seg.firstElementChild.style.width = b.offsetWidth + "px";
+        seg.firstElementChild.style.transform = `translateX(${b.offsetLeft}px)`;
+      }
+    });
+  }
+  function setTheme(next, from) {
+    pref = next;
+    try { localStorage.setItem("rs-theme", next); } catch (e) {}
+    paintSeg();
+    const root = document.documentElement;
+    const want = next === "system" ? (darkQuery.matches ? "dark" : "light") : next;
+    if (root.dataset.theme === want) return;
+    const swap = () => { root.dataset.theme = want; };
+    if (from && document.startViewTransition && !reduce.matches) {
+      const x = from.clientX, y = from.clientY;
+      root.style.setProperty("--vx", x + "px");
+      root.style.setProperty("--vy", y + "px");
+      root.style.setProperty("--vr", Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + "px");
+      document.startViewTransition(swap);
+    } else {
+      root.classList.add("theming");
+      swap();
+      setTimeout(() => root.classList.remove("theming"), 450);
+    }
+  }
+  seg.addEventListener("click", (e) => { const b = e.target.closest("button[data-v]"); if (b && b.dataset.v !== pref) setTheme(b.dataset.v, e); });
+  darkQuery.addEventListener("change", () => { if (pref === "system") setTheme("system", null); });
+  paintSeg();
+
+  // A line under the top bar once the page scrolls; blocks rise in as they come into view.
+  const nav = $("#nav");
+  addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 8), { passive: true });
+  const seen = new IntersectionObserver((entries) => entries.forEach((e) => {
+    if (e.isIntersecting) { e.target.classList.add("in"); seen.unobserve(e.target); }
+  }), { rootMargin: "0px 0px -8% 0px" });
+  document.querySelectorAll(".reveal").forEach((el) => seen.observe(el));
+
+  // --- The download for the visitor's system ----------------------------------
+  const LINUX = /linux/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent);
+  const OS = LINUX
+    ? { dl: "/download/linux", name: "Linux", other: "/download/windows", otherName: "Windows", needs: "Linux with Steam and Proton", manifest: "/updates/linux/manifest.json" }
+    : { dl: "/download/windows", name: "Windows", other: "/download/linux", otherName: "Linux", needs: "Windows 10/11", manifest: "/updates/manifest.json" };
+  document.querySelectorAll("a.dl").forEach((a) => { a.href = OS.dl; });
+  $(".os-label").textContent = `Download for ${OS.name}`;
+  $("#other").href = OS.other;
+  $("#other").textContent = `Download for ${OS.otherName}`;
+  const fineText = (v) => `Free. ${v ? `Version ${v}, ` : ""}${OS.needs}, about 100 MB. You need your own copy of NHL Legacy (Xbox 360) as a disc image: RinkSide doesn't include any game files.`;
+  $("#fine").textContent = fineText("");
+  if (LINUX) $("#step1").innerHTML = "Download rinkside-setup-linux, make it executable (<code>chmod +x rinkside-setup-linux</code>) and run it. It installs RinkSide and adds it to your menu.";
+  api(OS.manifest).then((m) => {
+    $("#fine").textContent = fineText(m.version);
+    $("#colover").textContent = `RinkSide ${m.version}`;
+  }).catch(() => {});
+
+  // A refresh that runs only while the tab is shown: hidden, its timer stops; shown again, it
+  // refreshes at once and the timer restarts.
+  function whileShown(fn, ms) {
+    let timer = null;
+    const sync = () => {
+      clearInterval(timer);
+      timer = null;
+      if (!document.hidden) { fn(); timer = setInterval(fn, ms); }
+    };
+    document.addEventListener("visibilitychange", sync);
+    sync();
+  }
+
+  // --- Who's online (refreshed) ------------------------------------------------------
+  let totals = "";
+  function loadOnline() {
+    api("/api/online").then((d) => {
+      const n = d.players.length;
+      $("#live").innerHTML = `<b>${num(n)}</b> ${n === 1 ? "player" : "players"} online now, <b>${num(d.in_game)}</b> in a game`;
+      $("#counts").textContent = n ? `${num(n)} online, ${num(d.in_game)} in a game.` : "Nobody online right now.";
+      $("#people").innerHTML = d.players.map((p) =>
+        `<li><a href="${purl(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}${p.in_game ? `<span class="tag">In game</span>` : ""}</a></li>`).join("");
+    }).catch(() => {
+      $("#live").textContent = "Online play on the RinkSide server";
+      $("#counts").textContent = fail("who's online");
+    });
+  }
+  whileShown(loadOnline, 30000);
+
+  // --- Lobbies (refreshed) -------------------------------------------------------------
+  const LOCK = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  const ROOM_KINDS = { versus: ["Versus", "var(--blue)"], team_play: ["Team Play", "var(--good)"], player: ["Player room", "var(--ink-2)"] };
+  const GAME_MODES = { Ranked: "var(--red)", Versus: "var(--blue)", "Team Play": "var(--good)", "EASHL Drop-In": "var(--rank-3)",
+    "EASHL Club": "var(--rank-3)", HUT: "var(--rank-4)" };
+  const chips = (list) => `<ul class="people">${list.map((p) =>
+    `<li><a href="#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></li>`).join("")}</ul>`;
+  // The game's own team abbreviations, as its scoreboard shows them, to their cities.
+  const NHL_TEAMS = { ANA: "Anaheim", ARI: "Arizona", PHX: "Phoenix", BOS: "Boston", BUF: "Buffalo", CGY: "Calgary",
+    CAR: "Carolina", CHI: "Chicago", COL: "Colorado", CBJ: "Columbus", DAL: "Dallas", DET: "Detroit", EDM: "Edmonton",
+    FLA: "Florida", LA: "Los Angeles", LAK: "Los Angeles", MIN: "Minnesota", MTL: "Montreal", NSH: "Nashville",
+    NJ: "New Jersey", NJD: "New Jersey", NYI: "NY Islanders", NYR: "NY Rangers", OTT: "Ottawa", PHI: "Philadelphia",
+    PIT: "Pittsburgh", SJ: "San Jose", SJS: "San Jose", SEA: "Seattle", STL: "St. Louis", TB: "Tampa Bay", TBL: "Tampa Bay",
+    TOR: "Toronto", UTA: "Utah", VAN: "Vancouver", VGK: "Vegas", WSH: "Washington", WPG: "Winnipeg" };
+  const SIDES = ["away", "home"];
+  const QUALITY = { good: ["Good", "var(--good)"], fair: ["Fair", "var(--rank-4)"], poor: ["Poor", "var(--bad)"] };
+  function gameCard(g) {
+    const open = g.capacity > g.players.length && !g.playing ? g.capacity - g.players.length : 0;
+    const sc = g.playing ? g.score : null;
+    // Live: the period and clock from the scoreboard; else how long it's been on.
+    // The period and clock from the scoreboard; without one, how long ago it started (real time).
+    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ")
+      : g.minutes ? `Started ${num(g.minutes)} min ago` : "Started just now";
+    const state = g.playing ? `<span class="live"><span class="dot" aria-hidden="true"></span>${when || "Playing"}</span>`
+      : open && g.mode.startsWith("EASHL Drop") ? `<span class="live">${num(open)} ${open === 1 ? "spot" : "spots"} open</span>`
+      : "Setting up";
+    // The scoreboard: away on top, home below, the side that leads in full ink.
+    const board = sc ? `<div class="scoreboard" role="group" aria-label="Score">${[["away", sc.away, sc.away_score, sc.home_score],
+      ["home", sc.home, sc.home_score, sc.away_score]].map(([side, abbr, goals, other]) =>
+        `<div class="b-row${goals < other ? " trail" : ""}"><span class="abbr">${esc(abbr)}</span>
+          <span class="team">${esc(NHL_TEAMS[abbr] || (side === "away" ? "Away" : "Home"))}</span>
+          <span class="goals">${num(goals)}</span></div>`).join("")}</div>` : "";
+    // Optional live extras from newer servers; an older one sends neither and nothing shows.
+    const abbrOf = (team) => esc(sc && sc[team] || (team === "away" ? "Away" : "Home"));
+    const goals = sc && Array.isArray(g.events) ? g.events.filter((e) => e && e.type === "goal" && SIDES.includes(e.team)
+      && Number.isInteger(e.away_score) && Number.isInteger(e.home_score)) : [];
+    const timeline = goals.length ? `<ol class="goal-list" aria-label="Goals">${goals.map((e) =>
+      `<li><b>${abbrOf(e.team)}</b><span>${[e.period, e.clock].filter((v) => v !== undefined && v !== null && v !== "").map(esc).join(" &middot; ")}</span>
+        <span class="after"><span class="sr">${abbrOf("away")} ${num(e.away_score)}, ${abbrOf("home")} ${num(e.home_score)}</span><span aria-hidden="true">${num(e.away_score)}-${num(e.home_score)}</span></span></li>`).join("")}</ol>` : "";
+    // Only the grade shows, never the numbers behind it. Away first, as on the board.
+    const graded = sc && g.quality && Array.isArray(g.quality.players) ? g.quality.players.filter((p) => p && QUALITY[p.grade]) : [];
+    const conn = graded.length ? `<p class="room-kind">Connection${[...SIDES, null].map((team) => {
+      const list = graded.filter((p) => (SIDES.includes(p.team) ? p.team : null) === team);
+      return list.length ? `<span class="conn-team">${team ? `<span>${abbrOf(team)}</span>` : ""}${list.map((p) =>
+        `<span class="kind" role="img" aria-label="${team ? abbrOf(team) + " player" : "Player"}: ${p.grade} connection" style="--kind-c:${QUALITY[p.grade][1]}">${QUALITY[p.grade][0]}</span>`).join("")}</span>` : "";
+    }).join("")}</p>` : "";
+    // Who's playing: an EASHL club game by club, two players one against the other, else everyone.
+    let who;
+    const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
+      : g.players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [g.players[0]]], [null, [g.players[1]]]] : null;
+    if (sides) {
+      who = `<div class="versus">${sides.map(([name, list], i) =>
+        `<div class="side ${i ? "right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${chips(list)}</div>`).join('<span class="vs">VS</span>')}</div>`;
+    } else {
+      who = chips(g.players);
+    }
+    // Watching happens inside the game: its online lobby lists the matches it can watch, and
+    // Watch here sends the viewer's running game to one. Only for a game the server marks
+    // watchable; the count and the rink show wherever the server sends them.
+    const watching = Array.isArray(g.watchers) ? g.watchers.length : 0;
+    const rinkBtn = g.rink ? `<button type="button" class="pill line" data-rink="${esc(g.id)}" data-mode="${esc(g.mode)}" data-away="${esc(sc ? sc.away : "")}" data-home="${esc(sc ? sc.home : "")}">Live rink</button>` : "";
+    const watch = g.watchable || rinkBtn || watching ? `${g.watchable ? `<p class="watch-how">${howTo(g.mode)}</p>` : ""}
+      <div class="watch-row">
+        ${g.watchable ? `<button type="button" class="pill" data-spectate="${esc(g.id)}" data-mode="${esc(g.mode)}">Watch</button>` : ""}
+        ${rinkBtn}
+        ${watching ? `<span class="count">${num(watching)} watching</span>` : ""}</div>` : "";
+    return `<article class="card room game${sc ? " has-board" : ""}">
+      <div class="room-head"><h3><span class="kind" style="--kind-c:${GAME_MODES[g.mode.split(" (")[0]] || "var(--ink-2)"};font-size:17px">${esc(g.mode)}</span></h3>
+        <span class="room-count">${state}</span></div>
+      ${board}${timeline}${conn}${who}${watch}
+    </article>`;
+  }
+  function loadLobbies() {
+    api("/api/lobbies").then((d) => {
+      $("#queues").innerHTML = (d.queues || []).map((q) =>
+        `<span class="queue"><span class="dot" aria-hidden="true"></span><b>${num(q.players)}</b> searching for ${esc(q.mode)}</span>`).join("");
+      $("#games").innerHTML = (d.games || []).length ? d.games.map(gameCard).join("")
+        : `<p class="muted">No games right now.</p>`;
+      $("#rooms").innerHTML = d.rooms.length ? d.rooms.map((r) => {
+        const [kind, color] = ROOM_KINDS[r.kind] || ROOM_KINDS.player;
+        const n = r.members.length;
+        const people = r.members.map((m) => {
+          const busy = m.status && m.status !== "In menus";
+          return `<li><a href="#player/${encodeURIComponent(m.username)}">${av(m.username, m.avatar)}${esc(m.username)}${busy ? `<small class="busy">${esc(m.status)}</small>` : ""}</a></li>`;
+        }).join("");
+        return `<article class="card room">
+          <div class="room-head"><h3>${esc(r.name)}</h3><span class="room-count"><b>${num(n)}</b> ${n === 1 ? "player" : "players"}</span></div>
+          <div class="room-kind"><span class="kind" style="--kind-c:${color}">${kind}</span>${r.locked ? `${LOCK}<span>Password</span>` : ""}${r.kind === "player" && r.host ? `<span>Host: ${esc(r.host)}</span>` : ""}</div>
+          ${n ? `<ul class="people">${people}</ul>` : `<p class="room-empty">Nobody here right now.</p>`}
+        </article>`;
+      }).join("") : `<p class="muted">The lobbies show here when the game server is up.</p>`;
+    }).catch(() => { $("#rooms").innerHTML = `<p class="muted">${fail("the lobbies")}</p>`; });
+  }
+  whileShown(loadLobbies, 15000);
+
+  // --- Watch: the viewer's running game joins the match (contract C10) ----------------
+  const watchNote = $("#watchNote");
+  function note(html) { watchNote.innerHTML = html; watchNote.hidden = !html; }
+  function howTo(mode) { return `Watch it in your game: Online &gt; Lobby &gt; ${esc(mode)} lobby, then pick this match.`; }
+  // The request is stored on the server; the game polls for it, joins, and answers. This page
+  // asks how it went every 2 s for up to a minute.
+  let spectating = null; // {id, timer, until}
+  const SPECTATE_SAYS = {
+    joined: "Joined: enjoy the match.",
+    busy: "You're in a match: finish it first.",
+    not_online: "Couldn't join: go online in your game, then press Watch again.",
+    failed: "Couldn't join.",
+    expired: "Couldn't join.",
+  };
+  function stopSpectating() {
+    if (spectating) clearTimeout(spectating.timer);
+    spectating = null;
+  }
+  // The next status check in 2 s; none while the tab is hidden (it resumes when shown).
+  function nextCheck(mine) { mine.timer = document.hidden ? null : setTimeout(spectateTick, 2000); }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && spectating && !spectating.timer) spectateTick();
+  });
+  function spectateTick() {
+    if (!spectating) return;
+    const mine = spectating;
+    mine.timer = -1;  // a check in flight: a tab shown now doesn't start a second one
+    call("GET", "/api/spectate/status").then((s) => {
+      if (spectating !== mine || s.id !== mine.id) return;
+      if (SPECTATE_SAYS[s.state]) { note(SPECTATE_SAYS[s.state]); stopSpectating(); return; }
+      if (Date.now() > mine.until) { note("Couldn't join."); stopSpectating(); return; }
+      note(s.client || s.state === "joining" ? "Your game is joining…" : "Open RinkSide to watch: it will join within a minute.");
+      nextCheck(mine);
+    }).catch(() => {
+      if (spectating !== mine) return;
+      if (Date.now() > mine.until) { note("Couldn't join."); stopSpectating(); return; }
+      nextCheck(mine);
+    });
+  }
+  function spectate(btn) {
+    if (!me) {
+      note(`<a href="#signin">Sign in</a> and Watch sends your open game straight to this match. Or: ${howTo(btn.dataset.mode)}`);
+      return;
+    }
+    stopSpectating();
+    btn.disabled = true;
+    call("POST", "/api/spectate", { gameId: btn.dataset.spectate }).then((d) => {
+      note(d.status === "sent" ? "Your game is joining…" : "Open RinkSide to watch: it will join within a minute.");
+      spectating = { id: d.id, until: Date.now() + 60000 };
+      nextCheck(spectating);
+    }).catch((e) => note(e.status === 401 ? `<a href="#signin">Sign in</a> again to watch from here.` : esc(e.message)))
+      .finally(() => { btn.disabled = false; });
+  }
+
+  // --- The live rink -----------------------------------------------------------------
+  // The live rink: one game at a time, fed by the server's event stream. A batch is a second
+  // of samples; they are drawn one per 100 ms, so the rink moves rather than jumps.
+  let rink = null; // {es, timer, queue, away, home}
+  const RINK_X = 30.48, RINK_Y = 12.95; // half length and width, metres
+  function rinkLine(s) {
+    const r = rink, team = (abbr, c) => `<span class="team" style="--team-c:${c}">${esc(abbr)}</span>`;
+    const parts = [team(r.away || "Away", "var(--red)"), team(r.home || "Home", "var(--blue)")];
+    if (s && s.score) parts.push(`<span><b>${num(s.score[1])}</b> - <b>${num(s.score[0])}</b></span>`);
+    if (s && s.period) parts.push(`<span>${s.period > 3 ? "OT" : ["1st", "2nd", "3rd"][s.period - 1]}${s.clock !== null
+      ? ` &middot; ${Math.floor(s.clock / 60)}:${String(Math.floor(s.clock % 60)).padStart(2, "0")}` : ""}</span>`);
+    return parts.join("");
+  }
+  function drawRink(s) {
+    // Players off the ice (on the bench) are outside the boards: not drawn.
+    const on = (x, y) => Math.abs(x) <= RINK_X && Math.abs(y) <= RINK_Y;
+    const dots = s.players.filter((p) => on(p[2], p[3]))
+      .map((p) => `<circle class="p${p[0] ? 1 : 0}" cx="${Number(p[2])}" cy="${Number(p[3])}" r="0.75"/>`);
+    // The puck's x and z: its y is height.
+    if (s.puck && on(s.puck[0], s.puck[2])) dots.push(`<circle class="puck" cx="${Number(s.puck[0])}" cy="${Number(s.puck[2])}" r="0.4"/>`);
+    $("#rinkDots").innerHTML = dots.join("");
+  }
+  let lastLine = "";
+  // Draws one queued sample; the 100 ms timer runs only while samples wait.
+  function rinkTick() {
+    if (!rink) return;
+    if (!rink.queue.length) { clearInterval(rink.timer); rink.timer = null; return; }
+    const s = rink.queue.shift();
+    drawRink(s);
+    const line = rinkLine(s);
+    if (line !== lastLine) $("#rinkLine").innerHTML = lastLine = line;
+  }
+  function closeRink() {
+    if (!rink) return;
+    rink.es.close();
+    clearInterval(rink.timer);
+    rink = null;
+    $("#rinkPanel").hidden = true;
+    $("#rinkDots").innerHTML = "";
+  }
+  // A hidden tab drops its stream and timer; shown again, it reconnects at the live edge.
+  document.addEventListener("visibilitychange", () => {
+    if (!rink) return;
+    if (document.hidden) {
+      rink.es.close();
+      clearInterval(rink.timer);
+      Object.assign(rink, { timer: null, queue: [], paused: true });
+    } else if (rink.paused) {
+      openRink(rink.btn, true);
+    }
+  });
+  function openRink(btn, resume) {
+    closeRink();
+    const es = new EventSource(`/api/rink/${encodeURIComponent(btn.dataset.rink)}/stream`);
+    rink = { es, btn, queue: [], away: btn.dataset.away, home: btn.dataset.home, timer: null };
+    $("#rinkTitle").textContent = `Live rink: ${btn.dataset.mode}`;
+    $("#rinkLine").textContent = "Connecting.";
+    lastLine = "";
+    $("#rinkPanel").hidden = false;
+    es.onmessage = (e) => {
+      let b;
+      try { b = JSON.parse(e.data); } catch (err) { return; }
+      if (!rink || rink.es !== es || !Array.isArray(b.samples)) return;
+      rink.queue.push(...b.samples);
+      // Fallen behind: keep the last second.
+      if (rink.queue.length > 30) rink.queue.splice(0, rink.queue.length - 10);
+      if (!rink.timer) rink.timer = setInterval(rinkTick, 100);
+    };
+    es.addEventListener("end", () => { closeRink(); note("That game's rink has ended."); });
+    es.onerror = () => {
+      if (rink && es.readyState === EventSource.CLOSED) { closeRink(); note("The rink isn't available for that game."); }
+    };
+    if (!resume) $("#rinkPanel").scrollIntoView({ behavior: reduce.matches ? "auto" : "smooth", block: "nearest" });
+  }
+  $("#rinkClose").addEventListener("click", closeRink);
+  $("#games").addEventListener("click", (e) => {
+    const w = e.target.closest("button[data-spectate]");
+    if (w) return spectate(w);
+    const r = e.target.closest("button[data-rink]");
+    if (r) openRink(r);
+  });
+
+  // --- Results ------------------------------------------------------------------------
+  api("/api/summary").then((s) => {
+    $("#totals").textContent = `${num(s.players)} players have played ${num(s.games)} online games.`;
+    $("#recent").innerHTML = s.recent.length ? s.recent.map((m) => {
+      const hw = m.host_score > m.guest_score, gw = m.guest_score > m.host_score;
+      return `<tr><td class="n ${hw ? "won" : ""}">${plink(m.host)}</td><td class="strong" style="text-align:center">${m.host_score}-${m.guest_score}</td>
+        <td class="${gw ? "won" : ""}">${plink(m.guest)}</td><td>${modeName(m.mode)}</td><td class="hide-sm muted">${ago(m.created)}</td></tr>`;
+    }).join("") : `<tr><td class="msg" colspan="5">No games yet.</td></tr>`;
+  }).catch(() => { $("#recent").innerHTML = `<tr><td class="msg" colspan="5">${fail("recent games")}</td></tr>`; });
+
+  // --- Standings ----------------------------------------------------------------------
+  api("/api/leaderboard?mode=ranked_versus&limit=50").then((d) => {
+    $("#board").innerHTML = d.players.length ? d.players.map((p, i) => {
+      const k = RANK_INDEX[p.rank];
+      return `<tr data-name="${esc(p.username)}"><td class="pos">${i + 1}</td><td><span class="who-cell">${av(p.username, p.avatar)}${plink(p.username)}</span></td>
+        <td class="n strong">${p.rating}</td><td class="rk" style="color:${k >= 0 ? `var(--rank-${k})` : "var(--ink-3)"}">${esc(p.rank)}</td>
+        <td class="n">${p.games}</td><td class="n">${p.wins}</td><td class="n">${p.losses}</td>
+        <td class="n hide-sm">${p.goals_for}</td><td class="n hide-sm">${p.goals_against}</td><td class="n hide-sm">${signed(p.goals_for - p.goals_against)}</td></tr>`;
+    }).join("") : `<tr><td class="msg" colspan="10">No ranked games yet. Play one and you're on the board.</td></tr>`;
+  }).catch(() => { $("#board").innerHTML = `<tr><td class="msg" colspan="10">${fail("the standings")}</td></tr>`; });
+  $("#board").addEventListener("click", (e) => {
+    const row = e.target.closest("tr[data-name]");
+    if (row && !e.target.closest("a")) go(purl(row.dataset.name));
+  });
+  $("#find").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = $("#q").value.trim();
+    if (q) go(purl(q));
+  });
+
+  // --- EASHL ----------------------------------------------------------------------------
+  api("/api/eashl").then((d) => {
+    $("#clubtable").innerHTML = d.clubs.length ? d.clubs.map((c, i) => `<tr><td class="pos">${i + 1}</td><td><b>${esc(c.name)}</b></td>
+      <td class="n strong">${c.points}</td><td class="n">${c.games}</td><td class="n">${c.wins}</td><td class="n">${c.losses}</td><td class="n">${c.otl}</td>
+      <td class="n hide-sm">${c.goals_for}</td><td class="n hide-sm">${c.goals_against}</td><td class="n hide-sm">${signed(c.goals_for - c.goals_against)}</td></tr>`).join("")
+      : `<tr><td class="msg" colspan="10">No club games yet. Make a club in EASHL and play one.</td></tr>`;
+    $("#clubgames").innerHTML = d.games.length ? d.games.map((g) => {
+      const hw = g.home_score > g.away_score, aw = g.away_score > g.home_score;
+      return `<li><div class="row"><span class="${hw ? "won" : ""}">${esc(g.home)}</span><b>${g.home_score}</b></div>
+        <div class="row"><span class="${aw ? "won" : ""}">${esc(g.away)}</span><b>${g.away_score}</b></div>
+        <p class="meta">${g.overtime ? "Overtime, " : ""}${ago(g.created)}</p></li>`;
+    }).join("") : `<li class="muted">No club games yet.</li>`;
+  }).catch(() => {
+    $("#clubtable").innerHTML = `<tr><td class="msg" colspan="10">${fail("the club standings")}</td></tr>`;
+    $("#clubgames").innerHTML = `<li class="muted">${fail("club games")}</li>`;
+  });
+
+  // --- Player profile at /player/<name> ----------------------------------------------------
+  const BACK = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>`;
+  const head = () => `<div class="wrap"><button class="back" type="button" data-close>${BACK}Back</button>`;
+  function graph(h) {
+    const pts = [h.start, ...h.points.map((x) => x.rating)];
+    if (pts.length < 2) return `<p class="muted">No ranked games yet.</p>`;
+    const W = 640, H = 220, R = 110;
+    const lo = Math.min(...pts, 900) - 40, hi = Math.max(...pts, 1100) + 40;
+    const x = (i) => (i / (pts.length - 1)) * (W - R), y = (v) => H - ((v - lo) / (hi - lo)) * H;
+    const refs = RANKS.filter(([v]) => v > lo && v < hi).map(([v, n]) =>
+      `<line class="ref" x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text class="refl" x="${W}" y="${y(v) - 6}" text-anchor="end">${n} ${v}</text>`).join("");
+    const line = pts.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    const last = pts[pts.length - 1];
+    return `<svg class="graph" viewBox="0 0 ${W} ${H}" role="img" aria-label="Rating from ${pts[0]} to ${last}">${refs}
+      <polygon class="area" points="0,${H} ${line} ${x(pts.length - 1).toFixed(1)},${H}"/>
+      <polyline class="line" points="${line}"/><circle cx="${x(pts.length - 1)}" cy="${y(last)}" r="5.5" fill="var(--blue)"/></svg>`;
+  }
+  function rivalsOf(p) {
+    const counts = new Map(); // names are player-chosen: a plain object would collide with "constructor", "__proto__"
+    for (const m of p.recent) {
+      const o = m.host.toLowerCase() === p.username.toLowerCase() ? m.guest : m.host;
+      counts.set(o, (counts.get(o) || 0) + 1);
+    }
+    return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([o]) => o);
+  }
+  // fromHome: the profile was opened from the home page here (not straight from a link), so Back
+  // can step back to it.
+  let homeY = 0, token = 0, fromHome = false, booted = false;
+  function openProfile(name) {
+    const mine = ++token;
+    if (!$("#home").hidden) { homeY = scrollY; fromHome = booted; }
+    $("#home").hidden = true;
+    $("#signinwall").hidden = true;
+    $("#profilewall").hidden = false;
+    const el = $("#profile");
+    loadFriends(); // fresh requests and statuses whenever a profile opens
+    el.innerHTML = head(name) + `<p class="lede" style="margin-top:40px">Loading ${esc(name)}.</p></div>`;
+    scrollTo(0, 0);
+    api("/api/players/" + encodeURIComponent(name)).then((p) => Promise.all([
+      p, api(`/api/players/${encodeURIComponent(p.username)}/history`).catch(() => null),
+      Promise.all(rivalsOf(p).map((o) => api(`/api/players/${encodeURIComponent(p.username)}/vs/${encodeURIComponent(o)}`).catch(() => null))),
+    ])).then(([p, hist, h2h]) => {
+      if (mine !== token) return;
+      // A link to a name the player had before lands on the address of the name they have now.
+      if (location.pathname !== purl(p.username)) history.replaceState(null, "", purl(p.username));
+      if (isMe(p.username) && me.discord) p.avatar = me.discord.avatar;
+      if (isMe(p.username) && me.discord === null) p.avatar = "";
+      const placed = p.rank !== "Unranked";
+      const k = placed ? RANK_INDEX[p.rank] : -1;
+      const c = k >= 0 ? `var(--rank-${k})` : "var(--ink-2)";
+      const pct = p.games ? Math.round(100 * p.wins / p.games) : 0;
+      // The server's name tag (rank colour, staff colour, glow), as in the game.
+      const hex = (rgb) => "#" + Number(rgb).toString(16).padStart(6, "0");
+      const tag = p.tag && p.tag.color != null && p.tag.color !== 0xffffff ? p.tag : null;
+      const tagStyle = tag ? `--tag:${hex(tag.color)};--glow-c:${tag.glow != null ? hex(tag.glow) : "transparent"}` : "";
+      const role = p.role ? `<span class="chip role" style="--tag:${hex((p.tag && p.tag.color) ?? 0x888888)}">${esc(p.role)}</span>` : "";
+      const since = new Date(p.joined * 1000).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+      const games = p.recent.map((m) => {
+        const home = m.host.toLowerCase() === p.username.toLowerCase();
+        const a = home ? m.host_score : m.guest_score, b = home ? m.guest_score : m.host_score;
+        const r = a > b ? ["w", "W", "Win"] : a < b ? ["l", "L", "Loss"] : ["d", "D", "Draw"];
+        return `<tr><td><span class="res ${r[0]}"><span aria-hidden="true">${r[1]}</span><span class="sr">${r[2]}</span></span></td>
+          <td class="strong">${a}-${b}</td><td>vs ${plink(home ? m.guest : m.host)}</td><td>${modeName(m.mode)}</td><td class="hide-sm muted">${ago(m.created)}</td></tr>`;
+      }).join("");
+      const rivals = h2h.filter(Boolean).map((r) => `<li><div class="row"><span>${plink(r.opponent)}</span><b>${r.wins}-${r.losses}${r.draws ? "-" + r.draws : ""}</b></div>
+        <p class="meta">${r.wins > r.losses ? "Leads" : r.wins < r.losses ? "Trails" : "Even"} after ${r.games} ${r.games === 1 ? "game" : "games"}</p></li>`).join("");
+      el.innerHTML = head(p.username) + `
+        <header class="p-head" style="--rank-c:${c}">
+          <div class="p-badge">${k >= 0 ? `<img class="rank-img" src="ranks/${RANK_IMG[k]}.png" alt="${esc(p.rank)}">${p.avatar ? av(p.username, p.avatar, "corner") : ""}` : av(p.username, p.avatar)}</div>
+          <div><h2 tabindex="-1" class="${tag ? "tagged" : ""}" style="${tagStyle}">${esc(p.username)}</h2>
+            <p class="sub">${role}<span class="chip">${placed ? esc(p.rank) : `Placement ${p.placement ? `${p.placement.played}/${p.placement.required}` : ""}`}</span>On RinkSide since ${since}</p>
+            ${isMe(p.username) ? "" : `<div class="p-actions" id="friendBox" data-name="${esc(p.username)}">${friendBox(p.username)}</div>`}</div>
+          <div class="p-elo">${placed ? `<b>${p.rating}</b><small>Rating</small>` : `<b>${p.placement ? `${p.placement.played}/${p.placement.required}` : "0/5"}</b><small>Placement games</small>`}</div>
+        </header>
+        <dl class="p-stats">
+          <div><dt>Record</dt><dd>${p.wins}-${p.losses}${p.draws ? "-" + p.draws : ""}</dd></div>
+          <div><dt>Games</dt><dd>${p.games}</dd></div>
+          <div><dt>Win rate</dt><dd>${pct}%</dd></div>
+          <div><dt>Goals for:against</dt><dd>${p.goals_for}:${p.goals_against}</dd></div>
+        </dl>
+        <div class="p-grid">
+          <div class="card"><h3>Rating</h3>${hist ? graph(hist) : `<p class="muted">${fail("the rating history")}</p>`}</div>
+          <div class="card"><h3>Rivals</h3>${rivals ? `<ol class="feed" style="margin-top:0">${rivals.replaceAll("<li>", '<li style="background:var(--paper)">')}</ol>` : `<p class="muted">No rivals yet.</p>`}</div>
+        </div>
+        <div class="table-box p-games">${games ? `<table><caption class="sr">Recent games</caption><thead><tr><th scope="col">Result</th><th scope="col">Score</th><th scope="col">Opponent</th><th scope="col">Mode</th><th scope="col" class="hide-sm">When</th></tr></thead>
+          <tbody>${games}</tbody></table>` : `<p class="muted" style="padding:20px 0">No games yet.</p>`}</div>
+        ${isMe(p.username) ? friendsCard() + accountCard() : ""}</div>`;
+      const h2 = el.querySelector("h2");
+      if (h2) h2.focus({ preventScroll: true });
+      if (isMe(p.username) && resetKey) {
+        $("#pwForm")?.scrollIntoView({ block: "center" });
+        $("#pwNew")?.focus({ preventScroll: true });
+        acctMsg("Signed in with Discord. Set your new password.", true);
+      }
+    }).catch((e) => {
+      if (mine !== token) return;
+      el.innerHTML = head(name) + `<h2 style="margin-top:40px">${esc(name)}</h2><p class="lede">${e === 404 ? "There's no player with that name." : fail("this profile")}</p></div>`;
+    });
+  }
+  function closeProfile() {
+    if (!$("#home").hidden) return;
+    token++;
+    fromHome = false;
+    $("#profilewall").hidden = true;
+    $("#signinwall").hidden = true;
+    $("#home").hidden = false;
+    scrollTo(0, homeY);
+  }
+
+  // --- Sign in at #signin -----------------------------------------------------------------
+  let creating = false;
+  const authErr = (t) => { $("#authErr").textContent = t || ""; };
+  function renderAuth() {
+    $("#authTitle").textContent = creating ? "Create your account" : "Sign in";
+    $("#authLede").textContent = creating
+      ? "Pick a username other players will see. It's your RinkSide account in the launcher too."
+      : "See your rating, games and rivals. It's the same account as in the RinkSide launcher.";
+    $("#authPassNote").textContent = creating ? "8 or more characters" : "";
+    $("#authPass").autocomplete = creating ? "new-password" : "current-password";
+    $("#authAgainBox").hidden = !creating;
+    $("#authForgotLine").hidden = creating;
+    $("#authSubmitText").textContent = creating ? "Create account" : "Sign in";
+    $("#authSwitchText").textContent = creating ? "Already have an account?" : "Don't have an account?";
+    $("#authSwitch").textContent = creating ? "Sign in" : "Create one";
+  }
+  function openSignIn() {
+    if (me) { go(purl(me.username), true); return; }
+    token++;
+    if (!$("#home").hidden) { homeY = scrollY; fromHome = booted; }
+    $("#home").hidden = true;
+    $("#profilewall").hidden = true;
+    $("#signinwall").hidden = false;
+    creating = false;
+    authErr("");
+    renderAuth();
+    scrollTo(0, 0);
+    $("#authTitle").focus({ preventScroll: true });
+  }
+  $("#authSwitch").addEventListener("click", () => { creating = !creating; authErr(""); renderAuth(); });
+  $("#authForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const user = $("#authUser").value.trim(), pass = $("#authPass").value;
+    if (!user || !pass) return authErr("Enter your username and password.");
+    if (creating && pass.length < 8) return authErr("Use 8 or more characters for your password.");
+    if (creating && pass !== $("#authAgain").value) return authErr("The passwords don't match.");
+    const btn = $("#authSubmit");
+    btn.disabled = true;
+    authErr("");
+    $("#authSubmitText").textContent = creating ? "Creating your account..." : "Signing in...";
+    call("POST", creating ? "/api/register" : "/api/login", { username: user, password: pass })
+      .then((d) => { $("#authPass").value = $("#authAgain").value = ""; signedIn(d.token, d.username || user); })
+      .catch((err) => authErr(err.message))
+      .finally(() => { btn.disabled = false; renderAuth(); });
+  });
+  function authWait(code) {
+    $("#authWait").hidden = !code;
+    $("#authCode").textContent = code || "";
+    $("#authDiscord").disabled = !!code;
+    $("#authDiscordText").textContent = code ? "Waiting for Discord..." : "Continue with Discord";
+  }
+  $("#authDiscord").addEventListener("click", () => {
+    authErr("");
+    discordStart("login", authWait, (d) => { authWait(""); signedIn(d.token, d.username); },
+      (msg) => { authWait(""); authErr(msg); });
+  });
+  $("#authCancel").addEventListener("click", () => { discordCancel(); authWait(""); });
+  $("#authForgot").addEventListener("click", () => {
+    authErr("");
+    discordStart("reset", authWait, (d) => {
+      authWait("");
+      resetKey = d.reset || "";
+      signedIn(d.token, d.username);
+    }, (msg) => { authWait(""); authErr(msg); });
+  });
+
+  // --- Your account, on your own profile ----------------------------------------------------
+  function accountCard() {
+    const d = me && me.discord;
+    const discordRow = d
+      ? `<div class="acct-row">${av(d.name, d.avatar)}<div class="txt"><b>${esc(d.name)}</b><span>${me.has_password === false
+          ? "This account signs in with Discord. Set a password below to unlink it." : "Discord is linked: sign in with it or your password."}</span></div>
+          <button type="button" class="pill line" data-acct="unlink"${me.has_password === false ? " disabled" : ""}>Unlink</button></div>`
+      : `<div class="acct-row"><div class="txt"><b>Discord</b><span>Link your Discord account to sign in with it and show your Discord picture.</span></div>
+          <button type="button" class="pill" data-acct="link" style="background:var(--discord);color:#fff">${DISCORD}Link Discord</button>
+          <div class="wait" id="linkWait" hidden style="flex-basis:100%"><p class="fine">Finish in the Discord window. Only confirm there if it shows this code:</p>
+            <p class="code" id="linkCode"></p><button type="button" class="link" data-acct="cancel">Cancel</button></div></div>`;
+    const reset = !!resetKey;
+    const setting = me.has_password === false || reset;
+    const waiting = (me.next_rename || 0) * 1000 > Date.now();
+    const when = new Date((me.next_rename || 0) * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const nameRow = `<div class="acct-row"><div class="txt"><b>Username</b><span>${waiting
+        ? `You can change it again on ${esc(when)}.`
+        : "Once a week. Your stats, friends, club and saves stay with you, and links to your old name still work."}</span></div>
+          <form class="pw" id="nameForm" novalidate>
+            <div class="field"><input id="nameNew" placeholder="New username" maxlength="15" autocomplete="off" spellcheck="false"
+              aria-label="New username"${waiting ? " disabled" : ""}></div>
+            <button type="submit" class="pill"${waiting ? " disabled" : ""}>Change username</button>
+          </form>
+          <p class="form-err${nameNote ? " form-ok" : ""}" id="nameMsg" role="status" style="flex-basis:100%;margin-top:0">${esc(nameNote)}</p></div>`;
+    nameNote = "";
+    return `<div class="card acct" id="acct"><h3>Your account</h3><p class="muted">Signed in on this browser as ${esc(me.username)}.</p>
+      <div class="acct-rows">${discordRow}
+        ${nameRow}
+        <div class="acct-row"><div class="txt"><b>${reset ? "Set a new password" : setting ? "Set a password" : "Password"}</b><span>${reset
+          ? "You signed in with Discord, so your old password isn't needed." : setting
+          ? "Then you can also sign in with your username." : "Changing it signs you out everywhere else."}</span></div>
+          <form class="pw" id="pwForm" novalidate>
+            ${setting ? "" : `<div class="field"><input type="password" id="pwOld" placeholder="Current password" autocomplete="current-password" aria-label="Current password"></div>`}
+            <div class="field"><input type="password" id="pwNew" placeholder="New password (8 or more)" autocomplete="new-password" aria-label="New password"></div>
+            <button type="submit" class="pill">${setting ? "Set password" : "Change password"}</button>
+          </form>
+          <p class="form-err" id="acctMsg" role="status" style="flex-basis:100%;margin-top:0"></p></div>
+        <div class="acct-row"><div class="txt"><b>Sign out</b><span>Only on this browser. The launcher stays signed in.</span></div>
+          <button type="button" class="pill line" data-acct="signout">Sign out</button></div>
+      </div></div>`;
+  }
+  // Shown once on the account card after a username change (the profile redraws under the new name).
+  let nameNote = "";
+  const acctMsg = (t, ok) => { const m = $("#acctMsg"); if (m) { m.textContent = t || ""; m.classList.toggle("form-ok", !!ok); } };
+  function redrawAccount(msg, ok) {
+    const box = $("#acct");
+    if (!box || !me) return;
+    box.outerHTML = accountCard();
+    acctMsg(msg, ok);
+  }
+  $("#profile").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-acct]");
+    if (!b || !me) return;
+    const what = b.dataset.acct;
+    if (what === "signout") signOut();
+    if (what === "unlink") {
+      b.disabled = true;
+      call("POST", "/api/discord/unlink", {}).then(() => refreshMe()).then(() => { redrawAccount("Discord unlinked.", true); route(); })
+        .catch((err) => { b.disabled = false; acctMsg(err.message); });
+    }
+    if (what === "link") {
+      acctMsg("");
+      discordStart("link", (code) => { b.disabled = true; $("#linkWait").hidden = false; $("#linkCode").textContent = code; },
+        () => refreshMe().then(() => route()),
+        (msg) => { b.disabled = false; $("#linkWait").hidden = true; acctMsg(msg); });
+    }
+    if (what === "cancel") { discordCancel(); redrawAccount(); }
+  });
+  $("#profile").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fr]");
+    if (!b || !me) return;
+    const name = b.dataset.n, remove = b.dataset.fr === "remove";
+    b.closest(".p-actions, .fr-row, .card")?.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+    const done = remove ? call("DELETE", "/api/friends/" + encodeURIComponent(name))
+      : call("POST", "/api/friends", { username: name });
+    const where = b.closest(".p-actions, .fr-row, .card");
+    done.then(loadFriends, (err) => loadFriends().then(() => {
+      const msg = `<p class="form-err" style="flex-basis:100%;margin:0">${esc(err.message)}</p>`;
+      if (where && where.id === "friendBox") $("#friendBox")?.insertAdjacentHTML("beforeend", msg);
+      else $("#friendsCard")?.insertAdjacentHTML("beforeend", msg);
+    }));
+  });
+  $("#profile").addEventListener("submit", (e) => {
+    if (e.target.id !== "nameForm" || !me) return;
+    e.preventDefault();
+    const name = $("#nameNew").value.trim(), msg = $("#nameMsg"), btn = e.target.querySelector("button");
+    const say = (t) => { msg.textContent = t; msg.classList.remove("form-ok"); };
+    if (!/^(?=.*[A-Za-z])(?!_)(?!.*__)(?!.*_$)[A-Za-z0-9_]{3,15}$/.test(name)) return say("Use 3 to 15 letters, digits or _ (no spaces or symbols), with a letter and no _ at the start, the end or twice in a row.");
+    if (name === me.username) return say("That's already your username.");
+    btn.disabled = true;
+    call("POST", "/api/account/username", { username: name }).then((d) => {
+      me = { ...me, username: d.username, next_rename: d.next_rename || 0 };
+      saveSession();
+      renderNav();
+      nameNote = `You're now ${d.username}. The game uses it the next time it starts.`;
+      go(purl(d.username), true);
+    }).catch((err) => { btn.disabled = false; say(err.message); });
+  });
+  $("#profile").addEventListener("submit", (e) => {
+    if (e.target.id !== "pwForm" || !me) return;
+    e.preventDefault();
+    const old = $("#pwOld"), now = $("#pwNew").value;
+    if (now.length < 8) return acctMsg("Use 8 or more characters for your new password.");
+    if (old && !old.value) return acctMsg("Enter your current password.");
+    const body = resetKey ? { reset: resetKey, new_password: now } : { password: old ? old.value : "", new_password: now };
+    call("POST", "/api/password", body).then((d) => {
+      if (d.token) { me.token = d.token; saveSession(); }
+      resetKey = "";
+      return refreshMe();
+    }).then(() => redrawAccount(old ? "Password changed." : "Password set.", true)).catch((err) => {
+      if (err.status === 403 && resetKey) { resetKey = ""; redrawAccount(); }
+      acctMsg(err.message);
+    });
+  });
+
+  // Pages: / (with #signin or a section), /player/<name>. Older #player/<name> links still open.
+  let routed = "";
+  function route() {
+    routed = location.href;
+    const pm = location.pathname.match(/^\/player\/([^/]+)\/?$/);
+    const old = location.hash.match(/^#player\/(.+)$/);
+    if (!pm && old) { history.replaceState(null, "", "/player/" + old[1]); return route(); }
+    if (!pm && location.hash === "#signin") { openSignIn(); return; }
+    let name = null;
+    try { name = pm && decodeURIComponent(pm[1]); } catch (e) { name = pm[1]; }
+    if (name) openProfile(name); else closeProfile();
+  }
+  function go(url, replace) {
+    history[replace ? "replaceState" : "pushState"](null, "", url);
+    route();
+    const id = url.split("#")[1];
+    if (id && id !== "signin" && $("#profilewall").hidden) document.getElementById(id)?.scrollIntoView();
+  }
+  // Links to a profile, and to the home page's sections from a profile, stay on this page.
+  document.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest("a[href]");
+    if (!a || a.target || a.origin !== location.origin) return;
+    const u = new URL(a.href);
+    if (!u.pathname.startsWith("/player/") && !(u.pathname === "/" && u.hash && location.pathname !== "/")) return;
+    e.preventDefault();
+    if (u.pathname + u.hash !== location.pathname + location.hash) go(u.pathname + u.hash);
+  });
+  $("#profile").addEventListener("click", (e) => {
+    if (e.target.closest("[data-close]")) leave();
+  });
+  function leave() {
+    if (fromHome) history.back(); else go("/#standings");
+  }
+  // Section links in the top bar lead back from a profile too.
+  document.querySelectorAll("[data-home]").forEach((a) => a.addEventListener("click", () => { if ($("#home").hidden) closeProfile(); }));
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#home").hidden && !e.target.closest("input")) leave(); });
+  const moved = () => { if (location.href !== routed) route(); };
+  addEventListener("popstate", moved);
+  addEventListener("hashchange", moved);
+  renderNav();
+  refreshMe();
+  route();
+  booted = true;
+})();
+</script>
+</body>
+</html>

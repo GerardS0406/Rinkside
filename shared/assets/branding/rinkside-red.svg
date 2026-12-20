@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-168 -168 336 336" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">RinkSide</title>
+  <g fill="#E3203D">
+    <path d="M-20 150.6785 A152 152 0 0 1 -20 -150.6785 V-122.3765 A124 124 0 0 0 -20 122.3765 Z"/>
+    <path d="M-24 113.4901 A116 116 0 0 1 -24 -113.4901 V-86.7410 A90 90 0 0 0 -24 86.7410 Z"/>
+    <path transform="scale(-1 1)" d="M-20 150.6785 A152 152 0 0 1 -20 -150.6785 V-122.3765 A124 124 0 0 0 -20 122.3765 Z"/>
+    <path transform="scale(-1 1)" d="M-24 113.4901 A116 116 0 0 1 -24 -113.4901 V-86.7410 A90 90 0 0 0 -24 86.7410 Z"/>
+    <rect x="-11" y="-166" width="22" height="332" rx="2"/>
+    <circle r="26"/>
+  </g>
+</svg>

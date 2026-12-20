@@ -1,81 +1,143 @@
-# NHL Legacy Recomp
+<p align="center">
+  <img src="shared/assets/branding/rinkside-mark.png" width="92" alt="">
+</p>
+<h1 align="center">RinkSide</h1>
+<p align="center"><strong>NHL Legacy on PC, with online leagues, team play and local mods.</strong></p>
+<p align="center">
+  <a href="https://play.zamboni.gg/download/windows"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-0067B8?style=for-the-badge"></a>
+  <a href="https://play.zamboni.gg/download/linux"><img alt="Download for Linux and Steam Deck" src="https://img.shields.io/badge/Download-Linux_%26_Steam_Deck-283648?style=for-the-badge"></a>
+  <a href="https://github.com/rinkside15/Rinkside/releases/latest"><img alt="Latest release notes" src="https://img.shields.io/badge/Latest_release-Notes-B41032?style=for-the-badge"></a>
+</p>
+<p align="center">
+  <a href="#play">Play</a> · <a href="#make-a-mod">Make a mod</a> · <a href="#find-the-code">Find the code</a> · <a href="#contribute">Contribute</a> · <a href="documentation/README.md">Documentation</a>
+</p>
 
-A native **PC port of NHL Legacy** (Xbox 360), produced by static recompilation —
-the original game's code is translated into a native Windows executable via RexGlue rather than
-emulated, so it runs as a real PC application with modern rendering on top.
+RinkSide brings the Xbox 360 version of NHL Legacy to PC. Play a season offline, join a 3-on-3 drop-in,
+or run a 32-team GM Connected league. RinkSide also hosts EASHL clubs, ranked Online Versus,
+Hockey Ultimate Team, live spectating, and voice and text chat.
 
-> ⚠️ **You must provide your own legally dumped copy of the game.** This project
-> ships **no game content** of any kind. **Piracy is not condoned** — do not
-> ask for, share, or use illegally obtained game files. This project is not
-> affiliated with or endorsed by EA or Microsoft.
+| Original NHL Legacy menu | RinkSide settings · F1 or Guide |
+|:---:|:---:|
+| [![Original menu with Play selected](documentation/images/main-menu.png)](documentation/images/main-menu.png) | [![Graphics settings with the full-screen menu turned off](documentation/images/settings.png)](documentation/images/settings.png) |
 
-## What you get
+## Play
 
-- **Native performance** — runs as a real Windows program (no emulator), at
-  real-time framerates well above the original console.
-- **Modern Vulkan renderer** with **AMD FidelityFX** (FSR upscaling / CAS
-  sharpening), optional **supersampling**, and a live **color-grade** pass
-  (exposure / contrast / saturation / white balance / tone mapping).
-- **In-game overlay** — a settings panel, performance HUD, and display options
-  (fullscreen / borderless, monitor select), toggled with a button on screen.
-- **Loose-file friendly** — the installer unpacks the game's archives into a
-  browsable file tree, so the community can inspect and replace assets.
-- **Working in-game movies** — the VP6 intros / FMV are decoded on the host by a
-  bundled `ffmpeg.exe` (the recompiled decoder had an arithmetic bug that garbled
-  them); it ships beside the port and needs no setup.
+**Bring your own legally dumped Xbox 360 copy of NHL Legacy.** The installer checks `default.xex`
+against the supported, unmodified game image. A different region, modified executable or applied
+title update can prevent installation.
 
-## Requirements
+You’ll need about **10 GB free**, a Vulkan-capable GPU and an **x86-64-v3 CPU** with AVX2, FMA and BMI1/2.
 
-- Windows 10 / 11, 64-bit (native), or **Linux / Steam Deck via Proton** — see
-  **[docs/linux.md](docs/linux.md)**
-- A **Vulkan-capable GPU**
-- The [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe)
-  (Windows native; Proton usually provides this on Linux)
-- ~10 GB free disk space
-- **Your own dumped copy of NHL Legacy** — either a raw `.iso` of your disc, or an
-  already-extracted game folder containing `default.xex`
+| Platform | Install |
+|---|---|
+| Windows 10 or 11 (64-bit) | Run [RinkSide-Setup.exe](https://play.zamboni.gg/download/windows). Install the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe) if needed. |
+| Linux or Steam Deck | Download [rinkside-setup-linux](https://play.zamboni.gg/download/linux), run `chmod +x rinkside-setup-linux`, then `./rinkside-setup-linux`. The launcher runs natively and starts the game through [Proton or Wine](documentation/linux.md). |
 
-## Getting started
+1. Open **Install**, choose your disc `.iso` and pick an installation folder. The launcher verifies the dump, unpacks the game and downloads the roster pack.
+2. Choose **Play offline** for local play. For multiplayer, sign in and choose **Play online**.
+3. In the game, press **F1** or **Guide** to adjust graphics, manage friends or set up voice chat. **F2** toggles the FPS counter.
 
-1. Download the latest release zip from the
-   [**Releases**](https://github.com/puckhead73/nhl-legacy-recomp/releases) page and
-   extract it anywhere (keep the files together).
-2. Run the builder with your own dump — either double-click
-   `nhl-legacy-builder.exe` for prompts, or from a terminal:
+<details>
+<summary>Verify a dump or install from an extracted folder</summary>
 
-   ```
-   nhl-legacy-builder install --iso "C:\dumps\NHL Legacy.iso" --out "C:\Games\NHL Legacy"
-   ```
+Run the bundled builder from the launcher directory. Verification leaves your game files untouched.
 
-   (Use `--from "C:\path\to\extracted folder"` instead of `--iso` if you already
-   have an extracted game folder.)
-3. Launch `nhllegacy.exe` from the output folder. No arguments needed.
-
-To check that a dump is supported without doing a full install:
-
-```
-nhl-legacy-builder verify --iso "C:\dumps\NHL Legacy.iso"
+```powershell
+.\nhl-legacy-builder.exe verify --iso "C:\Dumps\NHL Legacy.iso"
+.\nhl-legacy-builder.exe verify --from "C:\Dumps\NHL Legacy"
+.\nhl-legacy-builder.exe install --from "C:\Dumps\NHL Legacy" --out "C:\Games\NHL Legacy"
 ```
 
-The build is recompiled from one specific vanilla image of the game, so the builder
-verifies your `default.xex` by hash. A different region, a modified dump, or one with
-a title update applied will not pass validation.
+</details>
 
-## Legal
+## Make a mod
 
-You must own NHL Legacy and dump your own copy. No game assets are included or
-distributed with this project, and none will be provided. This is a fan
-preservation/portability effort, not affiliated with or endorsed by EA or Microsoft.
-See `THIRD-PARTY-NOTICES.txt` in the release for bundled component licenses.
+You can replace game files without building the client. Start with one file so you can see exactly
+what changed. For example, to replace a boot image, mirror its path under `game/_compiled/` in a new folder.
 
-## Linux and Steam Deck
+```text
+MyBootScreen/
+└── files/
+    └── rendering/
+        └── boot/
+            └── texlib_0.rx2
+```
 
-The Windows build runs on Linux through **Steam + Proton 11.0**. Community-tested
-guides for playing an existing install and assembling one from a release zip + ISO
-are in **[docs/linux.md](docs/linux.md)**.
+1. Put your edited `texlib_0.rx2` at the path above. Keep the original in `game/_compiled/` intact.
+2. Close the game. In the launcher, choose **Mods → Add a mod folder**, select **MyBootScreen** and enable it.
+3. Choose **Play offline** and check the boot screen. To undo the change, disable the mod and launch again.
 
-## For developers
+**Load order matters.** If two mods replace the same file, the lower one in the list wins.
+For a mod with a `db/` folder, select **Use its rosters** to load its roster data.
 
-Building the port from source, the recompilation pipeline, the release process, and
-architecture notes live in **[DEV-README.md](DEV-README.md)** and
-**[docs/current-status.md](docs/current-status.md)**.
+**Add a mod folder** copies the folder into `<install>/mods/`. To keep editing, choose **Open mods folder**
+and edit the imported copy. The launcher manages `<install>/game/_mods/` when you press Play.
+
+**Active mods disable online play.** Switch them off before joining a lobby.
+
+[Mod formats and patches](documentation/game/mods.md) · [Mod loader](offline/mods/) · [Roster and art tools](tools/content/)
+
+## Find the code
+
+The [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) translates the game’s PowerPC code into
+native x86-64 code. **One game executable** combines the offline features, multiplayer client and shared
+systems. The launcher and servers build separately.
+
+| Folder | What belongs here | Common starting points |
+|---|---|---|
+| [`offline/`](offline/) | Local modes and player mods | [Franchise](offline/franchise/) · [Rosters](offline/rosters/) · [PWHL](offline/pwhl/) |
+| [`online/`](online/) | Multiplayer features and backend services | [Lobbies](online/client/lobby/) · [GM Connected](online/client/gm-connected/) · [Servers and relays](online/README.md#services) |
+| [`shared/`](shared/) | Systems used across modes | [Input](shared/input/) · [Menus](shared/frontend/) · [Rendering](shared/renderer/) · [Gameplay](shared/gameplay/) |
+| [`launcher/`](launcher/) | Desktop app, installer and updates | [Interface](launcher/app/ui/) · [Mod management](launcher/core/src/mods.rs) · [Disc installer](launcher/builder/) |
+| [`tools/`](tools/) | Development and release tools | [Build scripts](tools/build/) · [Game test rigs](tools/e2e/) · [Releases](tools/release/) |
+
+**Where should a fix go?** Put it beside the feature it protects. A draft crash in an online league
+belongs in [GM Connected](online/client/gm-connected/team_source_guards.cpp). A controller fix that
+affects every mode belongs in [shared input](shared/input/). If an old path no longer works, search
+by filename with `git ls-files "*name.cpp"`.
+
+## Contribute
+
+1. **Trace the feature.** Start with the [architecture guide](documentation/architecture.md).
+   For a guest function such as `sub_XXXXXXXX`, look up the address in the [function index](documentation/re/function-index.md)
+   and read the [hooking guide](documentation/re/hooking-guide.md) before writing a hook.
+2. **Build the component you changed.** The game needs [SDK setup and code generation](documentation/bootstrap.md)
+   from your own dump. Register new C++ files in [CMakeLists.txt](CMakeLists.txt). The launcher and Rust services
+   have independent Cargo workspaces.
+3. **Verify the change.** Run the [relevant test rig](documentation/workflows/testing-and-rigs.md), record what you
+   tested and include a log or screenshot with the pull request. Update the relevant [documentation](documentation/README.md)
+   when behavior changes. Keep game files, generated code, private settings and credentials out of commits.
+
+<details>
+<summary>Build commands from the repository root</summary>
+
+Run only the commands for your component. These builds leave the game closed.
+
+```powershell
+# Windows development client after SDK setup and code generation
+.\tools\build\_game_ffx_build.bat
+
+# Optimized Windows client
+.\tools\build\_build_vk_opt.bat configure
+.\tools\build\_build_vk_opt.bat
+
+# Launcher, setup and installer
+cargo build --locked --workspace --manifest-path launcher/Cargo.toml
+
+# Rust servers and test harnesses
+cargo build --locked --workspace --manifest-path online/rust/Cargo.toml
+```
+
+See the [contributor guide](CONTRIBUTING.md) for C# dependencies and build commands,
+the [launcher guide](launcher/README.md) for platform requirements and the
+[service map](online/README.md#services) for the Python match server.
+
+</details>
+
+[Contribution checklist](CONTRIBUTING.md#before-submitting) · [Documentation index](documentation/README.md) · [Agent instructions](AGENTS.md)
+
+## Project notice
+
+RinkSide is an independent fan preservation project. It has no affiliation with or endorsement from
+EA or Microsoft. No game files are distributed with the project. Do not request or share unauthorized
+copies. See [third-party notices](tools/release/THIRD-PARTY-NOTICES.txt) and the notices bundled with each release.
