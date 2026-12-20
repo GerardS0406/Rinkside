@@ -93,6 +93,9 @@
 #   -JoinerMenu        with -WatchAt: Player3 joins from its spectator controls (BACK, RIGHT to Home RW, A;
 #                      screenshots p3_jm_*) 10 s after its copy plays live, and once it plays, opens
 #                      the player pause menu and walks its items (screenshots p3_pm_*)
+#   -RoomCount         Player3 waits in the Team Play Lobby room while Player1 creates its lobby and
+#                      Player2 joins it: Player3 must see one row, Player1's, labelled 1/12 then 2/12
+#                      (Blaze's "band" lines). Window shots p3_win_count_one / p3_win_count_two.
 #   -JoinFromLobby     with -WatchAt: instead of the website's Watch, Player3 goes to EASHL > Lobby >
 #                      Team Play Lobby that many seconds into play, A on Player1 (listed in their match),
 #                      Join Game Session, OK; its position chooser opens by itself and it takes Home RW
@@ -172,6 +175,7 @@ param(
     [switch]$JoinerStick,
     [switch]$JoinerMenu,
     [switch]$JoinFromLobby,
+    [switch]$RoomCount,
     [string]$ChooseSeat = "H:RW",
     [string]$JoinSeat = "",
     [string]$JoinPassword = "",
@@ -228,7 +232,7 @@ $gated = -not ($Versus -or $ClassicMenu)
 $gatedMenu = -not $ClassicMenu
 $fullMenu = $gatedMenu -and ($FullScreenMenu -or $SessionGrid -or $PointerMenu -or $CustomLobby)
 $watch = $WatchAt -ge 0
-$copies = if ($watch -and ($SecondJoiner -or $RejoinAfterQuit)) { 1, 2, 3, 4 } elseif ($watch -or $JoinerInvite -or $SessionGrid) { 1, 2, 3 } else { 1, 2 }
+$copies = if ($watch -and ($SecondJoiner -or $RejoinAfterQuit)) { 1, 2, 3, 4 } elseif ($watch -or $JoinerInvite -or $SessionGrid -or $RoomCount) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
 # -ObserverJoinAt, then catches up: 60 s of play would end before it is live.
 if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 180 }
@@ -1181,7 +1185,7 @@ try {
                 return
             }
         } else {
-        if ($SessionGrid) { ToRoom 1, 2, 3 } else { ToRoom 1, 2 }
+        if ($SessionGrid -or $RoomCount) { ToRoom 1, 2, 3 } else { ToRoom 1, 2 }
         }
         Until "both in the room (Blaze)" 10 { (Blaze "Player1: (joinRoom|createRoom)") -and (Blaze "Player2: joinRoom") }
         InviteKey "room" $false
@@ -1204,6 +1208,11 @@ try {
     if (-not $Versus) {
     Until "session created" 30 { Blaze "Player1: (createGame|resetDedicatedServer)" }
     Shot "p_05b_created"
+    if ($RoomCount) {
+        Until "Player1's lobby labelled 1/12" 15 { Blaze "game \d+ band '5v5  1/12'" }
+        Pause 2
+        WindowShot 3 "count_one"
+    }
     if ($SessionGrid) {
         Go "second host in session settings" 3 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
         Until "first session visible" 10 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ 5v5 +1/12 1 12" }
@@ -1239,6 +1248,11 @@ try {
         Send 2 @("A")
     } else { Send 2 @("wait $settle", "A", "wait 3000", "A", "wait 3000", "A") }
     Until "joined" 30 { Blaze "Player2: connection to Player2 CONNECTED" }
+    if ($RoomCount) {
+        Until "Player1's lobby labelled 2/12" 15 { Blaze "game \d+ band '5v5  2/12'" }
+        Pause 2
+        WindowShot 3 "count_two"
+    }
     if ($SessionGrid) {
         Until "joined the selected 3v3 session" 25 {
             (LogFrom 2 0) -match "Skaters '3'[\s\S]*nhlsideselectscreen\.big[\s\S]*onAnimateInComplete"
@@ -1679,6 +1693,13 @@ try {
     if ($watch -and $RejoinAfterQuit) {
         Verdict "the quitter's position $JoinSeat reopened in the lobby list" ($reopenedAt -ge 0) $(if ($reopenedAt -ge 0) { "at $([int]$reopenedAt) s" })
         Verdict "Player4 took the quitter's position $JoinSeat" ([bool](Blaze "player=@?Player4 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")) $joinAnswer4
+    }
+    if ($RoomCount) {
+        $first = [regex]::Match((Get-Content -Raw (Join-Path $repo "out\online-test\blaze\blaze.log")), "game (\d+) band '5v5  1/12'")
+        $same = $first.Success -and (Blaze "game $($first.Groups[1].Value) band '5v5  2/12'")
+        Verdict "Player1's lobby went from 1/12 to 2/12 as Player2 joined" $same
+        # Both are plain members until Player2 joins; then Player2's row folds into Player1's lobby.
+        Verdict "Player3's room folded Player2 into Player1's lobby row" ([bool](Blaze "room \d+: Player3 sees .*\+Player1\b") -and [bool](Blaze "room \d+: Player3 sees .*-Player2\b"))
     }
     if ($watch -and $JoinFromLobby) {
         # A room shows each game as one row, its first player's (rooms.rs sync): Player2 plays in

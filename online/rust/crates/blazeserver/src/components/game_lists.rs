@@ -42,12 +42,24 @@ pub fn set_boards(srv: &Server, boards: HashMap<u64, String>) {
 /// format, then how full a lobby is ("5v5  2/12") or where a match is ("5v5  2nd 12:34").
 fn band(g: &Game) -> String {
     let format = if g.attr("Skaters") == Some("3") { "3v3" } else { "5v5" };
-    if g.data.game_state == GameState::IN_GAME {
+    let band = if g.data.game_state == GameState::IN_GAME {
         let board = BOARDS.lock().unwrap().get(&g.id()).cloned();
-        return format!("{format}  {}", board.as_deref().unwrap_or("In progress"));
+        format!("{format}  {}", board.as_deref().unwrap_or("In progress"))
+    } else {
+        let players = g.members.iter().filter(|m| m.player.observer().is_none()).count();
+        format!("{format}  {players}/{}", capacity(g))
+    };
+    // Each new label once (the rigs check the rooms' counts by it).
+    static SHOWN: LazyLock<Mutex<HashMap<u64, String>>> = LazyLock::new(Default::default);
+    let mut shown = SHOWN.lock().unwrap();
+    if shown.len() > 4096 {
+        shown.clear();
     }
-    let players = g.members.iter().filter(|m| m.player.observer().is_none()).count();
-    format!("{format}  {players}/{}", capacity(g))
+    if shown.get(&g.id()) != Some(&band) {
+        log_info!("GameManager", "game {} band '{band}'", g.id());
+        shown.insert(g.id(), band.clone());
+    }
+    band
 }
 
 /// The players a game takes (3 on 3: 8).
