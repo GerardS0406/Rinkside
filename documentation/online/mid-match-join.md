@@ -53,10 +53,40 @@ the join once signed in (it retries for 90 s).
 Rig: `tools/e2e/otp_match.ps1 -WatchAt 20 -BlazeApi -JoinSeat H:RW -Env RINKSIDE_TEST_SEAT=Nobody:H:RW`
 (with `$env:RINKSIDE_SERVERS="rust"`); `-JoinPassword` and `-JoinRefused <text>` for private games.
 
-**The game's own lobby.** A room lists the players of a match it started (its `OSDK_roomId`, on a
-relay that takes spectators) as members while the match runs, and the room's game list holds the
-match, so A on a player > Join Game Session works mid-match (`rooms.rs` `refresh_playing`,
-`game_lists.rs`, ported from the C# `RoomsComponent.RefreshPlaying` 2026-12-20).
+**The game's own lobby.** A room shows each game, in its lobby or playing, as **one member row**:
+its first player's (the room's host if in it, else the earliest to join), reading
+**"Player1's Lobby   5v5  2/12"** while it is set up (players / capacity, 3 on 3 out of 8) and
+**"Player1's Lobby   5v5  2nd 12:34"** while it plays ("In progress" until a player's scoreboard
+reaches the match server). Everyone not in a game is listed as before. Selecting the row shows the
+game's players on the right; **A > Join Game Session > OK** joins the lobby, or the match mid-game.
+
+- Blaze: `rooms.rs` keeps what each viewer was sent (`shown`) and every second sends the
+  differences (`sync`, log `room <id>: <viewer> sees +A -B`). A match started from the room stays
+  listed (`refresh_playing`). The label is the game-list attribute `band` (`game_lists.rs` `band`,
+  logged once per change: `game <id> band '5v5  2/12'`).
+- The period and clock: each player's copy posts its scoreboard to the match server
+  (`POST /api/live`); Blaze's presence post (every 5 s while a game plays) gets `boards`
+  (game id -> "2nd 12:34") back (`state/presence.rs` `listed`, matchserver `presence.rs` `boards`).
+- A live match's room row carries its lobby's settings (`browser_data`), else Join Game Session
+  said "The game session is no longer available" (run r54).
+- The game: the stock row patch puts `band` in the narrow skill field, which shows only "5v5";
+  the room script (`WithSessionGrid`, `online/client/lobby/lobby_menu_assets.inc`) rewrites each
+  game row's name field to the name, "'s Lobby" and the label every 500 ms and hides the skill field.
+
+**The chooser.** A joiner picks a position on a full-screen card (`online/client/ui/nhl_join_chooser.cpp`,
+data from `spectate_ui.cpp` `JoinCard::Chooser`): the score, period and clock on top; the away team's
+logo and open positions on the left, the home team's on the right, listed Center, Left Wing, Right
+Wing, Left Defense, Right Defense, Goalie. **LEFT/RIGHT** picks the team, **UP/DOWN** the position,
+A asks Blaze for it, B cancels (`seat_request.cpp`, which logs `[seat] choosing H:RW` on each
+change). While the joiner's copy still replays the match, the score is the match server's (the
+players' boards, `GET /api/lobbies`); then the copy's own. Logos come from the club logo art
+(`nhl_team_logo.h` `TeamLogoPath`); an EASHL club without one shows its abbreviation.
+
+**The live score and the Classic scorebug.** The live score reader (`online/client/match/live_score.cpp`)
+read only the stock scorebug: six 70.5-wide boxes in one row. The Classic Broadcast scorebug
+([broadcast-overlays.md](../game/broadcast-overlays.md)) stacks the clock (91 wide) over the period
+("2ND", 84) and the away team over the home team (72), each with its score (44) beside it; the reader
+now takes both. `NHL_LIVE_SCORE_LOG=1` lists the scorebug-sized boxes when no board reads.
 
 **Why the joiner catches up, and what they see.** A copy can only start from a state every copy
 agrees on, and the only one the game can load is the faceoff checkpoint: the joiner's copy loads
@@ -150,18 +180,33 @@ slot too), and, for a website Watch, if the watcher took a position.
 Rig switches only rigs set: `RINKSIDE_TEST_FRIENDS_ONLY=1` (a match closed to browsing),
 `RINKSIDE_TEST_PASSWORD=<pw>` (every game has that lobby password), `RINKSIDE_TEST_FULL=1`.
 
+**The rigs use the default menus**, as players do: `otp_match.ps1` sets `NHL_FULLSCREEN_MENU=0`
+unless a full-screen test asks (`-FullScreenMenu`, `-SessionGrid`, `-PointerMenu`, `-CustomLobby`).
+`-JoinFromLobby` joins from the room's game row; `-ChooseSeat <seat>` (default H:RW) steers the
+chooser by the copy's `[seat] choosing` lines (`PickSeat`); `-RoomCount` keeps Player3 in the room
+while Player2 joins Player1's lobby. Window shots (`p3_win_*`) show what only RinkSide draws (the
+chooser, the rewritten row labels).
+
+| Run (2026-12-20) | What | Result |
+|---|---|---|
+| r53 | room join with the full-screen menu still on | rig fixed to the default menus |
+| r54 | room join, default menus | one row per game; "session no longer available": fixed (lobby settings) |
+| r55-r56 | same; chooser with LEFT/RIGHT teams | PASS; the rig's counted presses overshot: steered by the log now |
+| r57, r59-r60 | the Classic scorebug's boxes | no board read: widths found, reader fixed |
+| r58, r61 | room join with the new chooser | PASS: logos, score "LA 0 - 0 ANA", period and clock |
+| r62 | `-RoomCount` | PASS: "Player1's Lobby  5v5  1/12" then 2/12, Player2 folded into the row |
+
 ## How it works for players
 
 1. Players make a session in **EASHL > Lobby > Team Play Lobby** as always (OTP Club Rules on;
    Format 5 vs 5 or 3 vs 3) and play.
-2. Someone who wants in goes to the same room. The match's players are listed as room members
-   (a controller icon) for the whole match (`RoomsComponent.RefreshPlaying`), so **A on one of
-   them > Join Game Session > OK** works as for a session in the lobby. **Y View Sessions** lists
-   the match too, its row reading **"Mid-Game - N Open"** or **"Mid-Game - Full"**.
+2. Someone who wants in goes to the same room. The match is one row, "Player1's Lobby   5v5  2nd 12:34"
+   (the Rust server; above), so **A on it > Join Game Session > OK** works as for a session in the
+   lobby. **Y View Sessions** lists the match too, its row reading **"Mid-Game - N Open"** or
+   **"Mid-Game - Full"**. The launcher's and the F1 menu's Lobbies pages have Join too.
 3. Their game loads the match as a spectator and catches up. The **chooser opens by itself** once
-   a position is open: "Team: Home (2 playing)  UP/DOWN     Position: Right Wing  LEFT/RIGHT     A Join
-   B Cancel": UP/DOWN picks the team (the humans it has now), LEFT/RIGHT an open position on it, A
-   asks Blaze for it. BACK opens it again later. A full match is watched ("Match full: watching until a position opens"), and the
+   a position is open (above: logos, score, LEFT/RIGHT team, UP/DOWN position, A Join, B Cancel).
+   BACK opens it again later. A full match is watched ("Match full: watching until a position opens"), and the
    chooser opens by itself when a position frees up.
 4. Blaze holds the position; at the **next real faceoff** (never on a timer) every copy hands the
    position's skater to the joiner on the same input record. Everyone sees **"<gamertag> joined
@@ -684,7 +729,7 @@ entry") fails now and then on timing.
 
 Rig: `scripts\otp_match.ps1 -WatchAt 20 -JoinFromLobby -Env "NHL_PROBE=1,RINKSIDE_TEST_SEAT=Nobody:H:RW,NHL_DEV_PAD_REAL=1"`
 (`RINKSIDE_TEST_SEAT=Nobody:...` only turns joins on). New switches: `-ThreeOnThree` (Player1's session
-is 3 vs 3: `NHL_TEST_SKATERS=3`), `-JoinRight <n>` (chooser presses), `-JoinerStrategy` (d-pad strategy and
+is 3 vs 3: `NHL_TEST_SKATERS=3`), `-JoinRight <n>` (chooser presses; since 2026-12-20 `-ChooseSeat`), `-JoinerStrategy` (d-pad strategy and
 line calls by the joiner and Player1), `-JoinerQuitAfter <s>` (the joiner's game is killed), and a window
 capture of every copy when the joiner enters (`shots\p<N>_notice.png`, overlay included). Blaze:
 `RINKSIDE_TEST_FULL=1` makes every match full.
