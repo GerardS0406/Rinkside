@@ -85,6 +85,9 @@
 #   -Database <conn>   PostgreSQL for Blaze (online_test.ps1 -Database): EASHL stats and levels
 #   -ClassicMenu       the game files have the menus from before the revamp (#95): the lobby
 #                      is Community > Lobby
+#   -FullScreenMenu    the copies use the full-screen RinkSide menu (opt-in for players; -SessionGrid,
+#                      -PointerMenu and -CustomLobby test it and turn it on). Without it they use the
+#                      menu every player has by default: Player2 joins from the room's member row.
 #   -JoinerStick       with -WatchAt and a mid-match join (documentation/online/mid-match-join.md): once the relay
 #                      makes Player3 a player, Player3's pad skates the left stick around (~40 s)
 #   -JoinerMenu        with -WatchAt: Player3 joins from its spectator controls (BACK, RIGHT to Home RW, A;
@@ -93,10 +96,11 @@
 #   -JoinFromLobby     with -WatchAt: instead of the website's Watch, Player3 goes to EASHL > Lobby >
 #                      Team Play Lobby that many seconds into play, A on Player1 (listed in their match),
 #                      Join Game Session, OK; its position chooser opens by itself and it takes Home RW
-#                      (RIGHT x4, A). Screenshots p3_lb_*. Blaze needs joins on (-Env
+#                      (-ChooseSeat). Screenshots p3_lb_*. Blaze needs joins on (-Env
 #                      RINKSIDE_TEST_SEAT=Nobody:H:RW, a seat nobody claims).
-#   -JoinDown <n>      with -JoinFromLobby: DOWN presses first (each switches the team: the same
-#                      position there when it is open, else that team's first open one)
+#   -ChooseSeat <seat> with -JoinFromLobby or -JoinerMenu: the position Player3 steers its chooser to
+#                      (default H:RW): LEFT / RIGHT for the away / home team, DOWN through that team's
+#                      open positions, by the copy's "[seat] choosing" lines (PickSeat), then A
 #   -JoinSeat <seat>   with -WatchAt: Player3 presses Join as the launcher's or the F1 menu's Lobbies list
 #                      does (POST /api/join {gameId, seat}) instead of Watch: "H:RW", or "any" (the
 #                      chooser opens in the match). Blaze needs joins on (-Env RINKSIDE_TEST_SEAT=Nobody:H:RW).
@@ -113,9 +117,6 @@
 #                      moment as Player3 ("any" for the chooser). The same seat as -JoinSeat: exactly
 #                      one gets it, the other's chooser opens by itself and the rig takes its first
 #                      open position (A); either way both must end up playing, in different slots.
-#   -JoinRight <n>     with -JoinFromLobby: RIGHT presses in the chooser before A (default 4), through
-#                      the open positions of the chosen team in the order G, LD, RD, LW, C, RW (the
-#                      chooser starts at the first open one, Home first)
 #   -JoinerStrategy    with a mid-match join: 15 s after Player3 plays, Player3 and Player1 press the
 #                      d-pad's strategy and line calls (UP, RIGHT, LEFT, DOWN, each twice) mid-play
 #   -JoinerQuitAfter <s> with a mid-match join: this many seconds after Player3 plays, its game is
@@ -167,11 +168,11 @@ param(
     [int]$PeriodMinutes = 0,
     [switch]$Tunnel,
     [switch]$ClassicMenu,
+    [switch]$FullScreenMenu,
     [switch]$JoinerStick,
     [switch]$JoinerMenu,
     [switch]$JoinFromLobby,
-    [int]$JoinRight = 4,
-    [int]$JoinDown = 0,
+    [string]$ChooseSeat = "H:RW",
     [string]$JoinSeat = "",
     [string]$JoinPassword = "",
     [string]$JoinRefused = "",
@@ -225,6 +226,7 @@ $gated = -not ($Versus -or $ClassicMenu)
 # Versus walks the same gated menus to its room: fixed presses lost one on the main menu and
 # landed on Online Versus's quick match (run custom-debug-2026-11-27\relay-versus).
 $gatedMenu = -not $ClassicMenu
+$fullMenu = $gatedMenu -and ($FullScreenMenu -or $SessionGrid -or $PointerMenu -or $CustomLobby)
 $watch = $WatchAt -ge 0
 $copies = if ($watch -and ($SecondJoiner -or $RejoinAfterQuit)) { 1, 2, 3, 4 } elseif ($watch -or $JoinerInvite -or $SessionGrid) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
@@ -737,6 +739,30 @@ function ToRoom([int[]]$who) {
     if ($Versus) { Press $who "UP" "RoomListScreen\] localEventHandler_Navigating: keyCode = 38," }
     Go "in the room" $who @("shot p_04_rooms", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
 }
+# Steers Player $n's position chooser to $seat ("H:RW") by its "[seat] choosing <seat>" lines: LEFT /
+# RIGHT to the away / home team, DOWN through that team's open positions; then a shot ($tag) and A.
+# True when it reached $seat (else A takes whatever is chosen).
+function PickSeat([int]$n, [string]$seat, [string]$tag) {
+    $now = ""
+    for ($k = 0; $k -lt 14; $k++) {
+        $all = [regex]::Matches((LogFrom $n 0), "\[seat\] choosing (\S+)")
+        $seen = $all.Count
+        $now = if ($seen) { $all[$seen - 1].Groups[1].Value } else { "" }
+        if ($now -eq $seat) { break }
+        if (-not $now) { Pause 0.5; continue }   # not open yet
+        $key = if ($now[0] -ne $seat[0]) { if ($seat[0] -eq "A") { "LEFT" } else { "RIGHT" } } else { "DOWN" }
+        Send $n @($key)
+        # The copy's line can come 1.5 s after the press on a busy PC (run r56: a second press
+        # then stepped past the seat): wait longer, and settle before reading again.
+        $end = $clock.Elapsed.TotalSeconds + 4
+        while ($clock.Elapsed.TotalSeconds -lt $end -and [regex]::Matches((LogFrom $n 0), "\[seat\] choosing ").Count -eq $seen) { Start-Sleep -Milliseconds 100 }
+        Pause 0.5
+    }
+    Pause 1
+    WindowShot $n "${tag}_chooser"   # the chooser is RinkSide's overlay: only a window capture has it
+    Send $n @("shot ${tag}_seat", "A")
+    return $now -eq $seat
+}
 # Presses $button on each copy until its log shows $handled (a press can come too early and be
 # dropped), so a dropped press is retried instead of shifting every later one.
 function Press([int[]]$who, [string]$button, [string]$handled) {
@@ -937,7 +963,9 @@ try {
     # every copy's profile is past the first-run prompts (it never ends before them).
     # The welcome and room gates wait for [asset-open] lines too: set here, not left to the shell.
     if ($PointerMenu -or $CustomLobby) { $env:NHL_TILE_TRACE = "1"; $env:NHL_DEV_PAD_KBM = "1"; $env:NHL_MENU_KBM_LOG = "1" }
-    if ($gatedMenu) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1"; $env:NHL_FULLSCREEN_MENU = "1" }   # the RinkSide menu is opt-in
+    if ($gatedMenu) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1" }
+    # The full-screen RinkSide menu is opt-in for players: off unless a step tests it.
+    $env:NHL_FULLSCREEN_MENU = if ($fullMenu) { "1" } else { "0" }
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
@@ -1178,14 +1206,14 @@ try {
     Shot "p_05b_created"
     if ($SessionGrid) {
         Go "second host in session settings" 3 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
-        Until "first session visible" 10 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ 5v5 1 12" }
+        Until "first session visible" 10 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ 5v5 +1/12 1 12" }
         Pause 1
         WindowShot 2 "one_session"
         foreach ($i in 1..6) { Send 3 @("DOWN"); Pause 0.5 }
         Send 3 @("RIGHT","wait 750","A")
         Until "two formats in one snapshot" 15 {
             $events = ((LogFrom 2 0) -split "\r?\n" | Where-Object { $_ -match "RSgrid:" }) -join " "
-            $events -match 'RSgrid:game \d+ 5v5 1 12 (?:(?!RSgrid:).)*RSgrid:game \d+ 3v3 1 8'
+            $events -match 'RSgrid:game \d+ 5v5 +1/12 1 12 (?:(?!RSgrid:).)*RSgrid:game \d+ 3v3 +1/8 1 8'
         }
         Send 2 @("RIGHT")
         Until "grid moved right" 5 { (LogFrom 2 0) -match "RSgrid:\?RIGHT" }
@@ -1194,10 +1222,18 @@ try {
     # joins about 16 s after creation, as the old script did. Some Versus joins end in
     # "This game session is no longer available" at either delay, with the old script too.
     $settle = if ($Versus) { 9000 } else { 2000 }
-    if ($gatedMenu) {
+    if ($fullMenu) {
         Until "open session in Player2's browser" 12 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ (3v3|5v5) " }
         Pause 1
         WindowShot 2 "sessions"
+        Go "Player2's join prompt" 2 @("A") "Flow popup change: true"
+        WindowShot 2 "join_session"
+        Send 2 @("A")
+    } elseif ($gatedMenu) {
+        # The room's first row is Player1's lobby ("5v5  1/12"): A, Join Game Session, OK.
+        Pause 2
+        WindowShot 2 "room_lobby"
+        Go "Player2's member menu" 2 @("A") "\[asset-open\] \S*\\actionpopup\.big"
         Go "Player2's join prompt" 2 @("A") "Flow popup change: true"
         WindowShot 2 "join_session"
         Send 2 @("A")
@@ -1416,6 +1452,10 @@ try {
                 # press once the screen takes it.
                 $script:joinStartAt = $clock.Elapsed.TotalSeconds
                 ToRoom 3
+                # The row's label is the room script's (WithSessionGrid, every 500 ms), drawn by RinkSide's
+                # menus: a window capture after it has run shows it as players see it.
+                Pause 2
+                WindowShot 3 "p3_lb_1_room"
                 Go "Player3's game menu" 3 @("shot p3_lb_1_room", "A") "\[asset-open\] \S*\\actionpopup\.big"
                 Go "Player3's join prompt" 3 @("shot p3_lb_2_member", "A") "Flow popup change: true"
                 Send 3 @("shot p3_lb_3_join", "A", "wait 8000", "shot p3_lb_4_joined")
@@ -1437,13 +1477,11 @@ try {
         Reoffer
         if ($JoinFromLobby -and $obsStarted -and -not $jmSent -and
             (Has (Join-Path $ol "p3/nhllegacy_p3.log") "\[seat\] joined from the game browser")) {
-            $pick = @("wait 2000", "shot p3_lb_5_choose")
-            if ($JoinDown -gt 0) { foreach ($k in 1..$JoinDown) { $pick += @("DOWN", "wait 400") }; $pick += "shot p3_lb_5b_team" }
-            foreach ($k in 1..$JoinRight) { $pick += @("RIGHT", "wait 300") }
-            Send 3 ($pick + @("wait 1200", "shot p3_lb_6_seat", "A", "wait 1500", "shot p3_lb_7_asked", "wait 6000",
-                     "shot p3_lb_8_held"))
+            Send 3 @("wait 2000", "shot p3_lb_5_choose")
+            $reached = PickSeat 3 $ChooseSeat "p3_lb_6"
+            Send 3 @("wait 1500", "shot p3_lb_7_asked", "wait 6000", "shot p3_lb_8_held")
             $script:jmSent = $true
-            Say "Player3's chooser opened: DOWN x$JoinDown, RIGHT x$JoinRight, A"
+            Say "Player3's chooser opened: steered to $ChooseSeat ($reached), A"
         }
         ObserverShot
         # The players' windows (overlay included) every 10 s for 2 minutes from Player3's join:
@@ -1482,11 +1520,10 @@ try {
             (Has (Join-Path $ol "p3/nhllegacy_p3.log") "guest clock x1")) { $script:liveAt = $clock.Elapsed.TotalSeconds }
         if ($JoinerMenu -and $obsStarted -and -not $jmSent -and $liveAt -ge 0 -and
             $clock.Elapsed.TotalSeconds - $liveAt -ge 10) {
-            # BACK chooses (the first open position, Home Goalie), RIGHT x4 reaches Home Right Wing
-            # (Player2's Center skipped), A asks (online/client/spectating/seat_request.cpp PickButton).
-            Send 3 @("shot p3_jm_0_live", "BACK", "wait 1500", "shot p3_jm_1_choose", "RIGHT", "wait 300", "RIGHT", "wait 300",
-                     "RIGHT", "wait 300", "RIGHT", "wait 1500", "shot p3_jm_2_rw", "A", "wait 1500", "shot p3_jm_3_asked",
-                     "wait 4000", "shot p3_jm_4_held")
+            # BACK opens the chooser, PickSeat steers it (online/client/spectating/seat_request.cpp PickButton).
+            Send 3 @("shot p3_jm_0_live", "BACK", "wait 1500", "shot p3_jm_1_choose")
+            $null = PickSeat 3 $ChooseSeat "p3_jm_2"
+            Send 3 @("wait 1500", "shot p3_jm_3_asked", "wait 4000", "shot p3_jm_4_held")
             $script:jmSent = $true
             Say "Player3 asked for a position from its spectator controls"
         }
@@ -1642,6 +1679,13 @@ try {
     if ($watch -and $RejoinAfterQuit) {
         Verdict "the quitter's position $JoinSeat reopened in the lobby list" ($reopenedAt -ge 0) $(if ($reopenedAt -ge 0) { "at $([int]$reopenedAt) s" })
         Verdict "Player4 took the quitter's position $JoinSeat" ([bool](Blaze "player=@?Player4 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")) $joinAnswer4
+    }
+    if ($watch -and $JoinFromLobby) {
+        # A room shows each game as one row, its first player's (rooms.rs sync): Player2 plays in
+        # Player1's match, so Player3's room never lists Player2.
+        $row = Blaze "room \d+: Player3 sees .*\+Player1\b"
+        $second = Blaze "room \d+: Player3 sees .*\+Player2\b"
+        Verdict "Player3's room showed the match as one row (Player1, not Player2)" ([bool]$row -and -not $second)
     }
     if ($watch -and $JoinRefused) {
         Verdict "the server refused Player3's join ($JoinRefused)" ($joinAnswer -like "refused*$JoinRefused*") $joinAnswer
