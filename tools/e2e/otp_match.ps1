@@ -104,6 +104,9 @@
 #                      refuse with that text (and Player3 never to play).
 #   -RejoinAfterQuit   with -JoinSeat <seat> and -JoinerQuitAfter: a fourth copy (Player4) presses Join
 #                      for the quitter's seat once the lobby list shows it open again (checked).
+#   -ColdJoin          with -JoinSeat: Player3's game is closed when Join is pressed for it (as
+#                      the launcher's Join with no game running), then started; it must take the
+#                      join once signed in.
 #   -SecondJoinLate    with -SecondJoiner: Player4 presses Join only once Player3 plays (its copy
 #                      then starts from a checkpoint with Player3 in the match).
 #   -SecondJoiner <seat> with -JoinSeat: a fourth copy (Player4) presses Join for <seat> at the same
@@ -175,6 +178,7 @@ param(
     [string]$SecondJoiner = "",
     [switch]$RejoinAfterQuit,
     [switch]$SecondJoinLate,
+    [switch]$ColdJoin,
     [switch]$ThreeOnThree,
     [switch]$JoinerStrategy,
     [int]$JoinerQuitAfter = -1,
@@ -473,8 +477,19 @@ function Watch {
             $script:probeWrong = JoinAs "Stranger1" $game $JoinSeat
             Say "a stranger: $probeWrong"
         }
+        if ($ColdJoin) {
+            Get-CimInstance Win32_Process -Filter "Name = 'nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*nhllegacy_p3.log*" } |
+                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Pause 2
+            Say "Player3's game closed"
+        }
         $script:joinAnswer = JoinAs "Player3" $game $JoinSeat
         Say "Player3 pressed Join ($JoinSeat) on game $game ($joinAnswer)"
+        if ($ColdJoin) {
+            # The launcher then starts the game; the request waits for it (SPECTATE_TTL).
+            & (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Exe $Exe -Count 3 -Only 3 -DevPad -Accounts ",,$token" | Out-Null
+            Say "Player3's game started"
+        }
         if ($SecondJoiner -and -not $SecondJoinLate) {
             $script:joinAnswer4 = JoinAs "Player4" $game $SecondJoiner
             Say "Player4 pressed Join ($SecondJoiner) on game $game ($joinAnswer4)"
@@ -1627,6 +1642,7 @@ try {
     } elseif ($watch -and ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3")) {
         $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
         Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })
+        if ($ColdJoin) { Verdict "Join went out with no game running, which took it once started" (($joinAnswer -like "*no_client*") -and [bool]$plays) $joinAnswer }
         if ($SecondJoiner) {
             $plays4 = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player4.* plays in slot (\d+)"
             Verdict "Player4 took a position mid-match" ([bool]$plays4) $(if ($plays4) { "slot $($plays4.Groups[1].Value)" })
