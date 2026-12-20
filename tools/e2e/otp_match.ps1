@@ -255,6 +255,38 @@ function Send([int]$n, [string[]]$lines) {
     }
 }
 function Both([string[]]$lines) { Send 1 $lines; Send 2 $lines }
+# Play moves go to a copy one step at a time (Feed), not as one 8 s chunk: the pad takes its whole
+# file at once, so a chunk queued as an intermission opened kept skating its stick and pressing A
+# in the pause menu, down to Quit and Yes (run r09: the match ended after the first period). While
+# a copy's online overlay is up (intermission or shared pause, which end by themselves) its queue
+# is dropped.
+$script:feedQ = @{}; $script:feedAt = @{}; $script:ovlFrom = @{}; $script:ovlUp = @{}
+function OverlayUp([int]$n) {
+    $size = LogSize $n
+    if (-not $ovlFrom.ContainsKey($n) -or $size -lt $ovlFrom[$n]) { $script:ovlFrom[$n] = 0 }   # new or rotated log
+    $text = LogFrom $n $ovlFrom[$n]
+    $script:ovlFrom[$n] = $size
+    $m = [regex]::Matches($text, "Handle_OnlineOverlay :: sAction = (SHOW|HIDE)")
+    if ($m.Count) { $script:ovlUp[$n] = $m[$m.Count - 1].Groups[1].Value -eq "SHOW" }
+    $ovlUp[$n] -eq $true
+}
+function StepMs([string]$step) {
+    $w = $step -split " "
+    if ($w[0] -eq "wait") { return [int]$w[1] }
+    if ($w[0] -match "^[LR][XY]$") { return [int]$w[2] }
+    if ($w[0] -eq "shot") { return 0 }
+    200
+}
+function Feed([int]$n) {
+    if (OverlayUp $n) {
+        if ($feedQ[$n].Count) { Say "Player$n is in an intermission or shared pause: its moves wait" }
+        $script:feedQ[$n] = @(); return
+    }
+    if (-not $feedQ[$n].Count -or $clock.Elapsed.TotalMilliseconds -lt $feedAt[$n]) { return }
+    $step = $feedQ[$n][0]; $script:feedQ[$n] = @($feedQ[$n] | Select-Object -Skip 1)
+    if ($step -notlike "wait *") { Send $n @($step) }
+    $script:feedAt[$n] = $clock.Elapsed.TotalMilliseconds + (StepMs $step)
+}
 function Shot([string]$name) { Both @("shot $name") }
 # Draw calls per frame from [nhl-vk-fps]: title ~63, menus ~90-180, on the ice 1000+.
 function Draws([int]$n) {
@@ -1258,10 +1290,11 @@ try {
                     $chunkMoves = if ($ToEnd -and $chunk % 2 -eq 1) { $attempts[(($chunk - 1) / 2 + $n) % 3] }
                                   else { $moves[$n] + @("wait 1760") }
                     if ($n -eq $HandsOn) { continue }   # a person plays this copy
-                    Send $n ($chunkMoves + $(if ($chunk % 8 -eq 7) { @("shot p$($n)_play_$chunk") } else { @() }))
+                    $script:feedQ[$n] = @($chunkMoves + $(if ($chunk % 8 -eq 7) { @("shot p$($n)_play_$chunk") } else { @() }))
                 }
                 $script:sentAt = $clock.Elapsed.TotalSeconds; $script:chunk++
             }
+            foreach ($n in @($feedQ.Keys)) { Feed $n }
             if ($ChatCheck -and $chatPlayFrom -lt 0 -and $clock.Elapsed.TotalSeconds - $playStart -ge 20) { ChatInPlay }
             if ($SwitchAt -ge 0 -and $switched -lt 0 -and $clock.Elapsed.TotalSeconds - $playStart -ge $SwitchAt) {
                 SwitchSlots
