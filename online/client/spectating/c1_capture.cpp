@@ -124,6 +124,21 @@ bool Capturing() { return (!g_dir.empty() || nhl::observer::RelayPort()) && !nhl
 // on (XNetServerToInAddr: the Blaze server's), from the address it plays from (the relay takes
 // checkpoints from players' addresses only). Its own thread; 5 s limits; never retried.
 // `hello`: "RSC1 1" (a checkpoint) or "RSLU 1" (the lineup, online/client/spectating/midjoin.h LineupText).
+void SendToRelay(uint16_t port, std::string hello, std::vector<uint8_t> body, std::string what);
+
+}  // namespace
+
+void nhl::c1::SendLineup(uint8_t* base, const char* why) {
+  const uint16_t port = nhl::observer::RelayPort();
+  if (!port) return;
+  const std::string lineup = nhl::midjoin::LineupText(base);
+  std::thread(SendToRelay, port, std::string("RSLU 1"), std::vector<uint8_t>(lineup.begin(), lineup.end()),
+              fmt::format("lineup {} ({})", why, lineup.empty() ? "no humans" : lineup))
+      .detach();
+}
+
+namespace {
+
 void SendToRelay(uint16_t port, std::string hello, std::vector<uint8_t> body, std::string what) {
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return;

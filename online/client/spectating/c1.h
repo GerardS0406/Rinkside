@@ -41,6 +41,10 @@ struct Checkpoint {
 
 std::vector<uint8_t> Serialize(const Checkpoint& c);
 std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes);
+// Who plays where now ("RSLU 1", online/client/spectating/midjoin.h LineupText) to the relay, as
+// at each faceoff; the relay takes it from players only. After a mid-match hand-over, so Blaze
+// sees the joiner seated and the next join can go out at the next faceoff, not the one after.
+void SendLineup(uint8_t* base, const char* why);
 
 // The per-frame skip check sub_828A0360 (its hook is online/client/netplay/det_clock.cpp's), before it runs.
 void OnSkipCheck(PPCContext& ctx, uint8_t* base);

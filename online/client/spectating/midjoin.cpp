@@ -42,6 +42,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/c1.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/diagnostics/probe.h"
 
@@ -319,6 +320,10 @@ void Give(PPCContext& ctx, uint8_t* base) {
   }
   nhl::midjoin::Dump(base, "given");
   SkaterWatch(base, "at the end of the hand-over");
+  // Blaze sends the next waiting join only once a lineup shows this one seated (midmatch_flow.rs
+  // lineup): without this it came at the next faceoff, and a second joiner waited for the one
+  // after (run r07 2026-12-20: Player3 waited the rest of the match behind Player4).
+  nhl::c1::SendLineup(base, "after the hand-over");
 }
 
 // The joined position's controller, whole, every 30 stagings after the hand-over (rig diagnosis).
@@ -395,6 +400,10 @@ void Adopt(uint8_t* base) {
   }
   if (announced == g_join.text) return;
   if (g_slot >= 0 && !g_given) return;
+  // Still replaying towards live: the records ahead may hold this join's hand-over (Blaze moves
+  // RSJOIN on once the players made it), so it is kept until this copy is live. A join that was
+  // called off instead is dropped then.
+  if (g_join.set && !g_given && nhl::observer::CatchingUp()) return;
   if (g_row_set && g_slot < 0 && g_comm) {
     REX_STORE_U8(g_comm + kCommRows + 8 * g_row + 4, 0);
     REXLOG_INFO("[midjoin] {}'s join was called off: relay slot {} has no row again", g_join.name, g_row);
