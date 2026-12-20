@@ -53,6 +53,75 @@ the join once signed in (it retries for 90 s).
 Rig: `tools/e2e/otp_match.ps1 -WatchAt 20 -BlazeApi -JoinSeat H:RW -Env RINKSIDE_TEST_SEAT=Nobody:H:RW`
 (with `$env:RINKSIDE_SERVERS="rust"`); `-JoinPassword` and `-JoinRefused <text>` for private games.
 
+**The game's own lobby.** A room lists the players of a match it started (its `OSDK_roomId`, on a
+relay that takes spectators) as members while the match runs, and the room's game list holds the
+match, so A on a player > Join Game Session works mid-match (`rooms.rs` `refresh_playing`,
+`game_lists.rs`, ported from the C# `RoomsComponent.RefreshPlaying` 2026-12-20).
+
+**Why the joiner catches up, and what they see.** A copy can only start from a state every copy
+agrees on, and the only one the game can load is the faceoff checkpoint: the joiner's copy loads
+the last one and replays every tick since at x8 until live. Saving the game's state in the middle
+of play is not something it does safely, so the replay stays; the joiner's screen is covered
+instead: "Joining the match / Catching up to live play" with the seconds left
+(`spectate_ui.cpp` `JoinCardNow`, drawn first in `nhl_chat_overlay.cpp`; logs `[join-card] catch-up
+cover on/off`). The players see nothing of it. In 4-copy rigs the players' frame rate drops to ~8
+during a joiner's catch-up: that is the one test PC running four copies plus an x8 replay (with
+three copies they stay at 40-60 fps), not a stall in the protocol.
+
+**More than one joiner.** Blaze announces one joiner at a time (`RSJOIN`) and the next only once a
+lineup shows the last one seated; the players' copies send that lineup right after a hand-over
+(`c1::SendLineup`, "after the hand-over"), not at the next faceoff. Each waiting joiner's copy starts
+at the game index it saw (the player count); when another joiner takes that index, it moves its own
+past it (`midjoin.cpp` `MoveOwnIndex`). Without that the second joiner refused its own hand-over
+and dropped out (run r08). A joiner whose position goes to someone else meanwhile gets the chooser
+again (`[seat] the position asked for went to someone else`).
+
+**Rig options for joins in a whole match:** `-ToEnd -PeriodMinutes 1` (period starts give faceoffs),
+`-SecondJoiner <seat|any>` (a fourth copy, Player4, joins too: same seat as Player3 tests a race),
+`-JoinerQuitAfter <s>` (Player3 is killed that long after it plays). The rig feeds play moves one
+step at a time and holds them while a copy's online overlay (intermission, shared pause) is up:
+queued moves once walked the intermission menu to Quit (run r09).
+
+| Run | What | Result |
+|---|---|---|
+| r05 | list join H:RW | in play 2.3 s after the claim |
+| r06-r07 | two joiners press Join for H:RW at once | exactly one gets it; the other's chooser opens; catch-up covered |
+| r08 | whole match, two joiners, one quits | second joiner dropped out (game index): fixed |
+| r09 | same | the rig's moves quit from the intermission menu: rig fixed |
+| r14 | whole match, two joiners, one quits | PASS: both played, results "1 left, 1 came in", no copy out of step |
+| r15-r16 | private game: wrong / no / right password | a closed room's match went public (#447): fixed; then refused / refused / queued |
+| r19 | friends-only game (`-FriendsOnly`) | PASS: a stranger refused ("only friends of its players"), a friend took H:RW |
+| r21 | every position taken (`RINKSIDE_TEST_FULL=1`) | PASS: refused "every position is taken" |
+| r23 | 3 on 3, any position | PASS |
+| r24-r28 | a joiner quits, a fourth player takes the position (`-RejoinAfterQuit`) | took the quitter's old entry for its own, then lost a dropped entry: fixed; PASS |
+| r29-r31 | a second joiner after the first plays (`-SecondJoinLate`) | relay hold dropped the game (r29): hold removed; every stoppage after a join waited 90 s (r31): fixed |
+| r32-r33 | same | the second joiner's copy missed the first one's hand-over (r32): checkpoints carry the lineup; PASS |
+
+**Who can join (Blaze `join_access.rs`).** Public: a matchmade game or one open to browsing or
+matchmaking. Password: the game's room (`OSDK_roomId`) has one; the room's password is kept for its
+match after the room closes (`rooms.rs` `closed_passwords`, issue #447: before, an emptied room's
+match took anyone). Friends: anything else, for friends of one of its players. A grant lasts
+15 minutes; a wrong password is refused with "wrong password". The rig's `RINKSIDE_TEST_FRIENDS_ONLY=1`
+closes a match to browsing when it starts.
+
+**A position someone left.** The relay never gives a joiner the relay slot of a player who left
+during the match (`dedicated/mod.rs` `left_in_match`): every copy keeps that slot's game index and
+its drop. The position itself opens again in the lobby list.
+
+**Entries a joiner's copy replays.** A joiner's copy sees every entry before its own start for an
+earlier joiner's, never its own (`midjoin.cpp` `FeedAdmit`): one before its starting checkpoint gets
+its game index only if it still plays after it (`FeedEarlyDrop`), one during the catch-up is admitted
+as a slot like any. An entry's hand-over changes the lineup, which the checkpoint archive does not
+hold, so each faceoff checkpoint carries the humans' lineup behind the tag `LUP1` (`c1.h`
+`HumanEntry`), and a spectator's copy repeats any hand-over it lacks at its starting restore and at
+each later faceoff restore (`RepeatHandOvers`, log "repeating the hand-over"). Older relays and games
+ignore the tag.
+
+**A joiner who plays publishes its stoppage bits.** Its copy stays an observer's, but the stoppage
+gates (`story_barrier.cpp`) and the camera gate (`sim_camera_gate.cpp`) wait on its slot: without
+its bits each stoppage after a join opened only by its 90 s fallback. The rig fails a run where any
+gate fell back ("no stoppage waited for its fallback").
+
 ## How it works for players
 
 1. Players make a session in **EASHL > Lobby > Team Play Lobby** as always (OTP Club Rules on;
