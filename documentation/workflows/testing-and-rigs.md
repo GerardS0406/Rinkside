@@ -537,12 +537,14 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
 (the `node` check runs the real node beside the harness exe). The C# relay builds with the pinned deps beside the repo:
 `dotnet build online/zamboni/ZamboniDedicated/ZamboniDedicated.csproj -c Release -o <dir>`.
 
-- `conformance --exe <relay> [--only a,b] [--slow]`: 23 checks, about 85 s (`--slow` adds `deadlines`, 61 s). Report:
+- `conformance --exe <relay> [--only a,b] [--slow]`: 24 checks, about 85 s (`--slow` adds `deadlines`, 61 s). Report:
   `out/relay-harness/<csharp|rust>-conformance-<utc>/conformance.json` (every passed item per check, the failure), relay
   logs in `logs/`. Exit 1 if any failed. Checks: `managed-cli` (from `test_managed_relay_smoke.ps1`: exit codes 2/3/0,
   ready/join/stop/EOF/revoke/kick/error lines, self-stop), `standalone-cli` (positional errors, admission, log file),
   `framing` (seq 256 start, acks, bundles with 1- and 2-byte trailing sizes, gaps: one ResendRequest per 50 ms, go-back-N,
-  old sequences ignored), `reliable` (keepalive Sync and its echo, resends, a 24-packet burst from the sequence asked,
+  old sequences ignored), `lobby-messages` (two senders' interleaved 4-fragment `osdk` messages reach a third player
+  whole, each in its sender's order; a message ending on a full fragment closes by its size header, not the 500 ms
+  stall limit; the Rust relay before 2026-12-19 failed it), `reliable` (keepalive Sync and its echo, resends, a 24-packet burst from the sequence asked,
   redundant copies), `rounds` (CombinedInputs layout, folds and consumed counts, Empty entries, three Empty rounds then a
   pause, a Guaranteed tail), `catch-up`, `head-to-head` (no rounds after a Versus leave; full relay refuses joins),
   `malformed` (about 230 bad datagrams from a stranger and a player: dropped, counted in NETSTATS, never dumped),

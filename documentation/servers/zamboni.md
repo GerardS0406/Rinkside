@@ -220,7 +220,7 @@ Environment variables read by `Dedicated` (all test/ops knobs; none required):
 | `NHL_DEDICATED_DESYNC_KICK_MS` | sync-vote out-of-step drop time (default 60000; 0 never) |
 | `NHL_DEDICATED_CATCHUP` | `0` disables catch-up ticks |
 | `NHL_DEDICATED_TICKCLOCK` | `1` uses `TickClock` |
-| `NHL_DEDICATED_LOBBY_GROUP` | bytes of a full lobby fragment; enables `LobbyFragmentGrouper` and sizes `LobbyAssembler` |
+| `NHL_DEDICATED_LOBBY_GROUP` | C# relay only: bytes of a full lobby fragment; enables `LobbyFragmentGrouper` and sizes `LobbyAssembler`. The Rust relay (`rinkside-relay`, prod) ignores it and always groups by each fragment's size header (below) |
 | `NHL_DEDICATED_LAG` | `LagSim` profiles (test only; also enables `INPUTDUMP` debug lines) |
 | `NHL_DEDICATED_DUPLICATE` | `1` every connection always gets every packet twice (`ReliableConnection`) |
 | `NHL_DEDICATED_RTT_RESEND` | `1` resend timers follow the measured RTT |
@@ -311,6 +311,17 @@ arrival order with no sender field, so two senders' fragments must not interleav
 is open (a fragment as long as a full fragment keeps it open), other senders' fragments are held; held ones
 release in order. `HoldLimitMs` 500 releases a stalled message. The fragment header layout is unproven
 (experiment D3): a fragment shorter than the full size ends a message (inferred from the code comments).
+
+The fragment layout is now known (rig tick log 2026-12-19: 150 fragments, 125 messages, every one closed exactly):
+a 12-byte header, `osdk`, the stream's kind (`osdk`, `brcs`, `sync`), then the whole message's size as a big-endian
+u32, followed by up to 200 bytes of the message (full fragments are 212 bytes). The Rust relay
+(`crates/relay/src/protocol/lobby_group.rs`, `observer/lobby_assembler.rs`) groups every relay's lobby messages by
+that size, always on: a sender's message stays open until its fragments carried that many bytes, so one that ends
+on a full fragment closes at once. Without grouping (prod until 2026-12-19, the variable was never set) two
+humans' CreatedPlayer records (653 bytes, 4 fragments, sent by every copy at once while the match loads) reached
+the other copies interleaved, the game's single reassembly buffer lost one of them, and those copies built a CPU
+player in place of that human: an EASHL split at the puck drop with the minority his copy and the other sender's.
+Relay harness check `lobby-messages`.
 
 ### TickClock.cs, LagSim.cs, LagProfile.cs
 

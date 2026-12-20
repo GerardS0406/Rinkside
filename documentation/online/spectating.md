@@ -94,7 +94,7 @@ Website Watch (C10): site `POST /api/spectate` -> match server stores one reques
 | `ObserverKey` (`zamboni-config.yml`, `ZamboniConfig.ObserverKey`) | Blaze | Shared secret; empty = observers off. If unset in file, taken from `NHL_DEDICATED_OBSERVER_KEY` (`Observers.ShareKey`); if set, written to that env var for in-process relays |
 | `NHL_DEDICATED_OBSERVER_KEY` | relay (`ObserverStream.Open`) | Same secret; unset = no observer port |
 | `NHL_DEDICATED_OBSERVER_MAX` | relay | Max observers per relay (default 64) |
-| `NHL_DEDICATED_LOBBY_GROUP` | relay (`LobbyAssembler`) | Fragment size marking message end for C3b LOBBY frames |
+| `NHL_DEDICATED_LOBBY_GROUP` | C# relay (`LobbyAssembler`) | Fragment size marking message end for C3b LOBBY frames; the Rust relay reads each fragment's size header instead ([../servers/zamboni.md](../servers/zamboni.md)) |
 | `MaxObserversPerGame` (default 50) | `ZamboniConfig` | Mint answers 429 past it |
 | `ObserverAliasSlot` (default false) | `ZamboniConfig` | Observer takes game index/slot 12 (A2-12) instead of capacity-1 |
 | `RINKSIDE_OBSERVER_KEY`, `RINKSIDE_BLAZE_API`, `RINKSIDE_RINK_KEY` | match server (`--observer-key-file`, `--blaze-api`, `--rink-key-file`) | See section 8 |

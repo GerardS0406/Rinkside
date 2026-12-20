@@ -379,7 +379,15 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
 
     // ---- outdated players (presence answer) ----
     report.section("outdated", || {
-        fake.state.lock().unwrap().outdated = vec!["user_old".into()];
+        // A match made before the release: its host stays in it, outdated.
+        let mut old_host = sign(core, "user_old_host", 1502)?;
+        let r = old_host.call("GameManager.createGame", &client::create_game("3", 12)).map_err(e)?;
+        let old_gid = r.body.int("GID").unwrap_or(-1);
+        let r = old_host.call("GameManager.advanceGameState", &Struct::new().with("GID", old_gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+        if r.error != 0 {
+            return Err(format!("advanceGameState: {}", error_name(r.error)));
+        }
+        fake.state.lock().unwrap().outdated = vec!["user_old".into(), "user_old_host".into()];
         let since = fake.calls("/api/server/presence").len();
         // Unchanged presence is resent every 20 s: wait for one answer carrying the list.
         fake.wait("/api/server/presence", 30 * S, |_| fake.calls("/api/server/presence").len() > since)
@@ -390,6 +398,11 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
         let d = c.wait_note("UserSessions.UserSessionDisconnected", 15 * S, |_| true);
         report.check("an outdated player out of a game is signed out (DUPLICATE_LOGIN) and disconnected",
             d.is_some_and(|n| n.int("SDR") == Some(0)) && c.closed_within(10 * S), "");
+        let mut fresh = sign(core, "user_fresh", 1503)?;
+        let r = fresh.call("GameManager.joinGame", &Struct::new().with("GID", old_gid).with("GVER", PROTOCOL).with("JMET", 1u8)
+            .with("ATTR", client::str_map(&[]))).map_err(e)?;
+        report.check("joining a match whose host is outdated is refused", r.error == GM_ERR_PROTOCOL_MISMATCH, error_name(r.error));
+        report.check("an outdated player in a match stays in it", !old_host.closed_within(S), "");
         fake.state.lock().unwrap().outdated.clear();
         Ok(())
     });
