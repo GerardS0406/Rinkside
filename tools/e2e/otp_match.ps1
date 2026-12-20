@@ -1569,6 +1569,14 @@ try {
             $outOfStep += @(Select-String -Path @((Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") | Where-Object { Test-Path $_ }) -Pattern "\[sync-check\] record .*out of step|\[sync-vote\].*out of step" -ErrorAction SilentlyContinue).Count
         }
         Verdict "no copy out of step ([sync-check] / [sync-vote])" ($outOfStep -eq 0) "$outOfStep line(s)"
+        # A stoppage gate opened only by its fallback: one copy never showed it done (a joiner's
+        # copy that published nothing stalled every stoppage 90 s, run r31).
+        $fallbacks = @()
+        foreach ($n in 1, 2) {
+            $fallbacks += @(Select-String -Path @((Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") | Where-Object { Test-Path $_ }) -Pattern "\[story-barrier\] (\S+): .*\(fallback" -ErrorAction SilentlyContinue |
+                           ForEach-Object { "Player$n " + $_.Matches[0].Groups[1].Value })
+        }
+        Verdict "no stoppage waited for its fallback ([story-barrier])" ($fallbacks.Count -eq 0) (($fallbacks | Select-Object -First 4) -join ", ")
     }
     if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
     if ($SwitchAt -ge 0) {
