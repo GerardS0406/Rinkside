@@ -1,6 +1,6 @@
 # Guest data and other 0x8xxxxxxx addresses
 
-All raw `0x8xxxxxxx` literals (not `sub_` function names) in `offline/`, `online/client/` and `shared/`, `shared/renderer/`, `shared/gpu/`: 237 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `online/client/diagnostics/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
+All raw `0x8xxxxxxx` literals (not `sub_` function names) in `offline/`, `online/client/` and `shared/`, `shared/renderer/`, `shared/gpu/`: 242 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `online/client/diagnostics/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
 The Kind column is inferred from the address range (the host code names guest functions from `0x82464AA0` to `0x83739050`; `sub_82450000` in `crash_report.cpp` is only an example string): below it read-only data, inside it code, above it `.data`/heap globals. Hex values outside `0x82000000-0x84000000` are error codes, masks or hashes, not guest addresses.
 
 ## Where is ...
@@ -54,6 +54,8 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `82233598` |  | That byte is the director's end orientation (director = *(0x83B6DD00), vtable 0x82233598): getter vf+328 sub_83463040 returns byte +458, or +459 while +461 is set. | read-only data / vtables / strings (inferred from address) | camera_director_lock.cpp |
 | `8229746C` | kPuckVtable | CPuckTrajectory | read-only data / vtables / strings (inferred from address) | online/trajectory_body.h |
 | `822974A0` | kSkelVtable | CSkelTrajectory | read-only data / vtables / strings (inferred from address) | online/trajectory_body.h |
+| `822A3940` | kSkatingVtable | Skater movement predictions | vtable | shared/gameplay/hybrid_icing.h |
+| `822BD008` | kForecastVtable | Loose puck trajectory and player pickup estimates | vtable | shared/gameplay/hybrid_icing.h |
 | `8232DE14` |  | "%d" | read-only data / vtables / strings (inferred from address) | online/client/hut/uniforms.cpp |
 | `8232E12C` |  | "%s" | read-only data / vtables / strings (inferred from address) | online/client/hut/uniforms.cpp |
 | `8232FA64` |  | r4 is the text (char *). Unprintable bytes show as '.'. Every build hands the lines to online/client/lobby/lobby_positions.cpp (the players' picks). | read-only data / vtables / strings (inferred from address) | shared/frontend/apt_trace.cpp |
@@ -233,14 +235,17 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `83C1D274` | kPuck | u32: the tPuck | guest data / global (inferred from address) | online/desync_trace.cpp, online/probe_digest.cpp, online/rink_feed.cpp |
 | `83C1D278` |  | (unknown) | guest data / global (inferred from address) | overtime.cpp |
 | `83C1D318` | kObjects | u32[40]: the other objects | guest data / global (inferred from address) | online/desync_trace.cpp, online/probe_digest.cpp, online/rink_feed.cpp |
-| `83C1E89C` | kG | u32: +0x174 the milestone manager, +0x17C the ScriptsManager | guest data / global (inferred from address) | online/observer_join.cpp |
+| `83C1E89C` | kG | u32: +0x174 the milestone manager, +0x17C the ScriptsManager, +0x1A8 the AI manager | guest data / global (inferred from address) | online/observer_join.cpp, shared/gameplay/hybrid_icing.h |
 | `83C60F00` | kTakeByte | a take pending at R | guest data / global (inferred from address) | online/observer_join.cpp |
 | `83C716D4` | kFightMachine | u32 -> 16 bytes | guest data / global (inferred from address) | online/c1_capture.cpp, online/observer_join.cpp |
+| `83C85EE0` | kRules | Icing state, shooting team +0x3C and phase +0x3D | guest data | shared/gameplay/hybrid_icing.h |
 | `83C87508` | kAD, kAd, kGameState | game state ("AD") | guest data / global (inferred from address) | camera_probe.cpp, dev_bench_seed.cpp, online/observer_join.cpp ... |
 | `83C875B4` |  | AD 0x83C87508: +0xA8 tick (4 B), +0xAC gameplay seed 0x83C875B4 (4 B), +0x1AA clock (2 B), +0x1AC (2 B, the short in the sync value), +0x1B0 period (4 B), +0x1B4 (4 B), all read as integers by the clock getters ... | guest data / global (inferred from address) | online/probe_digest.cpp |
 | `83C876B4` | kShort | i16 added into the state | guest data / global (inferred from address) | online/desync_trace.cpp |
 | `83C9152C` | kCameraState | pointer to the camera state | guest data / global (inferred from address) | camera_director_lock.cpp, camera_probe.cpp, online/observer_camera.cpp ... |
+| `83C97D40` | kGoalLine | Distance from centre ice to the goal line in metres | guest data | shared/gameplay/hybrid_icing.h |
 | `83C988F0` |  | ... and 10 / 11 in some cases) unless the engine's gNeverCallGameMisconducts tunable (byte +29 of the tweak at 0x83C988F0) is set.... | guest data / global (inferred from address) | online/match_rules.cpp |
+| `83D095D8` | kPlayableHeightFeet | Puck pickup height in feet | guest data | shared/gameplay/hybrid_icing.h |
 | `83D18BE8` | kInputSystem, kNis | u32: NHLInputSystem | guest data / global (inferred from address) | online/c1.h, online/c1_capture.cpp, online/observer_alias.cpp ... |
 | `83D18BEC` | kNhlLocal | u32: NhlLocal (+0x1C4 + 8 x slot: own-flag valid byte) | guest data / global (inferred from address) | online/observer.cpp |
 | `83D18BF1` | kLocalSlot | u8 | guest data / global (inferred from address) | online/c1_capture.cpp, online/observer.cpp, online/observer_alias.cpp |

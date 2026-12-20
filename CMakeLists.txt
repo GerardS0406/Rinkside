@@ -311,6 +311,10 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/network/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE shared/gameplay/overtime.cpp)
+    # Hybrid icing compares the first playable puck tick for both teams.
+    target_sources(nhllegacy PRIVATE shared/gameplay/hybrid_icing.cpp)
+    set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES
+        COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:Clang,GNU>:-ffp-contract=off>")
     # Team Play controller handoff when Club Rules are off.
     target_sources(nhllegacy PRIVATE online/client/match/team_play_lines.cpp)
     # PWHL expansion: the changed game functions (tools/codegen/pwhl_gen.py, documentation/game/pwhl.md); its
