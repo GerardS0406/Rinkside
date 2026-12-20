@@ -1538,7 +1538,7 @@ try {
         }
         # -JoinerMenu: the join from the spectator pause menu (Resume, Camera, Join Match, ...).
         if ($JoinerMenu -and $obsStarted -and -not $jmSent -and $liveAt -lt 0 -and
-            (Has (Join-Path $ol "p3/nhllegacy_p3.log") "guest clock x1")) { $script:liveAt = $clock.Elapsed.TotalSeconds }
+            (Has (Join-Path $ol "p3/nhllegacy_p3.log") "\[observer\] guest clock x1")) { $script:liveAt = $clock.Elapsed.TotalSeconds }   # not fast boot's "guest clock x1" (run r68)
         if ($JoinerMenu -and $obsStarted -and -not $jmSent -and $liveAt -ge 0 -and
             $clock.Elapsed.TotalSeconds - $liveAt -ge 10) {
             # BACK opens the chooser, PickSeat steers it (online/client/spectating/seat_request.cpp PickButton).

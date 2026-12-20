@@ -86,6 +86,8 @@ void OnSeats(const std::string& rsopen, const std::string& rswait, const std::st
   const bool joining = !Self().empty() && last != std::string::npos && rsjoin.substr(last + 1) == Self();
 
   std::lock_guard lock(g_mutex);
+  if (open != g_open || (rsopen == "-") != g_full)
+    REXLOG_INFO("[seat] open positions now '{}'", rsopen);  // rigs and reports read the chooser's offer by it
   g_open = open;
   g_full = rsopen == "-";
   if (waiting >= 0 && (!g_waiting || waiting != g_asked))
