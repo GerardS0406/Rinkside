@@ -698,8 +698,12 @@ impl State {
     }
 
     fn take(&mut self, uid: i64, now: f64) -> Option<Value> {
+        let acked = self.results.get(&uid).is_some_and(|(rid, _)| self.pending.get(&uid).is_some_and(|p| &p.id == rid));
         let p = self.pending.get_mut(&uid)?;
-        if p.taken || now - p.created > SPECTATE_TTL {
+        // A game polls again only after it acked what it took: a taken request with no ack went to
+        // a game that is gone (a held poll of a game just closed or crashed took it, run r36
+        // 2026-12-20), so the account's next game gets it.
+        if (p.taken && acked) || now - p.created > SPECTATE_TTL {
             return None;
         }
         p.taken = true;
