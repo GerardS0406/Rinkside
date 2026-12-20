@@ -1,9 +1,10 @@
-//! Presence to the match server (C# `Presence.cs`): every 5 s when it changed, else every 20 s,
+//! Presence to the match server (C# `Presence.cs`): every 5 s when it changed or a match is on, else every 20 s,
 //! `{players, rooms, games, slot, draining}`: each signed-in player's status ("In menus",
 //! "Queue: Ranked", "Lobby: Team Play", "Playing Versus"), the lobby rooms with who is in them,
 //! and the games going on (an EASHL club game's players grouped by club, with the database on).
 //! The answer's `outdated` and `banned` names are kept and those players signed out, unless they are
 //! playing; its `chat_muted` names (and the banned) get no game chat through (messaging.rs).
+//! Its `boards` (each match's period and clock) go on the lobby rooms' rows (game_lists.rs `band`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
@@ -149,8 +150,10 @@ pub async fn run(srv: Arc<Server>) {
                 }
             }
         }
+        // A match's clock in the lobby rooms comes back in the answer: every 5 s while one is on.
+        let playing = body["games"].as_array().is_some_and(|a| a.iter().any(|g| g["playing"] == true));
         let body = body.to_string();
-        if body == last && last_at.is_some_and(|t| t.elapsed() < RESEND) {
+        if !playing && body == last && last_at.is_some_and(|t| t.elapsed() < RESEND) {
             continue;
         }
         match matchserver::post_presence(&srv.cfg, body.clone()).await {
@@ -182,6 +185,10 @@ fn listed(srv: &Arc<Server>, reply: &str) {
     let banned = names(&reply, "banned");
     *srv.outdated.lock().unwrap() = upper(&outdated);
     *srv.chat_muted.lock().unwrap() = upper(&names(&reply, "chat_muted"));
+    let boards = reply.get("boards").and_then(Json::as_object).map(|b| b.iter()
+        .filter_map(|(id, text)| Some((id.parse::<u64>().ok()?, text.as_str()?.chars().take(16).collect::<String>())))
+        .collect()).unwrap_or_default();
+    crate::components::game_lists::set_boards(srv, boards);
     let banned_upper = upper(&banned);
     *srv.banned.lock().unwrap() = banned_upper.clone();
     let mut seen = std::collections::HashSet::new();

@@ -287,6 +287,21 @@ impl Presence {
         best.map(|b| b.0.clone())
     }
 
+    /// Each game being played's period and clock ("2nd 12:34") from its players' scoreboards,
+    /// for the Blaze server's lobby rows (its presence answer's `boards`, by game id).
+    pub fn boards(&self) -> Map<String, Value> {
+        let mut out = Map::new();
+        for g in self.games().iter().filter(|g| g.playing) {
+            let Some(b) = self.score_of(&g.players) else { continue };
+            let part = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let text = format!("{} {}", part("period"), part("clock")).trim().to_string();
+            if !text.is_empty() {
+                out.insert(g.id.clone(), json!(text));
+            }
+        }
+        out
+    }
+
     /// These players by the side their own game says they're on: (away, home), the game's
     /// spelling of the names, from scoreboards of the same two teams as the game's score; None
     /// while nobody's side is known.

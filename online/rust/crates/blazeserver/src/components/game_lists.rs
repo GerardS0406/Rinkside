@@ -7,7 +7,7 @@
 //! members are in, started or not, kept up to date the same way.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use blaze_proto::types::*;
@@ -24,6 +24,39 @@ use crate::state::observers;
 use crate::state::{Player, Server};
 
 const MAX_LISTS_PER_PLAYER: usize = 16;
+
+/// Each match's period and clock ("2nd 12:34") by game id, from the match server's presence
+/// answer (its players' scoreboards).
+static BOARDS: LazyLock<Mutex<HashMap<u64, String>>> = LazyLock::new(Default::default);
+
+/// The presence answer's boards; the lists hear of a change at the next pass.
+pub fn set_boards(srv: &Server, boards: HashMap<u64, String>) {
+    let mut b = BOARDS.lock().unwrap();
+    if *b != boards {
+        *b = boards;
+        srv.lobby_changed();
+    }
+}
+
+/// A Team Play game's row in a lobby room (the room shows one member per game, rooms.rs): its
+/// format, then how full a lobby is ("5v5  2/12") or where a match is ("5v5  2nd 12:34").
+fn band(g: &Game) -> String {
+    let format = if g.attr("Skaters") == Some("3") { "3v3" } else { "5v5" };
+    if g.data.game_state == GameState::IN_GAME {
+        let board = BOARDS.lock().unwrap().get(&g.id()).cloned();
+        return format!("{format}  {}", board.as_deref().unwrap_or("In progress"));
+    }
+    let players = g.members.iter().filter(|m| m.player.observer().is_none()).count();
+    format!("{format}  {players}/{}", capacity(g))
+}
+
+/// The players a game takes (3 on 3: 8).
+fn capacity(g: &Game) -> u32 {
+    let d = &g.data;
+    let caps: u32 = d.slot_capacities.iter().flatten().map(|&c| c as u32).sum();
+    let caps = if caps == 0 { d.max_player_capacity as u32 } else { caps };
+    if crate::state::games::is_three_on_three(&d.game_attribs) { caps.min(8) } else { caps }
+}
 
 /// An open game the list takes: same protocol, in its lobby with room, and every rule the list asks
 /// to match exactly (OSDK_matchExact) has the game's value.
@@ -78,13 +111,12 @@ fn matching(cfg: &Config, gm: &Gm, l: &GameList) -> Vec<u64> {
     if l.room != 0 { games.collect() } else { games.take(l.req.list_capacity.max(1) as usize).collect() }
 }
 
-/// A Team Play game (mode 3 or 5) is labelled "3v3" or "5v5" (`band`) for the lobby rooms; C9: a
+/// A Team Play game (mode 3 or 5) is labelled for the lobby rooms (`band`); C9: a
 /// match in progress that takes spectators is marked RSLIVE, with RSMODE and RSWCH.
 fn listed_attributes(cfg: &Config, g: &Game) -> Option<Vec<(String, String)>> {
     let mut a = g.data.game_attribs.clone();
     if matches!(g.attr("OSDK_gameMode"), Some("3" | "5")) && g.attr("band").is_none() {
-        let label = if g.attr("Skaters") == Some("3") { "3v3" } else { "5v5" };
-        set_attr(a.get_or_insert_with(Vec::new), "band", label.into());
+        set_attr(a.get_or_insert_with(Vec::new), "band", band(g));
     }
     if g.data.game_state == GameState::IN_GAME && observers::spectatable(cfg, g) {
         let m = a.get_or_insert_with(Vec::new);
@@ -126,7 +158,10 @@ fn browser_data(cfg: &Config, g: &Game, fit: u32) -> GameBrowserMatchData {
                 player_state: m.entry.player_state,
                 team_index: m.entry.team_index,
             }).collect()),
-            game_settings: d.game_settings,
+            // A match in progress closes itself to browsing and joining; listed for watching or a
+            // mid-match join, it shows its lobby's settings (the room screen's Join Game Session
+            // refused it as "no longer available" before asking Blaze: run r54; C# had this).
+            game_settings: if d.game_state == GameState::IN_GAME && observers::spectatable(cfg, g) { g.lobby_settings } else { d.game_settings },
             game_state: d.game_state,
             host_id: d.platform_host_info.player_id,
             host_network_address_list: d.host_network_address_list.clone(),

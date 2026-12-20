@@ -1125,7 +1125,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         // Bans and chat mutes for Blaze: no game chat from these; the banned are signed out once
         // out of a game (online/blazeserver/Presence.cs).
         return ok(json!({"players": count, "outdated": outdated, "chat_muted": app.moderation.chat_muted_names(),
-                         "banned": app.moderation.banned_names()}));
+                         "banned": app.moderation.banned_names(), "boards": app.presence.boards()}));
     }
     if post && path == "/api/server/forfeit" {
         let b = body_json(body).await?;
