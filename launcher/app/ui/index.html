@@ -169,7 +169,7 @@
                 <span class="num">2</span>
                 <div>
                   <h3>Install location</h3>
-                  <p class="fine">About 10 GB. Any folder you can write to.</p>
+                  <p class="fine"><span id="spaceHint">About 10 GB. Any folder you can write to.</span></p>
                   <div class="field-row">
                     <label class="field"><i data-i="folder"></i><input id="installTo" placeholder="Folder to install the game into" spellcheck="false" autocomplete="off"></label>
                     <button type="button" class="btn" id="dirBrowse">Browse</button>
@@ -178,7 +178,7 @@
               </li>
             </ol>
             <div class="install-go" id="installGo">
-              <p class="fine">Copies the game off your disc, sets up the PC port, then unpacks the game's archives. Usually a few minutes.</p>
+              <p class="fine">Copies the game off your disc, sets up RinkSide, then unpacks the game's archives. Usually a few minutes.</p>
               <button type="button" class="block" id="installBtn"><span id="installBtnText">Install</span><i data-i="down"></i></button>
             </div>
             <div class="install-run" id="installRun" hidden>
@@ -201,7 +201,7 @@
               <div class="sec-head"><h2>Current install</h2><span class="state" id="instState"></span></div>
               <p class="path" id="instPath" hidden><i data-i="folder"></i><span id="instPathText"></span></p>
               <p class="body-text" id="instNone">Install from your disc above, or point RinkSide at a folder you installed before.</p>
-              <p class="fine">Moved the game? Put its folder (the one with nhllegacy.exe) in the install location box, then use that folder.</p>
+              <p class="fine">Moved the game? Put its folder (the one containing the game folder) in the install location box, then use that folder.</p>
               <div class="btn-row">
                 <button type="button" class="btn line small" id="useFolder">Use that folder</button>
                 <button type="button" class="btn line small" id="moveBtn" hidden>Move to another folder</button>
@@ -336,6 +336,7 @@
             <div class="field"><i data-i="user"></i><input id="acctUser" spellcheck="false"></div>
             <label class="lbl" for="acctPass">Password <small id="passNote"></small></label>
             <div class="field"><input id="acctPass" type="password"></div>
+            <p class="fine" id="macAccount" hidden>RinkSide saves your sign-in session on this Mac and sends a hashed device ID for moderation.</p>
             <p class="forgot" id="forgotLine"><button type="button" class="link" id="forgotBtn">Forgot password?</button> <small>Uses your linked Discord account.</small></p>
             <div id="againBox" class="collapse"><div>
               <label class="lbl" for="acctAgain">Confirm password <small id="againNote" class="bad"></small></label>
@@ -487,7 +488,7 @@
 
           <section class="sec">
             <h2>About</h2>
-            <div class="row"><div class="txt"><b>RinkSide</b><small>The NHL Legacy PC port's launcher. Its interface is built with Tauri.</small></div></div>
+            <div class="row"><div class="txt"><b>RinkSide</b><small>The RinkSide launcher. Its interface is built with Tauri.</small></div></div>
           </section>
         </div>
       </section>

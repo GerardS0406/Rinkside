@@ -137,8 +137,8 @@ pub struct View {
     pub install_failure: String,
     pub install_log: String,
     pub installed: bool,
-    /// False on a Mac: the launcher runs there, the game doesn't yet.
     pub game_supported: bool,
+    pub apple_silicon: bool,
     pub current_install: String,
     pub classic_rosters: bool,
     /// With classic_rosters: the mod whose rosters are used ("" for the game's own).

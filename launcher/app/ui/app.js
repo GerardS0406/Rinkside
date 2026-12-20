@@ -383,6 +383,13 @@
 
   function renderPlay() {
     const supported = S.game_supported;
+    if (S.apple_silicon) {
+      setText($("#spaceHint"), "Choose an empty folder with at least 24 GB free.");
+      setText($("#autoRow b"), "Check for releases at startup");
+      setText($("#autoRow small"), "Checks game compatibility. Mac app updates require a new Apple Silicon build.");
+      $("#autoSwitch").setAttribute("aria-label", "Check for releases at startup");
+      show($("#macAccount"), true);
+    }
     const onlineReady = supported && S.installed && !S.classic_rosters && S.signed_in;
     const showRank = (onlineReady || (!supported && S.signed_in)) && S.profile.loaded;
 
@@ -398,6 +405,7 @@
       : S.classic_rosters && S.roster_mod_name ? `You're using custom rosters from ${S.roster_mod_name}.`
       : S.classic_rosters ? "You're on the original 2014-15 rosters. Switch to the current rosters on the Install page to play online."
       : !S.signed_in ? "Sign in to play ranked and friendly games online, or play offline without an account."
+      : S.apple_silicon ? "In a game session, press F1 or ⌘I to invite a friend."
       : "Ranked quick matches and games with friends on the RinkSide server.");
 
     // The buttons for where things stand: [label, icon, action, enabled, kind].
@@ -475,7 +483,7 @@
 
   function renderInstall() {
     const supported = S.game_supported;
-    setText($("#installSub"), supported ? "Turn your own NHL Legacy disc image into the PC port." : "Installing the game isn't available on a Mac yet.");
+    setText($("#installSub"), S.apple_silicon ? "Install RinkSide for Apple Silicon from your NHL Legacy disc image." : supported ? "Turn your own NHL Legacy disc image into the PC port." : "Installing the game isn't available on a Mac yet.");
     show($("#installSoon"), !supported);
     show($("#installForm"), supported);
     show($("#installFacts"), supported);
@@ -491,7 +499,8 @@
     show($("#installGo"), !S.installing);
     show($("#installRun"), S.installing);
     setText($("#installBtnText"), S.installed ? "Install again" : "Install");
-    $("#installBtn").disabled = !(S.iso_path && S.install_to);
+    $("#installBtn").disabled = !(S.iso_path && S.install_to) || (S.apple_silicon && S.game_running);
+    $("#useFolder").disabled = S.apple_silicon && (S.installing || S.game_running);
     if (S.installing) {
       setText($("#installStep"), S.install_step);
       setText($("#installPct"), Math.round(S.install_progress * 100) + "%");
@@ -521,7 +530,7 @@
     setText($("#instPathText"), S.current_install);
     show($("#instNone"), !S.installed);
     const move = $("#moveBtn");
-    show(move, S.installed);
+    show(move, S.installed && !S.apple_silicon);
     move.disabled = S.moving || S.game_running || S.rosters_busy;
     setText(move, S.moving ? "Moving..." : "Move to another folder");
 
@@ -1159,7 +1168,7 @@
   let wasReset = false;
 
   function renderSettings() {
-    show($("#gfxSec"), S.installed);
+    show($("#gfxSec"), S.installed && !S.apple_silicon);
     if (S.installed) {
       sel.fps.set(["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
       sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
@@ -1176,13 +1185,13 @@
       gfxSw.hudBox.set(S.hud_box);
       gfxSw.hudDetails.set(S.hud_details);
     }
-    show($("#hudSec"), S.installed);
-    show($("#voiceSec"), S.installed);
+    show($("#hudSec"), S.installed && !S.apple_silicon);
+    show($("#voiceSec"), S.installed && !S.apple_silicon);
     if (S.installed) {
       voiceSwitch.set(S.voice_enabled);
       sel.mic.set(S.voice_inputs, S.voice_input_index, S.voice_enabled);
     }
-    show($("#controllerSec"), S.installed);
+    show($("#controllerSec"), S.installed && !S.apple_silicon);
     if (S.installed) paintController();
     show($("#runnerSec"), S.show_runner);
     if (S.show_runner) {

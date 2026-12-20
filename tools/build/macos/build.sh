@@ -14,3 +14,7 @@ cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build "$build" --target nhllegacy --parallel "${NHL_BUILD_JOBS:-6}"
 
 METAL_TOOLS="$metal" tools/build/macos/package.sh
+
+if [[ ${RINKSIDE_GAME_ONLY:-0} != 1 ]]; then
+    bash launcher/build-macos.sh "$PWD/$build/RinkSide.app"
+fi

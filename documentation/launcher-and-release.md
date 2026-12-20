@@ -12,6 +12,14 @@ documented elsewhere (see "Related docs").
 The C++ launcher, setup and packager were removed on 2026-12-06 (see "Removed: the C++
 launcher, setup and packager").
 
+## Apple Silicon
+
+The [Mac build](macos.md) packages this workspace’s Tauri app, Rust installer
+and native game together. See [installation and testing](../launcher/macos/README.md).
+The Mac builder reads the same disc and expands EB archives in Rust. The app
+checks the community release and synchronizes content. It skips the loose
+Windows and Linux binary updaters to preserve the local signature.
+
 ## Where is ...
 
 | Concept or task | File and symbol |

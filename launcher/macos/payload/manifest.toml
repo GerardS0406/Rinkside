@@ -1,0 +1,11 @@
+[tool]
+version = "0.33.14"
+port_build = "macos-arm64-metal"
+
+[xex]
+title = "NHL Legacy (vanilla)"
+sha256 = "d818eb15775c1fee34b057b0fc494b211535d07123230ee45bd7d40991c55624"
+size_bytes = 10448896
+
+[port]
+exe = "game/default.xex"

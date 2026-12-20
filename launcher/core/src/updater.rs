@@ -18,7 +18,9 @@ use crate::paths;
 
 /// The server folder this system's releases are published in.
 pub fn channel() -> &'static str {
-    if cfg!(windows) {
+    if cfg!(target_os = "macos") {
+        "/updates/macos"
+    } else if cfg!(windows) {
         "/updates"
     } else {
         "/updates/linux"
@@ -166,6 +168,17 @@ fn mark_executable(p: &Path) {
 
 #[cfg(not(unix))]
 fn mark_executable(_p: &Path) {}
+
+/// Release compatibility check for a locally signed Mac bundle.
+#[cfg(target_os = "macos")]
+pub fn check_mac_release(server: &str, app_dir: &Path) -> Result<UpdateResult, String> {
+    let version = release_version(app_dir);
+    let reply = http::get(server, &format!("/api/release?version={version}&platform=macos"));
+    if !reply.ok() { return Err("Cannot check the RinkSide release".into()); }
+    let latest = reply.str("latest");
+    if latest.is_empty() { return Err("Missing RinkSide release information".into()); }
+    Ok(UpdateResult { version: latest, ..Default::default() })
+}
 
 /// Brings the launcher folder (`app_dir`) and the game install (`install`, may
 /// be None) up to the server's release. `progress` is updated in thousandths.
@@ -346,6 +359,7 @@ fn is_vc_runtime(rel: &str) -> bool {
 /// copy of its own, downloads the release's into the game folder. The number of DLLs
 /// downloaded (0 when none were needed, or the release carries none).
 pub fn ensure_vc_runtime(server: &str, install: &Path, token: &str) -> Result<usize, String> {
+    if cfg!(target_os = "macos") { return Ok(0); }
     if system_vc_runtime() || VC_RUNTIME.iter().all(|d| install.join(d).is_file()) {
         return Ok(0);
     }
@@ -399,7 +413,7 @@ pub fn clean_old_files(dir: &Path) {
 /// The release a launcher folder holds, from payload/manifest.toml ("dev" for
 /// a development tree).
 pub fn release_version(app_dir: &Path) -> String {
-    let Ok(toml) = std::fs::read_to_string(app_dir.join("payload").join("manifest.toml")) else {
+    let Ok(toml) = std::fs::read_to_string(paths::payload_dir(app_dir).join("manifest.toml")) else {
         return "dev".into();
     };
     toml.lines()
@@ -412,7 +426,7 @@ pub fn release_version(app_dir: &Path) -> String {
 
 /// Only a packaged release updates itself, not a development tree.
 pub fn packaged_release(app_dir: &Path) -> bool {
-    app_dir.join("payload").join("manifest.toml").is_file()
+    paths::payload_dir(app_dir).join("manifest.toml").is_file()
 }
 
 #[cfg(test)]

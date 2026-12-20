@@ -39,7 +39,7 @@ on two Mac clients. A public Windows opponent is still unverified.
 
 ## Launcher integration
 
-The [Apple Silicon launcher branch](https://github.com/GerardS0406/rinkside-launcher/tree/macos-apple-silicon)
+The [Rust launcher in this checkout](../launcher/macos/README.md)
 packages a matching local build of this app as a helper. It supplies
 `RINKSIDE_GAME` and starts the helper with `--launcher-session`. Standard
 input is empty for offline play or carries a JSON object containing the
@@ -51,7 +51,7 @@ and release and uses the same profile roots as a standalone launch.
 ## Build
 
 Use a dedicated checkout on Apple Silicon with Xcode, CMake 3.25 or newer, Ninja,
-Git and Python 3. The deployment target is macOS 15. The SDK and compiler must
+Git, Python 3 and Rust 1.92 or newer. The deployment target is macOS 15. The SDK and compiler must
 support C++23. The SDK builds its own SDL and audio dependencies.
 
 1. Use your own supported disc and an existing extracted RinkSide installation.
@@ -85,7 +85,7 @@ support C++23. The SDK builds its own SDL and audio dependencies.
    export REXSDK_DIR="$PWD/out/rexglue-metal"
    tools/build/macos/prepare-sdk.sh
    tools/build/macos/build.sh
-   open out/macos/RinkSide.app
+   # Open the RinkSide Launcher.app printed by the build.
    ```
 
    The first build generates hundreds of C++ files. Use `NHL_BUILD_JOBS=4` to
@@ -94,6 +94,13 @@ support C++23. The SDK builds its own SDL and audio dependencies.
    the app, a disc image, generated sources, converter libraries or player data.
 
 ## Play
+
+Choose **Install** in RinkSide Launcher to install from a supported ISO,
+or select a completed installation. **Play** starts the bundled Mac game.
+The launcher and native installer are built from the same checkout as the
+game. Use `RINKSIDE_GAME_ONLY=1` for a standalone development build.
+
+### Standalone game
 
 Place the app next to `game/` or `RinkSide Library/NHL Legacy/game/`, or pick
 the game directory when prompted. Hold Option during launch to choose a different
@@ -140,9 +147,10 @@ the upstream gameplay release used to build this port. The server may require
 an update when that release changes.
 
 For moderation the launcher sends a truncated hash of the Mac platform UUID
-to the official service on sign-in and game ticket requests. The password
-and account token are not stored on disk. The launcher retains the session
-token in memory and passes the game a short-lived ticket. Online saves go
+to the official service on sign-in and game ticket requests. The standalone app
+keeps the token in memory. The Rust launcher persists its own session in
+`~/Library/Application Support/RinkSide Launcher`. Both pass the game a
+short-lived ticket. Online saves go
 under `RinkSide Mac/Online/<account>`. Click the launcher in the Dock to
 reopen the companion window with live lobbies and community chat. The chat
 is public to signed-in accounts. Private team chat is separate.
@@ -297,8 +305,8 @@ latency, a Windows peer, a complete match or persistent results. Servers
 that enforce a supported release or machine ID may decline this experimental
 build. Public matchmaking, cross-platform invites, voice, spectating, GM Connected, HUT
 and full club play are unverified or incomplete.
-The port does not include the Windows F1 overlay, the installer,
-automatic updates, save migration or arbitrary mod writes to guest memory.
+The port does not include the Windows F1 overlay, automatic
+executable updates, save migration or arbitrary mod writes to guest memory.
 Online options may still appear in the original menus. Leave existing saves
 in their original profile. Test franchise play with a new save.
 
