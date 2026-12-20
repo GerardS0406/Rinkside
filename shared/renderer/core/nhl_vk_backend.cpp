@@ -2,6 +2,8 @@
 #include "shared/renderer/core/nhl_present_pacing.h"
 #include "shared/diagnostics/menu_probe.h"
 #include "shared/input/menu_kbm.h"
+#include "shared/frontend/branding.h"
+#include "shared/performance/frame_pacing.h"
 #include <rex/graphics/pipeline/shader/shader.h>
 #include "shared/diagnostics/cp_prof.h"
 #include "shared/performance/perf_mode.h"
@@ -509,6 +511,21 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   arena_frame_ = arena_camera_ = arena_lit_ = false;
   if (!nhl::menu_kbm::ArenaRequested()) arena_started_ = {};
   // Present the frame via the SDK's own Vulkan presenter, then sample timing.
+  // FXAA treats fine menu type as jagged edges. Restore the normal filter
+  // as soon as a match starts loading, including 30 Hz cinematics.
+  static const bool sharp_menus = nhl::branding::NativeMenuThemeEnabled();
+  if (sharp_menus) {
+    const bool menu = !nhl::frame_pacing::InGameplay() &&
+                      nhl::menu_kbm::MatchLoading() == nhl::menu_kbm::MatchPhase::None;
+    if (menu && GetDesiredSwapPostEffect() == SwapPostEffect::kFxaa) {
+      SetDesiredSwapPostEffect(SwapPostEffect::kNone);
+      menu_fxaa_suspended_ = true;
+    } else if (!menu && menu_fxaa_suspended_) {
+      if (GetDesiredSwapPostEffect() == SwapPostEffect::kNone)
+        SetDesiredSwapPostEffect(SwapPostEffect::kFxaa);
+      menu_fxaa_suspended_ = false;
+    }
+  }
   rex::graphics::vulkan::VulkanCommandProcessor::IssueSwap(
       frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
 

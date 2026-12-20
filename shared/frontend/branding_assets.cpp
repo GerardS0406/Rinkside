@@ -1,16 +1,16 @@
-#ifndef NHL_OFFLINE_ONLY
 #include "online/client/network/online.h"
-#endif
 #include "shared/frontend/branding.h"
 #include "offline/rosters/roster_upgrade.h"
 #include "offline/mods/mods.h"
 #ifndef NHL_OFFLINE_ONLY
 #include "online/client/profile/name_tags.h"
-#include "online/client/spectating/spectate_ui_assets.h"
 #endif
+#include "online/client/spectating/spectate_ui_assets.h"
 #include <cstdlib>
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <list>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -591,6 +591,7 @@ void Write(const std::filesystem::path &output, const Bytes &bytes);
 
 #ifndef NHL_OFFLINE_ONLY
 #include "online/client/profile/player_card_assets.inc"
+#endif
 
 // The team logo template movie (teamlogos/t0.big, entry "2": 256x256 ARGB) with the
 // RinkSide art `resource` centred in it as its picture.
@@ -616,6 +617,7 @@ Bytes LogoMovie(const Bytes &logo, unsigned resource) {
   return Repack(logo, entries);
 }
 
+#ifndef NHL_OFFLINE_ONLY
 // The rank badges the player card loads: fe/ion/artassets/ranks/<rank>.big, a
 // team logo's art movie (256 x 256 ARGB) with the badge as its picture; the
 // RinkSide emblem for players still in placement.
@@ -666,12 +668,13 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
   }
 }
 
-#ifndef NHL_OFFLINE_ONLY
+// Broadcast artwork also uses the AptFile and Script helpers.
 #include "online/client/spectating/spectate_ui_assets.inc"
-#endif
 #include "shared/frontend/menu_speed_assets.inc"
-#ifndef NHL_OFFLINE_ONLY
+#include "shared/frontend/native_menu_theme.inc"
 #include "online/client/lobby/coop_versus_assets.inc"
+#include "shared/frontend/broadcast_art.inc"
+#ifndef NHL_OFFLINE_ONLY
 #include "shared/frontend/welcome_screen_assets.inc"
 
 #include "online/client/lobby/lobby_menu_assets.inc"
@@ -683,6 +686,35 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 #ifndef NHL_OFFLINE_ONLY
 #include "online/client/spectating/spectate_state_assets.inc"
 #endif
+
+bool NativeMenuThemeEnabled() { return native_menu::Enabled(); }
+
+// Keep recently viewed logos in RAM. Prebuilding every team in every format
+// would create hundreds of megabytes of extra files on every install.
+std::shared_ptr<const Bytes> MenuLogo(std::string_view path, const std::filesystem::path &host) {
+  if (!NativeMenuThemeEnabled() || nhl::mods::Provides(path)) return {};
+  using Cached = std::pair<std::filesystem::path, std::shared_ptr<const Bytes>>;
+  static std::list<Cached> recent;
+  static std::mutex mutex;
+  {
+    std::lock_guard lock(mutex);
+    for (auto it = recent.begin(); it != recent.end(); ++it) {
+      if (it->first != host) continue;
+      recent.splice(recent.begin(), recent, it);
+      return recent.front().second;
+    }
+  }
+  std::shared_ptr<const Bytes> logo;
+  try {
+    logo = std::make_shared<Bytes>(native_menu::LogoArt(Read(host)));
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[native-menu] {} kept: {}", path, e.what());
+  }
+  std::lock_guard lock(mutex);
+  recent.emplace_front(host, logo);
+  if (recent.size() > 40) recent.pop_back();
+  return logo;
+}
 
 namespace {
 // What the generated files were made from and what was made: this exe (its code
@@ -713,9 +745,11 @@ std::string InputsStamp(const std::vector<std::filesystem::path> &inputs) {
   const char *skip = std::getenv("NHL_BRANDING_SKIP");
   const char *spectate = std::getenv("NHL_SPECTATE_UI");
   const char *menu_speed = std::getenv("NHL_MENU_SPEED");
+  const char *theme = std::getenv("NHL_NATIVE_MENU_THEME");
   std::string stamp = "skip\t" + std::string(skip ? skip : "") + "\tspectate_ui\t" +
                       std::string(spectate ? spectate : "") + "\tmenu_speed\t" +
-                      std::string(menu_speed ? menu_speed : "") + "\tmods\t" + nhl::mods::StampKey() +
+                      std::string(menu_speed ? menu_speed : "") + "\tnative_menu\t" +
+                      std::string(theme ? theme : "") + "\tmods\t" + nhl::mods::StampKey() +
                       "\n" + line(exe);
   for (const auto &p : inputs)
     stamp += line(p);
@@ -755,7 +789,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     if (nhl::mods::Provides(RelText(title)))
       REXLOG_INFO("[branding] {} left to a mod", RelText(title));
     else
-      Write(cache / title, WithTitle(Source(root, title), Art(10205)));
+      Write(cache / title, WithTitle(Source(root, title), Art(NativeMenuThemeEnabled() ? kWhiteStacked : 10205)));
     if (nhl::mods::Provides(RelText(secondary)))
       REXLOG_INFO("[branding] {} left to a mod", RelText(secondary));
     else
@@ -789,6 +823,8 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     complete = false;
     REXLOG_WARN("[branding] menu EA logos kept: {}", e.what());
   }
+  if (!native_menu::Prepare(root, cache)) complete = false;
+  if (!broadcast::Prepare(root, cache)) complete = false;
   // After the menu logos: the scorebugs' logos were redrawn into the generated copies.
 #ifndef NHL_OFFLINE_ONLY
   PrepareSpectateAssets(root, cache);
@@ -921,14 +957,22 @@ void WriteNotification(const std::filesystem::path &root, const std::filesystem:
     // A recent ranked game replaces the welcome: a promotion, or the rating change.
     // Only an answer already in: the loose tree records every file's size when it
     // mounts, right after this, so the file must not change later.
-    std::string text = "Welcome to rinkside!";
+    std::string text = "Welcome to RinkSide!";
     if (g_ranked_message.valid() &&
         g_ranked_message.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       if (auto ranked = g_ranked_message.get()) text = *ranked;
     } else if (g_ranked_message.valid()) {
       REXLOG_INFO("[branding] last ranked game not fetched yet: the welcome is shown");
     }
-    Write(cache / notification, WithWelcomeMessage(Source(root, notification), text));
+    auto message = WithWelcomeMessage(Source(root, notification), text);
+    if (native_menu::Enabled() && !nhl::mods::Provides(RelText(notification))) {
+      try {
+        message = native_menu::StyleNotification(message);
+      } catch (const std::exception &e) {
+        REXLOG_WARN("[native-menu] message center kept: {}", e.what());
+      }
+    }
+    Write(cache / notification, message);
     REXLOG_INFO("[branding] menu notification: {}", text);
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
@@ -988,6 +1032,33 @@ void PrepareAssets(const std::filesystem::path &root,
   } else if (!stored.empty() && std::filesystem::is_directory(cache, ec) &&
              InputsStamp(StampInputs(stored)) == stored) {
     REXLOG_INFO("[branding] generated files reused (inputs unchanged)");
+    // Freshly generated files are already hot. On subsequent launches warm the
+    // OS file cache without opening guest handles or firing menu navigation hooks.
+    // Keep this speculative work bounded even for large replacement archives.
+    if (NativeMenuThemeEnabled()) {
+      try {
+        static std::jthread warm([cache](std::stop_token stop) {
+          try {
+            std::array<char, 64 * 1024> block;
+            size_t bytes = 0;
+            for (auto rel : {"screens/bootflow/03_pressstart.big", "components/menu.big",
+                             "background/nhlmainmenubackground.big", "components/nhlbackgroundmovieplayer.big",
+                             "menus/mainmenuitems.big", "components/nhl_proshopnotification.big"}) {
+              std::ifstream file(cache / "fe/ion/game" / rel, std::ios::binary);
+              while (file && !stop.stop_requested() && bytes < 48 * 1024 * 1024) {
+                file.read(block.data(), block.size());
+                bytes += size_t(file.gcount());
+              }
+            }
+            REXLOG_INFO("[branding] preloaded {} bytes of native menu assets", bytes);
+          } catch (const std::exception &) {
+            // The normal loader still resolves every file on demand.
+          }
+        });
+      } catch (const std::system_error &e) {
+        REXLOG_WARN("[branding] menu prefetch unavailable: {}", e.what());
+      }
+    }
   } else {
     std::filesystem::remove(stamp_path, ec);
     std::filesystem::remove_all(cache, ec);
@@ -1116,8 +1187,8 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
 
 #include "shared/frontend/menu_images.inc"
 
-std::shared_ptr<const std::vector<uint8_t>> PlayStationButton(const std::vector<uint8_t> &big,
-                                                              std::string_view stem) {
+std::shared_ptr<const std::vector<uint8_t>> ControllerButton(const std::vector<uint8_t> &big,
+                                                            std::string_view stem, bool sony) {
   const PsButton *button = nullptr;
   for (const auto &b : kPsButtons)
     if (stem.size() == std::strlen(b.stem) &&
@@ -1128,6 +1199,30 @@ std::shared_ptr<const std::vector<uint8_t>> PlayStationButton(const std::vector<
     return nullptr;
   try {
     auto entries = Parse(Bytes(big.begin(), big.end()));
+    if (button->w && native_menu::Enabled()) {
+      const bool face = button->w == 22;
+      const bool guide = button->w == 29;
+      const unsigned size = (button->h - 2) * native_menu::kArtScale;
+      Image art;
+      if (sony) {
+        auto &arts = PsArts();
+        std::lock_guard<std::mutex> guard(arts.draw);
+        const auto &picture = *arts.art[button->art];
+        const unsigned available = (button->w - 2) * native_menu::kArtScale;
+        const auto height = std::min(size, unsigned(std::lround(available / picture.aspect())));
+        const auto width = std::min(available, unsigned(std::lround(size * picture.aspect())));
+        art = picture.Draw(width, height, false);
+      } else if (face) {
+        art = XboxFace(button->stem[0], size);
+      } else {
+        return nullptr;
+      }
+      auto &tex = native_menu::Find(entries, "2");
+      tex.bytes = native_menu::RedrawQuad(entries, "2", "3", 32, face ? 10.f : guide ? 14.f : 13.f,
+                                          face ? 10.f : guide ? 15.f : 11.f, art, button->w, button->h);
+      return std::make_shared<Bytes>(Repack(big, entries));
+    }
+    if (!sony) return nullptr;
     unsigned textures = 0;
     for (auto &entry : entries) {
       if (entry.marker || entry.bytes.size() < 2 || entry.bytes[0] != 0x10 || entry.bytes[1] != 0xFB)

@@ -5,7 +5,8 @@
 Bytes WithLobbyForm(const Bytes &original, bool create) {
   AptFile file(original);
   if (create) Require(file, {"onCreateRoom","ref_txtRoomName","ref_txtPassword","onSetLogo"}, "create room");
-  else Require(file, {"showPasswordKeyboard","onJoinRoomSelected","updateRoomListRow"}, "room list");
+  else Require(file, {"showPasswordKeyboard","onJoinRoomSelected","updateRoomListRow",
+                      "initializeFilterCarousel","setFiltersVisible"}, "room list");
   const size_t at = file.Aligned();
   Script a(file, at);
   auto query = [&](const char* key) { a.S(key).Op({0x26}); CoopAllowed(a); };
@@ -76,6 +77,56 @@ Bytes WithLobbyForm(const Bytes &original, bool create) {
         a.Reg(3).S(saved).Reg(3).Mem(method).Op({K::kSetMember});
         a.Reg(3).S(method);
       };
+      if (NativeMenuThemeEnabled()) {
+        // Retain the game's filter loading and completion events, including
+        // empty and password-protected rooms. Replace only its Xbox-only ad.
+        // Hiding mcCarousel once in initializeFilterCarousel is not enough:
+        // setStateByRoomCount calls setFiltersVisible(true) when the room
+        // list loads, which re-shows the carousel and its l.png picture
+        // over the guide. Always hand the original false instead, so the
+        // guide is the only thing in the band.
+        wrap("setFiltersVisible","rsFiltersVisible");
+        const auto filters = a.Begin({},3);
+        a.Op({K::kFalse});
+        a.Int(1).Reg(1).CallPop("rsFiltersVisible");
+        a.End(filters);
+        a.Op({K::kSetMember});
+        wrap("initializeFilterCarousel","rsInitFilters");
+        const auto intro = a.Begin({},5);
+        a.Int(0).Reg(1).CallPop("rsInitFilters");
+        a.Reg(1).Mem("mcCarousel").S("_visible").Op({K::kFalse,K::kSetMember});
+        const auto built = a.Label();
+        a.Reg(1).Mem("rsGuide").Op({K::kUndefined,K::kEquals,K::kNot});
+        a.Branch(K::kIf,built);
+        a.Int(16001).S("rsGuide").Int(2).Reg(1).Call("createEmptyMovieClip").Set(3);
+        LobbyField(a,3,"title",1,39,55,870,34,0xffffff,"DROP-IN  /  TEAM PLAY");
+        LobbyField(a,3,"subtitle",2,40,99,875,18,0xd7d7db,
+                   "Choose a room below, then join a session or start your own.");
+        // Keys are the game's own controller icons (x = cross / A,
+        // t = triangle / Y, s = square / X) beside the action word, as the
+        // footer shows them, not the button's name in words. No text field
+        // background: this Apt build draws one as noise, not a solid fill.
+        auto card = [&](int col, const char *label, const char *detail,
+                        std::initializer_list<std::pair<const char *, const char *>> keys) {
+          const int x = 40 + 303*col, depth = 10 + col*4;
+          const std::string id = "step"+std::to_string(col);
+          LobbyField(a,3,id,depth,x,153,290,20,0xffffff,label);
+          LobbyField(a,3,id+"Info",depth+1,x,190,294,16,0xe1e1e3,detail);
+          int kx = x, slot = 0;
+          for (auto [stem, word] : keys) {
+            LobbyIcon(a,3,id+"Icon"+std::to_string(slot),depth+2+slot*2,kx,218,stem);
+            LobbyField(a,3,id+"Key"+std::to_string(slot),depth+3+slot*2,kx+32,222,294,16,0xff5167,word);
+            kx += 32 + 76 * (slot == 0 && keys.size() > 1 ? 1 : 0) + 30 * (slot == 0 ? 0 : 1);
+            ++slot;
+          }
+        };
+        card(0,"  JOIN A ROOM","Pick Team Play or a custom room.",{{"x","JOIN"}});
+        card(1,"  HOST A ROOM","Go public or set a password.",{{"t","CREATE"}});
+        card(2,"  GAME SESSIONS","Start a game or find one to join.",{{"s","NEW"},{"t","FIND"}});
+        a.Bind(built);
+        a.End(intro);
+        a.Op({K::kSetMember});
+      }
       wrap("showPasswordKeyboard","rsKeyboard");
       const auto password = a.Begin({},3);
       const auto stock = a.Label();
@@ -136,6 +187,19 @@ Bytes WithSessionGrid(const Bytes &original) {
       a.Bind(skip);
     };
     stop();
+    if (NativeMenuThemeEnabled()) {
+      // Keep the right-hand player card and the chat area free for live data.
+      LobbyField(a,3,"rsMembers",15990,171,239,240,17,0xffffff,"ROOM MEMBERS");
+      a.S("RSgrid:?sony").Op({0x26});
+      CoopAllowed(a);
+      const auto sony = a.Label(), ready = a.Label();
+      a.Branch(K::kIf,sony);
+      LobbyField(a,3,"rsSessionKeys",15991,653,239,471,16,0xffffff,"X   NEW SESSION       Y   FIND SESSION       RB   INVITE");
+      a.Branch(K::kJump,ready);
+      a.Bind(sony);
+      LobbyField(a,3,"rsSessionKeys",15991,653,239,471,16,0xffffff,"SQUARE   NEW SESSION     TRIANGLE   FIND     R1   INVITE");
+      a.Bind(ready);
+    }
     a.S("RSgrid:open").Op({0x26});
     a.Reg(2).S("rsRooms").Reg(3).Op({K::kSetMember});
     a.Reg(3).S("custom_PostOnExitScreen");

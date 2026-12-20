@@ -5,7 +5,7 @@
 // platform's pictures from fe/ion/external/ion_sports07/platform/proxy/art (a, b, x, y, lb, rt,
 // start, select, hud, l3, las_*, ras_*, dpad_*, controllers). The Xbox 360 game only ships
 // Xbox pictures there, so with a PlayStation controller each one is served redrawn as it is
-// opened (shared/frontend/branding_assets.cpp PlayStationButton, RinkSide's own art from
+// opened (shared/frontend/branding_assets.cpp ControllerButton, RinkSide's own art from
 // tools/content/ps_button_art.py).
 //
 // The controller is found the way Windows lists it: a HID game controller (Raw Input,
@@ -17,6 +17,7 @@
 // later shows on the screens loaded after it.
 
 #include "shared/input/ps_buttons.h"
+#include "offline/mods/mods.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -108,7 +109,7 @@ bool PlayStationPad() {
   static std::atomic<int> logged{-1};
   if (logged.exchange(ps) != int(ps)) {
     if (ps) REXLOG_INFO("[ps-buttons] {}: PlayStation button icons", which);
-    else REXLOG_INFO("[ps-buttons] no PlayStation controller ({} HID game controller(s)): the game's own button icons", pads);
+    else REXLOG_INFO("[ps-buttons] no PlayStation controller ({} HID game controller(s)): Xbox button icons", pads);
   }
   last.store(ps);
   checked_at.store(now);
@@ -122,27 +123,31 @@ std::shared_ptr<const std::vector<uint8_t>> Serve(std::string_view path, const s
   if (stem.size() < 5 || stem.compare(stem.size() - 4, 4, ".big") != 0 || stem.find('\\') != std::string::npos)
     return nullptr;
   stem.resize(stem.size() - 4);
-  if (!PlayStationPad()) return nullptr;
+  const bool sony = PlayStationPad();
+  if (!sony && (stem.size() != 1 || std::string_view("abxy").find(stem[0]) == std::string_view::npos))
+    return nullptr;
+  if (nhl::mods::Provides(path)) return nullptr;
+  const auto key = (sony ? "ps/" : "xbox/") + stem;
   // Each icon is redrawn once and kept (a few KB each); one that stays is remembered as such.
   static std::mutex mu;
   static std::unordered_map<std::string, std::shared_ptr<const std::vector<uint8_t>>> made;
   std::lock_guard<std::mutex> guard(mu);
-  if (auto it = made.find(stem); it != made.end()) return it->second;
+  if (auto it = made.find(key); it != made.end()) return it->second;
   std::ifstream in(host, std::ios::binary);
   const std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  auto out = raw.empty() ? nullptr : nhl::branding::PlayStationButton(raw, stem);
+  auto out = raw.empty() ? nullptr : nhl::branding::ControllerButton(raw, stem, sony);
   if (out) {
-    REXLOG_INFO("[ps-buttons] {}: PlayStation icon", stem);
+    REXLOG_INFO("[ps-buttons] {}: {} icon", stem, sony ? "PlayStation" : "Xbox");
     // Test: NHL_PS_BUTTONS_DUMP=<dir> also writes each redrawn icon file there
     // (tools/e2e/ps_button_icons.ps1 makes a contact sheet of them).
-    if (const char *dump = std::getenv("NHL_PS_BUTTONS_DUMP"); dump && *dump) {
+    if (const char *dump = std::getenv("NHL_PS_BUTTONS_DUMP"); sony && dump && *dump) {
       std::error_code ec;
       std::filesystem::create_directories(dump, ec);
       std::ofstream(std::filesystem::path(dump) / (stem + ".big"), std::ios::binary)
           .write(reinterpret_cast<const char *>(out->data()), std::streamsize(out->size()));
     }
   }
-  made[stem] = out;
+  made[key] = out;
   return out;
 }
 

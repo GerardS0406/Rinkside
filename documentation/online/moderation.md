@@ -23,6 +23,7 @@ servers say.
 | Game chat mute, banned sign-out | Blaze: `Presence.cs` (presence reply `chat_muted`, `banned`), `MessagingComponent.cs`; Rust `crates/blazeserver` (see [../servers/blaze.md](../servers/blaze.md)) |
 | Voice mute | `Tunnel.voice_muted` (account ids), set by `Moderation.listeners` (`--role all`) or the presence pull (`tunnelsplit.py` `TunnelServer.pull`, `voice_muted` in the `presence` op) |
 | Hardware ID | `launcher/core/src/hwid.rs`; sent by `launcher/core/src/http.rs` `send` for `hwid::wants_hwid` paths |
+| In-force cache staleness | `Moderation._current` / `current` refreshes on a 5 s TTL as well as at the next expiry, so a lift written to the database outside the server process (the CLI) reaches `banned_names()` and the player list; expiry alone never refreshed a no-end ban |
 | Ban reason in the launcher | `launcher/app/src/app.rs` `notice` (30 s toast) for a 403 from a sign-in or the game ticket (`LaunchPrep.refused`: not started online) |
 | Mute reason in the game | `online/client/profile/account.cpp` `SendGlobalChat` returns the server's refusal; `online/client/social/chat.cpp` shows "Message not sent: ..." |
 

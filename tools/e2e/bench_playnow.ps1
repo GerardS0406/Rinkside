@@ -27,6 +27,8 @@
 #   -PadSide Away|Home  (-Classic) the scripted pad controls a player on that team (it stays idle)
 #   -Shots <n>        n extra screenshots spread over the measured play
 #                     (play_01.png ...), for checking rendering changes
+#   -PadMoves <file>  dev pad commands played over the measured play in place of its wait (the run still
+#                     stops at -Seconds + 60 s; tools/e2e/goalie_interference_test.ps1)
 #   -PauseMenu        after measuring, open the pause menu and shoot it (06_pause.png) and the
 #                     next item (07_pause_down.png): its stock items (Exit) must still show
 #   -ExtraArgs <s>    extra game command-line flags, e.g. SDK cvars
@@ -54,6 +56,7 @@ param(
     [string]$UserFiles = "",
     [string]$ExtraArgs = "",
     [int]$Shots = 0,
+    [string]$PadMoves = "",
     [switch]$Classic,
     [ValidateSet("", "Away", "Home")][string]$PadSide = "",   # -Classic: the pad plays for that team instead of neither
     [switch]$FreshCache,
@@ -258,7 +261,9 @@ if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
 }
 if ($Classic) { Start-Sleep -Seconds 1 }
 $measure = @("shot 04_gameplay", "mark ingame")
-if ($Shots -gt 0) {
+if ($PadMoves) {
+    $measure += @(Get-Content $PadMoves | Where-Object { $_.Trim() })
+} elseif ($Shots -gt 0) {
     $step = [int]($Seconds * 1000 / ($Shots + 1))
     for ($s = 1; $s -le $Shots; $s++) { $measure += @("wait $step", ("shot play_{0:D2}" -f $s)) }
     $measure += "wait $($Seconds * 1000 - $step * $Shots)"

@@ -18,12 +18,20 @@ using nhl::guest::GuestAlloc;
 // Roster saves made before the 32-team roster (offline/rosters/roster_upgrade.h): the game reads a roster
 // save only when it is exactly as big as its own (the roster in memory + 4, after the 0x2C
 // header), so each one on an older layout is rebuilt on the game's roster and written back,
-// before a profile signs in and loads one. The original goes to <user data>/roster-backups.
+// before a profile signs in and loads one. RefitRosterSaves does the same for saves on the game's
+// layout whose tables' room differs (roster_upgrade.h IsOtherRoom). The original goes to
+// <user data>/roster-backups.
 // NHL_ROSTER_UPGRADE_DUMP=<folder>: <save>.old.db, current.db and <save>.upgraded.db there.
 REX_EXTERN(sub_82BB6EE0);  // (source, size, out, out size) -> bytes inflated (Load Roster's)
 REX_EXTERN(sub_82BB6E18);  // (source, size, out, out size) -> bytes deflated (the roster save's)
 namespace nhl::saves {
-void UpgradeOldRosterSaves(PPCContext& ctx, uint8_t* base) {
+namespace {
+// kOlderLayout: saves from before the 32-team roster (runs first). kOtherRoom: saves on the game's
+// layout whose tables' room differs, after content added rows (runs last, after the PWHL converter
+// has put older saves on the current layout).
+enum class Pass { kOlderLayout, kOtherRoom };
+
+void RewriteRosterSaves(PPCContext& ctx, uint8_t* base, Pass pass) {
   namespace ru = nhl::roster_upgrade;
   const auto saves = ru::RosterSaves();
   if (saves.empty()) return;
@@ -84,15 +92,20 @@ void UpgradeOldRosterSaves(PPCContext& ctx, uint8_t* base) {
     const uint32_t inflated = guest(sub_82BB6EE0, in, uint32_t(parts->zlib.size()), out, kBuffer);
     if (!inflated || inflated >= kBuffer) continue;
     const std::vector<uint8_t> old(base + out, base + out + inflated);
-    if (!ru::IsOlderLayout(old, current)) {
-      REXLOG_INFO("[roster] {}: a roster save of another size ({} bytes), left as it is", name, file.size());
+    const bool refit = pass == Pass::kOtherRoom;
+    std::string skip;
+    if (refit ? !ru::IsOtherRoom(old, current, &skip) : !ru::IsOlderLayout(old, current)) {
+      if (refit)
+        REXLOG_INFO("[roster] {}: a roster save of another size ({} bytes, section {}, the game's {}), left as it "
+                    "is: {}", name, file.size(), parts->section_size, section, skip);
       continue;
     }
+    const char* kind = refit ? "saved with other content" : "saved before the 32-team roster";
     dump(std::filesystem::path(leaf).concat(".old.db"), old);
     std::string why;
-    auto upgraded = ru::UpgradeRoster(old, current, &why);
+    auto upgraded = refit ? ru::RefitRoster(old, current, &why) : ru::UpgradeRoster(old, current, &why);
     if (!upgraded) {
-      REXLOG_WARN("[roster] {}: saved before the 32-team roster, could not be upgraded: {}", name, why);
+      REXLOG_WARN("[roster] {}: {}, could not be upgraded: {}", name, kind, why);
       continue;
     }
     dump(std::filesystem::path(leaf).concat(".upgraded.db"), *upgraded);
@@ -103,7 +116,7 @@ void UpgradeOldRosterSaves(PPCContext& ctx, uint8_t* base) {
                                ? ru::Rewrap(file, std::vector<uint8_t>(base + out, base + out + deflated), section)
                                : std::nullopt;
     if (!rewrapped) {
-      REXLOG_WARN("[roster] {}: saved before the 32-team roster, could not be compressed", name);
+      REXLOG_WARN("[roster] {}: {}, could not be compressed", name, kind);
       continue;
     }
     std::error_code ec;
@@ -127,8 +140,12 @@ void UpgradeOldRosterSaves(PPCContext& ctx, uint8_t* base) {
       std::filesystem::remove(temp, ec);
       continue;
     }
-    REXLOG_INFO("[roster] {}: saved before the 32-team roster, upgraded ({} -> {} bytes; {}; the original is in {})",
-                name, file.size(), rewrapped->size(), why, utf8(backup));
+    REXLOG_INFO("[roster] {}: {}, upgraded ({} -> {} bytes; {}; the original is in {})", name, kind, file.size(),
+                rewrapped->size(), why, utf8(backup));
   }
 }
+}  // namespace
+
+void UpgradeOldRosterSaves(PPCContext& ctx, uint8_t* base) { RewriteRosterSaves(ctx, base, Pass::kOlderLayout); }
+void RefitRosterSaves(PPCContext& ctx, uint8_t* base) { RewriteRosterSaves(ctx, base, Pass::kOtherRoom); }
 }  // namespace nhl::saves

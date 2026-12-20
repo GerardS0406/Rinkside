@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+  <title>Penalty whistle</title>
+  <path fill="#19191d" fill-rule="evenodd" d="M21 21H57V34H43L35 46A17 17 0 1 1 21 21ZM21 31a7 7 0 1 0 0 14 7 7 0 1 0 0-14Z"/>
+  <path fill="#d41639" d="M24 17 18 8l5-3 6 10zm9-3 3-11 6 2-4 11zm10 2 10-7 3 5-10 6z"/>
+</svg>

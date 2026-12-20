@@ -7,6 +7,35 @@ game's own Create Game Session / side select / lineup screens. RinkSide
 serves it from the Blaze server. The full-screen frontend draws its own session browser
 using that same room subscription and join flow.
 
+## Native lobbies and Lobby Setup
+
+With the native theme enabled, the Lobby screen displays a room and session guide
+in place of the server's Xbox-only image. Team Play shows member and session
+shortcuts above the player list. Both read the footer's controller preference
+when the screen opens. Set `NHL_BUTTON_ICONS=ps` or `NHL_BUTTON_ICONS=xbox` before
+launch to override detection when both controllers are connected.
+
+`WithLobbyForm` (`online/client/lobby/lobby_menu_assets.inc`, the same appended
+ActionScript block the main menu's `WithDirectLobby` uses) wraps
+`setFiltersVisible` to always hide the view carousel: hiding `mcCarousel` once
+in `initializeFilterCarousel` is not enough, because `setStateByRoomCount`
+re-shows it via `setFiltersVisible(true)` when the room list loads, and its
+`l.png` picture then bleeds over the guide's card backgrounds.
+
+In a Team Play session with Club Rules, the Side Select header shows the current
+format. The host can open **Lobby Setup** with PlayStation Create/Share, Xbox
+View or F6. Use left/right to pick the format and Cross, A or Enter to apply.
+Circle, B or Escape cancels. This small dialog works with the full-screen menu off.
+
+- Going to 5v5 keeps current teams and positions.
+- Going to 3v3 requires eight or fewer players. Everyone returns to the middle
+  and picks a legal position again.
+
+The native Side Select timer reports the session count every 250 ms. The shortcut
+expires on exit or after 1.5 seconds without an update. The server checks host
+authority, session state and capacity. Everyone must reach Side Select with a
+compatible client, and changes must be at least four seconds apart.
+
 ## Full-screen Team Play
 
 Choose Team Play with A or create a custom room with Y. The default room shows only open

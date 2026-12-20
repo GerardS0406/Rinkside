@@ -21,6 +21,16 @@ if(REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
     list(APPEND REXGLUE_ENTRYPOINT_GENERATED_SOURCES "${table}")
 endif()
 
+# The Metal SDK emits different register and SIMD helpers. Apply the same
+# checked gameplay change to this SDK's code instead of using the PC output.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(goalie_source "${CMAKE_CURRENT_BINARY_DIR}/goalie_interference.gen.cpp")
+file(GLOB recomp_units CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/generated/default/nhllegacy_recomp.*.cpp")
+add_custom_command(OUTPUT "${goalie_source}"
+    COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/codegen/goalie_interference_gen.py" --out "${goalie_source}"
+    DEPENDS tools/codegen/goalie_interference_gen.py tools/codegen/gmc32_gen.py ${recomp_units}
+    VERBATIM)
+
 enable_language(OBJCXX)
 set(CMAKE_OBJCXX_STANDARD 23)
 set_source_files_properties(shared/app/macos/invites.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -54,6 +64,9 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     shared/diagnostics/camera_probe.cpp
     shared/gameplay/shootout_camera.cpp
     shared/gameplay/pro_unlocks.cpp
+    shared/gameplay/goalie_interference.cpp
+    "${goalie_source}"
+    shared/gameplay/hybrid_icing.cpp
     offline/franchise/list_guard.cpp
     offline/mods/mods.cpp
     offline/rosters/roster_upgrade.cpp
@@ -62,6 +75,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     offline/franchise/bagm32.cpp
     online/client/gm-connected/gmc32.cpp
     shared/app/macos/league.cpp)
+set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 rexglue_setup_target(nhllegacy)
 target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_DIR}/thirdparty/xxHash")
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)

@@ -175,7 +175,7 @@ pub struct Moderation {
     /// same machine (an admin who signed in on a player's computer, or tested with an alt on
     /// their own), only by a ban of their own account.
     admins: AdminList,
-    state: Mutex<(State, f64)>,
+    state: Mutex<(State, f64, f64)>,
     listeners: Mutex<Vec<Listener>>,
 }
 
@@ -325,7 +325,7 @@ fn placeholders(n: usize) -> String {
 impl Moderation {
     pub fn open(accounts: Arc<Accounts>, admins_file: Option<&str>) -> Result<Moderation> {
         accounts.db.lock().tx(|g| Ok(g.conn.execute_batch(SCHEMA)?))?;
-        let m = Moderation { accounts, admins: AdminList::new(admins_file), state: Mutex::new((State::default(), f64::INFINITY)), listeners: Mutex::new(Vec::new()) };
+        let m = Moderation { accounts, admins: AdminList::new(admins_file), state: Mutex::new((State::default(), f64::INFINITY, 0.0)), listeners: Mutex::new(Vec::new()) };
         m.refresh()?;
         Ok(m)
     }
@@ -376,7 +376,7 @@ impl Moderation {
             }
         }
         let voice: HashSet<i64> = state.voice.iter().chain(&state.ban).map(|(u, _)| *u).collect();
-        *self.state.lock().unwrap() = (state, next_expiry);
+        *self.state.lock().unwrap() = (state, next_expiry, t);
         for listener in self.listeners.lock().unwrap().iter() {
             listener(voice.clone());
         }
@@ -384,8 +384,16 @@ impl Moderation {
     }
 
     fn current(&self) -> State {
-        let expired = now() >= self.state.lock().unwrap().1;
-        if expired {
+        // Also refresh on a short TTL, not only at the next expiry: a lift made
+        // outside this process (the CLI writes the database directly) must
+        // reach banned_names() and the player list, not just the DB-backed
+        // moderation page. A no-end ban has no expiry, so expiry alone never
+        // refreshed it.
+        let (next_expiry, refreshed_at) = {
+            let guard = self.state.lock().unwrap();
+            (guard.1, guard.2)
+        };
+        if now() >= next_expiry || now() - refreshed_at >= 5.0 {
             if let Err(e) = self.refresh() {
                 crate::error!("moderation refresh: {e:?}");
             }

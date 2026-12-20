@@ -1,8 +1,6 @@
 #pragma once
-// PlayStation button icons: with a PlayStation controller connected, the menus' button icons
-// (fe/ion/external/ion_sports07/platform/proxy/art/*.big) are served as PlayStation ones
-// (shared/frontend/branding_assets.cpp PlayStationButton); with any other controller, or none, the game's
-// own Xbox 360 icons stay. NHL_BUTTON_ICONS=playstation / xbox forces one or the other.
+// Controller icons use Sony artwork for PlayStation pads and Xbox artwork otherwise.
+// NHL_BUTTON_ICONS=playstation / xbox forces one or the other.
 #include <cstdint>
 #include <filesystem>
 #include <memory>

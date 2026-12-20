@@ -8,7 +8,7 @@
     <key>CFBundleName</key><string>RinkSide</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>3</string>
-    <key>CFBundleShortVersionString</key><string>0.33.11</string>
+    <key>CFBundleShortVersionString</key><string>0.33.14</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSRemovableVolumesUsageDescription</key>
     <string>RinkSide reads the game files you installed on your external drive.</string>

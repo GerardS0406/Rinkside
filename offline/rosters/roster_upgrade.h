@@ -64,4 +64,18 @@ std::optional<std::vector<uint8_t>> UpgradeRoster(const std::vector<uint8_t>& ol
                                                   const std::vector<uint8_t>& current,
                                                   std::string* why);
 
+// True when `db` has `current`'s tables and fields but some table's room differs. The game sizes some
+// tables of a roster save from the rows the roster lists, so content that adds rows changes the save
+// size: 0.33.12's jerseys (stockteamjerseys 787 -> 987 rows: room 843 -> 1043; gear colours 6000 ->
+// 6054 rows: room 6000 -> 11880) made every roster saved before it "damaged".
+// `why` (optional): on false, the first difference that rules the save out (logged at boot).
+bool IsOtherRoom(const std::vector<uint8_t>& db, const std::vector<uint8_t>& current,
+                 std::string* why = nullptr);
+
+// `old_db` on `current`'s room (the result is current.size() bytes): every table's rows as saved,
+// except the stock jersey and gear-colour tables, which are game content and come from `current`.
+// Nullopt when a table's rows do not fit (`why` says which).
+std::optional<std::vector<uint8_t>> RefitRoster(const std::vector<uint8_t>& old_db,
+                                                const std::vector<uint8_t>& current, std::string* why);
+
 }  // namespace nhl::roster_upgrade

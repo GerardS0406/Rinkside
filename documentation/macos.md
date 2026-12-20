@@ -12,6 +12,12 @@ hides the EA intro. The game uses a local cache under `cache/generated` in
 its profile. Source files in the installation stay unchanged. The shared
 arena code redraws board, ice and other arena textures as the game opens them.
 
+The Mac target uses the same hybrid icing decision and goalie interference
+rule as the PC build. CMake runs the shared goalie interference generator on
+the Metal SDK output, which uses different register and SIMD helpers. The
+generator checks the original instruction before inserting the rule. Keep the
+Windows generated file intact when rebuilding on Mac.
+
 ## Friends and invitations
 
 Sign in through **Play Online**. Both players need to be friends on RinkSide

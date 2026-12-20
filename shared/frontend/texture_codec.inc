@@ -356,6 +356,9 @@ void Encode(Bytes &t, const Layout &l, Image &img, unsigned x0, unsigned y0,
   }
 }
 
+// Native menu exports from tools/content/export_menu_logos.cjs.
+constexpr unsigned kWhiteEmblem = 10238, kWhiteWordmark = 10239,
+                   kWhiteStacked = 10240, kWhiteHorizontal = 10241;
 enum ArtId { kEmblem, kWordmark, kTitle, kZamboni, kGmConnected, kZamboniIcon };
 enum class Fit {
   kStretch, // fill the EA art's footprint exactly (roundels, spin frames)
@@ -387,6 +390,19 @@ struct Slot {
                          // left edge kept, within the clip
   bool lossless = false; // store the texture uncompressed (8888, no DXT blocks)
 };
+// The boot clouds and Play Now loading panels are light. Use the same
+// silhouette in black, preserving anti-aliased coverage at the edges.
+Image DrawSlotLogo(const Art &art, const Slot &slot, unsigned w, unsigned h) {
+  auto logo = art.Draw(w, h, slot.white);
+  if (slot.archive && (slot.fit == Fit::kSplash ||
+      std::string_view(slot.archive).starts_with("fe/ion/game/screens/playnow/loadingscreen/")) &&
+      NativeMenuThemeEnabled()) {
+    for (size_t i = 0; i < logo.rgba.size(); i += 4)
+      logo.rgba[i] = logo.rgba[i + 1] = logo.rgba[i + 2] = 0;
+  }
+  return logo;
+}
+
 constexpr const char *kPause = "fe/ion/game/components/dataviz/pausemenuheader.big",
                      *kMatchup = "fe/ion/game/components/nhlmatchuppanel.big",
                      *kScore17 = "fe/ion/game/overlays/overlay_17.big",
@@ -680,7 +696,7 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
     h = std::min(h, unsigned(w / art.aspect() + 0.5));
     x1 = x0 + w, y0 = cy - h / 2, y1 = y0 + h;
   }
-  Over(img, art.Draw(w, h, slot.white), x0 + (x1 - x0 - w) / 2, y0 + (y1 - y0 - h) / 2);
+  Over(img, DrawSlotLogo(art, slot, w, h), x0 + (x1 - x0 - w) / 2, y0 + (y1 - y0 - h) / 2);
   return {rx0, ry0, rx1, ry1};
 }
 // Rebuilds mip levels 1.. inside the region [x0, x1) x [y0, y1) (base-level

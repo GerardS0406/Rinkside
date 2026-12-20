@@ -218,6 +218,11 @@ redirector hands new sign-ins to the active slot; the old slot "drains".
   (`Slots.SetOutdated`). Those players are refused new games with the same error, and
   `Presence.SignOutListed` signs them out (a `NotifyUserSessionDisconnected` with `DUPLICATE_LOGIN`, then
   the connection is closed 2 s later) unless they are `IN_GAME`.
+  Rust Blaze also refuses to let anyone join or be matched into a game that has an outdated member
+  (`outdated_member` in `components/game_manager.rs`, used by `joinGame` and the matchmaking open-game fill;
+  log `<name>: joinGame <id> refused (member <old> is outdated)`). A player who stays in a match across a
+  release is not signed out until it ends, so without this his game stayed open to updated players, a mixed
+  lobby. Conformance `outdated` section: "joining a match whose host is outdated is refused".
 - **Admin bans and chat mutes:** the same reply lists `"chat_muted"` and `"banned"` (lower-case names; the match
   server's `Moderation`, see [matchserver.md](matchserver.md)), kept in `Moderation.cs` (Rust: `Server.chat_muted`,
   `Server.banned`, set in `state/presence.rs` `listed`). A reply without them mutes and bans nobody. The lists

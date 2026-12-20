@@ -23,6 +23,7 @@ pub const ALL: &[Check] = &[
     Check { name: "managed-cli", run: cli::managed, slow: false },
     Check { name: "standalone-cli", run: cli::standalone, slow: false },
     Check { name: "framing", run: protocol::framing, slow: false },
+    Check { name: "lobby-messages", run: protocol::lobby_messages, slow: false },
     Check { name: "reliable", run: protocol::reliable, slow: false },
     Check { name: "rounds", run: protocol::rounds, slow: false },
     Check { name: "catch-up", run: protocol::catch_up, slow: false },

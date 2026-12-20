@@ -10,7 +10,7 @@ use std::time::Duration;
 use blaze_proto::types::*;
 use blaze_proto::{Message, Struct};
 
-use crate::components::game_manager::{refuse_new_game, signed_in};
+use crate::components::game_manager::{outdated_member, refuse_new_game, signed_in};
 use crate::log::{log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_SYSTEM};
 use crate::net::Conn;
@@ -190,7 +190,7 @@ fn join_open_games(srv: &Arc<Server>, gm: &mut Gm) {
     let mut i = 0;
     while i < gm.queue.len() {
         let q = &gm.queue[i];
-        let open = q.player.conn.is_open().then(|| gm.games.values().find(|g| open_for(gm, g, q, &reserved)).map(Game::id)).flatten();
+        let open = q.player.conn.is_open().then(|| gm.games.values().find(|g| open_for(srv, gm, g, q, &reserved)).map(Game::id)).flatten();
         let Some(id) = open else {
             i += 1;
             continue;
@@ -202,9 +202,9 @@ fn join_open_games(srv: &Arc<Server>, gm: &mut Gm) {
     }
 }
 
-fn open_for(gm: &Gm, g: &Game, q: &Queued, reserved: &HashMap<u64, usize>) -> bool {
+fn open_for(srv: &Server, gm: &Gm, g: &Game, q: &Queued, reserved: &HashMap<u64, usize>) -> bool {
     let d = &g.data;
-    if d.game_settings.0 & GameSettings::OpenToMatchmaking.0 == 0 || !lobby(d.game_state) {
+    if d.game_settings.0 & GameSettings::OpenToMatchmaking.0 == 0 || !lobby(d.game_state) || outdated_member(srv, g).is_some() {
         return false;
     }
     // A club game is its two clubs' lobbies, never open to a third.

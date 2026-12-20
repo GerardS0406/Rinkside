@@ -3,7 +3,7 @@
 # NHL_BUTTON_ICONS=xbox, then without it (the controllers Windows lists decide; the answer is logged). Each launch goes to the first menu (A at the language picker, START from
 # the legal screen on), screenshots it, then presses BACK (the menus' Help popup, which shows most
 # of the button icons) and screenshots that. The PlayStation launch must log a redrawn icon for
-# the face buttons and serve no icon it could not redraw; the Xbox launch must redraw none; the automatic launch must have looked for the controller.
+# the face buttons and serve no icon it could not redraw. Xbox must use its own glyphs.
 #
 #   powershell -File tools\e2e\ps_button_icons.ps1 -GameRoot <game> -Dir <run dir>
 #     -Exe <path>   build to test (default: the dev build)
@@ -72,7 +72,8 @@ function Boot([string]$tag, [string]$icons) {
     $kept = @([regex]::Matches($text, "\[ps-buttons\] (\w+): (no lettering found, )?kept") | ForEach-Object { $_.Groups[1].Value })
     $answer = ([regex]::Match($text, "\[ps-buttons\] [^\r\n]*(PlayStation button icons|no PlayStation controller[^\r\n]*)")).Value
     Write-Host "[ps-buttons] $tag menu=$menu redrawn=$($redrawn -join ',') kept=$($kept -join ',') $answer"
-    return @{ menu = $menu; redrawn = $redrawn; kept = $kept; asked = [bool]$answer; answer = $answer }
+    $xboxIcons = @([regex]::Matches($text, "\[ps-buttons\] (\w+): Xbox icon") | ForEach-Object { $_.Groups[1].Value })
+    return @{ menu = $menu; redrawn = $redrawn; xboxIcons = $xboxIcons; kept = $kept; asked = [bool]$answer; answer = $answer }
 }
 if ($Lock) {
     $end = (Get-Date).AddMinutes(30)
@@ -97,7 +98,8 @@ $checks = @(
     @("PlayStation launch redrew the A button (cross)", ($ps.redrawn -contains "a")),
     @("PlayStation launch kept no icon it meant to redraw", ($ps.kept.Count -eq 0), ($ps.kept -join ",")),
     @("Xbox launch reached the menu", $xbox.menu),
-    @("Xbox launch redrew no icon", ($xbox.redrawn.Count -eq 0), ($xbox.redrawn -join ",")),
+    @("Xbox launch used no PlayStation icons", ($xbox.redrawn.Count -eq 0), ($xbox.redrawn -join ",")),
+    @("Xbox A artwork follows the native theme", (($xbox.xboxIcons -contains "a") -eq ($env:NHL_NATIVE_MENU_THEME -ne "0"))),
     @("automatic launch looked for a PlayStation controller", $auto.asked, $auto.answer)
 )
 $ok = $true

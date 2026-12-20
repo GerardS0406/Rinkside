@@ -458,15 +458,20 @@ class LooseTreeEntry final : public fs::Entry {
         return X_STATUS_SUCCESS;
       }
     }
-    // A PlayStation controller: the menus' button icons served as PlayStation ones
-    // (shared/input/ps_buttons.cpp). A redrawn icon is larger than the file on disk, and the game
+    // A redrawn icon or logo is larger than the file on disk, and the game
     // reads as many bytes as the entry's size says (with the disk's size it read a cut
     // archive and the front end stopped loading), so the entry takes the served size, and
     // the disk's again when the game's own icon is served.
-    if (auto ps = nhl::ps_buttons::Serve(path(), host_)) {
+    auto art = nhl::ps_buttons::Serve(path(), host_);
+    if (!art && EndsWithCi(name_, ".big") &&
+        (StartsWithCi(path(), "fe\\ion\\artassets\\teamlogos") ||
+         StartsWithCi(path(), "fe\\ion\\artassets\\leaguelogos") ||
+         StartsWithCi(path(), "fe\\ion\\artassets\\divisionlogos")))
+      art = nhl::branding::MenuLogo(path(), host_);
+    if (art) {
       if (!disk_size_) disk_size_ = size_;
-      size_ = allocation_size_ = ps->size();
-      *out_file = new MemFile(desired_access, this, ps);
+      size_ = allocation_size_ = art->size();
+      *out_file = new MemFile(desired_access, this, art);
       return X_STATUS_SUCCESS;
     }
     if (disk_size_) size_ = allocation_size_ = *disk_size_;

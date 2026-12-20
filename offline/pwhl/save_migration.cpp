@@ -53,7 +53,9 @@ void ConvertSavesForPwhl(PPCContext& ctx, uint8_t* base) {
     const uint32_t n = guest(sub_82BB6E18, size, capacity);
     return n && n <= capacity ? std::vector<uint8_t>(base + out, base + out + n) : std::vector<uint8_t>();
   };
-  if (const int n = nhl::pwhl::ConvertSaves(inflate, deflate))
+  const auto current = nhl::rosters::ExportRosterSave(ctx, base);
+  const uint32_t roster_section = current.empty() ? 0 : uint32_t(current.size()) + 4;
+  if (const int n = nhl::pwhl::ConvertSaves(inflate, deflate, roster_section))
     REXLOG_INFO("[pwhl] {} save(s) converted to the PWHL layout", n);
 }
 }  // namespace nhl::saves

@@ -2,9 +2,9 @@ import Foundation
 import CryptoKit
 import IOKit
 
-// Gameplay release from upstream tag v0.33.11. This is separate from the
+// Gameplay release from upstream tag v0.33.14. This is separate from the
 // bundle build number. Never infer the local version from a remote response.
-let rinkSideRelease = "0.33.11"
+let rinkSideRelease = "0.33.14"
 let community = URL(string: "https://play.zamboni.gg")!
 
 struct ServiceError: LocalizedError {
