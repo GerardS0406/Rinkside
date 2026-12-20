@@ -558,7 +558,11 @@ void MoveOwnIndex(uint8_t* base, uint32_t to, const char* why) {
 uint32_t FeedCount(uint32_t qm_count) { return g_frozen >= 0 ? uint32_t(g_frozen) : qm_count; }
 
 void JoinerStart(PPCContext& ctx, uint8_t* base) {
-  if (!g_join.self || g_playing) return;
+  // The relay places a joiner only after its copy said it is live ('J', g_ready_sent): a slot
+  // that appears before then is someone else's. Run r24 2026-12-20: Player4, announced for the
+  // seat a quitter left, replayed from the faceoff where the quitter had entered, took that
+  // entry for its own, and never told the relay it was live.
+  if (!g_join.self || g_playing || !g_ready_sent) return;
   const uint32_t qm = Qm(base), local = REX_LOAD_U32(kNhlLocal);
   if (!qm || !local) return;
   const uint32_t count = REX_LOAD_U32(qm + kQmCount);

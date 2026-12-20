@@ -64,7 +64,7 @@ impl super::Handle {
 
 impl Dedicated {
     fn free_slot(&self) -> Option<u8> {
-        self.players.iter().position(|p| p.is_none()).map(|i| i as u8)
+        (0..self.players.len()).find(|&i| self.players[i].is_none() && !self.left_in_match[i]).map(|i| i as u8)
     }
 
     pub(super) fn check_promotion(&mut self) {
@@ -147,6 +147,9 @@ impl Dedicated {
             p
         };
         o.promoted.store(true, Ordering::SeqCst);
+        if let Some(stream) = &self.stream {
+            stream.note_entry();
+        }
         self.players[slot as usize] = Some(player);
         self.sync_dir();
         self.event("join", Some(slot), None, Some(Obj::new().str("promoted", &o.name).done()));

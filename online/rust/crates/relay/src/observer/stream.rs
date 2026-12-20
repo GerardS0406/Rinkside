@@ -188,6 +188,10 @@ pub struct ObserverStream {
     wake: (Mutex<bool>, Condvar),
     snaps: Mutex<VecDeque<(Vec<u8>, String)>>,
     latest_snap: Mutex<Option<(u32, Arc<Vec<u8>>)>>,
+    /// A spectator took a position since the newest checkpoint (note_entry). A copy that starts
+    /// from that checkpoint would replay the entry without knowing whose it is (no RSJOIN for it:
+    /// run r24 2026-12-20), so a new observer waits for the next one (serve).
+    entry_since_snap: AtomicBool,
     agreements: Mutex<Vec<Arc<Mutex<Agreement>>>>,
     compare: Mutex<Compare>,
     spill_path: PathBuf,
@@ -233,6 +237,7 @@ impl ObserverStream {
             wake: (Mutex::new(false), Condvar::new()),
             snaps: Mutex::default(),
             latest_snap: Mutex::new(None),
+            entry_since_snap: AtomicBool::new(false),
             agreements: Mutex::default(),
             compare: Mutex::default(),
             spill_path,
@@ -348,11 +353,17 @@ impl ObserverStream {
         frame.extend_from_slice(cp);
         self.append(&frame);
         *self.latest_snap.lock().unwrap() = Some((x, Arc::new(frame)));
+        self.entry_since_snap.store(false, Ordering::SeqCst);
         self.snaps_appended.fetch_add(1, Ordering::SeqCst);
         crate::log!(Level::Info, "Observers: faceoff checkpoint for record {x} ({} bytes)", cp.len());
         if let Some(t) = &self.ticklog {
             t.write(Obj::new().str("k", "observer").str("ev", "snap").int("x", x).int("bytes", cp.len() as i64));
         }
+    }
+
+    /// A spectator became a player (Dedicated::promote).
+    pub fn note_entry(&self) {
+        self.entry_since_snap.store(true, Ordering::SeqCst);
     }
 
     /// One input round, as built for the players' CombinedInputs (tick thread).
@@ -543,6 +554,22 @@ impl ObserverStream {
         }
         // OK first on the stream, then the newest checkpoint, so a joiner knows where to start.
         let _ = tcp.write_all(b"OK\n");
+        // Blaze signs the observer in only once it hears of the hello, so before any wait.
+        if let Some(h) = &self.on_hello {
+            h(&name, peer);
+        }
+        // A position was taken since the newest checkpoint: wait for the next one (the game's
+        // setup waits 180 s; after HOLD_MAX_MS it starts from the old one as before).
+        const HOLD_MAX_MS: u64 = 150_000;
+        let held = Instant::now();
+        if self.entry_since_snap.load(Ordering::SeqCst) {
+            crate::log!(Level::Info, "Observer {name} waits for the next faceoff checkpoint (a position was taken since the last)");
+            while self.entry_since_snap.load(Ordering::SeqCst) && !self.closed.load(Ordering::SeqCst)
+                && !self.revoked.lock().unwrap().contains(&name) && (held.elapsed().as_millis() as u64) < HOLD_MAX_MS {
+                thread::sleep(Duration::from_millis(250));
+            }
+            crate::log!(Level::Info, "Observer {name} starts after {} ms", held.elapsed().as_millis());
+        }
         let snap = self.latest_snap.lock().unwrap().as_ref().map(|s| s.1.clone());
         if let Some(snap) = snap {
             let _ = tcp.write_all(&snap);
@@ -579,9 +606,6 @@ impl ObserverStream {
         crate::log!(Level::Info, "Observer {o} joined ({} bytes to catch up)", self.published.load(Ordering::SeqCst));
         if let Some(t) = &self.ticklog {
             t.write(Obj::new().str("k", "observer").str("ev", "join").str("name", &name));
-        }
-        if let Some(h) = &self.on_hello {
-            h(&name, peer);
         }
         self.set_wake();
         // After the hello its game sends 'J' once it plays live, and 'S', a length (<= 16) and a

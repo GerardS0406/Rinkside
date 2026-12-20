@@ -102,6 +102,8 @@
 #                      chooser opens in the match). Blaze needs joins on (-Env RINKSIDE_TEST_SEAT=Nobody:H:RW).
 #                      -JoinPassword sends a lobby password; -JoinRefused <text> expects the server to
 #                      refuse with that text (and Player3 never to play).
+#   -RejoinAfterQuit   with -JoinSeat <seat> and -JoinerQuitAfter: a fourth copy (Player4) presses Join
+#                      for the quitter's seat once the lobby list shows it open again (checked).
 #   -SecondJoiner <seat> with -JoinSeat: a fourth copy (Player4) presses Join for <seat> at the same
 #                      moment as Player3 ("any" for the chooser). The same seat as -JoinSeat: exactly
 #                      one gets it, the other's chooser opens by itself and the rig takes its first
@@ -169,6 +171,7 @@ param(
     [string]$JoinPassword = "",
     [string]$JoinRefused = "",
     [string]$SecondJoiner = "",
+    [switch]$RejoinAfterQuit,
     [switch]$ThreeOnThree,
     [switch]$JoinerStrategy,
     [int]$JoinerQuitAfter = -1,
@@ -216,7 +219,7 @@ $gated = -not ($Versus -or $ClassicMenu)
 # landed on Online Versus's quick match (run custom-debug-2026-11-27\relay-versus).
 $gatedMenu = -not $ClassicMenu
 $watch = $WatchAt -ge 0
-$copies = if ($watch -and $SecondJoiner) { 1, 2, 3, 4 } elseif ($watch -or $JoinerInvite -or $SessionGrid) { 1, 2, 3 } else { 1, 2 }
+$copies = if ($watch -and ($SecondJoiner -or $RejoinAfterQuit)) { 1, 2, 3, 4 } elseif ($watch -or $JoinerInvite -or $SessionGrid) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
 # -ObserverJoinAt, then catches up: 60 s of play would end before it is live.
 if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 180 }
@@ -363,6 +366,7 @@ $obsStarted = $false
 $joinAnswer = ""
 $joinAnswer4 = ""
 $probeWrong = ""; $probeNone = ""
+$rejoinSent = $false; $rejoinPolled = -99; $reopenedAt = -1
 $reoffered = @{ 3 = $false; 4 = $false }
 $stratSent = $false
 $joinNoticeShot = $false
@@ -379,7 +383,7 @@ $pmSent = $false
 $p3MenuAt = -1
 $p4MenuAt = -1
 function P3ToMenu {
-    if ($SecondJoiner -and $p4MenuAt -lt 0 -and (Blaze "Player4: logged in")) {
+    if (($SecondJoiner -or $RejoinAfterQuit) -and $p4MenuAt -lt 0 -and (Blaze "Player4: logged in")) {
         Send 4 @("wait 8000", "shot p_04_main")
         $script:p4MenuAt = $clock.Elapsed.TotalSeconds
     }
@@ -424,6 +428,19 @@ function JoinerQuit {
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         $script:quitDone = $true
         Say "Player3's game killed mid-match ($JoinerQuitAfter s after it played)"
+    }
+    # -RejoinAfterQuit: the lobby list shows the seat open again, then Player4 takes it.
+    if ($RejoinAfterQuit -and $quitDone -and -not $rejoinSent -and $clock.Elapsed.TotalSeconds - $rejoinPolled -ge 3) {
+        $script:rejoinPolled = $clock.Elapsed.TotalSeconds
+        $game = (LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "game (\d+): play started").Groups[1].Value
+        try { $list = Invoke-RestMethod "http://127.0.0.1:8470/api/lobbies" -TimeoutSec 5 } catch { return }
+        $g = @($list.games | Where-Object { "$($_.id)" -eq $game }) | Select-Object -First 1
+        if ($g -and @($g.join.open) -contains $JoinSeat) {
+            $script:reopenedAt = $clock.Elapsed.TotalSeconds
+            $script:joinAnswer4 = JoinAs "Player4" $game $JoinSeat
+            $script:rejoinSent = $true
+            Say "the lobby list shows $JoinSeat open again: Player4 pressed Join ($joinAnswer4)"
+        }
     }
 }
 # The joiners playing now (-ToEnd sends them the players' moves, intermission A presses included).
@@ -1582,6 +1599,10 @@ try {
     if ($watch -and $JoinSeat -and $FriendsOnly) {
         Verdict "a stranger is refused" ($probeWrong -like "refused*only friends*") $probeWrong
         Verdict "the match was friends only" ([bool](Blaze "friends only \(RINKSIDE_TEST_FRIENDS_ONLY\)"))
+    }
+    if ($watch -and $RejoinAfterQuit) {
+        Verdict "the quitter's position $JoinSeat reopened in the lobby list" ($reopenedAt -ge 0) $(if ($reopenedAt -ge 0) { "at $([int]$reopenedAt) s" })
+        Verdict "Player4 took the quitter's position $JoinSeat" ([bool](Blaze "player=@?Player4 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")) $joinAnswer4
     }
     if ($watch -and $JoinRefused) {
         Verdict "the server refused Player3's join ($JoinRefused)" ($joinAnswer -like "refused*$JoinRefused*") $joinAnswer
