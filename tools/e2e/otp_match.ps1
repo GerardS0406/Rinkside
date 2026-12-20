@@ -404,9 +404,10 @@ function JoinAs([string]$name, [string]$game, [string]$seat, [string]$password =
     }
 }
 # -SecondJoiner: the joiner whose position went to the other gets the chooser; it takes the first open one.
+# -JoinSeat any: the chooser opens for the one joiner too (run r22: nobody confirmed it).
 function Reoffer {
     foreach ($n in 3, 4) {
-        if ($SecondJoiner -and -not $reoffered[$n] -and (Has (Join-Path $ol "p$n/nhllegacy_p$n.log") "\[seat\] (the position asked for went to someone else|joined from the lobby list: choosing)")) {
+        if (($SecondJoiner -or $JoinSeat -eq "any") -and -not $reoffered[$n] -and (Has (Join-Path $ol "p$n/nhllegacy_p$n.log") "\[seat\] (the position asked for went to someone else|joined from the lobby list: choosing)")) {
             $script:reoffered[$n] = $true
             Send $n @("wait 1500", "shot p$($n)_reoffer", "A", "wait 1500", "shot p$($n)_reoffer_asked")
             Say "Player$n lost its position to the other joiner: takes the chooser's first open one"
@@ -1361,7 +1362,7 @@ try {
         $script:feedQ[$n] = @($plan + @("shot p_10_end", "mark done"))
     }
     $playStart = $clock.Elapsed.TotalSeconds
-    Until "the end of play" ([int]($Seconds * 1.5) + 60) {   # intermissions hold the moves (Feed)
+    Until "the end of play" ($Seconds * 2 + 120) {   # intermissions hold the moves (Feed)
         if ($Observer -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $ObserverJoinAt) { StartObserver }
         P3ToMenu
         if ($watch -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and
