@@ -24,6 +24,9 @@
 // is inherently guest-paced because we only swap pixels at publish time.
 
 #include "shared/media/vp6_bridge.h"
+#include "shared/media/broadcast_wipe.h"
+#include "shared/frontend/branding.h"
+#include "offline/mods/mods.h"
 
 #include <atomic>
 #include <cstdint>
@@ -44,8 +47,42 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include "shared/media/broadcast_caption.h"
 
 namespace {
+
+std::mutex recap_mutex;
+std::string recap_lines;
+uint64_t recap_until = 0;
+
+struct Wipe {
+  const char* path;
+  unsigned bytes, frames, width, height;
+};
+
+// Match the Classic pack, including its alpha track and movie length.
+// Other movies and user replacements keep the normal decode path.
+const Wipe* ClassicWipe(std::string host) {
+  static constexpr Wipe movies[] = {
+      {"rendering/transition/transition_eas.vp6", 2636704, 50, 1024, 512},
+      {"rendering/transition/transition_replayin.vp6", 2400836, 45, 1024, 512},
+      {"rendering/transition/transition_replayout.vp6", 1435884, 27, 1024, 512},
+      {"fe/movies/ntsc/replaywipe.vp6", 4986052, 51, 1280, 720},
+  };
+  if (!nhl::branding::NativeMenuThemeEnabled()) return nullptr;
+  std::replace(host.begin(), host.end(), '\\', '/');
+  for (const auto& m : movies) {
+    const auto n = std::strlen(m.path);
+    if (host.size() <= n || host[host.size()-n-1] != '/' ||
+        _stricmp(host.c_str()+host.size()-n, m.path) || nhl::mods::Provides(m.path)) continue;
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (GetFileAttributesExA(host.c_str(), GetFileExInfoStandard, &info) &&
+        !info.nFileSizeHigh && info.nFileSizeLow == m.bytes) return &m;
+  }
+  return nullptr;
+}
+
+std::atomic<ULONGLONG> wipe_until{0};
 
 bool BridgeOn() {
   // Default ON: the recompiled decoder's IDCT bug corrupts every bright
@@ -75,6 +112,7 @@ struct BridgeState {
   std::mutex m;
   std::condition_variable cv;
   std::string host_path;   // current movie file on host
+  const Wipe* wipe = nullptr;
   HANDLE proc = nullptr;   // ffmpeg child
   HANDLE pipe_rd = nullptr;
   std::thread reader;
@@ -88,6 +126,7 @@ struct BridgeState {
   std::atomic<bool> eof{false};
   std::atomic<bool> reader_stop{false};
   uint64_t frames_served = 0;
+  rinkside::wipe::Caption caption;
   // Guest frames published after the (re)start before ffmpeg delivered its
   // first frame. The guest's audio kept going through them, so that many
   // host frames are dropped once they arrive: host frame N on guest frame N.
@@ -146,6 +185,8 @@ void ReaderThread(HANDLE pipe_rd) {
 
 void StopMovie() {
   BridgeState& s = S();
+  s.wipe = nullptr;
+  wipe_until = 0;
   s.reader_stop.store(true);
   s.cv.notify_all();
   if (s.pipe_rd) CancelIoEx(s.pipe_rd, nullptr);
@@ -319,12 +360,30 @@ static void MaybeStartFromEnv(const char* who) {
     S().host_path = host;
     return;
   }
+  if (const auto* wipe = ClassicWipe(host)) {
+    StopMovie();
+    S().host_path = host;
+    S().wipe = wipe;
+    S().frames_served = 0;
+    return;
+  }
   StartMovie(host);
+}
+
+void BroadcastRecap(std::string_view lines) {
+  std::lock_guard lock(recap_mutex);
+  recap_lines.assign(lines);
+  recap_until = GetTickCount64() + 120;
+}
+
+bool BroadcastWipeActive() {
+  return GetTickCount64() < wipe_until.load(std::memory_order_relaxed);
 }
 
 void Vp6BridgeOnMovieSetup() {
   if (!BridgeOn()) return;
   MaybeStartFromEnv("setup");
+  if (S().wipe) S().frames_served = 0;
 }
 
 void Vp6BridgePublish(uint8_t* y, uint8_t* u, uint8_t* v, uint32_t w,
@@ -332,6 +391,26 @@ void Vp6BridgePublish(uint8_t* y, uint8_t* u, uint8_t* v, uint32_t w,
   if (!BridgeOn()) return;
   MaybeStartFromEnv("publish");
   BridgeState& s = S();
+  if (const auto* clip = s.wipe) {
+    if (!y || w != clip->width || h != clip->height || y_pitch < w || c_pitch < w/2) return;
+    const auto frame = s.frames_served++ % clip->frames;
+    // A short lease restores native captions even if playback is skipped.
+    wipe_until = frame + 2 < clip->frames ? GetTickCount64() + 100 : 0;
+    // Allow the overlay to catch up while the shutters open. Once chosen,
+    // keep the title steady even if the native card fades or changes.
+    if (!frame) s.caption = {};
+    if (frame * 4 < clip->frames && s.caption.alpha.empty()) {
+      std::string lines;
+      {
+        std::lock_guard lock(recap_mutex);
+        if (GetTickCount64() < recap_until) lines = recap_lines;
+      }
+      if (!lines.empty()) s.caption = rinkside::wipe::MakeCaption(lines, w, h);
+    }
+    rinkside::wipe::Draw(y, u, v, w, h, y_pitch, c_pitch, float(frame) / (clip->frames - 1),
+                         s.caption.alpha.empty() ? nullptr : &s.caption);
+    return;
+  }
   if (!s.proc) return;
   const size_t ysz = size_t(w) * h;
   const size_t csz = size_t(w / 2) * (h / 2);

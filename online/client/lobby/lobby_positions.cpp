@@ -61,6 +61,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/social/chat.h"
 #include "shared/input/ps_buttons.h"
+#include "shared/media/vp6_bridge.h"
 #include <atomic>
 #include <charconv>
 #include "online/client/network/online.h"
@@ -253,6 +254,8 @@ int64_t BoardTime() {
 }
 
 void RoomTrace(std::string_view line) {
+  if (line.starts_with("recap ")) { BroadcastRecap(line.substr(6)); return; }
+  if (line == "?wipe") { g_reply = BroadcastWipeActive(); return; }
   if (line == "?sony") { g_reply = nhl::ps_buttons::PlayStationPad(); return; }
   if (line.starts_with("board ")) {
     line.remove_prefix(6);

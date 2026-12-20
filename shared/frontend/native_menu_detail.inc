@@ -83,4 +83,3 @@ Bytes LogoArt(const Bytes &original) {
   DoubleQuad(entries, tex, {shape});
   return Repack(original, entries);
 }
-

@@ -652,6 +652,10 @@ The same window opens at `sub_83621610`, the screenshot resolve, for the EASHL p
 
 ## 16. `shared/media/vp6_bridge.h/.cpp`
 
+For the four supported Classic [replay transitions](broadcast-overlays.md#replay-transitions),
+the native theme draws each frame directly and pauses caption visibility
+while the wipe covers the picture. The following decoder path handles other movies.
+
 Replaces the decoded pixels of VP6 menu movies with frames decoded by ffmpeg on the host, because the recompiled VP6 decoder has an unfixed VMX128 float IDCT bug (green/black striping; `documentation/archive/vp6-fork-investigation.md`). On by default; `NHL_VP6_BRIDGE=0` turns it off. Falls back to guest frames if ffmpeg or the loose movie files are missing.
 - Input: the host path in env `NHL_VP6_LAST_OPEN_HOST` (set by `LooseTreeDevice` on each `.vp6` open) is used first; otherwise the guest path the SDK's `NtCreateFile` exports in `NHL_VP6_LAST_OPEN`; `Vp6BridgeOnMovieSetup()` (called from the movie-setup hook `sub_8277ABB8` in `shared/media/vp6_hooks.cpp`) maps it to a host file under `--game_data_root` and spawns `ffmpeg.exe` (PATH or `NHL_VP6_FFMPEG`) with raw yuv420p to a pipe; a reader thread buffers frames (bounded); respawned at EOF so looping movies keep playing.
 - Output: `Vp6BridgePublish(y, u, v, w, h, y_pitch, c_pitch)` (called from the plane-publish hook `sub_8277CC98` after the guest copy) overwrites the ring slot's planes with the next frame, rows written bottom-up (the ring renders flipped). Audio untouched. Log file `vp6_bridge.txt`.

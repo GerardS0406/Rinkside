@@ -23,3 +23,8 @@ for (const [suffix, width] of [['', 1024], ['-wordmark', 2048], ['-horizontal', 
   fs.writeFileSync(base + '-white.svg', svg);
   fs.writeFileSync(base + '-white.png', image.asPng());
 }
+
+for (const name of ['whistle', 'offside', 'icing']) {
+  const base = path.join(root, 'broadcast-' + name);
+  fs.writeFileSync(base + '.png', new Resvg(fs.readFileSync(base + '.svg')).render().asPng());
+}

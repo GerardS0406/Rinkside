@@ -48,6 +48,73 @@ Our startup patches still go on top at every launch, because `branding_assets.cp
 the RinkSide logo redraws (`kSlots`, `kScore*`) and the spectating tag on `overlay_0` / `overlay_27`
 ([../online/spectating.md](../online/spectating.md)).
 
+## Native RinkSide artwork
+
+With the native theme enabled, [broadcast_art.inc](../../shared/frontend/broadcast_art.inc)
+styles the cached movies after the EA logo pass and before the spectator tag is added.
+The client leaves the installed roster pack alone. Movies without the corresponding
+Classic clip and files supplied by user mods keep their own presentation.
+
+- The regular and shootout clocks load a white RinkSide emblem inside their respective
+  scorebug clips. The matchup, replay and intermission marks use a 1024 × 256 texture
+  with a corrected horizontal texture transform. The recap uses the round emblem.
+- Overlay 26 uses the red emblem for WaitingForUser. Overlays 32 and 34 use a whistle
+  for the default warning, including delayed penalties. The existing scripts still
+  select offside, icing and face-off by message. The 512 × 512 texture keeps the league
+  crest in its original quadrant and contains three 256 × 256 icon cells.
+- The translucent offset copies of scoreboard and call text are hidden. The original
+  fields still receive the clock, scores and localized messages.
+- In the Classic scorebug, a red header names the team on the power play.
+  The original strength logic can substitute 5 ON 3 or 4 ON 3 for POWER PLAY.
+  The countdown sits below the header, separate from shots on goal. Both
+  directions of the shots column animation use the wider panel's edge.
+  The two team branches replace only their color assignments. The game still
+  computes the advantage, remaining time and shot totals.
+
+The in-place power-play edits depend on the unpacked Apt data in entry 0 of
+`overlay_0.big`. A different revision keeps its own layout. Before updating
+the revision guard, disassemble the new movie with `tools/re/apt_disasm.py --raw`
+and remap the team branches, string addresses, rail endpoints and text sizing.
+Check home, away, two-man advantages, equal strength and penalty expiry.
+
+Edit the SVGs under `shared/assets/branding` and run `node tools/content/export_menu_logos.cjs`
+with `@resvg/resvg-js` 2.6.2 available to refresh the embedded PNGs.
+Set `NHL_NATIVE_MENU_THEME=0` before launch to compare the pack's original styling.
+
+## Replay transitions
+
+The [VP6 bridge](../../shared/media/vp6_bridge.cpp) recognizes the Classic roster
+and art pack versions of `replaywipe.vp6`, `transition_eas.vp6`,
+`transition_replayin.vp6` and `transition_replayout.vp6` by path and size.
+[The wipe renderer](../../shared/media/broadcast_wipe.h) draws a white RinkSide
+emblem on a dark puck between moving red panels. It renders directly into
+the guest's YUV planes, without a second
+compression step or a baked-in replay title. The game's alpha track still
+reveals the live picture. Its timing and audio are unchanged. The two frame
+sizes are 1280 × 720 and 1024 × 512, both displayed at 16:9.
+
+For highlights, the Classic recap movie reports its live `rsRecap.heading.line.text`
+and `rsRecap.copy.line.text` through `RSgrid:recap ` while its alpha is positive.
+The bridge clears this input on fade-out and expires it after 120 ms without
+an update. Each wipe starts fresh and accepts a caption during its first quarter.
+The [caption renderer](../../shared/media/broadcast_caption.h) fits those lines
+to the center in Barlow Condensed and Archivo, replacing the puck and emblem
+for the rest of the wipe. A lone line is centered. The panels stay open longer
+without extending the movie. Empty fields keep the standard logo version.
+Text arriving after the cutoff stays on the native card when the wipe clears.
+
+The recap, replay, intermission, goal and stat movies use a sibling clip to
+hide their Classic graphics during a wipe. The clip checks `RSgrid:?wipe` via
+the synchronous Apt reply path. Only visibility changes, so the original
+animation and data updates continue. The flag clears at the tail of the mask
+and expires after 100 ms without a published frame if a replay is skipped.
+
+User mods, other movie revisions and the separate opening video keep the
+standard decoder. Check the dimensions, mask and frame counts before adding
+a new pack revision. To check in a match, watch a goal replay both through
+the end and with a skip, then check the period-break highlights and confirm
+the recap reappears when the puck clears.
+
 ## Test: `tools/e2e/broadcast_check.ps1`
 
 ```powershell

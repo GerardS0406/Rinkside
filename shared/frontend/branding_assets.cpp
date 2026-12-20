@@ -625,6 +625,7 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 #include "shared/frontend/menu_speed_assets.inc"
 #include "shared/frontend/native_menu_theme.inc"
 #include "online/client/lobby/coop_versus_assets.inc"
+#include "shared/frontend/broadcast_art.inc"
 #include "shared/frontend/welcome_screen_assets.inc"
 
 #include "online/client/lobby/lobby_menu_assets.inc"
@@ -761,6 +762,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     REXLOG_WARN("[branding] menu EA logos kept: {}", e.what());
   }
   if (!native_menu::Prepare(root, cache)) complete = false;
+  if (!broadcast::Prepare(root, cache)) complete = false;
   // After the menu logos: the scorebugs' logos were redrawn into the generated copies.
   PrepareSpectateAssets(root, cache);
   PrepareMenuSpeedAssets(root, cache);
