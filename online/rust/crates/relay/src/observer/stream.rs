@@ -108,6 +108,8 @@ pub struct Observer {
     /// Took a position in the match (Dedicated::promote): its game's connection is a player's
     /// now; its stream goes on.
     pub promoted: AtomicBool,
+    /// Waits for the next checkpoint (entry_since_snap): nothing is sent to it yet.
+    pub held: AtomicBool,
     socket: TcpStream,
     joined_ms: i64,
     gone_why: Mutex<Option<String>>,
@@ -553,26 +555,16 @@ impl ObserverStream {
             return refuse(&mut tcp, peer, why);
         }
         // OK first on the stream, then the newest checkpoint, so a joiner knows where to start.
+        // A position was taken since that checkpoint: the observer is held (no checkpoint, lobby
+        // or frames) until the next one, which then reaches it in the log (fan_out).
         let _ = tcp.write_all(b"OK\n");
-        // Blaze signs the observer in only once it hears of the hello, so before any wait.
-        if let Some(h) = &self.on_hello {
-            h(&name, peer);
-        }
-        // A position was taken since the newest checkpoint: wait for the next one (the game's
-        // setup waits 180 s; after HOLD_MAX_MS it starts from the old one as before).
-        const HOLD_MAX_MS: u64 = 150_000;
-        let held = Instant::now();
-        if self.entry_since_snap.load(Ordering::SeqCst) {
-            crate::log!(Level::Info, "Observer {name} waits for the next faceoff checkpoint (a position was taken since the last)");
-            while self.entry_since_snap.load(Ordering::SeqCst) && !self.closed.load(Ordering::SeqCst)
-                && !self.revoked.lock().unwrap().contains(&name) && (held.elapsed().as_millis() as u64) < HOLD_MAX_MS {
-                thread::sleep(Duration::from_millis(250));
-            }
-            crate::log!(Level::Info, "Observer {name} starts after {} ms", held.elapsed().as_millis());
-        }
+        let held = self.entry_since_snap.load(Ordering::SeqCst);
         let snap = self.latest_snap.lock().unwrap().as_ref().map(|s| s.1.clone());
-        if let Some(snap) = snap {
+        if let (Some(snap), false) = (snap, held) {
             let _ = tcp.write_all(&snap);
+        }
+        if held {
+            crate::log!(Level::Info, "Observer {name} waits for the next faceoff checkpoint (a position was taken since the last)");
         }
         let Ok(socket) = tcp.try_clone() else { return };
         let _ = socket.set_nonblocking(true); // the fan-out never waits on a full socket
@@ -583,6 +575,7 @@ impl ObserverStream {
             lobby_ready: AtomicBool::new(false),
             join_ready: AtomicBool::new(false),
             promoted: AtomicBool::new(false),
+            held: AtomicBool::new(held),
             socket,
             joined_ms: self.clock.ms(),
             gone_why: Mutex::new(None),
@@ -606,6 +599,9 @@ impl ObserverStream {
         crate::log!(Level::Info, "Observer {o} joined ({} bytes to catch up)", self.published.load(Ordering::SeqCst));
         if let Some(t) = &self.ticklog {
             t.write(Obj::new().str("k", "observer").str("ev", "join").str("name", &name));
+        }
+        if let Some(h) = &self.on_hello {
+            h(&name, peer);
         }
         self.set_wake();
         // After the hello its game sends 'J' once it plays live, and 'S', a length (<= 16) and a
@@ -891,6 +887,15 @@ impl ObserverStream {
             for o in self.live().iter() {
                 if o.gone() {
                     continue;
+                }
+                if o.held.load(Ordering::SeqCst) {
+                    // The game's setup waits 180 s; past HOLD_MAX_MS it starts from the old checkpoint.
+                    const HOLD_MAX_MS: i64 = 150_000;
+                    if self.entry_since_snap.load(Ordering::SeqCst) && now - o.joined_ms < HOLD_MAX_MS {
+                        continue;
+                    }
+                    o.held.store(false, Ordering::SeqCst);
+                    crate::log!(Level::Info, "Observer {o} starts after {} ms", now - o.joined_ms);
                 }
                 self.send_lobby(o);
                 match self.pump(o, end, now, &mut spill) {
