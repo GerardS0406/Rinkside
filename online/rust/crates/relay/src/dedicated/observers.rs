@@ -153,6 +153,7 @@ impl Dedicated {
                 return;
             }
             g.ready_sent = true;
+            g.ready_sent_ms = self.clock.ms();
             g.connection.as_mut().unwrap().send(&Out::Ready);
         }
         crate::log!(Level::Info, "Observer {o} starts the match");

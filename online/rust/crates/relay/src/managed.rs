@@ -66,6 +66,9 @@ pub enum Command {
     Stop,
     Revoke(String),
     Kick(u8),
+    /// Mid-match join: the spectator takes a position at a faceoff once its game is live, or not.
+    Promote(String),
+    CancelPromote(String),
     Invalid(&'static str),
 }
 
@@ -79,6 +82,8 @@ pub fn command(line: &str) -> Command {
     match cmd {
         "stop" => Command::Stop,
         "revoke" => str_of("name").map(Command::Revoke).unwrap_or(Command::Invalid("revoke needs name (string)")),
+        "promote" => str_of("name").map(Command::Promote).unwrap_or(Command::Invalid("promote needs name (string)")),
+        "cancel_promote" => str_of("name").map(Command::CancelPromote).unwrap_or(Command::Invalid("cancel_promote needs name (string)")),
         "kick" => u8_of("slot").map(Command::Kick).unwrap_or(Command::Invalid("kick needs slot (u8)")),
         "join" => match (v.get("id").and_then(|x| x.as_u64()).filter(|x| *x <= u32::MAX as u64), u8_of("slot"), str_of("ip")) {
             (Some(id), Some(slot), Some(ip)) => Command::Join { id: id as u32, slot, ip },
@@ -86,6 +91,10 @@ pub fn command(line: &str) -> Command {
         },
         _ => Command::Invalid("unknown cmd"),
     }
+}
+
+fn joined(name: &str, slot: Option<u8>) -> String {
+    format!(r#"{{"ev":"joined","name":{},"slot":{}}}"#, json::string(name), slot.map(|s| s.to_string()).unwrap_or("null".into()))
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -110,12 +119,17 @@ pub fn run(args: &[String]) -> i32 {
             return EXIT_BIND_FAILED;
         }
     };
+    handle.on_mid_match(
+        Box::new(|name, text| emit(&format!(r#"{{"ev":"seat_request","name":{},"text":{}}}"#, json::string(name), json::string(text)))),
+        Box::new(|text| emit(&format!(r#"{{"ev":"lineup","text":{}}}"#, json::string(text)))),
+    );
     // (stopped, stop requested)
     let state = Arc::new((Mutex::new((false, false)), Condvar::new()));
     let s = state.clone();
     let _ = relay.start(Events {
         leaving: Box::new(|slot| emit(&format!(r#"{{"ev":"player_leaving","slot":{slot}}}"#))),
         play_started: Box::new(|| emit(r#"{"ev":"play_started"}"#)),
+        joined: Box::new(|name, slot| emit(&joined(name, slot))),
         stopped: Box::new(move || {
             emit(r#"{"ev":"stopped"}"#);
             s.0.lock().unwrap().0 = true;
@@ -146,6 +160,12 @@ pub fn run(args: &[String]) -> i32 {
                     h.kick_by_vote(slot);
                     emit(&format!(r#"{{"ev":"kicked","slot":{slot}}}"#));
                 }
+                Command::Promote(name) => {
+                    if !h.request_join(&name) {
+                        emit(&joined(&name, None));
+                    }
+                }
+                Command::CancelPromote(name) => h.cancel_join(&name),
                 Command::Invalid(msg) => emit(&format!(r#"{{"ev":"error","msg":{}}}"#, json::string(msg))),
             }
         }

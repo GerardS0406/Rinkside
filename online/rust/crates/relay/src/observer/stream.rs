@@ -80,6 +80,7 @@ pub struct Game {
     pub endpoint: Option<SocketAddr>,
     pub ready: bool,
     pub ready_sent: bool,
+    pub ready_sent_ms: i64,
     pub ignored: i32,
     pub packet_second: i64,
     pub packets_this_second: i32,
@@ -102,6 +103,11 @@ pub struct Observer {
     pub name: String,
     pub game: Mutex<Game>,
     pub lobby_ready: AtomicBool,
+    /// Its game plays live and may take a position (its one 'J' byte; a mid-match join).
+    pub join_ready: AtomicBool,
+    /// Took a position in the match (Dedicated::promote): its game's connection is a player's
+    /// now; its stream goes on.
+    pub promoted: AtomicBool,
     socket: TcpStream,
     joined_ms: i64,
     gone_why: Mutex<Option<String>>,
@@ -148,6 +154,10 @@ struct Agreement {
 }
 
 pub type HelloFn = Box<dyn Fn(&str, IpAddr) + Send + Sync>;
+/// Mid-match join (documentation/online/mid-match-join.md): a spectator's seat request (its name,
+/// "H:LW" or "" to cancel), and a player's lineup at a faceoff ("<team>:<entry>:<gamertag>,...").
+pub type SeatFn = Box<dyn Fn(&str, &str) + Send + Sync>;
+pub type LineupFn = Box<dyn Fn(&str) + Send + Sync>;
 
 pub struct ObserverStream {
     key: String,
@@ -158,6 +168,12 @@ pub struct ObserverStream {
     ticklog: Option<Arc<TickLog>>,
     pub dir: Arc<PlayerDir>,
     on_hello: Option<HelloFn>,
+    pub on_seat: std::sync::OnceLock<SeatFn>,
+    pub on_lineup: std::sync::OnceLock<LineupFn>,
+    last_lineup: Mutex<Option<String>>,
+    /// Faceoff checkpoints appended so far (one per faceoff of the match): a promotion waits for
+    /// the next one.
+    snaps_appended: AtomicU32,
     log: Mutex<Log>,
     published: AtomicU64,
     first_in_memory: AtomicUsize,
@@ -199,6 +215,10 @@ impl ObserverStream {
         let spill_path = std::env::temp_dir().join(format!("rinkside-observers-{game}-{port}-{tag}.bin"));
         Some(Arc::new(ObserverStream {
             key, game, max, listener, clock, ticklog, dir, on_hello,
+            on_seat: std::sync::OnceLock::new(),
+            on_lineup: std::sync::OnceLock::new(),
+            last_lineup: Mutex::new(None),
+            snaps_appended: AtomicU32::new(0),
             log: Mutex::default(),
             published: AtomicU64::new(0),
             first_in_memory: AtomicUsize::new(0),
@@ -227,6 +247,10 @@ impl ObserverStream {
         thread::Builder::new().name("ObserverAccept".into()).spawn(move || me.accept_loop()).unwrap();
         let me = self.clone();
         *self.fan_out.lock().unwrap() = Some(thread::Builder::new().name("ObserverFanOut".into()).spawn(move || me.fan_out()).unwrap());
+    }
+
+    pub fn snaps(&self) -> u32 {
+        self.snaps_appended.load(Ordering::SeqCst)
     }
 
     /// The observers that said a good hello and are still here.
@@ -324,6 +348,7 @@ impl ObserverStream {
         frame.extend_from_slice(cp);
         self.append(&frame);
         *self.latest_snap.lock().unwrap() = Some((x, Arc::new(frame)));
+        self.snaps_appended.fetch_add(1, Ordering::SeqCst);
         crate::log!(Level::Info, "Observers: faceoff checkpoint for record {x} ({} bytes)", cp.len());
         if let Some(t) = &self.ticklog {
             t.write(Obj::new().str("k", "observer").str("ev", "snap").int("x", x).int("bytes", cp.len() as i64));
@@ -488,6 +513,10 @@ impl ObserverStream {
             let early = buf[end + 1..len].to_vec();
             return self.take_snap(&mut tcp, peer, early, hello == "RSC1 2");
         }
+        if hello == "RSLU 1" {
+            let early = buf[end + 1..len].to_vec();
+            return self.take_lineup(&mut tcp, peer, early);
+        }
         let mut name = String::new();
         let mut why = match hello.strip_prefix("RSOBS 1 ") {
             None => Some("bad-token"),
@@ -525,6 +554,8 @@ impl ObserverStream {
             name: name.clone(),
             game: Mutex::new(Game { packet_second: -1, ..Default::default() }),
             lobby_ready: AtomicBool::new(false),
+            join_ready: AtomicBool::new(false),
+            promoted: AtomicBool::new(false),
             socket,
             joined_ms: self.clock.ms(),
             gone_why: Mutex::new(None),
@@ -553,21 +584,113 @@ impl ObserverStream {
             h(&name, peer);
         }
         self.set_wake();
-        // It sends nothing after the hello: a byte or its close ends it.
-        if len > end + 1 {
-            return self.drop_observer(&o, "sent bytes after its hello");
-        }
-        let mut one = [0u8; 1];
+        // After the hello its game sends 'J' once it plays live, and 'S', a length (<= 16) and a
+        // seat ("H:LW"; empty cancels) for a seat request. Anything else, or its close, ends it.
+        let mut pending: VecDeque<u8> = buf[end + 1..len].iter().copied().collect();
+        let _ = tcp.set_read_timeout(Some(Duration::from_millis(100)));
+        let mut next = |tcp: &mut TcpStream| -> Result<u8, String> {
+            if let Some(b) = pending.pop_front() {
+                return Ok(b);
+            }
+            let mut one = [0u8; 1];
+            loop {
+                if o.gone() {
+                    return Err(String::new());
+                }
+                match tcp.read(&mut one) {
+                    Ok(0) => return Err("closed its stream".into()),
+                    Ok(_) => return Ok(one[0]),
+                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => thread::sleep(Duration::from_millis(50)),
+                    Err(e) => return Err(format!("stream error: {e}")),
+                }
+            }
+        };
         loop {
-            if o.gone() {
+            let byte = next(&mut tcp);
+            let command = match byte {
+                Ok(b) => b,
+                Err(why) if why.is_empty() => return,
+                Err(why) => return self.drop_observer(&o, &why),
+            };
+            if command == b'J' {
+                if !o.join_ready.swap(true, Ordering::SeqCst) {
+                    crate::log!(Level::Info, "Observer {o} is live and may take a position");
+                }
+                continue;
+            }
+            if command != b'S' {
+                return self.drop_observer(&o, "sent bad bytes after its hello");
+            }
+            let size = match next(&mut tcp) {
+                Ok(b) if b <= 16 => b as usize,
+                Ok(_) => return self.drop_observer(&o, "sent bad bytes after its hello"),
+                Err(why) if why.is_empty() => return,
+                Err(why) => return self.drop_observer(&o, &why),
+            };
+            let mut seat = Vec::with_capacity(size);
+            while seat.len() < size {
+                match next(&mut tcp) {
+                    Ok(b) if b < 0x80 => seat.push(b),
+                    Ok(_) => return self.drop_observer(&o, "sent bad bytes after its hello"),
+                    Err(why) if why.is_empty() => return,
+                    Err(why) => return self.drop_observer(&o, &why),
+                }
+            }
+            let text = String::from_utf8_lossy(&seat).into_owned();
+            crate::log!(Level::Info, "Observer {o} asks for seat '{text}'");
+            if let Some(f) = self.on_seat.get() {
+                f(&name, &text);
+            }
+        }
+    }
+
+    /// A player's lineup at a faceoff, after its hello ("RSLU 1"): u32 length, then
+    /// "<team>:<lineup entry>:<gamertag>,..." for the humans (online/client/spectating/midjoin.h
+    /// LineupText). Passed on (on_lineup) for the open positions of a mid-match join; a repeat of
+    /// the last one is not.
+    fn take_lineup(&self, tcp: &mut TcpStream, peer: IpAddr, early: Vec<u8>) {
+        const LINEUP_LIMIT: usize = 1024;
+        if !self.dir.is_player(peer) {
+            return refuse(tcp, peer, "not-a-player");
+        }
+        let deadline = Instant::now() + Duration::from_millis(HELLO_TIMEOUT_MS);
+        let mut have = early;
+        let mut read_to = |n: usize, have: &mut Vec<u8>| -> bool {
+            let mut buf = [0u8; 1024];
+            while have.len() < n {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else { return false };
+                let _ = tcp.set_read_timeout(Some(left.max(Duration::from_millis(1))));
+                match tcp.read(&mut buf[..(n - have.len()).min(1024)]) {
+                    Ok(0) | Err(_) => return false,
+                    Ok(k) => have.extend_from_slice(&buf[..k]),
+                }
+            }
+            true
+        };
+        if !read_to(4, &mut have) {
+            return;
+        }
+        let size = u32::from_le_bytes(have[..4].try_into().unwrap()) as usize;
+        if size > LINEUP_LIMIT {
+            return refuse(tcp, peer, "bad-size");
+        }
+        if !read_to(4 + size, &mut have) {
+            return;
+        }
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
+        let _ = tcp.write_all(b"OK\n");
+        let _ = tcp.shutdown(Shutdown::Write);
+        let lineup = String::from_utf8_lossy(&have[4..4 + size]).into_owned();
+        {
+            let mut last = self.last_lineup.lock().unwrap();
+            if last.as_deref() == Some(lineup.as_str()) {
                 return;
             }
-            match tcp.read(&mut one) {
-                Ok(0) => return self.drop_observer(&o, "closed its stream"),
-                Ok(_) => return self.drop_observer(&o, "sent bytes after its hello"),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(100)),
-                Err(e) => return self.drop_observer(&o, &format!("stream error: {e}")),
-            }
+            *last = Some(lineup.clone());
+        }
+        crate::log!(Level::Info, "Lineup from {peer}: {}", if lineup.is_empty() { "no humans" } else { &lineup });
+        if let Some(f) = self.on_lineup.get() {
+            f(&lineup);
         }
     }
 

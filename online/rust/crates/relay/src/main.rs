@@ -83,6 +83,7 @@ fn main() {
         // Standalone relays have nobody to tell (and positional standalone=false subscribes none).
         leaving: Box::new(|_| {}),
         play_started: Box::new(|| {}),
+        joined: Box::new(|_, _| {}),
         stopped: Box::new(move || {
             *d.0.lock().unwrap() = true;
             d.1.notify_all();

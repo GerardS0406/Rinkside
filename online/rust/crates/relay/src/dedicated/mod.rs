@@ -5,6 +5,7 @@
 mod incoming;
 mod kicks;
 mod observers;
+mod promotion;
 mod rounds;
 
 use crate::log::Level;
@@ -67,6 +68,8 @@ pub struct Events {
     pub leaving: Box<dyn Fn(u8) + Send>,
     pub play_started: Box<dyn Fn() + Send>,
     pub stopped: Box<dyn FnOnce() + Send>,
+    /// A mid-match join happened (the spectator's name, its slot) or was given up (None).
+    pub joined: Box<dyn Fn(&str, Option<u8>) + Send>,
 }
 
 /// Slots the matchmaker reserved, by the player's address (each address holds a queue: players
@@ -104,6 +107,7 @@ pub struct Handle {
     count: Arc<AtomicUsize>,
     max: usize,
     stream: Option<Arc<ObserverStream>>,
+    promotions: Arc<Mutex<promotion::Promotions>>,
 }
 
 impl Handle {
@@ -172,6 +176,7 @@ pub struct Dedicated {
     dir: Arc<PlayerDir>,
     h: Handle,
     events: Option<Events>,
+    test_promoted: bool,
 }
 
 impl Dedicated {
@@ -194,6 +199,7 @@ impl Dedicated {
             count: Arc::new(AtomicUsize::new(0)),
             max,
             stream: stream.clone(),
+            promotions: Arc::default(),
         };
         let d = Dedicated {
             sock,
@@ -230,6 +236,7 @@ impl Dedicated {
             dir,
             h: h.clone(),
             events: None,
+            test_promoted: false,
         };
         Ok((d, h))
     }
@@ -329,6 +336,7 @@ impl Dedicated {
         if let Some(s) = &self.stream {
             s.kick();
         }
+        self.check_promotion();
     }
 
     fn log_connection_stats(&mut self) {
