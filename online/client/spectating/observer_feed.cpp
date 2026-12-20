@@ -306,6 +306,7 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
       for (size_t i = 0; i < g_blanks; ++i) g_queue[g].push_back(blank);
     }
   }
+  if (g < 0 && in.slot < 12 && in.drop) nhl::midjoin::FeedEarlyDrop(in.slot);
   if (g < 0 || g >= 12) {
     static bool logged = false;
     if (!logged) REXLOG_WARN("[observer] relay slot {} has no game index: its input is ignored", in.slot);

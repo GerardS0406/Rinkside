@@ -46,6 +46,8 @@ uint32_t FeedCount(uint32_t qm_count);
 void JoinerStart(PPCContext& ctx, uint8_t* base);
 // The first input from such a slot: its game index (the slot is live from this tick), or -1.
 int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot);
+// A relay slot dropped that this copy has no game index for (FeedAdmit's early entries).
+void FeedEarlyDrop(uint8_t relay_slot);
 
 // A spectator's choice of position (seat_request.cpp). Positions are indexed team * 6 + seat,
 // seats G, LD, RD, LW, C, RW (online/blazeserver/MidMatch.cs), team 0 home.

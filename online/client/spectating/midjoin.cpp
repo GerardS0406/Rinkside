@@ -99,6 +99,7 @@ uint32_t g_comm = 0;      // the multi comm (sub_83210B60's r3)
 bool g_row_set = false;   // a player's copy: the comm row for the relay slot is ours
 uint32_t g_row = 0;     // that row (the relay slot)
 int32_t g_slot = -1;      // the new slot's game index, once it is live in this copy's merge
+std::array<bool, 12> g_early{};  // relay slots that entered before this copy's checkpoint (FeedAdmit)
 bool g_given = false;     // the lineup entry is the slot's
 std::atomic<bool> g_any_joined{false};
 std::atomic<int> g_team_humans[2] = {0, 0};  // TeamHumans, from the feed (sim thread)
@@ -555,6 +556,13 @@ void MoveOwnIndex(uint8_t* base, uint32_t to, const char* why) {
   REXLOG_INFO("[midjoin] this copy's game index {} -> {} ({})", from, to, why);
 }
 
+void FeedEarlyDrop(uint8_t relay_slot) {
+  if (relay_slot < 12 && g_early[relay_slot] && nhl::observer::On() && !nhl::observer::JoinSettled()) {
+    g_early[relay_slot] = false;
+    REXLOG_INFO("[midjoin] relay slot {} left before this copy's checkpoint", relay_slot);
+  }
+}
+
 uint32_t FeedCount(uint32_t qm_count) { return g_frozen >= 0 ? uint32_t(g_frozen) : qm_count; }
 
 void JoinerStart(PPCContext& ctx, uint8_t* base) {
@@ -581,6 +589,29 @@ void JoinerStart(PPCContext& ctx, uint8_t* base) {
 }
 
 int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
+  // Before this copy's starting checkpoint (the records it drops on its way there) an entry is
+  // someone else's, made before it watched, never this copy's join (run r26 2026-12-20: Player4,
+  // announced for a quitter's seat, took the quitter's old entry for its own). It gets its game
+  // index only if it still plays after the checkpoint: one that left before it (FeedEarlyDrop)
+  // would leave an index whose drop record was among those dropped, and the merge waits on it
+  // for good (run r27).
+  if (nhl::observer::On() && !nhl::observer::JoinSettled()) {
+    if (relay_slot < 12 && !g_early[relay_slot]) {
+      g_early[relay_slot] = true;
+      REXLOG_INFO("[midjoin] relay slot {} entered before this copy's checkpoint", relay_slot);
+    }
+    return -1;
+  }
+  if (relay_slot < 12 && g_early[relay_slot]) {
+    g_early[relay_slot] = false;
+    const uint32_t qm = Qm(base);
+    if (!qm) return -1;
+    const uint32_t index = REX_LOAD_U32(qm + kQmCount);
+    if (!g_playing && REX_LOAD_U8(kLocalSlot) == index) MoveOwnIndex(base, index + 1, "an earlier joiner has it");
+    AddSlot(ctx, base, qm);
+    REXLOG_INFO("[midjoin] relay slot {} is game index {}: an entry from before this copy's checkpoint", relay_slot, index);
+    return int32_t(index);
+  }
   if (!g_join.set || g_slot >= 0) return -1;
   const uint32_t qm = Qm(base);
   if (!qm) return -1;
@@ -609,6 +640,7 @@ void Reset() {
   g_playing = false;
   g_own_team = -1;
   g_slot = g_frozen = g_after_give = -1;
+  g_early.fill(false);
   g_count_floor = 0;
   if (!g_env_join) g_join = Join{};  // the next match's RSJOIN, when it has one
   ResetSeats();
