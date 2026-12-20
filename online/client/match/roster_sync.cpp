@@ -139,6 +139,7 @@ extern "C" REX_FUNC(sub_82A14F40) {
     upgraded = true;
     nhl::saves::UpgradeOldRosterSaves(ctx, base);
     nhl::saves::ConvertSavesForPwhl(ctx, base);
+    nhl::saves::RefitRosterSaves(ctx, base);
   }
   static bool saved = false;
   if (saved || from != 0x829CD73C || !nhl::online::Enabled()) return;

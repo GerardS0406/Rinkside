@@ -100,7 +100,7 @@ bool Backup(const std::filesystem::path& path, uintmax_t size, std::filesystem::
 
 }  // namespace
 
-int ConvertSaves(const Inflate& inflate, const Deflate& deflate) {
+int ConvertSaves(const Inflate& inflate, const Deflate& deflate, uint32_t roster_section) {
   rinkside::t_inflate = &inflate;
   rinkside::t_deflate = &deflate;
   struct Reset {
@@ -117,6 +117,7 @@ int ConvertSaves(const Inflate& inflate, const Deflate& deflate) {
       std::ifstream f(path, std::ios::binary);
       file.assign(std::istreambuf_iterator<char>(f), {});
     }
+    if (const auto parts = nhl::roster_upgrade::ReadSave(file); parts && parts->section_size == roster_section) continue;
     rinkside::Buffer out;
     const rinkside::Result r = rinkside::upgrade(file.data(), file.size(), out);
     if (r == rinkside::Result::invalid) {

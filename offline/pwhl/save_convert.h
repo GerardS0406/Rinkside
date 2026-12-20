@@ -20,7 +20,9 @@ using Inflate = std::function<std::vector<uint8_t>(const std::vector<uint8_t>& s
 // (bytes) -> zlib stream of at most `capacity` bytes; empty on failure.
 using Deflate = std::function<std::vector<uint8_t>(const uint8_t* data, uint32_t size, uint32_t capacity)>;
 
-// Converts every save that needs it. Returns how many were converted.
-int ConvertSaves(const Inflate& inflate, const Deflate& deflate);
+// Converts every save that needs it. Returns how many were converted. Roster saves whose section is
+// `roster_section` (the game's own size) are skipped: the converter's layout is 0.33.7's, and content
+// since then grew some tables' room (offline/rosters/roster_upgrade.h IsOtherRoom).
+int ConvertSaves(const Inflate& inflate, const Deflate& deflate, uint32_t roster_section);
 
 }  // namespace nhl::pwhl
