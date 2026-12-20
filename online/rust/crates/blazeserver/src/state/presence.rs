@@ -83,7 +83,7 @@ async fn club_groups(db: &crate::db::Db, players: &[(i64, String)]) -> Result<Js
 }
 
 /// The games going on, for the website.
-fn games(gm: &Gm) -> Vec<Json> {
+fn games(srv: &Server, gm: &Gm) -> Vec<Json> {
     gm.games.values().filter_map(|g| {
         let mut players: Vec<&str> = g.members.iter().filter_map(|m| m.entry.player_name.as_deref()).filter(|n| !n.is_empty()).collect();
         if players.is_empty() {
@@ -100,6 +100,7 @@ fn games(gm: &Gm) -> Vec<Json> {
             "capacity": if d.slot_capacities.as_ref().is_some_and(|c| !c.is_empty()) { caps } else { d.max_player_capacity as u32 },
             "players": players,
             "clubs": null,
+            "join": super::midmatch_flow::join_info(srv, g),
         }))
     }).collect()
 }
@@ -121,7 +122,7 @@ pub async fn run(srv: Arc<Server>) {
             let players: BTreeMap<String, String> = srv.players().iter()
                 .filter(|p| !p.name.is_empty() && !p.name.starts_with('@'))
                 .map(|p| (p.name.clone(), status_of(&gm, p))).collect();
-            (json!({"players": players, "rooms": crate::components::rooms::presence_snapshot(), "games": games(&gm), "slot": srv.cfg.slot,
+            (json!({"players": players, "rooms": crate::components::rooms::presence_snapshot(), "games": games(&srv, &gm), "slot": srv.cfg.slot,
                 "draining": srv.draining.load(Ordering::SeqCst)}), club_games(&gm))
         };
         if let Some(db) = &srv.db {

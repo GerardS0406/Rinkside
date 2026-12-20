@@ -26,6 +26,7 @@ use super::nodelink::NodeLink;
 use crate::config::{LocalProvider, Provider};
 use crate::log::{log_debug, log_error, log_info, log_warn};
 use crate::state::games::{self, Topology};
+use crate::state::midmatch_flow;
 use crate::state::Server;
 
 /// C# waits on a provider without a limit; a hung one would hold a game's creation forever.
@@ -226,6 +227,37 @@ pub fn kick(srv: &Arc<Server>, uuid: &str, slot: u8) -> bool {
     true
 }
 
+/// Mid-match join: the game's relay places this spectator at a faceoff once its game is live
+/// (request), or forgets it. True when a relay was told.
+pub fn promote(srv: &Arc<Server>, uuid: &str, name: &str, request: bool) -> bool {
+    let t = if request { "promote" } else { "cancel_promote" };
+    if let Some(n) = srv.link.local.get() {
+        n.relay_cmd(uuid, json!({"cmd": t, "name": name}));
+        return n.running(uuid);
+    }
+    let Some(nodes) = srv.link.nodes.get().cloned() else { return false };
+    let (uuid, name) = (uuid.to_string(), name.to_string());
+    srv.link.spawn(async move { nodes.promote(&uuid, &name, t).await });
+    true
+}
+
+/// Mid-match join events from a game's relay: a player's lineup at a faceoff, a spectator's seat
+/// request, and a spectator who took a slot (or whose join was given up).
+pub fn mid_match_event(srv: &Arc<Server>, uuid: &str, f: &Json) {
+    let mut gm = srv.gm.lock().unwrap();
+    let Some(id) = games::by_uuid(&gm, uuid) else { return };
+    let s = |k: &str| f[k].as_str().unwrap_or("").to_string();
+    match f["t"].as_str() {
+        Some("lineup") => midmatch_flow::lineup(srv, &mut gm, id, &s("text")),
+        Some("seat_request") => midmatch_flow::seat_request(srv, &mut gm, id, &s("name"), &s("text")),
+        Some("joined") => {
+            let slot = f["slot"].as_u64().and_then(|s| u8::try_from(s).ok());
+            midmatch_flow::joined(srv, &mut gm, id, &s("name"), slot);
+        }
+        _ => {}
+    }
+}
+
 /// The game's relay closes this observer's stream (fire and forget).
 pub fn revoke(srv: &Arc<Server>, uuid: &str, name: &str) {
     if let Some(n) = srv.link.local.get() {
@@ -387,6 +419,7 @@ pub fn start_local(srv: &Arc<Server>) -> Result<(), String> {
             match f["t"].as_str() {
                 Some("play_started") => play_started(&srv, uuid),
                 Some("observer_hello") => observer_hello(&srv, uuid, f["name"].as_str().unwrap_or(""), f["ip"].as_str().unwrap_or("")),
+                Some("lineup" | "seat_request" | "joined") => mid_match_event(&srv, uuid, &f),
                 Some("instance_ended") if f["abnormal"] == true => {
                     server_failure(&srv, uuid, &format!("its relay ended abnormally (code {})", f["code"]));
                 }
@@ -405,6 +438,10 @@ pub fn start_local(srv: &Arc<Server>) -> Result<(), String> {
 pub fn player_leaving(srv: &Arc<Server>, uuid: &str, slot: u8) -> bool {
     let mut gm = srv.gm.lock().unwrap();
     let Some(id) = games::by_uuid(&gm, uuid) else { return false };
+    // A spectator who took this slot mid-match: no member to Blaze.
+    if midmatch_flow::slot_left(srv, &mut gm, id, slot) {
+        return true;
+    }
     let Some(p) = gm.games[&id].members.iter().find(|m| m.entry.slot_id == slot).map(|m| m.player.clone()) else { return false };
     games::remove(srv, &mut gm, id, &p, PlayerRemovedReason::PLAYER_LEFT, false);
     true

@@ -469,20 +469,22 @@ fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &G
     let eashl = if g.team_play { "" } else { "game_id IN (SELECT game_id FROM eashl_games) AND " };
     let played = format!("{eashl}post IS NOT NULL{finished} AND game_id IN \
         (SELECT game_id FROM reports_otp WHERE post IS NOT NULL AND {result}){rank_filter}");
+    // A pro who came in during the match (a mid-match join) keeps a win but never takes a loss.
+    let sub = format!(" AND NOT {}", crate::state::midmatch_results::substitute_row());
     let select: Vec<String> = g.stats.iter().map(|s| {
         let x = match s.2 {
             Kind::Games => "COUNT(*)".to_string(),
             Kind::Sum(c) => format!("COALESCE(SUM({}), 0)", res(c)),
-            Kind::SkaterLoss => format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0)", res("swin")),
+            Kind::SkaterLoss => format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0{sub})", res("swin")),
             Kind::SkaterOvertimeLoss => {
                 let overtime = if games.contains("ovrt") && games.contains("shoo") {
                     "game_id IN (SELECT game_id FROM games WHERE ovrt > 0 OR shoo > 0)"
                 } else {
                     "FALSE"
                 };
-                format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0 AND {overtime})", res("swin"))
+                format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0 AND {overtime}{sub})", res("swin"))
             }
-            Kind::GoalieLoss => format!("COUNT(*) FILTER (WHERE post = 0 AND COALESCE({}, 0) = 0 AND COALESCE({}, 0) = 0)", res("gwin"), res("got")),
+            Kind::GoalieLoss => format!("COUNT(*) FILTER (WHERE post = 0 AND COALESCE({}, 0) = 0 AND COALESCE({}, 0) = 0{sub})", res("gwin"), res("got")),
             Kind::Xp => format!("COALESCE(SUM({}) FILTER (WHERE created_at >= TIMESTAMP '{since}'), 0)", game_xp(&col, &res)),
             Kind::LastXp(part) => format!("COALESCE((SELECT {} FROM reports_otp WHERE user_id = $1::numeric AND {played} AND {} \
                 AND created_at >= TIMESTAMP '{since}' ORDER BY created_at DESC, game_id DESC LIMIT 1), 0)",

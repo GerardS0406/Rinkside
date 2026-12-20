@@ -315,6 +315,11 @@ pub fn players_of(room: u64) -> Vec<Arc<Player>> {
     STATE.lock().unwrap().rooms.get(&(room as u32)).map(players).unwrap_or_default()
 }
 
+/// A room's password ("" when it has none); None when there is no such room.
+pub fn password_of(room: u64) -> Option<String> {
+    STATE.lock().unwrap().rooms.get(&(room as u32)).map(|x| x.data.password.clone().unwrap_or_default())
+}
+
 /// The members of the room this player is in (the audience of their session's game list).
 pub fn room_mates(p: &Player) -> Vec<Arc<Player>> {
     let r = STATE.lock().unwrap();

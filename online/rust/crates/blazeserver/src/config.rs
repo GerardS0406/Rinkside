@@ -54,6 +54,9 @@ pub struct Config {
     pub observer_alias_slot: bool,
     pub enforce_game_manager_roles: bool,
     pub refuse_in_game_joins: bool,
+    /// Joining an EASHL match in progress by taking an open position, in at the next faceoff
+    /// (state/midmatch.rs). Off: such a match can only be watched.
+    pub mid_match_joins: bool,
     pub roll_back_failed_joins: bool,
     pub news_title: String,
     pub news_text: String,
@@ -110,6 +113,7 @@ impl Default for Config {
             observer_alias_slot: false,
             enforce_game_manager_roles: false,
             refuse_in_game_joins: false,
+            mid_match_joins: false,
             roll_back_failed_joins: true,
             news_title: "RinkSide".into(),
             news_text: "Welcome! Ranked Quick Match pairs you with players who have the same rosters.".into(),
@@ -204,6 +208,7 @@ impl Config {
                     "ObserverAliasSlot" => c.observer_alias_slot = parse_bool(&s()?)?,
                     "EnforceGameManagerRoles" => c.enforce_game_manager_roles = parse_bool(&s()?)?,
                     "RefuseInGameJoins" => c.refuse_in_game_joins = parse_bool(&s()?)?,
+                    "MidMatchJoins" => c.mid_match_joins = parse_bool(&s()?)?,
                     "RollBackFailedJoins" => c.roll_back_failed_joins = parse_bool(&s()?)?,
                     "NewsTitle" => c.news_title = s()?,
                     "NewsText" => c.news_text = s()?,

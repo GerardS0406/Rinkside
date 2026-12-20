@@ -163,13 +163,19 @@ fn taken(g: &Game) -> usize {
 
 /// Why a game takes no new observer (the mint's HTTP status), or None when it takes one.
 pub fn refusal(cfg: &Config, g: &Game) -> Option<u16> {
+    refusal_for(cfg, g, false)
+}
+
+/// As `refusal`; `admitted`: the player may join this private or friends' game
+/// (join_access::may_join), so its lobby settings do not keep them out.
+pub fn refusal_for(cfg: &Config, g: &Game, admitted: bool) -> Option<u16> {
     let d = &g.data;
     if !matches!(d.game_state, GameState::INITIALIZING | GameState::PRE_GAME | GameState::IN_GAME) {
         return Some(409);
     }
     // Private or invite-only as the lobby had it. HYPOTHESIS (C#): how the game marks a friend game.
     let open = GameSettings::OpenToBrowsing.0 | GameSettings::OpenToMatchmaking.0 | GameSettings::OpenToJoinByPlayer.0;
-    if g.lobby_settings.0 & open == 0 {
+    if g.lobby_settings.0 & open == 0 && !admitted {
         return Some(403);
     }
     // Without the alias index the observer needs the last slot, which a full lobby's player holds.
@@ -185,7 +191,11 @@ pub fn refusal(cfg: &Config, g: &Game) -> Option<u16> {
 
 /// A match a signed-in player may watch from its own game (C8).
 pub fn spectatable(cfg: &Config, g: &Game) -> bool {
-    !cfg.observer_key.is_empty() && g.data.game_state == GameState::IN_GAME && relay(g).is_some() && refusal(cfg, g).is_none()
+    spectatable_for(cfg, g, false)
+}
+
+pub fn spectatable_for(cfg: &Config, g: &Game, admitted: bool) -> bool {
+    !cfg.observer_key.is_empty() && g.data.game_state == GameState::IN_GAME && relay(g).is_some() && refusal_for(cfg, g, admitted).is_none()
 }
 
 /// The settings an observer is told: always open (the framework leaves a game it finds locked).
@@ -277,6 +287,7 @@ pub fn leave(srv: &Arc<Server>, gm: &mut Gm, p: &Arc<Player>) -> bool {
             watch_count_changed(srv, g);
         }
         gameserver::revoke(srv, g.uuid(), &t.name);
+        super::midmatch_flow::spectator_left(srv, gm, t.game_id, p.id());
     }
     if t.spectator {
         *p.observer.lock().unwrap() = None;

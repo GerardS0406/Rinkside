@@ -138,6 +138,13 @@ const SCHEMA: &[&str] = &[
                 config_value TEXT NOT NULL,
                 PRIMARY KEY (user_id, config_key)
             );",
+    // A player's part in an EASHL match that someone joined in progress (state/midmatch_results.rs).
+    "CREATE TABLE IF NOT EXISTS eashl_outcomes (
+                game_id NUMERIC(20,0) NOT NULL,
+                user_id NUMERIC(20,0) NOT NULL,
+                outcome SMALLINT NOT NULL,
+                PRIMARY KEY (game_id, user_id)
+            );",
     // Clubs.cs
     "CREATE TABLE IF NOT EXISTS clubs (
                 club_id BIGSERIAL PRIMARY KEY,

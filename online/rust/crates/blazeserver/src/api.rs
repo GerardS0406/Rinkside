@@ -201,6 +201,24 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
                 (200, Json::Object(list).to_string())
             }
         }
+        ("POST", p) if observers && p == format!("/{id}/join-grant") => {
+            // Mid-match join from the launcher or the in-game list (the match server, which knows
+            // friends): {"player", "game", "password", "friend"}. 200 {"access"} when the player may
+            // take a position in that game; 403 {"error"} (a wrong password, not a friend).
+            if !key_ok() {
+                (403, String::new())
+            } else {
+                let j: Json = serde_json::from_slice(body).unwrap_or_default();
+                let game = j["game"].as_u64().or_else(|| j["game"].as_str().and_then(|s| s.parse().ok()));
+                match (j["player"].as_str(), game) {
+                    (Some(player), Some(game)) => match state::join_access::grant(&srv, player, game, j["password"].as_str().unwrap_or(""), j["friend"] == true) {
+                        Ok(a) => (200, json!({"access": a.name()}).to_string()),
+                        Err((status, why)) => (status, json!({"error": why}).to_string()),
+                    },
+                    _ => (400, String::new()),
+                }
+            }
+        }
         ("GET", p) if observers && p == format!("/{id}/spectatable") => {
             if !key_ok() {
                 (403, String::new())

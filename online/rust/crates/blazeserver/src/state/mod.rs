@@ -6,6 +6,10 @@ pub mod drain;
 pub mod events;
 pub mod forfeit;
 pub mod games;
+pub mod join_access;
+pub mod midmatch;
+pub mod midmatch_flow;
+pub mod midmatch_results;
 pub mod observers;
 pub mod presence;
 pub mod ranked;
@@ -91,6 +95,8 @@ pub struct Server {
     /// The game server link (ZProtocol, the provider in this process, the node link).
     pub link: crate::links::gameserver::Link,
     pub observers: observers::Observers,
+    /// Players allowed to take a position in a private or friends' match in progress.
+    pub join_grants: join_access::Grants,
 }
 
 impl Server {
@@ -114,6 +120,7 @@ impl Server {
             results_waiting: AtomicUsize::new(0),
             lobby: tokio::sync::Notify::new(),
             link: Default::default(),
+            join_grants: Default::default(),
             observers: Default::default(),
         }
     }

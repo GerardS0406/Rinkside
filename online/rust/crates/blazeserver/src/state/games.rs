@@ -44,6 +44,11 @@ pub const GM_ERR_GAME_FULL: u32 = 262148;
 pub const GM_ERR_PROTOCOL_MISMATCH: u32 = 655364;
 pub const GM_ERR_GAME_IN_PROGRESS: u32 = 720900;
 pub const GM_ERR_PERMISSION_DENIED: u32 = 1966084;
+pub const GM_ERR_INVALID_GAME_STATE_ACTION: u32 = 393220;
+pub const GM_ERR_SLOT_OCCUPIED: u32 = 917508;
+pub const GM_ERR_ALREADY_GAME_MEMBER: u32 = 6750212;
+pub const GM_ERR_JOIN_PLAYER_FAILED: u32 = 7077892;
+pub const GM_ERR_GAME_ENTRY_CRITERIA_FAILED: u32 = 7274500;
 pub const GM_ERR_UNKNOWN_MATCHMAKING_SESSION_ID: u32 = 13172740;
 pub const GM_ERR_NO_JOINABLE_GAMES: u32 = 13303812;
 
@@ -126,6 +131,10 @@ pub struct Game {
     pub match_started_at: Option<Instant>,
     pub last_played: Option<f64>,
     events: VecDeque<GameEvent>,
+    /// Joining the match in progress: positions and parts (midmatch.rs), and its joins' way to
+    /// the copies and the relay (midmatch_flow.rs). Afresh each time the game enters IN_GAME.
+    pub mid: super::midmatch::MidMatch,
+    pub flow: super::midmatch_flow::Flow,
     /// An RSWCH push is waiting (at most one a second).
     pub watch_push_pending: bool,
     topology_reported: bool,
@@ -550,6 +559,8 @@ pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: To
         events: VecDeque::new(),
         watch_push_pending: false,
         topology_reported: false,
+        mid: Default::default(),
+        flow: Default::default(),
     });
     Some(id)
 }
@@ -713,6 +724,11 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
         game.in_game_since = None;
         game.match_started_at = None;
     }
+    match game.mid.leave(leaver.id()) {
+        super::midmatch::Leave::CancelledQueue => log_info!("ServerGame", "game {game_id}: {} left before entering; the join is cancelled", leaver.name),
+        super::midmatch::Leave::LeftPlay => log_info!("ServerGame", "game {game_id}: {} left the match in progress", leaver.name),
+        super::midmatch::Leave::None => {}
+    }
     game.note(GameEvent::PlayerLeft(leaver.user.blaze_id, reason));
     let removed = NotifyPlayerRemoved { game_id, player_id: leaver.user.blaze_id, player_removed_reason: reason, player_removed_title_context: 0 };
     for w in game.watchers() {
@@ -794,7 +810,8 @@ fn hand_over_admin(game: &mut Game, leaver: &Player) {
 
 /// ServerGame.RemoveGame: every member told the game ends and that they are out of it.
 pub fn end(srv: &Arc<Server>, gm: &mut Gm, game_id: u64) {
-    let Some(game) = gm.games.remove(&game_id) else { return };
+    let Some(mut game) = gm.games.remove(&game_id) else { return };
+    super::midmatch_flow::end_match(srv, &mut game);
     srv.telemetry.event(game_id, "end", None, None, None);
     let names: Vec<&str> = game.members.iter().map(|m| m.player.name.as_str()).collect();
     super::events::push(srv, serde_json::json!({"kind": "game_ended", "game": game_id, "mode": super::presence::mode_of(&game),

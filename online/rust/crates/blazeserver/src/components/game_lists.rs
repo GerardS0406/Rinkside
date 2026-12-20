@@ -83,6 +83,17 @@ fn listed_attributes(cfg: &Config, g: &Game) -> Option<Vec<(String, String)>> {
         set_attr(m, "RSLIVE", "1".into());
         set_attr(m, "RSMODE", observers::mode(g).into());
         set_attr(m, "RSWCH", g.observers.len().to_string());
+        // A match that takes joins (RSMID "1") shows how many positions are open now (RSNOPEN;
+        // "0": full, it can only be watched) and which (RSOPEN, "H:LW,A:G"). Not before the
+        // game's first lineup reached the server: nothing is known to be open yet.
+        if crate::state::midmatch_flow::takes_joins_cfg(cfg, g) && g.mid.lineup_known() {
+            set_attr(m, "RSMID", "1".into());
+            set_attr(m, "RSNOPEN", g.mid.open_count().to_string());
+            let open = g.mid.vacant_text();
+            if !open.is_empty() {
+                set_attr(m, "RSOPEN", open);
+            }
+        }
     }
     a
 }
@@ -223,6 +234,10 @@ pub async fn run(srv: Arc<Server>) {
         for id in ids {
             let games = matching(&srv.cfg, &gm, &gm.lists[&id]);
             send(&srv.cfg, &mut gm, id, games, &mut cache);
+        }
+        // The open positions and held claims inside each match too; only changed values are sent.
+        for g in gm.games.values_mut() {
+            crate::state::midmatch_flow::push_seats(&srv, g);
         }
     }
 }
