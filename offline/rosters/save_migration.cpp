@@ -93,8 +93,11 @@ void RewriteRosterSaves(PPCContext& ctx, uint8_t* base, Pass pass) {
     if (!inflated || inflated >= kBuffer) continue;
     const std::vector<uint8_t> old(base + out, base + out + inflated);
     const bool refit = pass == Pass::kOtherRoom;
-    if (refit ? !ru::IsOtherRoom(old, current) : !ru::IsOlderLayout(old, current)) {
-      if (refit) REXLOG_INFO("[roster] {}: a roster save of another size ({} bytes), left as it is", name, file.size());
+    std::string skip;
+    if (refit ? !ru::IsOtherRoom(old, current, &skip) : !ru::IsOlderLayout(old, current)) {
+      if (refit)
+        REXLOG_INFO("[roster] {}: a roster save of another size ({} bytes, section {}, the game's {}), left as it "
+                    "is: {}", name, file.size(), parts->section_size, section, skip);
       continue;
     }
     const char* kind = refit ? "saved with other content" : "saved before the 32-team roster";
