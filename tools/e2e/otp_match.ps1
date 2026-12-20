@@ -1291,7 +1291,7 @@ try {
         }
         # -SecondJoiner: the joiner whose position went to the other gets the chooser; it takes the first open one.
         foreach ($n in 3, 4) {
-            if ($SecondJoiner -and -not $reoffered[$n] -and (Has (Join-Path $ol "p$n/nhllegacy_p$n.log") "\[seat\] the position asked for went to someone else")) {
+            if ($SecondJoiner -and -not $reoffered[$n] -and (Has (Join-Path $ol "p$n/nhllegacy_p$n.log") "\[seat\] (the position asked for went to someone else|joined from the lobby list: choosing)")) {
                 $script:reoffered[$n] = $true
                 Send $n @("wait 1500", "shot p$($n)_reoffer", "A", "wait 1500", "shot p$($n)_reoffer_asked")
                 Say "Player$n lost its position to the other joiner: takes the chooser's first open one"
@@ -1382,10 +1382,12 @@ try {
     Start-Sleep -Seconds 2
     # Games and servers are down: free the lock before anything below can fail.
     if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
-    foreach ($n in 1, 2, 3) {
+    foreach ($n in 1, 2, 3, 4) {
         if ($n -eq 3 -and -not ($obsStarted -or $watch -or $SwitchAt -ge 0 -or $JoinerInvite -or $SessionGrid)) { continue }
+        if ($n -eq 4 -and $copies -notcontains 4) { continue }
         $d = Join-Path $ol "p$n"
-        Copy-Item (Join-Path $d "nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue
+        # The game starts a new log at 5 MB (nhllegacy_pN.1.log is the one before): long runs need both.
+        Copy-Item (Join-Path $d "nhllegacy_p$n.log"), (Join-Path $d "nhllegacy_p$n.1.log") $Out -ErrorAction SilentlyContinue
         foreach ($csv in Get-ChildItem (Join-Path $d "probe_*.*") -ErrorAction SilentlyContinue) {
             Copy-Item $csv.FullName (Join-Path $Out "p$($n)_$($csv.Name)")
         }
@@ -1441,7 +1443,7 @@ try {
     if (-not $Versus) {
         $rosters = @{}
         foreach ($n in 1, 2) {
-            $lines = @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[match-roster\] game id \d+ slot \d+ (team \d+:.*)" -ErrorAction SilentlyContinue |
+            $lines = @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[match-roster\] game id \d+ slot \d+ (team \d+:.*)" -ErrorAction SilentlyContinue |
                        ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Last 2)
             $rosters[$n] = $lines -join "`n"
         }
@@ -1451,7 +1453,7 @@ try {
         Verdict "both copies built the same teams ([match-roster])" $same $detail
         $outOfStep = 0
         foreach ($n in 1, 2) {
-            $outOfStep += @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[sync-check\] record .*out of step|\[sync-vote\].*out of step" -ErrorAction SilentlyContinue).Count
+            $outOfStep += @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[sync-check\] record .*out of step|\[sync-vote\].*out of step" -ErrorAction SilentlyContinue).Count
         }
         Verdict "no copy out of step ([sync-check] / [sync-vote])" ($outOfStep -eq 0) "$outOfStep line(s)"
     }
