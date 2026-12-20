@@ -606,10 +606,14 @@ bool IsOtherRoom(const std::vector<uint8_t>& db, const std::vector<uint8_t>& cur
   if (!Parse(b, y, &err)) return no("the game's roster: " + err);
   if (x.tables.size() != y.tables.size())
     return no(std::to_string(x.tables.size()) + " tables, the game has " + std::to_string(y.tables.size()));
+  // By tag, not by position: the game's export lists the tables in another order than a save
+  // written on earlier content (0.33.11's saves: caBZ first; 0.33.13's export: OEtS first).
+  // RefitRoster finds each table by tag too.
   bool room = false;
-  for (size_t i = 0; i < x.tables.size(); ++i) {
-    const Table &s = x.tables[i], &g = y.tables[i];
-    if (s.tag != g.tag) return no("table " + std::to_string(i) + " is " + s.tag + ", the game's is " + g.tag);
+  for (const Table& g : y.tables) {
+    const Table* found = x.find(g.tag);
+    if (!found) return no("no table " + g.tag);
+    const Table& s = *found;
     if (s.rec_len != g.rec_len)
       return no(s.tag + ": records of " + std::to_string(s.rec_len) + " bytes, the game's " +
                 std::to_string(g.rec_len));
