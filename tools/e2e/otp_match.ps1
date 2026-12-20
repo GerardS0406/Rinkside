@@ -265,8 +265,8 @@ function Both([string[]]$lines) { Send 1 $lines; Send 2 $lines }
 # file at once, so a chunk queued as an intermission opened kept skating its stick and pressing A
 # in the pause menu, down to Quit and Yes (run r09: the match ended after the first period). While
 # a copy's online overlay is up (intermission or shared pause, which end by themselves) its queue
-# is dropped.
-$script:feedQ = @{}; $script:feedAt = @{}; $script:ovlFrom = @{}; $script:ovlUp = @{}
+# waits.
+$script:feedQ = @{}; $script:feedAt = @{}; $script:ovlFrom = @{}; $script:ovlUp = @{}; $script:feedHeld = @{}
 function OverlayUp([int]$n) {
     $size = LogSize $n
     if (-not $ovlFrom.ContainsKey($n) -or $size -lt $ovlFrom[$n]) { $script:ovlFrom[$n] = 0 }   # new or rotated log
@@ -285,9 +285,10 @@ function StepMs([string]$step) {
 }
 function Feed([int]$n) {
     if (OverlayUp $n) {
-        if ($feedQ[$n].Count) { Say "Player$n is in an intermission or shared pause: its moves wait" }
-        $script:feedQ[$n] = @(); return
+        if (-not $feedHeld[$n]) { Say "Player$n is in an intermission or shared pause: its moves wait" }
+        $script:feedHeld[$n] = $true; return
     }
+    $script:feedHeld[$n] = $false
     if (-not $feedQ[$n].Count -or $clock.Elapsed.TotalMilliseconds -lt $feedAt[$n]) { return }
     $step = $feedQ[$n][0]; $script:feedQ[$n] = @($feedQ[$n] | Select-Object -Skip 1)
     if ($step -notlike "wait *") { Send $n @($step) }
@@ -1354,10 +1355,10 @@ try {
             $plan += $moves[$n] + @("wait 1760")   # 8 s a loop
             if ($i % 8 -eq 7) { $plan += "shot p$($n)_play_$i" }
         }
-        Send $n ($plan + @("shot p_10_end", "mark done"))
+        $script:feedQ[$n] = @($plan + @("shot p_10_end", "mark done"))
     }
     $playStart = $clock.Elapsed.TotalSeconds
-    Until "the end of play" ($Seconds + 30) {
+    Until "the end of play" ([int]($Seconds * 1.5) + 60) {   # intermissions hold the moves (Feed)
         if ($Observer -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $ObserverJoinAt) { StartObserver }
         P3ToMenu
         if ($watch -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and
@@ -1448,6 +1449,7 @@ try {
             Send 3 ($walk + @("B", "wait 800", "B"))
             $script:pmSent = $true
         }
+        foreach ($n in @($feedQ.Keys)) { Feed $n }
         Marked 1 "done"
     }
     if ($Leave) { LeaveMatch }
