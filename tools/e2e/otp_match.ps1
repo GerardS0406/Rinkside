@@ -363,6 +363,32 @@ function JoinAs([string]$name, [string]$game, [string]$seat) {
         return "refused $($_.ErrorDetails.Message)"
     }
 }
+# -SecondJoiner: the joiner whose position went to the other gets the chooser; it takes the first open one.
+function Reoffer {
+    foreach ($n in 3, 4) {
+        if ($SecondJoiner -and -not $reoffered[$n] -and (Has (Join-Path $ol "p$n/nhllegacy_p$n.log") "\[seat\] (the position asked for went to someone else|joined from the lobby list: choosing)")) {
+            $script:reoffered[$n] = $true
+            Send $n @("wait 1500", "shot p$($n)_reoffer", "A", "wait 1500", "shot p$($n)_reoffer_asked")
+            Say "Player$n lost its position to the other joiner: takes the chooser's first open one"
+        }
+    }
+}
+# -JoinerQuitAfter: Player3's game is killed that long after it plays.
+function JoinerQuit {
+    if ($JoinerQuitAfter -ge 0 -and $playsAt -lt 0 -and (Blaze "Observer \[?@Player3.* plays in slot")) { $script:playsAt = $clock.Elapsed.TotalSeconds }
+    if ($JoinerQuitAfter -ge 0 -and $playsAt -ge 0 -and -not $quitDone -and
+        $clock.Elapsed.TotalSeconds - $playsAt -ge $JoinerQuitAfter) {
+        Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" |
+            Where-Object { $_.CommandLine -like "*nhllegacy_p3.log*" } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        $script:quitDone = $true
+        Say "Player3's game killed mid-match ($JoinerQuitAfter s after it played)"
+    }
+}
+# The joiners playing now (-ToEnd sends them the players' moves, intermission A presses included).
+function JoinersPlaying {
+    @(3, 4 | Where-Object { $copies -contains $_ -and -not ($_ -eq 3 -and $quitDone) -and (Blaze "Observer \[?@Player$_.* plays in slot") })
+}
 # Then it presses Watch on the website (the match server's POST /api/spectate).
 function Watch {
     $game = (LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "game (\d+): play started").Groups[1].Value
@@ -1198,6 +1224,7 @@ try {
     # Each copy skates its player around (different patterns, so the inputs differ).
     $moves = @{ 1 = @("LX 24000 1500", "LY 24000 1500", "A", "LX -24000 1500", "LY -24000 1500", "X")
                 2 = @("LY -24000 1200", "LX -24000 1800", "X", "LY 24000 1200", "LX 24000 1800", "A") }
+    $moves[3] = $moves[1]; $moves[4] = $moves[2]   # joiners, once they play (-ToEnd)
     if ($ToEnd -or $SwitchAt -ge 0) {
         # 8 s of moves at a time, so little is left queued when the match ends (or the players
         # leave); the A presses take the intermissions too.
@@ -1207,6 +1234,15 @@ try {
         $end = if ($ToEnd) { "the match's end (both reports in)" } else { "$Seconds s of play after the switch" }
         Until $end ($(if ($ToEnd) { $Seconds } else { $SwitchAt + $Seconds }) + 30) {
             NoticeShots
+            if ($watch) {
+                # A whole match with joins (-ToEnd): the list joins (-JoinSeat / -SecondJoiner) or Watch.
+                P3ToMenu
+                if (-not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and $p3MenuAt -ge 0 -and
+                    $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10 -and
+                    (-not $SecondJoiner -or ($p4MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p4MenuAt -ge 10))) { Watch }
+                Reoffer
+                JoinerQuit
+            }
             $after = if ($switched -ge 0) { $clock.Elapsed.TotalSeconds - $switched } else { -1 }
             # Without -ToEnd no chunk may run past the leave (the pause menu would get its presses).
             if ($clock.Elapsed.TotalSeconds - $sentAt -ge 8 -and ($ToEnd -or $switched -lt 0 -or $after + 8 -le $Seconds)) {
@@ -1218,7 +1254,7 @@ try {
                 $attempts = @(@("LY 32767 1500", "RY -32767 400", "RY 32767 200", "wait 5900"),
                               @("LY 32767 2000", "LX 32767 400", "RY -32767 400", "RY 32767 200", "wait 5000"),
                               @("LY 32767 2000", "LX -32767 400", "RY 32767 250", "wait 5350"))
-                foreach ($n in 1, 2) {
+                foreach ($n in @(1, 2) + @(JoinersPlaying)) {
                     $chunkMoves = if ($ToEnd -and $chunk % 2 -eq 1) { $attempts[(($chunk - 1) / 2 + $n) % 3] }
                                   else { $moves[$n] + @("wait 1760") }
                     if ($n -eq $HandsOn) { continue }   # a person plays this copy
@@ -1289,14 +1325,7 @@ try {
                 Say "Player3 goes to the Team Play Lobby room to join mid-game"
             } elseif (-not $SecondJoiner -or ($p4MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p4MenuAt -ge 10)) { Watch }
         }
-        # -SecondJoiner: the joiner whose position went to the other gets the chooser; it takes the first open one.
-        foreach ($n in 3, 4) {
-            if ($SecondJoiner -and -not $reoffered[$n] -and (Has (Join-Path $ol "p$n/nhllegacy_p$n.log") "\[seat\] (the position asked for went to someone else|joined from the lobby list: choosing)")) {
-                $script:reoffered[$n] = $true
-                Send $n @("wait 1500", "shot p$($n)_reoffer", "A", "wait 1500", "shot p$($n)_reoffer_asked")
-                Say "Player$n lost its position to the other joiner: takes the chooser's first open one"
-            }
-        }
+        Reoffer
         if ($JoinFromLobby -and $obsStarted -and -not $jmSent -and
             (Has (Join-Path $ol "p3/nhllegacy_p3.log") "\[seat\] joined from the game browser")) {
             $pick = @("wait 2000", "shot p3_lb_5_choose")
@@ -1331,15 +1360,7 @@ try {
             $script:stratSent = $true
             Say "Player3 and Player1 call strategies and lines on the d-pad"
         }
-        if ($JoinerQuitAfter -ge 0 -and $playsAt -lt 0 -and (Blaze "plays in slot")) { $script:playsAt = $clock.Elapsed.TotalSeconds }
-        if ($JoinerQuitAfter -ge 0 -and $playsAt -ge 0 -and -not $quitDone -and
-            $clock.Elapsed.TotalSeconds - $playsAt -ge $JoinerQuitAfter) {
-            Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" |
-                Where-Object { $_.CommandLine -like "*nhllegacy_p3.log*" } |
-                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            $script:quitDone = $true
-            Say "Player3's game killed mid-match ($JoinerQuitAfter s after it played)"
-        }
+        JoinerQuit
         if ($JoinerStick -and -not $stickSent -and (Blaze "plays in slot")) {
             $moves = foreach ($k in 1..5) { "LX 32767 2000"; "LY 32767 2000"; "LX -32767 2000"; "LY -32767 2000" }
             Send 3 $moves
@@ -1503,6 +1524,16 @@ try {
                 Verdict "exactly one joiner got $JoinSeat" ($got.Count -eq 1) "Player$($got -join ', Player')"
                 Verdict "the other joiner chose again" ($reoffered[3] -or $reoffered[4])
             }
+        }
+        if ($ToEnd) {
+            # The match's results (midmatch_results.rs): each joiner there at the end "came in" (a win
+            # counts, a loss does not), a joiner who quit "left".
+            $res = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "\[MidMatch\]\[INFO\]: game \d+: (.*(came in|left).*)"
+            $line = if ($res) { $res.Groups[1].Value } else { "" }
+            $cameIn = ([regex]::Matches($line, "came in")).Count
+            $want = @(3, 4 | Where-Object { $copies -contains $_ -and -not ($_ -eq 3 -and $quitDone) -and (Blaze "Observer \[?@Player$_.* plays in slot") }).Count
+            Verdict "results: $want joiner(s) came in" ($cameIn -eq $want) $line
+            if ($quitDone) { Verdict "results: the joiner who quit left" ($line -match "left") $line }
         }
         # The catch-up (x8 from the last faceoff) is hidden behind the join card, gone before the joiner plays.
         $p3log = foreach ($f in "nhllegacy_p3.1.log", "nhllegacy_p3.log") { $x = Join-Path $Out $f; if (Test-Path $x) { Get-Content $x } }
