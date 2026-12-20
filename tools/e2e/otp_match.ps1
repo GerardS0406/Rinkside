@@ -1090,6 +1090,8 @@ try {
             WindowShot 2 "custom"
             # A click can be lost on a busy PC (run r17): up to three.
             for ($k = 0; $k -lt 3 -and (LogFrom 2 0) -notmatch "RSgrid:password"; $k++) { LobbyInput 2 323 260; Pause 3 }
+            # Then the pad: DOWN to the locked lobby (the second row), A (runs r17, r18: clicks never landed).
+            if ((LogFrom 2 0) -notmatch "RSgrid:password") { Say "the click did not open the password prompt: the pad"; Send 2 @("DOWN", "wait 600", "A"); Pause 3 }
             Until "password" 7 { (LogFrom 2 0) -match "RSgrid:password" }
             LobbyInput 2 0 0 "bbb"
             Pause 1
