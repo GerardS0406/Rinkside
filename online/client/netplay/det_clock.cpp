@@ -29,8 +29,15 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/social/chat.h"
+#ifdef __APPLE__
+REX_EXTERN(__imp__sub_828A0360);
+REX_EXTERN(__imp__sub_8265CAD8);
+REX_EXTERN(__imp__sub_834D1F98);
+REX_EXTERN(__imp__sub_834C6388);
+#else
 #include "shared/diagnostics/menu_probe.h"
 #include "online/client/spectating/c1.h"
+#endif
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
 
@@ -146,12 +153,16 @@ bool TickClock() {
 // sub_828A0360: the skip check at the top of every sim tick in sub_828ADFD8 (its only caller).
 REX_HOOK_RAW(sub_828A0360) {
   if (TickClock()) g_ticks.fetch_add(1, std::memory_order_relaxed);
+#ifdef __APPLE__
+  __imp__sub_828A0360(ctx, base);
+#else
   nhl::probe::OnSimFrame();  // one hook per guest function: the probe counts frames here
   nhl::menu_probe::Log("tick");
   nhl::c1::OnSkipCheck(ctx, base);  // faceoff checkpoints: X's first-frame inputs
   const uint32_t skip_object = ctx.r3.u32;
   __imp__sub_828A0360(ctx, base);
   nhl::c1::AfterSkipCheck(ctx, skip_object, base);  // opt-in per-frame skip trace
+#endif
 }
 
 // sub_8265CAD8(stopwatch): EA stopwatch elapsed time, in the stopwatch's units.
@@ -312,7 +323,9 @@ void ScriptClockFallback() {
 }  // namespace
 
 void OnATick() {
+#ifndef __APPLE__
   nhl::chat::OnSimTick();  // the match is still being played (the global chat room stays closed)
+#endif
   ScriptClockFallback();
   if (!g_held.load(std::memory_order_acquire)) return;
   const uint64_t ticks = g_ticks.load(std::memory_order_relaxed);

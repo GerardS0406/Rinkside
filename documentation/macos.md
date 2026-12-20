@@ -195,6 +195,30 @@ server-issued `NHL_ONLINE_TICKET`. Use an isolated `RINKSIDE_PROFILE`.
 Leave `NHL_NETPLAY` unset. `NHL_ONLINE_TRACE=1` logs UDP counts and
 roster checks. Keep accounts, tickets and logs private.
 
+### Diagnosing an online match
+
+The Mac client reads the current Blaze game on the network pump, using the
+same registry lookup as the Windows client. It applies the shared Club Rules,
+input queue, relay input handling, script clock, simulation seed, camera
+and pre-faceoff readiness logic. This is separate from Direct Play. Keep both
+clients on the same release and roster.
+
+For a failed join, use the newest `nhllegacy_*.log` in the online profile's
+`logs` directory. Compare by game ID and input record, since wall clocks and
+render frame numbers can differ between machines.
+
+- `[match]` and `[match-rules]` identify the session, mode and Club Rules.
+- `[match-load]` records each loading stage and repeats long waits. Stage 27
+  passing means loading finished. `[story-barrier]` and `[waiting]` then
+  show which pre-faceoff transition is pending.
+- `[match] ... reached live play` confirms gameplay on that client. The
+  checker logs `[sync-check]` at the first comparison and every hundred.
+  Check for differences and `[sync-vote]` warnings. A missing comparison
+  on a non-checker or a disconnect before puck drop cannot establish drift.
+
+The regular log is enough for these checks. Keep verbose network traces
+private, as they can include player and connection information.
+
 ### Testing a Team Play lobby with EASHL players
 
 Enable the dedicated game server provider and relay on the private Blaze
@@ -360,5 +384,17 @@ audio buffering. It also gives the thread-stop exception a single type
 identity in rexbase so the kernel can catch shutdown requests thrown by
 the XAM input module. Rebuild the SDK libraries together when applying
 this change. A second SDK patch merges read-only host directories without
-copying the game tree. The third patch supplies the optional Direct Play clock. The read-only rendering mount can supply same-size
+copying the game tree. The third patch supplies the optional Direct Play clock.
+The Metal XMA patch ports the Windows output-ring fix to the pinned SDK.
+An empty decoder pass leaves the output valid so the game cannot confuse
+a drained ring with a full one and replay old samples. Both decode and
+consume-only passes clear the flag when a write fills the ring.
+Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
+
+For audio checks, set `NHL_AUDIO_STATS=1` in a local test process. Inspect
+`NHL audio:` during menus and gameplay, then `SDL playback pulls` after
+a clean exit. Those counters measure queue underruns and device timing.
+They cannot detect a stale decoded sample by themselves.
+
+The read-only rendering mount can supply same-size
 replacements to both file reads and mapped views for the arena art.

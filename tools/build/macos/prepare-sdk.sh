@@ -15,7 +15,7 @@ if [[ $(git -C "$sdk" rev-parse HEAD) != "$revision" ]]; then
     exit 1
 fi
 git -C "$sdk" submodule update --init --recursive --depth 1 --jobs 6
-for patch in rexglue-metal rexglue-readonly-overlays rexglue-metal-netplay; do
+for patch in rexglue-metal rexglue-readonly-overlays rexglue-metal-netplay rexglue-metal-xma; do
     file="$PWD/tools/sdk/$patch.patch"
     if git -C "$sdk" apply --check "$file" 2>/dev/null; then
         git -C "$sdk" apply "$file"

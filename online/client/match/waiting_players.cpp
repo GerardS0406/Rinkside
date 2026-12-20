@@ -10,6 +10,7 @@
 #include <fmt/format.h>
 #include <rex/logging.h>
 #include <rex/types.h>
+#include "generated/default/nhllegacy_init.h"
 
 namespace nhl::waiting {
 namespace {

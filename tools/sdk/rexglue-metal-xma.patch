@@ -1,0 +1,97 @@
+diff --git a/src/kernel/xma/context.cpp b/src/kernel/xma/context.cpp
+index 6cd1944..88eb664 100644
+--- a/src/kernel/xma/context.cpp
++++ b/src/kernel/xma/context.cpp
+@@ -98,13 +98,21 @@ bool XMAContext::Work() {
+
+   memory::RingBuffer output_rb = PrepareOutputRingBuffer(&data);
+
++  // NHL treats equal offsets with valid cleared as a full ring. A pass
++  // that drained no samples must not expose the previous wave again.
++  auto publish = [&](bool wrote) {
++    data.output_buffer_write_offset = output_rb.GetWriteOffset() / kOutputBytesPerBlock;
++    if (wrote && output_rb.IsEmpty()) {
++      data.output_buffer_valid = 0;
++    }
++    StoreContextMerged(data, initial_data, context_ptr);
++  };
++
+   if (data.IsConsumeOnlyContext()) {
+     if (current_frame_remaining_subframes_ == 0) {
+       return true;
+     }
+-    Consume(&output_rb, &data);
+-    data.output_buffer_write_offset = output_rb.GetWriteOffset() / kOutputBytesPerBlock;
+-    StoreContextMerged(data, initial_data, context_ptr);
++    publish(Consume(&output_rb, &data));
+     return true;
+   }
+
+@@ -117,22 +125,17 @@ bool XMAContext::Work() {
+     return true;
+   }
+
++  bool wrote = false;
+   while (remaining_subframe_blocks_in_output_buffer_ >= minimum_subframe_decode_count) {
+     Decode(&data);
+-    Consume(&output_rb, &data);
++    wrote |= Consume(&output_rb, &data);
+
+     if (!data.IsAnyInputBufferValid() || data.error_status == 4) {
+       break;
+     }
+   }
+
+-  data.output_buffer_write_offset = output_rb.GetWriteOffset() / kOutputBytesPerBlock;
+-
+-  if (output_rb.IsEmpty()) {
+-    data.output_buffer_valid = 0;
+-  }
+-
+-  StoreContextMerged(data, initial_data, context_ptr);
++  publish(wrote);
+   return true;
+ }
+
+@@ -397,9 +400,9 @@ void XMAContext::StoreContextMerged(const XMA_CONTEXT_DATA& data,
+   fresh.Store(context_ptr);
+ }
+
+-void XMAContext::Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DATA* data) {
++bool XMAContext::Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DATA* data) {
+   if (!current_frame_remaining_subframes_) {
+-    return;
++    return false;
+   }
+
+   if (loop_frame_output_limit_ > 0) {
+@@ -409,7 +412,7 @@ void XMAContext::Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DATA*
+       remaining_subframe_blocks_in_output_buffer_ -= data->output_buffer_padding;
+       current_frame_remaining_subframes_ = 0;
+       loop_frame_output_limit_ = 0;
+-      return;
++      return false;
+     }
+   }
+
+@@ -441,6 +444,7 @@ void XMAContext::Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DATA*
+
+   remaining_subframe_blocks_in_output_buffer_ -= subframes_to_write + headroom;
+   current_frame_remaining_subframes_ -= subframes_to_write;
++  return subframes_to_write > 0;
+ }
+
+ int XMAContext::PrepareDecoder(int sample_rate, bool is_two_channel) {
+diff --git a/src/kernel/xma/context.h b/src/kernel/xma/context.h
+index 106e9b7..e9f4243 100644
+--- a/src/kernel/xma/context.h
++++ b/src/kernel/xma/context.h
+@@ -220,7 +220,7 @@ class XMAContext {
+    * @param data The context data.
+    */
+   void Decode(XMA_CONTEXT_DATA* data);
+-  void Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DATA* data);
++  bool Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DATA* data);
+   void UpdateLoopStatus(XMA_CONTEXT_DATA* data);
+   void ClearLocked(XMA_CONTEXT_DATA* data);
+   /**

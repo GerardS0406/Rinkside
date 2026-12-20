@@ -3,6 +3,7 @@
 #include "shared/app/macos/netplay.h"
 #include "shared/input/pad_tuning.h"
 #include "online/client/diagnostics/probe.h"
+#include "online/client/netplay/sim_pass.h"
 #include "shared/app/macos/kernel_import.h"
 namespace {
 std::atomic<uint32_t> g_input_manager{0};
@@ -12,13 +13,15 @@ std::atomic<uint32_t> g_input_manager{0};
 // different number of random draws between two simulation updates on each GPU.
 REX_HOOK_RAW(sub_83438728) {
   constexpr uint32_t kAiModule0 = 0x8221E198;
-  if (!nhl::netplay::Active() || REX_LOAD_U32(ctx.r3.u32) != kAiModule0)
+  if (REX_LOAD_U32(ctx.r3.u32) != kAiModule0) return __imp__sub_83438728(ctx, base);
+  if (!nhl::netplay::Active()) {
+    nhl::det::SimRngBeforeATick();
     return __imp__sub_83438728(ctx, base);
+  }
   nhl::dev::BenchSeedBeforeATick(base);
   __imp__sub_83438728(ctx, base);
   static const bool digest = std::getenv("NHL_NETPLAY_DIGEST") != nullptr;
-  const auto game = REX_LOAD_U32(0x83BFE998);
-  const bool live = game && REX_LOAD_U32(game + 0x2C) == 1 && REX_LOAD_U32(0x83C1D220) == 4;
+  const bool live = ReadPlayState(base).live();
   nhl::netplay::BeginSimulationTick(base, live);
   if (digest) {
     nhl::probe::Digest(base, nhl::dev::BenchATicks(), nhl::netplay::swaps.load(), 0, live);

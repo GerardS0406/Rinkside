@@ -46,6 +46,16 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/match/roster_sync.cpp
     online/client/match/tuner_check.cpp
     shared/rosters/guest_roster.cpp
+    shared/app/macos/match.cpp
+    online/client/match/match_rules.cpp
+    online/client/match/waiting_players.cpp
+    online/client/netplay/input_queue_room.cpp
+    online/client/netplay/det_clock.cpp
+    online/client/netplay/sim_rng.cpp
+    online/client/netplay/sim_camera_gate.cpp
+    online/client/netplay/story_barrier.cpp
+    online/client/netplay/sync_vote.cpp
+    online/client/netplay/versus_repeat.cpp
     online/client/netplay/versus_pace.cpp
     online/client/gm-connected/league_transport.cpp
     online/client/network/online.cpp
