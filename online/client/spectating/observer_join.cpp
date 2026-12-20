@@ -344,6 +344,7 @@ extern "C" REX_FUNC(sub_8330C830) {
 extern "C" REX_FUNC(sub_83426430) {
   bool loaded = false;
   if (g_restore_pending.exchange(false) && g_c1) {
+    nhl::midjoin::RepeatHandOvers(ctx, base, g_c1->humans);
     Load(base, ctx.r3.u32);
     g_step = Step::kLive;
     loaded = true;

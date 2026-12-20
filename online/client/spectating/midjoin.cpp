@@ -115,6 +115,7 @@ std::atomic<bool> g_playing{false};  // the joiner's copy: in (read by the rende
 std::atomic<int> g_own_team{-1};     // the joiner's copy, once in: its team (the arrows, render thread)
 int32_t g_frozen = -1;    // the joiner's copy: the feeder's live count until its own input comes
 int32_t g_after_give = -1;  // stagings since the hand-over (the controller dump)
+int32_t g_repeat_roster = -1;  // RepeatHandOvers: the skater the players' copies gave (Give)
 uint32_t g_seen_type = 0;  // the last message type logged for the slot that is not live
 
 uint32_t Qm(uint8_t* base) {
@@ -265,6 +266,7 @@ void Give(PPCContext& ctx, uint8_t* base) {
       }
     }
     if (const char* v = std::getenv("NHL_JOIN_SKATER")) roster = uint32_t(std::atoi(v));
+    if (g_repeat_roster >= 0) roster = uint32_t(g_repeat_roster);
     REX_STORE_U32(at + 0x28, roster);
     REXLOG_INFO("[midjoin] the joiner's entry controls roster skater {}", roster);
   }
@@ -310,7 +312,8 @@ void Give(PPCContext& ctx, uint8_t* base) {
     }
   }
   REXLOG_INFO("[midjoin] record {}: team {} entry {} is {}'s (slot {}{})", nhl::probe::StreamIndex(), g_join.team, g_join.entry, g_join.name, g_slot,
-              own ? ", this copy" : "");
+              own ? ", this copy" : g_repeat_roster >= 0 ? ", repeated from the checkpoint" : "");
+  if (g_repeat_roster >= 0) return;  // an old hand-over: no notice, and the players sent its lineup
   // Everyone's top-right corner (renderer/core/nhl_chat_overlay.cpp): who came in, and where.
   {
     static constexpr const char* kEntryNames[6] = {"Center", "Right Wing", "Left Wing", "Right Defense",
@@ -489,6 +492,67 @@ std::string LineupText(uint8_t* base) {
     }
   }
   return out;
+}
+
+std::vector<nhl::c1::HumanEntry> HumanEntries(uint8_t* base) {
+  std::vector<nhl::c1::HumanEntry> out;
+  const uint32_t gd = REX_LOAD_U32(kGameData);
+  for (uint32_t team = 0; gd && team < 2; ++team) {
+    const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team);
+    for (uint32_t e = 0; lineup && e < 6; ++e) {
+      const uint32_t at = lineup + kEntry * e;
+      const uint32_t code = REX_LOAD_U32(at);
+      if (code == 0xFFFFFFFF) continue;  // the CPU's
+      // 0: this copy's own entry; else (game index + 1) << 8, as Give writes it.
+      const uint32_t slot = code == 0 ? REX_LOAD_U8(kLocalSlot) : (code >> 8) - 1;
+      std::string name;
+      for (uint32_t i = 0; i < 16; ++i) {
+        const char c = char(REX_LOAD_U8(at + 4 + i));
+        if (!c) break;
+        name += c;
+      }
+      if (name.empty() || slot >= 12) continue;
+      out.push_back({uint8_t(team), uint8_t(e), uint8_t(slot), uint8_t(REX_LOAD_U32(at + 0x28)), name});
+    }
+  }
+  return out;
+}
+
+std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::vector<nhl::c1::HumanEntry>& humans) {
+  std::vector<uint8_t> done;
+  const uint32_t gd = REX_LOAD_U32(kGameData);
+  if (!gd) return done;
+  for (const auto& h : humans) {
+    if (h.team > 1 || h.entry > 5) continue;
+    // The announced join (this copy's own, or one whose hand-over this copy is about to make)
+    // comes by its own hand-over: twice would change the lineup twice.
+    if (g_join.set && h.name == g_join.name) continue;
+    const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * h.team);
+    if (!lineup) continue;
+    const uint32_t at = lineup + kEntry * h.entry;
+    std::string have;
+    for (uint32_t i = 0; i < 16 && REX_LOAD_U8(at + 4 + i); ++i) have += char(REX_LOAD_U8(at + 4 + i));
+    if (REX_LOAD_U32(at) != 0xFFFFFFFF && have == h.name) continue;
+    // Give works on the announced join; it is put back after.
+    const Join join = g_join;
+    const int32_t slot = g_slot, after = g_after_give;
+    const bool given = g_given;
+    const int64_t given_ms = g_given_ms;
+    g_join = Join{true, false, h.team, h.entry, h.name, ""};
+    g_slot = h.slot;
+    g_repeat_roster = h.roster;
+    REXLOG_INFO("[midjoin] the checkpoint has {} at team {} entry {} (slot {}, skater {}): repeating the hand-over",
+                h.name, h.team, h.entry, h.slot, h.roster);
+    Give(ctx, base);
+    done.push_back(h.slot);
+    g_repeat_roster = -1;
+    g_join = join;
+    g_slot = slot;
+    g_after_give = after;
+    g_given = given;
+    g_given_ms = given_ms;
+  }
+  return done;
 }
 
 bool Playing() { return g_playing; }

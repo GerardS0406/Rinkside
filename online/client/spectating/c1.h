@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,12 @@ struct Controller {
   std::array<uint8_t, 0x4C> bytes{};
 };
 
+// A human's lineup entry (game data +0x68 + 4 x team): the copy's game index of the slot that holds
+// it, and +0x28, the roster index of the skater it controls.
+struct HumanEntry {
+  uint8_t team = 0, entry = 0, slot = 0, roster = 0;
+  std::string name;
+};
 struct Checkpoint {
   uint32_t x = 0, r = 0;        // the capturing copy's record indices of X and R (NHL_PROBE's)
   uint32_t take_tick = 0;       // mgr+0xC
@@ -37,6 +44,10 @@ struct Checkpoint {
   // the controllers behind the tag "HGT1": an older relay or game reads up to the controllers and
   // ignores it, and a checkpoint without it agrees on no scales.
   std::vector<std::pair<uint32_t, uint32_t>> scales;
+  // The humans' lineup entries at X, behind the tag "LUP1" after the scales. The archive does not
+  // hold the lineups: a spectator that starts after a mid-match hand-over repeats it from these
+  // (midjoin.h RepeatHandOvers).
+  std::vector<HumanEntry> humans;
 };
 
 std::vector<uint8_t> Serialize(const Checkpoint& c);

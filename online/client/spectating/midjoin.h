@@ -4,6 +4,9 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
+
+#include "online/client/spectating/c1.h"
 
 struct PPCContext;
 
@@ -20,6 +23,14 @@ void OnFeed(uint8_t* base, bool live);
 // LW, RD, LD, G as the side select lists them; online/blazeserver/MidMatch.cs). Sent to the relay
 // with each faceoff checkpoint (c1_capture.cpp), which passes it to Blaze.
 std::string LineupText(uint8_t* base);
+// The humans' lineup entries now, for the faceoff checkpoint (c1.h HumanEntry).
+std::vector<nhl::c1::HumanEntry> HumanEntries(uint8_t* base);
+// A spectator's copy at the restore of its starting checkpoint (observer_join.cpp): each human the
+// checkpoint's lineup has and this copy's has not (a mid-match joiner seated before that faceoff)
+// is handed its position here as the players' copies did, before the restore loads the controllers.
+// Also at a later faceoff's restore, for an earlier joiner's entry replayed during the catch-up.
+// Returns the game indices handed over.
+std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::vector<nhl::c1::HumanEntry>& humans);
 
 // The joiner's copy, once the relay made it a player: the observer role lets its input driver
 // and comm receive run (observer.cpp), and its own flag tests are a player's.

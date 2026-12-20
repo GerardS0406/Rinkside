@@ -438,6 +438,7 @@ struct Reader {
 };
 
 constexpr char kScalesTag[4] = {'H', 'G', 'T', '1'};
+constexpr char kHumansTag[4] = {'L', 'U', 'P', '1'};
 
 // Rig only (NHL_TEST_FACEOFF_HEIGHT=<object>:<scale>[@<profile name>]): this copy (the one signed in
 // as that NHL_PROFILE_NAME, or every copy) takes that object's height as giving that scale, as the
@@ -517,6 +518,13 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     Put32(out, object);
     Put32(out, bits);
   }
+  out.insert(out.end(), kHumansTag, kHumansTag + 4);
+  Put32(out, uint32_t(c.humans.size()));
+  for (const HumanEntry& h : c.humans) {
+    out.insert(out.end(), {h.team, h.entry, h.slot, h.roster});
+    Put32(out, uint32_t(h.name.size()));
+    out.insert(out.end(), h.name.begin(), h.name.end());
+  }
   return out;
 }
 
@@ -552,6 +560,22 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
       if (r.ok && object < 40) c.scales.emplace_back(object, bits);
     }
     if (!r.ok) c.scales.clear();
+  }
+  if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kHumansTag, 4) == 0) {
+    r.at += 4;
+    const uint32_t count = r.U32();
+    for (uint32_t i = 0; r.ok && i < count && i < 12; ++i) {
+      std::array<uint8_t, 4> head{};
+      r.Bytes(head);
+      const uint32_t size = r.U32();
+      if (!r.ok || size > 16 || r.at + size > bytes.size()) {
+        r.ok = false;
+        break;
+      }
+      c.humans.push_back({head[0], head[1], head[2], head[3], std::string(bytes.begin() + r.at, bytes.begin() + r.at + size)});
+      r.at += size;
+    }
+    if (!r.ok) c.humans.clear();
   }
   return c;
 }
@@ -658,7 +682,7 @@ namespace {
 // this X replaces it where it differs. Waits up to kSpectatorWaitMs for one that is due (the
 // stream's newest is an earlier faceoff); none comes for a faceoff the copy replays while it
 // catches up past the stream's last few, and none from players before the agreement.
-void SpectatorAgree(uint8_t* base, uint32_t mgr, uint32_t archive) {
+void SpectatorAgree(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t archive) {
   // Used once: a restore not preceded by its own FACEOFF enter (a spectator's forced live-join
   // restore, observer_join.cpp, which loads its checkpoint itself) must not take an older X's.
   const uint32_t x = std::exchange(g_spec_x, 0u);
@@ -690,6 +714,15 @@ void SpectatorAgree(uint8_t* base, uint32_t mgr, uint32_t archive) {
   g_agreed_scales = {};
   for (const auto& [object, bits] : first->scales)
     if (object < 40) g_agreed_scales[object] = bits;
+  // A joiner seated while this copy caught up (its entry replayed with this copy's own join
+  // announced) has no lineup entry here: it gets it now, with the players' controller for it.
+  for (const uint8_t slot : nhl::midjoin::RepeatHandOvers(ctx, base, first->humans)) {
+    const uint32_t input = REX_LOAD_U32(kInputSystem);
+    for (uint32_t node = input ? REX_LOAD_U32(input) : 0, n = 0; node && n < 64; node = REX_LOAD_U32(node + 4), ++n)
+      for (const auto& k : first->controllers)
+        if (k.code == REX_LOAD_U32(node + 0x54) && k.code == (uint32_t(slot) + 1) << 8)
+          std::memcpy(REX_RAW_ADDR(node + 0x10), k.bytes.data(), k.bytes.size());
+  }
   const uint32_t take_tick = REX_LOAD_U32(mgr + 0xC);
   if (first->archive.size() == used && first->take_tick == take_tick &&
       std::memcmp(REX_RAW_ADDR(buffer), first->archive.data(), used) == 0) {
@@ -713,7 +746,7 @@ void SpectatorAgree(uint8_t* base, uint32_t mgr, uint32_t archive) {
 // The restore's load (r3 mgr, r4 archive): capture first.
 extern "C" REX_FUNC(sub_8341C8C8) {
   if (uint32_t(ctx.lr) == kRestoreCallReturn && nhl::observer::On()) {
-    SpectatorAgree(base, ctx.r3.u32, ctx.r4.u32);
+    SpectatorAgree(ctx, base, ctx.r3.u32, ctx.r4.u32);
     return __imp__sub_8341C8C8(ctx, base);
   }
   if (!Capturing() || uint32_t(ctx.lr) != kRestoreCallReturn) return __imp__sub_8341C8C8(ctx, base);
@@ -776,6 +809,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     heights += fmt::format(" {}:{:.4f}", i, scale);
   }
   REXLOG_INFO("[faceoff-state] kind=height X={} scales from height:{}", c.x, heights);
+  c.humans = nhl::midjoin::HumanEntries(base);
 
   const uint32_t slot = REX_LOAD_U8(kLocalSlot);
   REXLOG_INFO("[c1] captured: X {} (seq {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
