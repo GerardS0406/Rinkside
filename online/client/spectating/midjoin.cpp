@@ -238,6 +238,30 @@ void Give(PPCContext& ctx, uint8_t* base) {
   {
     static constexpr uint32_t kEntryRoster[6] = {1, 2, 0, 13, 12, 18};
     uint32_t roster = g_join.entry < 6 ? kEntryRoster[g_join.entry] : 1;
+    // A human holds its position's on-ice slot, and line changes put the roster's players through
+    // it. With another unit on the ice (a power play, the second line) the first-line player sits
+    // on the bench: the joiner's record then got no slot and the joiner watched from the bench
+    // (run 86: LD given skater 12 while 15 played LD). So the skater in the position's slot now
+    // (team object +424 + 4 slot: G, LD, RD, LW, C, RW; the same on every copy at this record),
+    // unless a human's record holds it (+2, SkaterWatch) or it is not this team's.
+    {
+      static constexpr uint32_t kEntrySlot[6] = {4, 5, 3, 2, 1, 0};
+      const uint32_t team_object = g_join.team < 2 ? REX_LOAD_U32(0x83C1D26C + 4 * g_join.team) : 0;
+      const uint32_t skater = team_object && g_join.entry < 6 ? REX_LOAD_U32(team_object + 424 + 4 * kEntrySlot[g_join.entry]) : 0;
+      int object = -1;
+      for (int i = 0; i < 40 && skater; ++i)
+        if (REX_LOAD_U32(0x83C1D318 + 4 * i) == skater) object = i;
+      bool held = false;
+      for (uint32_t k = 0; k < 12; ++k) {
+        const uint32_t x = 0x83C86230 + 0xA0 * k;
+        if (int8_t(REX_LOAD_U8(x)) == int8_t(g_join.team) && int8_t(REX_LOAD_U8(x + 2)) == object) held = true;  // +2: its skater object
+      }
+      if (object >= 0 && uint32_t(object / 20) == g_join.team && !held) {
+        if (uint32_t(object % 20) != roster)
+          REXLOG_INFO("[midjoin] the position's slot holds roster skater {} now (first line: {})", object % 20, roster);
+        roster = uint32_t(object % 20);
+      }
+    }
     if (const char* v = std::getenv("NHL_JOIN_SKATER")) roster = uint32_t(std::atoi(v));
     REX_STORE_U32(at + 0x28, roster);
     REXLOG_INFO("[midjoin] the joiner's entry controls roster skater {}", roster);
