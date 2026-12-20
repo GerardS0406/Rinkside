@@ -4,8 +4,54 @@ Branch `feature/eashl-mid-match-join`. A player takes an open position in a runn
 (Drop-In, lobby session with club rules, or club game) from the game's own lobby and plays from
 the next faceoff.
 
-**Status (2026-11-12): built end to end and rig-tested (runs 59-72 below).** Off by default
-(`MidMatchJoins` in `zamboni-config.yml`): with it off nothing below changes anything.
+**Status (2026-12-20): ported to the Rust servers, with joins from the launcher and the in-game
+Lobbies list (next section).** Off by default (`MidMatchJoins` in `zamboni-config.yml`): with it off
+nothing below changes anything. The sections after the next one are the history of the first build
+(the C# Blaze server, 2026-11) and still describe the game side.
+
+## The Rust port and joining from a list (2026-12)
+
+Production runs the Rust services, so the join lives there now:
+
+| Piece | Where |
+|---|---|
+| Positions, claims, outcomes (the C# `MidMatch`) | `online/rust/crates/blazeserver/src/state/midmatch.rs` (unit tests in the file) |
+| Match start/end, relay events, the listed `RSOPEN`/`RSWAIT`/`RSJOIN` | `state/midmatch_flow.rs` |
+| Stored outcomes (`eashl_outcomes`), substitutes never take a loss | `state/midmatch_results.rs`, `components/eashl_stats.rs` |
+| Who may join (below) | `state/join_access.rs` |
+| `joinGame` with `RSSEAT`, the spectate join | `components/game_manager.rs` (`join_seat`, `spectate`) |
+| The relay's hand-over at the next faceoff checkpoint | `online/rust/crates/relay/src/dedicated/promotion.rs`, `observer/stream.rs` (`'J'`, `'S'`, `RSLU`) |
+| `POST /api/join`, the games' `join` info in `/api/lobbies` | `online/rust/crates/matchserver/src/handler.rs`, `presence.rs`, `spectate.rs` (`grant`) |
+| The F1 menu's **Lobbies** page | `shared/renderer/core/nhl_overlay_lobbies.cpp`, `online/client/profile/account.cpp` (`RefreshLiveGames`, `JoinLiveGame`) |
+| The launcher's Join | `launcher/app/ui/app.js` (`lbJoin`), `launcher/app/src/app.rs` (`join_game`) |
+
+**Who may join a match in progress** (`join_access.rs`):
+
+- **Public**: a matchmade game, or a lobby open to browsing or matchmaking. Anyone may join.
+- **Password**: the game's lobby room (`OSDK_roomId`) has a password. Only with the password (the match
+  server asks Blaze `POST /{id}/join-grant`, which checks it), or as a member of that room.
+- **Friends**: anything else. Only a friend of one of its players (the match server checks its
+  friends table, then asks Blaze for the grant), or someone who reached it from a friend's invite or
+  session in the game.
+
+A grant holds for 15 minutes. Blaze checks access again in `joinGame`, so a client that skips the
+match server gets nothing more.
+
+**Joining from a list.** The launcher's Lobbies page and the F1 menu's Lobbies page list every game
+(`GET /api/lobbies`), each with `join: {ok, why, access, in_progress, open, waiting, spectators}` from
+Blaze's presence push. A game that can be joined shows **Join lobby** (being set up) or **Join match**
+(in progress, with a position: one of `open`, or Any position), and a password field for a private
+one; otherwise the reason ("every position is taken", "only Club Rules matches can be joined in
+progress", ...). Join sends `POST /api/join {gameId, seat, password}`. The match server checks it and
+queues it for the player's running game as a website Watch is queued (`/api/spectate/pending`), with
+`seat` set (`"H:RW"`, `"*"` any, `"lobby"` a lobby). The game joins through its accepted-invite flow:
+a lobby is joined as usual; a match is watched, and once Blaze lists the position open the game asks
+for it on the relay stream (`midjoin::WantSeat`), or opens the chooser for Any or a position taken
+meanwhile. From the launcher with the game closed, the launcher starts it online and the game takes
+the join once signed in (it retries for 90 s).
+
+Rig: `tools/e2e/otp_match.ps1 -WatchAt 20 -BlazeApi -JoinSeat H:RW -Env RINKSIDE_TEST_SEAT=Nobody:H:RW`
+(with `$env:RINKSIDE_SERVERS="rust"`); `-JoinPassword` and `-JoinRefused <text>` for private games.
 
 ## How it works for players
 

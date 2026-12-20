@@ -97,6 +97,11 @@
 #                      RINKSIDE_TEST_SEAT=Nobody:H:RW, a seat nobody claims).
 #   -JoinDown <n>      with -JoinFromLobby: DOWN presses first (each switches the team: the same
 #                      position there when it is open, else that team's first open one)
+#   -JoinSeat <seat>   with -WatchAt: Player3 presses Join as the launcher's or the F1 menu's Lobbies list
+#                      does (POST /api/join {gameId, seat}) instead of Watch: "H:RW", or "any" (the
+#                      chooser opens in the match). Blaze needs joins on (-Env RINKSIDE_TEST_SEAT=Nobody:H:RW).
+#                      -JoinPassword sends a lobby password; -JoinRefused <text> expects the server to
+#                      refuse with that text (and Player3 never to play).
 #   -JoinRight <n>     with -JoinFromLobby: RIGHT presses in the chooser before A (default 4), through
 #                      the open positions of the chosen team in the order G, LD, RD, LW, C, RW (the
 #                      chooser starts at the first open one, Home first)
@@ -151,6 +156,9 @@ param(
     [switch]$JoinFromLobby,
     [int]$JoinRight = 4,
     [int]$JoinDown = 0,
+    [string]$JoinSeat = "",
+    [string]$JoinPassword = "",
+    [string]$JoinRefused = "",
     [switch]$ThreeOnThree,
     [switch]$JoinerStrategy,
     [int]$JoinerQuitAfter = -1,
@@ -308,6 +316,7 @@ function ObserverShot {
     Send 3 @("shot p3_obs_$([int]$clock.Elapsed.TotalSeconds)")
 }
 $obsStarted = $false
+$joinAnswer = ""
 $stratSent = $false
 $joinNoticeShot = $false
 $duringNext = 0
@@ -332,9 +341,22 @@ function Watch {
     $api = "http://127.0.0.1:8470/api"
     $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
         -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
-    $answer = Invoke-RestMethod "$api/spectate" -Method Post -ContentType "application/json" -TimeoutSec 10 `
-        -Headers @{ Authorization = "Bearer $token" } -Body (@{ gameId = $game } | ConvertTo-Json)
-    Say "Player3 pressed Watch on game $game ($($answer.status))"
+    if ($JoinSeat) {
+        $body = @{ gameId = $game; seat = $(if ($JoinSeat -eq "any") { "" } else { $JoinSeat }) }
+        if ($JoinPassword) { $body.password = $JoinPassword }
+        try {
+            $answer = Invoke-RestMethod "$api/join" -Method Post -ContentType "application/json" -TimeoutSec 15 `
+                -Headers @{ Authorization = "Bearer $token" } -Body ($body | ConvertTo-Json)
+            $script:joinAnswer = "ok $($answer.status)"
+        } catch {
+            $script:joinAnswer = "refused $($_.ErrorDetails.Message)"
+        }
+        Say "Player3 pressed Join ($JoinSeat) on game $game ($joinAnswer)"
+    } else {
+        $answer = Invoke-RestMethod "$api/spectate" -Method Post -ContentType "application/json" -TimeoutSec 10 `
+            -Headers @{ Authorization = "Bearer $token" } -Body (@{ gameId = $game } | ConvertTo-Json)
+        Say "Player3 pressed Watch on game $game ($($answer.status))"
+    }
     $script:obsStarted = $true
     $script:obsShotAt = $clock.Elapsed.TotalSeconds
 }
@@ -1430,6 +1452,16 @@ try {
             if ($DirectCut -ge 0) {
                 Verdict "Player$n went back through the tunnel after the cut" ([bool](Select-String -Path $log -Pattern "\[direct\] .*: game traffic back through the tunnel" -ErrorAction SilentlyContinue))
             }
+        }
+    }
+    if ($watch -and $JoinRefused) {
+        Verdict "the server refused Player3's join ($JoinRefused)" ($joinAnswer -like "refused*$JoinRefused*") $joinAnswer
+        Verdict "Player3 never played" (-not (Blaze "Observer \[?@Player3.* plays in slot"))
+    } elseif ($watch -and ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3")) {
+        $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
+        Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })
+        if ($JoinSeat -and $JoinSeat -ne "any") {
+            Verdict "Player3 got $JoinSeat" (Blaze "player=Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")
         }
     }
     Verdict "run completed" $ok
