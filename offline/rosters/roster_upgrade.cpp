@@ -594,4 +594,53 @@ std::optional<std::vector<uint8_t>> UpgradeRoster(const std::vector<uint8_t>& ol
   return out;
 }
 
+bool IsOtherRoom(const std::vector<uint8_t>& db, const std::vector<uint8_t>& current) {
+  std::vector<uint8_t> a = db, b = current;
+  Db x, y;
+  if (!Parse(a, x, nullptr) || !Parse(b, y, nullptr) || x.tables.size() != y.tables.size()) return false;
+  bool room = false;
+  for (size_t i = 0; i < x.tables.size(); ++i) {
+    const Table &s = x.tables[i], &g = y.tables[i];
+    if (s.tag != g.tag || s.rec_len != g.rec_len || s.order != g.order) return false;
+    for (const auto& tag : s.order) {
+      const Field &f = s.fields.at(tag), &h = g.fields.at(tag);
+      if (f.type != h.type || f.offset != h.offset || f.bits != h.bits) return false;
+    }
+    room |= s.room != g.room;
+  }
+  return room;
+}
+
+std::optional<std::vector<uint8_t>> RefitRoster(const std::vector<uint8_t>& old_db,
+                                                const std::vector<uint8_t>& current, std::string* why) {
+  // Called only after IsOtherRoom, so every table's layout is the game's. stockteamjerseys and
+  // stockteamequipmenttable are the shipped jerseys and their gear colours: the saved copies list the
+  // jerseys of the content the roster was saved with (versions that have since moved included).
+  static const std::set<std::string> kContent = {"wgjx", "vbHh"};
+  std::vector<uint8_t> old = old_db, out = current;
+  Db o, d;
+  std::string err;
+  if (!Parse(old, o, &err)) { if (why) *why = "the saved roster: " + err; return std::nullopt; }
+  if (!ChainOk(o)) { if (why) *why = "the saved roster's checksums do not hold"; return std::nullopt; }
+  if (!Parse(out, d, &err)) { if (why) *why = "the game's roster: " + err; return std::nullopt; }
+  for (auto& t : d.tables) {
+    if (kContent.count(t.tag)) continue;
+    Table* ot = o.find(t.tag);
+    if (!ot) { if (why) *why = "no table " + t.tag; return std::nullopt; }
+    if (ot->rows > t.room) {
+      if (why) *why = t.tag + ": " + std::to_string(ot->rows) + " rows, the game has room for " + std::to_string(t.room);
+      return std::nullopt;
+    }
+    // Same layout: the records byte for byte (a deleted row holds the next free row's number in its
+    // first bytes), and the deleted-row chain (count at 0x18, first free row at 0x1A) with them.
+    std::memset(Rec(d, t, 0), 0, size_t(t.room) * t.rec_len);
+    std::memcpy(Rec(d, t, 0), Rec(o, *ot, 0), size_t(ot->rows) * t.rec_len);
+    std::memcpy(&out[t.start + 0x18], &old[ot->start + 0x18], 4);
+    t.rows = ot->rows;
+  }
+  Seal(d);
+  if (why) *why = "jerseys and gear colours from the game";
+  return out;
+}
+
 }  // namespace nhl::roster_upgrade
