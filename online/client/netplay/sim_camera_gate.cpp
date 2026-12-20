@@ -27,6 +27,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/spectating/observer.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
 
@@ -84,7 +85,8 @@ bool SharedRelease() {
 }
 
 void PublishEnded(uint8_t* base, bool ended) {
-  if (nhl::observer::On()) return;
+  // A mid-match joiner's copy plays its slot: the others wait on its bit too (story_barrier.cpp).
+  if (nhl::observer::On() && !nhl::midjoin::Playing()) return;
   const uint32_t local = REX_LOAD_U32(kNhlLocal);
   if (!local) return;
   const uint32_t entry = local + 0x1C0 + 8 * uint32_t(REX_LOAD_U8(kLocalSlot));
