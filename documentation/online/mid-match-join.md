@@ -96,6 +96,13 @@ queued moves once walked the intermission menu to Quit (run r09).
 | r24-r28 | a joiner quits, a fourth player takes the position (`-RejoinAfterQuit`) | took the quitter's old entry for its own, then lost a dropped entry: fixed; PASS |
 | r29-r31 | a second joiner after the first plays (`-SecondJoinLate`) | relay hold dropped the game (r29): hold removed; every stoppage after a join waited 90 s (r31): fixed |
 | r32-r33 | same | the second joiner's copy missed the first one's hand-over (r32): checkpoints carry the lineup; PASS |
+| r34-r35 | whole match, two joiners, one quits (`-ToEnd`) | the joiner there to the end stored as "left" (r34): fixed; PASS, the match took 998 s, not r14's 1212 s |
+| r36-r38 | Join pressed with the joiner's game closed, then started (`-ColdJoin`) | the closed game's held poll took the request (r36): fixed; the copy took X one record early (r37): fixed; PASS |
+| r39 | private game through the custom lobby | the rig cannot type into a second copy's prompt: `RINKSIDE_TEST_PASSWORD` instead |
+| r40 | friends-only | PASS |
+| r46 | private game (`-JoinPassword bbb`, `RINKSIDE_TEST_PASSWORD=bbb`) | PASS: wrong and empty passwords refused, the right one plays |
+| r47-r49 | quit and rejoin | a checkpoint taken just before a hand-over (r47): fixed; PASS twice, no DESYNC at the relay |
+| r45, r50-r52 | late second joiner; whole match; 3 on 3; website Watch | PASS (Watch only watches) |
 
 **Who can join (Blaze `join_access.rs`).** Public: a matchmade game or one open to browsing or
 matchmaking. Password: the game's room (`OSDK_roomId`) has one; the room's password is kept for its
@@ -117,10 +124,31 @@ hold, so each faceoff checkpoint carries the humans' lineup behind the tag `LUP1
 each later faceoff restore (`RepeatHandOvers`, log "repeating the hand-over"). Older relays and games
 ignore the tag.
 
+**A hand-over the checkpoint caught still pending.** The relay promotes a joiner at a faceoff and
+the players hand the position over a few records after that faceoff's checkpoint. The checkpoint
+therefore also carries the announced join not yet handed over (`LUP1` entry with slot 0xFF), and a
+copy starting from it makes that hand-over on the same record as the players (`g_other`,
+`NoteOther`; run r47).
+
+**Finding X.** A joining copy takes X as the record with the checkpoint's sequence byte, every
+valid slot's 0x10 and the checkpoint's valid slots (`observer_join.cpp`): the sequence byte is the
+first present slot's, so a neighbour record could carry it too (run r37: one record early, out of
+step all match).
+
+**Join with the game closed.** The launcher sends the join and then starts the game; the request
+waits 60 s (`SPECTATE_TTL`). A game polls again only after it acked what it took, so a taken
+request with no ack is handed to the account's next poll (`spectate.rs` `take`): a closed game's
+held poll had taken it (run r36). A joiner whose copy leaves within 15 s of the match's end counts
+as having played to the end (`midmatch.rs` `FINISH_GRACE`).
+
 **A joiner who plays publishes its stoppage bits.** Its copy stays an observer's, but the stoppage
 gates (`story_barrier.cpp`) and the camera gate (`sim_camera_gate.cpp`) wait on its slot: without
 its bits each stoppage after a join opened only by its 90 s fallback. The rig fails a run where any
-gate fell back ("no stoppage waited for its fallback").
+gate fell back ("no stoppage waited for its fallback"), on any DESYNC line at the relay (a joiner's
+slot too), and, for a website Watch, if the watcher took a position.
+
+Rig switches only rigs set: `RINKSIDE_TEST_FRIENDS_ONLY=1` (a match closed to browsing),
+`RINKSIDE_TEST_PASSWORD=<pw>` (every game has that lobby password), `RINKSIDE_TEST_FULL=1`.
 
 ## How it works for players
 

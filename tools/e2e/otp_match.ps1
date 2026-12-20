@@ -1646,6 +1646,11 @@ try {
     if ($watch -and $JoinRefused) {
         Verdict "the server refused Player3's join ($JoinRefused)" ($joinAnswer -like "refused*$JoinRefused*") $joinAnswer
         Verdict "Player3 never played" (-not (Blaze "Observer \[?@Player3.* plays in slot"))
+    } elseif ($watch -and -not ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3") -and $copies -contains 3) {
+        # The website's Watch only watches: the watcher spectates and never takes a position.
+        $watching = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Player3: spectating game \d+"
+        $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
+        Verdict "Watch only watched (Player3 spectated, took no position)" ([bool]$watching -and -not $plays) $(if ($plays) { "played in slot $($plays.Groups[1].Value)" })
     } elseif ($watch -and ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3")) {
         $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
         Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })
