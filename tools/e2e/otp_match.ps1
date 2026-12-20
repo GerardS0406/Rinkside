@@ -1088,7 +1088,8 @@ try {
             Go "list" 2 @("wait 1200","Y") "roomlistscreen\.big[\s\S]*onAnimateInComplete" 20
             Pause 2
             WindowShot 2 "custom"
-            LobbyInput 2 323 260
+            # A click can be lost on a busy PC (run r17): up to three.
+            for ($k = 0; $k -lt 3 -and (LogFrom 2 0) -notmatch "RSgrid:password"; $k++) { LobbyInput 2 323 260; Pause 3 }
             Until "password" 7 { (LogFrom 2 0) -match "RSgrid:password" }
             LobbyInput 2 0 0 "bbb"
             Pause 1
