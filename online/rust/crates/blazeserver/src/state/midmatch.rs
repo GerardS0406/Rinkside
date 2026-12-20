@@ -5,6 +5,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::time::{Duration, Instant};
+
+/// A joiner whose copy left this soon before the match ended played to its end: a joiner's copy
+/// leaves the game at the final whistle, before the host's moves it out of play (run r34
+/// 2026-12-20: a joiner there to the end counted as having left, by 2 ms).
+const FINISH_GRACE: Duration = Duration::from_secs(15);
 
 /// A position, named as the game's lineup screens name them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -86,6 +92,7 @@ struct Part {
     entered: bool,
     in_play: bool,
     seat: Option<SeatId>,
+    left_at: Option<Instant>,
 }
 
 fn is_wing(s: Seat) -> bool {
@@ -147,7 +154,7 @@ impl MidMatch {
         }
         self.in_play = true;
         for p in players {
-            self.parts.insert(p, Part { started: true, entered: true, in_play: true, seat: None });
+            self.parts.insert(p, Part { started: true, entered: true, in_play: true, seat: None, left_at: None });
         }
     }
 
@@ -278,6 +285,10 @@ impl MidMatch {
     /// The player left the game (or dropped). A waiting player's join is cancelled and leaves no
     /// trace; a player in play frees their seat. Nothing after the match ended.
     pub fn leave(&mut self, player: i64) -> Leave {
+        self.leave_at(player, Instant::now())
+    }
+
+    fn leave_at(&mut self, player: i64, at: Instant) -> Leave {
         if !self.in_play {
             return Leave::None;
         }
@@ -287,6 +298,7 @@ impl MidMatch {
         }
         let Some(part) = self.parts.get_mut(&player).filter(|p| p.in_play) else { return Leave::None };
         part.in_play = false;
+        part.left_at = Some(at);
         self.holders.retain(|_, p| *p != player);
         Leave::LeftPlay
     }
@@ -298,6 +310,11 @@ impl MidMatch {
         }
         self.in_play = false;
         self.over = true;
+        for part in self.parts.values_mut() {
+            if !part.started && !part.in_play && part.left_at.is_some_and(|t| t.elapsed() < FINISH_GRACE) {
+                part.in_play = true;
+            }
+        }
         std::mem::take(&mut self.queued).into_values().collect()
     }
 
@@ -418,7 +435,7 @@ mod tests {
         assert_eq!(m.enter(3), Some(s("H:LW")));
         assert_eq!(m.enter(4), None);
         assert!(!m.vacant().contains(&s("H:LW")));
-        assert_eq!(m.leave(2), Leave::LeftPlay);
+        assert_eq!(m.leave_at(2, Instant::now() - FINISH_GRACE * 2), Leave::LeftPlay);
         assert!(m.vacant().contains(&s("A:G")));
         m.claim(5, s("A:G"), any);
         assert_eq!(m.leave(5), Leave::CancelledQueue);
@@ -435,6 +452,16 @@ mod tests {
         assert_eq!(o[&6], (Outcome::Substitute, 0));
         assert!(!o.contains_key(&5));
         assert!(m.try_settle().is_none());
+    }
+
+    #[test]
+    fn joiner_who_leaves_at_the_final_whistle_finished() {
+        let mut m = started(false);
+        m.claim(3, s("H:LW"), any);
+        m.enter(3);
+        assert_eq!(m.leave(3), Leave::LeftPlay);
+        m.end();
+        assert_eq!(m.outcomes()[&3], (Outcome::Substitute, 3));
     }
 
     #[test]
