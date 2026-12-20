@@ -36,6 +36,14 @@ fn matches(cfg: &Config, l: &GameList, g: &Game, members: &HashSet<i64>) -> bool
     // A room's list: every game a member is in, but an invite-only one (Create Game Session's
     // Private), which only the players in it see.
     if l.room != 0 {
+        // A match in progress made from this room (its OSDK_roomId): its players left the room when
+        // it started, so no member is in it, yet it can be watched and, with open positions, joined
+        // (documentation/online/mid-match-join.md). Its settings are never OpenToBrowsing then;
+        // spectatable goes by the lobby's (a private one is out).
+        if g.data.game_state == GameState::IN_GAME && g.attr("OSDK_roomId") == Some(l.room.to_string().as_str())
+            && observers::spectatable(cfg, g) {
+            return true;
+        }
         if g.data.game_settings.0 & GameSettings::OpenToBrowsing.0 == 0 && !g.has(&l.player) {
             return false;
         }
