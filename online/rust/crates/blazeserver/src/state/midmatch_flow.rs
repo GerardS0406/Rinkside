@@ -56,6 +56,13 @@ pub fn takes_joins_cfg(cfg: &crate::config::Config, g: &Game) -> bool {
 /// The game left (or entered) IN_GAME: each match its own record.
 pub fn state_changed(srv: &Arc<Server>, g: &mut Game, from: GameState, to: GameState) {
     if to == GameState::IN_GAME && from != GameState::IN_GAME {
+        // Rigs only: the match counts as an invite-only (friends) session from here, as a Private
+        // session would, which the rig cannot get a second copy into (no room lists it).
+        if std::env::var("RINKSIDE_TEST_FRIENDS_ONLY").is_ok_and(|v| v == "1") {
+            g.lobby_settings = GameSettings(g.lobby_settings.0 & !(GameSettings::OpenToBrowsing.0
+                | GameSettings::OpenToMatchmaking.0 | GameSettings::OpenToJoinByPlayer.0));
+            log_info!("MidMatch", "game {}: friends only (RINKSIDE_TEST_FRIENDS_ONLY)", g.id());
+        }
         g.mid = MidMatch::new(games::is_three_on_three(&g.data.game_attribs));
         g.flow = Flow::default();
         if takes_joins(srv, g) {

@@ -121,7 +121,12 @@
 #                      list must open at side select only ("[online] invite friends" in its
 #                      log; B closes it). One verdict per screen, shots p_inv_*.png.
 #   -PointerMenu       Two copies use pointer, keyboard and pad through team and jersey selection.
-#   -CustomLobby       Two copies create and join a password-protected lobby.
+#   -CustomLobby       Two copies create and join a password-protected lobby. With -WatchAt they go on
+#                      to a match in it (joins need the password "bbb": pass -JoinPassword bbb; a
+#                      wrong password and none are refused, checked).
+#   -FriendsOnly       with -JoinSeat: the match counts as an invite-only session once it starts
+#                      (Blaze RINKSIDE_TEST_FRIENDS_ONLY=1); Player3 is Player1's friend, and a
+#                      stranger's Join is refused (checked).
 #   -SessionGrid       Three copies. Player2 browses a 5v5 and a 3v3 and joins the latter.
 #   -FormatSwitch      Two copies exercise settings, host setup, reselecting sides and expanding.
 #   -JoinerInvite      (Team Play, implies -Tunnel) a third copy (Player3, Player2's friend) waits in
@@ -177,6 +182,7 @@ param(
     [string]$Database = "",
     [switch]$PointerMenu,
     [switch]$CustomLobby,
+    [switch]$FriendsOnly,
     [switch]$SessionGrid,
     [switch]$FormatSwitch,
     [switch]$InviteKeyCheck,
@@ -355,6 +361,7 @@ function ObserverShot {
 $obsStarted = $false
 $joinAnswer = ""
 $joinAnswer4 = ""
+$probeWrong = ""; $probeNone = ""
 $reoffered = @{ 3 = $false; 4 = $false }
 $stratSent = $false
 $joinNoticeShot = $false
@@ -380,13 +387,13 @@ function P3ToMenu {
     $script:p3MenuAt = $clock.Elapsed.TotalSeconds
 }
 # POST /api/join as the launcher's or the F1 menu's Join does: "ok <status>" or "refused <body>".
-function JoinAs([string]$name, [string]$game, [string]$seat) {
+function JoinAs([string]$name, [string]$game, [string]$seat, [string]$password = $JoinPassword) {
     $api = "http://127.0.0.1:8470/api"
     try { Invoke-RestMethod "$api/register" -Method Post -ContentType "application/json" -TimeoutSec 10 -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json) | Out-Null } catch { }
     $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
         -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json)).token
     $body = @{ gameId = $game; seat = $(if ($seat -eq "any") { "" } else { $seat }) }
-    if ($JoinPassword) { $body.password = $JoinPassword }
+    if ($password) { $body.password = $password }
     try {
         $answer = Invoke-RestMethod "$api/join" -Method Post -ContentType "application/json" -TimeoutSec 15 `
             -Headers @{ Authorization = "Bearer $token" } -Body ($body | ConvertTo-Json)
@@ -428,6 +435,16 @@ function Watch {
     $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
         -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
     if ($JoinSeat) {
+        if ($JoinPassword) {
+            # A private game: someone with a wrong password, or none, is turned away (no game of theirs runs).
+            $script:probeWrong = JoinAs "Stranger1" $game $JoinSeat "not-$JoinPassword"
+            $script:probeNone = JoinAs "Stranger2" $game $JoinSeat " "
+            Say "a wrong password: $probeWrong; no password: $probeNone"
+        }
+        if ($FriendsOnly) {
+            $script:probeWrong = JoinAs "Stranger1" $game $JoinSeat
+            Say "a stranger: $probeWrong"
+        }
         $script:joinAnswer = JoinAs "Player3" $game $JoinSeat
         Say "Player3 pressed Join ($JoinSeat) on game $game ($joinAnswer)"
         if ($SecondJoiner) {
@@ -878,6 +895,7 @@ try {
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
+    if ($FriendsOnly) { $env:RINKSIDE_TEST_FRIENDS_ONLY = "1" }
     foreach ($kv in ($Env -split "," | Where-Object { $_ })) {
         $k, $v = $kv -split "=", 2
         Set-Item -Path "Env:$k" -Value $v
@@ -894,9 +912,10 @@ try {
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:($Versus -and -not $PeerTunnel) -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database -BlazeApi:$BlazeApi | Out-Null
     Say "started"
-    if ($JoinerInvite) {   # Player2 and Player3 friends (a request each way makes them friends)
+    if ($JoinerInvite -or $FriendsOnly) {   # Player2 (-FriendsOnly: Player1) and Player3 friends (a request each way makes them friends)
         $api = "http://127.0.0.1:8470"
-        foreach ($pair in @(@("Player2", "Player3"), @("Player3", "Player2"))) {
+        $friend = if ($FriendsOnly) { "Player1" } else { "Player2" }
+        foreach ($pair in @(@($friend, "Player3"), @("Player3", $friend))) {
             $token = (Invoke-RestMethod "$api/api/login" -Method Post -ContentType "application/json" -Body (@{ username = $pair[0]; password = "online-test" } | ConvertTo-Json)).token
             $r = Invoke-RestMethod "$api/api/friends" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body (@{ username = $pair[1] } | ConvertTo-Json)
             Say "$($pair[0]) befriends $($pair[1]): $($r.status)"
@@ -1074,12 +1093,17 @@ try {
             Until "joined custom lobby" 15 { (Blaze '"aaa": Player2 joined') -and (LogFrom 2 0) -match "RSgrid:open" }
             Pause 1
             WindowShot 2 "joined"
-            $ok = $true
-            Say "done"
-            return
-        }
+            # With joiners (-WatchAt): the match is made in this locked room, so joining it mid-match
+            # needs the room's password (documentation/online/mid-match-join.md, "Who may join").
+            if (-not $watch) {
+                $ok = $true
+                Say "done"
+                return
+            }
+        } else {
         if ($SessionGrid) { ToRoom 1, 2, 3 } else { ToRoom 1, 2 }
-        Until "both in the room (Blaze)" 10 { (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom") }
+        }
+        Until "both in the room (Blaze)" 10 { (Blaze "Player1: (joinRoom|createRoom)") -and (Blaze "Player2: joinRoom") }
         InviteKey "room" $false
         WindowShot 2 "empty_sessions"
         Go "Player1's create session screen" 1 @("shot p_05_room", "X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
@@ -1541,6 +1565,14 @@ try {
                 Verdict "Player$n went back through the tunnel after the cut" ([bool](Select-String -Path $log -Pattern "\[direct\] .*: game traffic back through the tunnel" -ErrorAction SilentlyContinue))
             }
         }
+    }
+    if ($watch -and $JoinSeat -and $JoinPassword) {
+        Verdict "a wrong password is refused" ($probeWrong -like "refused*") $probeWrong
+        Verdict "no password is refused" ($probeNone -like "refused*") $probeNone
+    }
+    if ($watch -and $JoinSeat -and $FriendsOnly) {
+        Verdict "a stranger is refused" ($probeWrong -like "refused*only friends*") $probeWrong
+        Verdict "the match was friends only" ([bool](Blaze "friends only \(RINKSIDE_TEST_FRIENDS_ONLY\)"))
     }
     if ($watch -and $JoinRefused) {
         Verdict "the server refused Player3's join ($JoinRefused)" ($joinAnswer -like "refused*$JoinRefused*") $joinAnswer
