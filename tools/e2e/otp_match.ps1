@@ -272,7 +272,14 @@ function Send([int]$n, [string[]]$lines) {
     $pad = Join-Path $ol "p$n\pad.txt"
     for ($try = 1; ; $try++) {   # the game empties the file while it runs, so it can be locked briefly
         # (an IOException, or "Stream was not readable" when the game holds it mid-rewrite)
-        try { Add-Content -Path $pad -Value ($lines -join "`r`n"); return }
+        # Append-only (Add-Content also reads the file for its encoding, which the game's hold refused
+        # for over 6 s in run r63).
+        try {
+            $bytes = [Text.Encoding]::ASCII.GetBytes(($lines -join "`r`n") + "`r`n")
+            $fs = [IO.File]::Open($pad, "Append", "Write", "ReadWrite, Delete")
+            try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+            return
+        }
         catch { if ($try -ge 60) { throw }; Start-Sleep -Milliseconds 100 }   # up to 6 s (run direct-2: 2 s was not enough)
     }
 }
