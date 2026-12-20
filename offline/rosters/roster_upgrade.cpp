@@ -594,21 +594,36 @@ std::optional<std::vector<uint8_t>> UpgradeRoster(const std::vector<uint8_t>& ol
   return out;
 }
 
-bool IsOtherRoom(const std::vector<uint8_t>& db, const std::vector<uint8_t>& current) {
+bool IsOtherRoom(const std::vector<uint8_t>& db, const std::vector<uint8_t>& current, std::string* why) {
+  auto no = [&](std::string reason) {
+    if (why) *why = std::move(reason);
+    return false;
+  };
   std::vector<uint8_t> a = db, b = current;
   Db x, y;
-  if (!Parse(a, x, nullptr) || !Parse(b, y, nullptr) || x.tables.size() != y.tables.size()) return false;
+  std::string err;
+  if (!Parse(a, x, &err)) return no("the saved roster: " + err);
+  if (!Parse(b, y, &err)) return no("the game's roster: " + err);
+  if (x.tables.size() != y.tables.size())
+    return no(std::to_string(x.tables.size()) + " tables, the game has " + std::to_string(y.tables.size()));
   bool room = false;
   for (size_t i = 0; i < x.tables.size(); ++i) {
     const Table &s = x.tables[i], &g = y.tables[i];
-    if (s.tag != g.tag || s.rec_len != g.rec_len || s.order != g.order) return false;
+    if (s.tag != g.tag) return no("table " + std::to_string(i) + " is " + s.tag + ", the game's is " + g.tag);
+    if (s.rec_len != g.rec_len)
+      return no(s.tag + ": records of " + std::to_string(s.rec_len) + " bytes, the game's " +
+                std::to_string(g.rec_len));
+    if (s.order != g.order) return no(s.tag + ": other fields or field order");
     for (const auto& tag : s.order) {
       const Field &f = s.fields.at(tag), &h = g.fields.at(tag);
-      if (f.type != h.type || f.offset != h.offset || f.bits != h.bits) return false;
+      if (f.type != h.type || f.offset != h.offset || f.bits != h.bits)
+        return no(s.tag + "." + tag + ": type/offset/bits " + std::to_string(f.type) + "/" +
+                  std::to_string(f.offset) + "/" + std::to_string(f.bits) + ", the game's " +
+                  std::to_string(h.type) + "/" + std::to_string(h.offset) + "/" + std::to_string(h.bits));
     }
     room |= s.room != g.room;
   }
-  return room;
+  return room ? true : no("same tables and room as the game's");
 }
 
 std::optional<std::vector<uint8_t>> RefitRoster(const std::vector<uint8_t>& old_db,
