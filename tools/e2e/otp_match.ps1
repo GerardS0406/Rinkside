@@ -102,6 +102,10 @@
 #                      chooser opens in the match). Blaze needs joins on (-Env RINKSIDE_TEST_SEAT=Nobody:H:RW).
 #                      -JoinPassword sends a lobby password; -JoinRefused <text> expects the server to
 #                      refuse with that text (and Player3 never to play).
+#   -SecondJoiner <seat> with -JoinSeat: a fourth copy (Player4) presses Join for <seat> at the same
+#                      moment as Player3 ("any" for the chooser). The same seat as -JoinSeat: exactly
+#                      one gets it, the other's chooser opens by itself and the rig takes its first
+#                      open position (A); either way both must end up playing, in different slots.
 #   -JoinRight <n>     with -JoinFromLobby: RIGHT presses in the chooser before A (default 4), through
 #                      the open positions of the chosen team in the order G, LD, RD, LW, C, RW (the
 #                      chooser starts at the first open one, Home first)
@@ -159,6 +163,7 @@ param(
     [string]$JoinSeat = "",
     [string]$JoinPassword = "",
     [string]$JoinRefused = "",
+    [string]$SecondJoiner = "",
     [switch]$ThreeOnThree,
     [switch]$JoinerStrategy,
     [int]$JoinerQuitAfter = -1,
@@ -205,7 +210,7 @@ $gated = -not ($Versus -or $ClassicMenu)
 # landed on Online Versus's quick match (run custom-debug-2026-11-27\relay-versus).
 $gatedMenu = -not $ClassicMenu
 $watch = $WatchAt -ge 0
-$copies = if ($watch -or $JoinerInvite -or $SessionGrid) { 1, 2, 3 } else { 1, 2 }
+$copies = if ($watch -and $SecondJoiner) { 1, 2, 3, 4 } elseif ($watch -or $JoinerInvite -or $SessionGrid) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
 # -ObserverJoinAt, then catches up: 60 s of play would end before it is live.
 if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 180 }
@@ -317,6 +322,8 @@ function ObserverShot {
 }
 $obsStarted = $false
 $joinAnswer = ""
+$joinAnswer4 = ""
+$reoffered = @{ 3 = $false; 4 = $false }
 $stratSent = $false
 $joinNoticeShot = $false
 $duringNext = 0
@@ -330,10 +337,31 @@ $pmSent = $false
 # -WatchAt: once signed in (it may be late, after the first-run prompts), Player3 goes past the
 # welcome message and idles in the main menu, where the game takes an accepted invite.
 $p3MenuAt = -1
+$p4MenuAt = -1
 function P3ToMenu {
+    if ($SecondJoiner -and $p4MenuAt -lt 0 -and (Blaze "Player4: logged in")) {
+        Send 4 @("wait 8000", "shot p_04_main")
+        $script:p4MenuAt = $clock.Elapsed.TotalSeconds
+    }
     if (-not $watch -or $p3MenuAt -ge 0 -or -not (Blaze "Player3: logged in")) { return }
     Send 3 @("wait 8000", "shot p_03_main")
     $script:p3MenuAt = $clock.Elapsed.TotalSeconds
+}
+# POST /api/join as the launcher's or the F1 menu's Join does: "ok <status>" or "refused <body>".
+function JoinAs([string]$name, [string]$game, [string]$seat) {
+    $api = "http://127.0.0.1:8470/api"
+    try { Invoke-RestMethod "$api/register" -Method Post -ContentType "application/json" -TimeoutSec 10 -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json) | Out-Null } catch { }
+    $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
+        -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json)).token
+    $body = @{ gameId = $game; seat = $(if ($seat -eq "any") { "" } else { $seat }) }
+    if ($JoinPassword) { $body.password = $JoinPassword }
+    try {
+        $answer = Invoke-RestMethod "$api/join" -Method Post -ContentType "application/json" -TimeoutSec 15 `
+            -Headers @{ Authorization = "Bearer $token" } -Body ($body | ConvertTo-Json)
+        return "ok $($answer.status)"
+    } catch {
+        return "refused $($_.ErrorDetails.Message)"
+    }
 }
 # Then it presses Watch on the website (the match server's POST /api/spectate).
 function Watch {
@@ -342,16 +370,12 @@ function Watch {
     $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
         -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
     if ($JoinSeat) {
-        $body = @{ gameId = $game; seat = $(if ($JoinSeat -eq "any") { "" } else { $JoinSeat }) }
-        if ($JoinPassword) { $body.password = $JoinPassword }
-        try {
-            $answer = Invoke-RestMethod "$api/join" -Method Post -ContentType "application/json" -TimeoutSec 15 `
-                -Headers @{ Authorization = "Bearer $token" } -Body ($body | ConvertTo-Json)
-            $script:joinAnswer = "ok $($answer.status)"
-        } catch {
-            $script:joinAnswer = "refused $($_.ErrorDetails.Message)"
-        }
+        $script:joinAnswer = JoinAs "Player3" $game $JoinSeat
         Say "Player3 pressed Join ($JoinSeat) on game $game ($joinAnswer)"
+        if ($SecondJoiner) {
+            $script:joinAnswer4 = JoinAs "Player4" $game $SecondJoiner
+            Say "Player4 pressed Join ($SecondJoiner) on game $game ($joinAnswer4)"
+        }
     } else {
         $answer = Invoke-RestMethod "$api/spectate" -Method Post -ContentType "application/json" -TimeoutSec 10 `
             -Headers @{ Authorization = "Bearer $token" } -Body (@{ gameId = $game } | ConvertTo-Json)
@@ -1263,7 +1287,15 @@ try {
                 $script:obsShotAt = $clock.Elapsed.TotalSeconds
                 $script:joinStartAt = $clock.Elapsed.TotalSeconds
                 Say "Player3 goes to the Team Play Lobby room to join mid-game"
-            } else { Watch }
+            } elseif (-not $SecondJoiner -or ($p4MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p4MenuAt -ge 10)) { Watch }
+        }
+        # -SecondJoiner: the joiner whose position went to the other gets the chooser; it takes the first open one.
+        foreach ($n in 3, 4) {
+            if ($SecondJoiner -and -not $reoffered[$n] -and (Has (Join-Path $ol "p$n/nhllegacy_p$n.log") "\[seat\] the position asked for went to someone else")) {
+                $script:reoffered[$n] = $true
+                Send $n @("wait 1500", "shot p$($n)_reoffer", "A", "wait 1500", "shot p$($n)_reoffer_asked")
+                Say "Player$n lost its position to the other joiner: takes the chooser's first open one"
+            }
         }
         if ($JoinFromLobby -and $obsStarted -and -not $jmSent -and
             (Has (Join-Path $ol "p3/nhllegacy_p3.log") "\[seat\] joined from the game browser")) {
@@ -1460,7 +1492,17 @@ try {
     } elseif ($watch -and ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3")) {
         $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
         Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })
-        if ($JoinSeat -and $JoinSeat -ne "any") {
+        if ($SecondJoiner) {
+            $plays4 = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player4.* plays in slot (\d+)"
+            Verdict "Player4 took a position mid-match" ([bool]$plays4) $(if ($plays4) { "slot $($plays4.Groups[1].Value)" })
+            Verdict "the two joiners play in different slots" ($plays -and $plays4 -and $plays.Groups[1].Value -ne $plays4.Groups[1].Value)
+            if ($SecondJoiner -eq $JoinSeat -and $JoinSeat -ne "any") {
+                $got = @(3, 4 | Where-Object { Blaze "player=@?Player$_ seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play" })
+                Verdict "exactly one joiner got $JoinSeat" ($got.Count -eq 1) "Player$($got -join ', Player')"
+                Verdict "the other joiner chose again" ($reoffered[3] -or $reoffered[4])
+            }
+        }
+        if ($JoinSeat -and $JoinSeat -ne "any" -and $SecondJoiner -ne $JoinSeat) {
             Verdict "Player3 got $JoinSeat" (Blaze "player=@?Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")
         }
     }

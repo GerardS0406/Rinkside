@@ -60,6 +60,12 @@ template <class F> void EachItem(std::string_view list, F f) {
 
 }  // namespace
 
+namespace {
+// The position a list join asked for was taken first (two joiners at once): the chooser opens by
+// itself once more, for another (OfferChooser).
+bool g_reoffer = false;  // under g_mutex
+}  // namespace
+
 std::string SeatText(int index) {
   if (index < 0 || index >= 12) return {};
   return std::string(index < 6 ? "H:" : "A:") + kSeats[index % 6];
@@ -95,6 +101,7 @@ void OnSeats(const std::string& rsopen, const std::string& rswait, const std::st
   if (g_asked >= 0 && !g_waiting && !g_joining && now - g_asked_at > kAnswerTime) {
     REXLOG_INFO("[seat] {} refused or no longer held", SeatText(g_asked));
     g_asked = -1;
+    g_reoffer = true;
     g_refused = true;
     g_refused_at = now;
   }
@@ -190,12 +197,13 @@ bool g_auto_offered = false;  // under g_mutex
 // A join from the launcher or the in-game lobby list (WantSeat): the position picked there ("*":
 // none picked). Kept across the match's reset, used once.
 bool g_want = false;
+bool g_from_list = false;  // this spectate came from a list join (until the next Watch)
 std::string g_wanted;
 }  // namespace
 
 void WantSeat(const std::string& seat) {
   std::lock_guard lock(g_mutex);
-  g_want = true;
+  g_want = g_from_list = true;
   g_wanted = seat;
   g_auto_offered = false;
   REXLOG_INFO("[seat] joining from the lobby list: {}", seat == "*" ? std::string("any position") : seat);
@@ -203,13 +211,22 @@ void WantSeat(const std::string& seat) {
 
 bool WantsSeat() {
   std::lock_guard lock(g_mutex);
-  return g_want;
+  return g_want || g_from_list;
+}
+
+void WatchOnly() {
+  std::lock_guard lock(g_mutex);
+  g_want = g_from_list = false;
 }
 
 void OfferChooser() {
   int ask = -1;
   {
     std::lock_guard lock(g_mutex);
+    if (g_reoffer && g_auto_offered && g_pick < 0 && g_asked < 0 && !g_waiting && !g_joining) {
+      g_auto_offered = g_reoffer = false;
+      REXLOG_INFO("[seat] the position asked for went to someone else: choosing another");
+    }
     if (g_auto_offered || g_pick >= 0 || g_asked >= 0 || g_waiting || g_joining) return;
     const int wanted = g_want ? Index(g_wanted) : -1;
     if (wanted >= 0 && g_open[wanted]) {
@@ -249,7 +266,7 @@ void ResetSeats() {
   g_full = false;
   g_asked = g_pick = -1;
   g_waiting = g_joining = g_refused = false;
-  g_auto_offered = false;
+  g_auto_offered = g_reoffer = false;
 }
 
 }  // namespace nhl::midjoin

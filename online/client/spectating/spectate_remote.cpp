@@ -75,6 +75,8 @@ void Run() {
     // A join (the launcher's or the in-game list's): ask for its position once watching.
     if (started == nhl::observer::SpectateRequest::Started && !ask.seat.empty() && ask.seat != "lobby")
       nhl::midjoin::WantSeat(ask.seat);
+    else if (started == nhl::observer::SpectateRequest::Started && ask.seat.empty())
+      nhl::midjoin::WatchOnly();
     const char* result = Result(started);
     REXLOG_INFO("[spectate-remote] watch game {} ({}): {}", ask.game_id, ask.mode, result);
     if (!nhl::account::AckSpectate(ask.id, result)) REXLOG_WARN("[spectate-remote] ack not delivered");

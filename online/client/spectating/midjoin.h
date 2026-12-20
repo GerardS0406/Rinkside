@@ -74,6 +74,8 @@ void OfferChooser();
 // or ("*", or taken meanwhile) open the chooser.
 void WantSeat(const std::string& seat);
 bool WantsSeat();
+// A website Watch: only watching (BACK opens the chooser).
+void WatchOnly();
 std::string SeatText(int index);  // 11 -> "H:RW"
 void ResetSeats();
 
