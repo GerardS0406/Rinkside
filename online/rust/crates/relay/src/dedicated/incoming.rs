@@ -108,13 +108,10 @@ impl Dedicated {
                     self.log_line(Obj::new().str("k", "lobby").int("slot", slot).int("seq", seq).int("n", n_msg).b64("p", &payload));
                     let len = payload.len();
                     let head: String = payload.iter().take(16).map(|b| format!("{b:02X}")).collect();
-                    let ready = match self.grouper.as_mut() {
-                        Some(g) => g.add(slot, payload, now),
-                        None => vec![(slot, payload)],
-                    };
+                    let ready = self.grouper.add(slot, payload, now);
                     // Experiment D3: fragment order and framing. The header layout is unknown, so its first bytes.
                     if crate::log::enabled(Level::Debug) {
-                        let state = if ready.is_empty() { format!("held ({})", self.grouper.as_ref().map_or(0, |g| g.held_count())) } else { "forwarded".into() };
+                        let state = if ready.is_empty() { format!("held ({})", self.grouper.held_count()) } else { "forwarded".into() };
                         crate::log!(Level::Debug, "LOBBYFRAG slot {slot} seq {seq} entry {j}/{n} len {len} head {head} {state}");
                     }
                     self.forward_lobby(ready);

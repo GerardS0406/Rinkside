@@ -302,3 +302,42 @@ pub fn bad_inputs(t: &mut T, exe: &Exe) -> R {
     t.check(l.wait(3000, |l| l.games[0].disconnected), "1100 queued inputs: kicked (cap 1024)")?;
     Ok(())
 }
+
+/// A lobby message's fragments as the game sends them: a 12-byte header ('osdk', the stream's kind,
+/// the whole message's size, big-endian) and up to 200 bytes of it each (2026-12-19 rig tick log).
+fn osdk_fragments(kind: &[u8; 4], tag: u8, size: usize) -> Vec<Vec<u8>> {
+    let body: Vec<u8> = (0..size).map(|i| tag ^ i as u8).collect();
+    body.chunks(200)
+        .map(|c| [b"osdk".as_slice(), kind, &(size as u32).to_be_bytes(), c].concat())
+        .collect()
+}
+
+/// The game rebuilds lobby messages in arrival order with no sender field, so two senders'
+/// fragments must reach the others one whole message at a time (prod 2026-12-19: interleaved
+/// CreatedPlayer records lost a human's pro on most copies, and the match split at puck drop).
+pub fn lobby_messages(t: &mut T, exe: &Exe) -> R {
+    let mut l = Lobby::open(t, exe, 4, 3, 0, &[])?;
+    let a = osdk_fragments(b"osdk", 0x11, 653);
+    let b = osdk_fragments(b"osdk", 0x22, 653);
+    for i in 0..a.len() {
+        l.games[1].lobby(&a[i]);
+        l.games[2].lobby(&b[i]);
+        sleep_ms(5);
+    }
+    t.check(l.wait(3000, |l| l.games[0].lobbies().len() >= a.len() + b.len()), "every fragment of both messages reaches the third player")?;
+    let got = l.games[0].lobbies();
+    let whole = (got[..a.len()] == a[..] && got[a.len()..] == b[..]) || (got[..b.len()] == b[..] && got[b.len()..] == a[..]);
+    t.check(whole, format!("each sender's message arrives whole, in its own order (first bytes after the header: {:?})",
+        got.iter().map(|f| f.get(12).copied().unwrap_or(0)).collect::<Vec<_>>()))?;
+    // A message that ends on a full fragment (400 bytes) is closed by its size, not held for the stall limit.
+    let c = osdk_fragments(b"brcs", 0x33, 400);
+    let before = l.games[0].lobbies().len();
+    l.games[1].lobby(&c[0]);
+    l.games[1].lobby(&c[1]);
+    sleep_ms(30);
+    l.games[2].lobby(&[0x44]);
+    let t0 = Instant::now();
+    t.check(l.wait(3000, |l| l.games[0].lobbies().len() >= before + 3), "a fragment without a header follows a message that ended on a full fragment")?;
+    t.check(t0.elapsed() < Duration::from_millis(300), format!("and is not held for the stall limit ({} ms)", t0.elapsed().as_millis()))?;
+    Ok(())
+}

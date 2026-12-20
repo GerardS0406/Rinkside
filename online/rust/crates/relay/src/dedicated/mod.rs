@@ -61,9 +61,6 @@ fn catch_up_enabled() -> bool {
 fn precise_clock() -> bool {
     env("NHL_DEDICATED_TICKCLOCK").as_deref() == Some("1")
 }
-fn lobby_group() -> usize {
-    env("NHL_DEDICATED_LOBBY_GROUP").and_then(|v| v.trim().parse::<i64>().ok()).filter(|v| *v > 0).unwrap_or(0) as usize
-}
 
 /// What the tick thread tells its owner (Managed or the standalone CLI).
 pub struct Events {
@@ -158,7 +155,7 @@ pub struct Dedicated {
     ticklog: Option<Arc<TickLog>>,
     lobby_messages: i64,
     strangers: HashSet<SocketAddr>,
-    grouper: Option<Grouper>,
+    grouper: Grouper,
     stream: Option<Arc<ObserverStream>>,
     assembler: Assembler,
     observer_addresses: HashSet<IpAddr>,
@@ -198,7 +195,6 @@ impl Dedicated {
             max,
             stream: stream.clone(),
         };
-        let full = lobby_group();
         let d = Dedicated {
             sock,
             players: (0..max).map(|_| None).collect(),
@@ -217,9 +213,9 @@ impl Dedicated {
             ticklog,
             lobby_messages: 0,
             strangers: HashSet::new(),
-            grouper: (full > 0).then(|| Grouper::new(full)),
+            grouper: Grouper::new(),
             stream,
-            assembler: Assembler::new(full),
+            assembler: Assembler::new(),
             observer_addresses: HashSet::new(),
             incoming: Arc::default(),
             undecodable: Arc::new(AtomicI64::new(0)),
@@ -327,10 +323,8 @@ impl Dedicated {
         self.keep_observers();
         self.check_lagging_players();
         self.check_sync_vote();
-        if let Some(g) = self.grouper.as_mut() {
-            let ready = g.expire(self.clock.ms());
-            self.forward_lobby(ready);
-        }
+        let ready = self.grouper.expire(self.clock.ms());
+        self.forward_lobby(ready);
         self.log_connection_stats();
         if let Some(s) = &self.stream {
             s.kick();
