@@ -1,7 +1,10 @@
 // The live score of an online game, for the website's and launcher's game lists. The
 // in-game scoreboard is laid out with the menus' text fields (online/client/lobby/lobby_pictures.cpp
-// hooks them): six boxes 70.5 units wide in one row, left to right the away team, its
-// score, the home team, its score, the period and the clock. While a signed-in
+// hooks them). The stock scorebug: six boxes 70.5 units wide in one row, left to right the away
+// team, its score, the home team, its score, the period and the clock. The Classic Broadcast
+// scorebug (documentation/game/broadcast-overlays.md) stacks them: the clock (91 wide) over the
+// period ("2ND", 84), then the away team (72) over the home team, each with its score (44) to
+// its right. While a signed-in
 // player's game shows it, the board goes to the match server (POST /api/live) every
 // few seconds; the server shows it on the game the player is in. With it goes the
 // player's own side (home / away) from the match setup, so the website and launcher can
@@ -25,8 +28,12 @@ bool Wanted();
 // (online/client/spectating/observer.cpp), sent with the scoreboard.
 void SetSide(int side);
 
-// A scoreboard-sized box (70.5 wide) drawn at screen position x, y.
-void OnBoxDrawn(const std::string& text, float x, float y);
+// Which scorebug box a text field is, by its layout's width (right edge); kNone for any other.
+enum class Kind { kNone, kStock, kTeam, kScore, kPeriod, kClock };
+Kind KindOf(float right);
+
+// A scorebug box of `kind` drawn at screen position x, y.
+void OnBoxDrawn(Kind kind, const std::string& text, float x, float y);
 
 struct Board {
   std::string away, home;

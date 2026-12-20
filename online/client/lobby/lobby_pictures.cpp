@@ -715,11 +715,13 @@ extern "C" REX_FUNC(sub_825AF628) {
   if (ctx.r3.u32 && ctx.r4.u32 && nhl::live_score::Wanted()) {
     std::string text;
     float x = 0, y = 0;
+    auto kind = nhl::live_score::Kind::kNone;
     {
       std::lock_guard lock(g_mutex);
       const auto layout = g_layouts.find(ctx.r3.u32);
-      // The scoreboard's boxes are 70.5 wide (the box runs -2..70.5).
-      if (layout != g_layouts.end() && std::fabs(layout->second.right - 70.5f) < 0.75f) {
+      // The scorebug's boxes, by their widths (live_score.h).
+      if (layout != g_layouts.end()) kind = nhl::live_score::KindOf(layout->second.right);
+      if (kind != nhl::live_score::Kind::kNone) {
         const uint32_t state = ctx.r4.u32;
         const float sx = Float(base, state + 0), sy = Float(base, state + 20);
         if (Float(base, state + 68) > 5 && sx > 0.05f && sy > 0.05f) {
@@ -729,7 +731,7 @@ extern "C" REX_FUNC(sub_825AF628) {
         }
       }
     }
-    if (!text.empty()) nhl::live_score::OnBoxDrawn(text, x, y);
+    if (!text.empty()) nhl::live_score::OnBoxDrawn(kind, text, x, y);
   }
   if (ctx.r3.u32 && ctx.r4.u32 && (CardsEnabled() || g_capture_menu))
     SawMenuLayout(ctx.r3.u32, ctx.r4.u32, base);

@@ -12,6 +12,7 @@
 #include <mutex>
 #include <thread>
 
+#include <fmt/format.h>
 #include <rex/logging.h>
 
 #include "online/client/profile/account.h"
@@ -30,6 +31,7 @@ constexpr float kRowTolerance = 10;                        // boxes of one row, 
 std::atomic<int> g_side{-1};  // SetSide(): 0 home, 1 away, -1 unknown
 
 struct Box {
+  Kind kind = Kind::kStock;
   std::string text;
   float x = 0, y = 0;
   Clock::time_point at;
@@ -73,7 +75,73 @@ bool GameClock(const std::string& s) {
   return false;
 }
 
-// The board on screen now: the fresh boxes, by rows, the first row that reads as one.
+// "2ND" as the stock scorebug writes it, "2nd" (forfeit.cpp, the server and the website read it).
+std::string StockPeriod(std::string p) {
+  if (p.size() == 3 && std::isdigit(uint8_t(p[0])))
+    for (size_t i = 1; i < p.size(); ++i) p[i] = char(std::tolower(uint8_t(p[i])));
+  if (p == "FINAL") p = "Final";
+  return p;
+}
+
+// The score box nearest right of `team` in its row; -1 when none.
+int ScoreRightOf(const std::vector<Box>& boxes, const Box& team) {
+  int score = -1;
+  float best = 1e9f;
+  for (const Box& b : boxes)
+    if (b.kind == Kind::kScore && Digits(b.text, 2) && std::fabs(b.y - team.y) < kRowTolerance && b.x > team.x &&
+        b.x - team.x < best) {
+      best = b.x - team.x;
+      score = std::atoi(b.text.c_str());
+    }
+  return score;
+}
+
+// The Classic Broadcast scorebug (live_score.h): two team boxes, one over the other at the same x,
+// each with a score box right of it (other team-sized boxes, such as the power play header's
+// team, have none), away on top; and the period and clock boxes.
+std::optional<Board> Classic(const std::vector<Box>& boxes) {
+  std::vector<std::pair<const Box*, int>> teams;  // with its score
+  const Box *period = nullptr, *clock = nullptr;
+  for (const Box& b : boxes) {
+    if (b.kind == Kind::kTeam && Team(b.text))
+      if (const int score = ScoreRightOf(boxes, b); score >= 0) teams.push_back({&b, score});
+    if (b.kind == Kind::kPeriod && Period(b.text)) period = &b;
+    if (b.kind == Kind::kClock && GameClock(b.text)) clock = &b;
+  }
+  if (!period) return std::nullopt;
+  std::sort(teams.begin(), teams.end(), [](const auto& a, const auto& b) { return a.first->y < b.first->y; });
+  for (size_t i = 0; i < teams.size(); ++i)
+    for (size_t j = i + 1; j < teams.size(); ++j) {
+      const Box &top = *teams[i].first, &bottom = *teams[j].first;
+      // A box and its drop shadow, a pixel or two apart, are one box: the pair is two rows.
+      if (bottom.y - top.y < kRowTolerance || std::fabs(bottom.x - top.x) > 4) continue;
+      Board board;
+      board.away = top.text;
+      board.away_score = teams[i].second;
+      board.home = bottom.text;
+      board.home_score = teams[j].second;
+      board.period = StockPeriod(period->text);
+      if (clock) board.clock = clock->text;
+      return board;
+    }
+  return std::nullopt;
+}
+
+// NHL_LIVE_SCORE_LOG=1: when no board reads, the scorebug-sized boxes on screen (every 10 s).
+void LogUnread(const std::vector<Box>& boxes) {
+  static std::mutex mutex;  // Shown() runs on the render thread too
+  static auto last = Clock::now() - std::chrono::seconds(10);
+  if (!LogOn() || boxes.empty()) return;
+  std::lock_guard lock(mutex);
+  if (Clock::now() - last < std::chrono::seconds(10)) return;
+  last = Clock::now();
+  std::string list;
+  for (const Box& b : boxes) list += fmt::format(" [{} '{}' {:.0f},{:.0f}]", int(b.kind), b.text, b.x, b.y);
+  REXLOG_INFO("[live-score] no board in{}", list);
+}
+
+// The board on screen now: the Classic scorebug's, else the fresh stock boxes, by rows, the
+// first row that reads as one.
 std::optional<Board> Current() {
   std::vector<Box> boxes;
   {
@@ -88,6 +156,9 @@ std::optional<Board> Current() {
       }
     }
   }
+  if (auto board = Classic(boxes)) return board;
+  const std::vector<Box> all = boxes;
+  std::erase_if(boxes, [](const Box& b) { return b.kind != Kind::kStock; });
   std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) { return a.y < b.y; });
   for (size_t i = 0; i < boxes.size();) {
     size_t j = i + 1;
@@ -103,6 +174,7 @@ std::optional<Board> Current() {
     if (auto board = Parse(texts)) return board;
     i = j;
   }
+  LogUnread(all);
   return std::nullopt;
 }
 
@@ -158,13 +230,24 @@ void SetSide(int side) {
   if (LogOn()) REXLOG_INFO("[live-score] side {}", side == 0 ? "home" : side == 1 ? "away" : "unknown");
 }
 
-void OnBoxDrawn(const std::string& text, float x, float y) {
-  if (!std::isfinite(x) || !std::isfinite(y) || text.empty() || text.size() > 16) return;
+Kind KindOf(float right) {
+  // The box runs -2..right; widths logged in a match (runs r57, r60).
+  constexpr struct {
+    float right;
+    Kind kind;
+  } kWidths[] = {{70.5f, Kind::kStock}, {72.0f, Kind::kTeam}, {44.0f, Kind::kScore}, {84.0f, Kind::kPeriod}, {91.0f, Kind::kClock}};
+  for (const auto& w : kWidths)
+    if (std::fabs(right - w.right) < 0.25f) return w.kind;
+  return Kind::kNone;
+}
+
+void OnBoxDrawn(Kind kind, const std::string& text, float x, float y) {
+  if (kind == Kind::kNone || !std::isfinite(x) || !std::isfinite(y) || text.empty() || text.size() > 16) return;
   static std::once_flag started;
   std::call_once(started, [] { std::thread(Run).detach(); });
   std::lock_guard lock(g_mutex);
   if (g_boxes.size() > 256) g_boxes.clear();
-  g_boxes[{int(std::lround(x / 4)), int(std::lround(y / 4))}] = Box{text, x, y, Clock::now()};
+  g_boxes[{int(std::lround(x / 4)), int(std::lround(y / 4))}] = Box{kind, text, x, y, Clock::now()};
 }
 
 std::optional<Board> Parse(const std::vector<std::string>& row) {
