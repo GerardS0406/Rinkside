@@ -658,7 +658,45 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
   }
 }
 
+// A spectator joining the match (nhl::spectate_ui::JoinCardNow): what it is choosing or waiting
+// for, centred low on the screen (the game's own line by the scorebug is too small and pale to
+// read over ice or a crowd). While the copy replays the match up to live play the whole screen is
+// covered and the card centred: the player first sees the match at the current time.
+void DrawJoinCard(ImGuiIO& io) {
+  nhl::spectate_ui::JoinCard card;
+  if (!nhl::spectate_ui::JoinCardNow(&card)) return;
+  const rinkside::Palette& p = Pal();
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  const float title_size = (card.cover ? 34.0f : 26.0f) * scale, line_size = 20.0f * scale, pad = 22.0f * scale,
+              gap = 8.0f * scale;
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  if (card.cover) draw->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 10, 14, 255));
+  const ImVec2 t = Bold()->CalcTextSizeA(title_size, FLT_MAX, 0.0f, card.title.c_str());
+  float w = t.x, h = t.y;
+  for (const std::string& line : card.lines) {
+    const ImVec2 s = Regular()->CalcTextSizeA(line_size, FLT_MAX, 0.0f, line.c_str());
+    w = std::max(w, s.x);
+    h += gap + s.y;
+  }
+  const float top = card.cover ? (io.DisplaySize.y - h) / 2 - pad : io.DisplaySize.y * 0.70f;
+  const ImVec2 min((io.DisplaySize.x - w) / 2 - pad, top);
+  const ImVec2 max(min.x + w + 2 * pad, min.y + h + 2 * pad);
+  if (!card.cover) Card(draw, min, max, 18.0f * scale, 1.0f, scale, 0.82f);
+  const ImU32 ink = card.cover ? IM_COL32(240, 242, 246, 255) : Col(p.ink);
+  const ImU32 ink2 = card.cover ? IM_COL32(170, 176, 186, 255) : Col(p.ink2);
+  float y = min.y + pad;
+  draw->AddText(Bold(), title_size, ImVec2((io.DisplaySize.x - t.x) / 2, y), ink, card.title.c_str());
+  y += t.y;
+  for (const std::string& line : card.lines) {
+    const ImVec2 s = Regular()->CalcTextSizeA(line_size, FLT_MAX, 0.0f, line.c_str());
+    y += gap;
+    draw->AddText(Regular(), line_size, ImVec2((io.DisplaySize.x - s.x) / 2, y), ink2, line.c_str());
+    y += s.y;
+  }
+}
+
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
+  DrawJoinCard(io);
   DrawMatchNotices(io, DrawUpdateNotice(io));
   DrawVoteKick(io);
   DrawWaiting(io);

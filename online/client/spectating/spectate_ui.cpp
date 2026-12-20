@@ -193,6 +193,62 @@ std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path) {
   return nullptr;  // the inert movie on disk
 }
 
+bool JoinCardNow(JoinCard* out) {
+  if (!nhl::observer::Active() || nhl::midjoin::Playing()) return false;
+  const bool joining = nhl::midjoin::WantsSeat() || !nhl::observer::FromWebsiteWatch();
+  out->cover = nhl::observer::CatchingUp();
+  out->lines.clear();
+  const nhl::midjoin::SeatView seats = nhl::midjoin::Seats();
+  using V = nhl::midjoin::SeatView;
+  static constexpr const char* kPosition[6] = {"Goalie", "Left Defense", "Right Defense",
+                                               "Left Wing", "Center",       "Right Wing"};
+  auto seat = [](int i) {
+    return i < 0 || i >= 12 ? std::string("that position") : std::string(i / 6 ? "Away " : "Home ") + kPosition[i % 6];
+  };
+  if (seats.pick >= 0 && seats.pick < 12) {
+    const int team = seats.pick / 6;
+    out->title = "Join the match";
+    out->lines = {fmt::format("Team: {} ({} playing)     UP / DOWN", team ? "Away" : "Home",
+                              nhl::midjoin::TeamHumans()[team]),
+                  fmt::format("Position: {}     LEFT / RIGHT", kPosition[seats.pick % 6]),
+                  "A  Join          B  Cancel"};
+  } else {
+    switch (seats.state) {
+      case V::kAsked:
+        out->title = "Asking for " + seat(seats.asked) + "...";
+        out->lines = {"BACK  Cancel"};
+        break;
+      case V::kHeld:
+        out->title = seat(seats.asked) + " is yours";
+        out->lines = {"You play from the next faceoff", "BACK  Cancel"};
+        break;
+      case V::kJoining:
+        out->title = "Joining as " + seat(seats.asked) + "...";
+        break;
+      case V::kRefused:
+        out->title = "That position is no longer open";
+        out->lines = {"BACK  Choose another"};
+        break;
+      case V::kNone:
+        if (seats.full && joining) {
+          out->title = "Match full";
+          out->lines = {"Watching until a position opens"};
+        } else if (!out->cover) {
+          return false;
+        }
+        break;
+    }
+  }
+  if (out->cover) {
+    // The choice (if any) stays on the card; the heading says what the wait is.
+    const int behind = nhl::observer::SecondsBehindLive();
+    if (!out->title.empty()) out->lines.insert(out->lines.begin(), out->title);
+    out->title = joining ? "Joining the match" : "Catching up to live play";
+    out->lines.push_back(behind > 0 ? fmt::format("Catching up: {} s to go", behind) : "Catching up...");
+  }
+  return true;
+}
+
 bool HudShowsNotices() { return NowMs() - g_hud_at.load(std::memory_order_relaxed) < 3000; }
 
 }  // namespace nhl::spectate_ui
