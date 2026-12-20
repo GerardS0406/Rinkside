@@ -104,6 +104,8 @@
 #                      refuse with that text (and Player3 never to play).
 #   -RejoinAfterQuit   with -JoinSeat <seat> and -JoinerQuitAfter: a fourth copy (Player4) presses Join
 #                      for the quitter's seat once the lobby list shows it open again (checked).
+#   -SecondJoinLate    with -SecondJoiner: Player4 presses Join only once Player3 plays (its copy
+#                      then starts from a checkpoint with Player3 in the match).
 #   -SecondJoiner <seat> with -JoinSeat: a fourth copy (Player4) presses Join for <seat> at the same
 #                      moment as Player3 ("any" for the chooser). The same seat as -JoinSeat: exactly
 #                      one gets it, the other's chooser opens by itself and the rig takes its first
@@ -172,6 +174,7 @@ param(
     [string]$JoinRefused = "",
     [string]$SecondJoiner = "",
     [switch]$RejoinAfterQuit,
+    [switch]$SecondJoinLate,
     [switch]$ThreeOnThree,
     [switch]$JoinerStrategy,
     [int]$JoinerQuitAfter = -1,
@@ -366,7 +369,7 @@ $obsStarted = $false
 $joinAnswer = ""
 $joinAnswer4 = ""
 $probeWrong = ""; $probeNone = ""
-$rejoinSent = $false; $rejoinPolled = -99; $reopenedAt = -1
+$rejoinSent = $false; $rejoinPolled = -99; $reopenedAt = -1; $lateSent = $false
 $reoffered = @{ 3 = $false; 4 = $false }
 $stratSent = $false
 $joinNoticeShot = $false
@@ -429,6 +432,12 @@ function JoinerQuit {
         $script:quitDone = $true
         Say "Player3's game killed mid-match ($JoinerQuitAfter s after it played)"
     }
+    if ($SecondJoinLate -and -not $lateSent -and (Blaze "Observer \[?@Player3.* plays in slot")) {
+        $game = (LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "game (\d+): play started").Groups[1].Value
+        $script:joinAnswer4 = JoinAs "Player4" $game $SecondJoiner
+        $script:lateSent = $true
+        Say "Player3 plays: Player4 pressed Join ($SecondJoiner) on game $game ($joinAnswer4)"
+    }
     # -RejoinAfterQuit: the lobby list shows the seat open again, then Player4 takes it.
     if ($RejoinAfterQuit -and $quitDone -and -not $rejoinSent -and $clock.Elapsed.TotalSeconds - $rejoinPolled -ge 3) {
         $script:rejoinPolled = $clock.Elapsed.TotalSeconds
@@ -466,7 +475,7 @@ function Watch {
         }
         $script:joinAnswer = JoinAs "Player3" $game $JoinSeat
         Say "Player3 pressed Join ($JoinSeat) on game $game ($joinAnswer)"
-        if ($SecondJoiner) {
+        if ($SecondJoiner -and -not $SecondJoinLate) {
             $script:joinAnswer4 = JoinAs "Player4" $game $SecondJoiner
             Say "Player4 pressed Join ($SecondJoiner) on game $game ($joinAnswer4)"
         }
