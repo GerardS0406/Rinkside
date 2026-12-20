@@ -1461,7 +1461,7 @@ try {
         $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
         Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })
         if ($JoinSeat -and $JoinSeat -ne "any") {
-            Verdict "Player3 got $JoinSeat" (Blaze "player=Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")
+            Verdict "Player3 got $JoinSeat" (Blaze "player=@?Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")
         }
     }
     Verdict "run completed" $ok

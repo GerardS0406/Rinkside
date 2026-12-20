@@ -111,6 +111,9 @@ extern "C" REX_FUNC(sub_8320E8C0) {
     const uint32_t state = REX_LOAD_U32(ra + 4), time = REX_LOAD_U32(ra + 8);
     if (!by_time) {
       const uint32_t rb = record(b);
+      // An empty record (state and time 0): a joiner's first record, before this copy has seen it
+      // enter (run r05 2026-12-20: one record "out of step" at every hand-over). Not comparable.
+      if (REX_LOAD_U32(rb + 4) == 0 && REX_LOAD_U32(rb + 8) == 0) return true;
       return REX_LOAD_U32(rb + 4) == state && REX_LOAD_U32(rb + 8) == time;
     }
     for (int32_t d = 0; d <= kSearch; ++d)
