@@ -539,13 +539,31 @@ void BeforeReceive(uint8_t* base, uint32_t comm) {
   }
 }
 
+// A spectator's own game index (the local slot byte) is the player count when it began to
+// watch: with two players, every waiting joiner's copy is index 2. Once another joiner takes that
+// index, or this joiner's own turn comes at a later one, it moves (its NhlLocal per-slot entry,
+// +0x1C0, with it; a spectator's +0x1C4 flag is already 0). Run r08 2026-12-20: Player3 kept 2
+// after Player4 entered as 2, refused its own hand-over at 3 and dropped out.
+void MoveOwnIndex(uint8_t* base, uint32_t to, const char* why) {
+  const uint32_t from = REX_LOAD_U8(kLocalSlot), local = REX_LOAD_U32(kNhlLocal);
+  if (from == to || to >= 12) return;
+  if (local && from < 12) {
+    std::memcpy(REX_RAW_ADDR(local + 0x1C0 + 8 * to), REX_RAW_ADDR(local + 0x1C0 + 8 * from), 8);
+    std::memset(REX_RAW_ADDR(local + 0x1C0 + 8 * from), 0, 8);
+  }
+  REX_STORE_U8(kLocalSlot, uint8_t(to));
+  REXLOG_INFO("[midjoin] this copy's game index {} -> {} ({})", from, to, why);
+}
+
 uint32_t FeedCount(uint32_t qm_count) { return g_frozen >= 0 ? uint32_t(g_frozen) : qm_count; }
 
 void JoinerStart(PPCContext& ctx, uint8_t* base) {
   if (!g_join.self || g_playing) return;
   const uint32_t qm = Qm(base), local = REX_LOAD_U32(kNhlLocal);
   if (!qm || !local) return;
-  const uint32_t count = REX_LOAD_U32(qm + kQmCount), slot = REX_LOAD_U8(kLocalSlot);
+  const uint32_t count = REX_LOAD_U32(qm + kQmCount);
+  if (REX_LOAD_U8(kLocalSlot) < count) MoveOwnIndex(base, count, "its turn is the next index");
+  const uint32_t slot = REX_LOAD_U8(kLocalSlot);
   if (slot != count) {
     REXLOG_ERROR("[midjoin] this copy's slot {} is not the next slot {}: not joining", slot, count);
     return;
@@ -569,6 +587,8 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
     index = uint32_t(g_frozen);
     g_frozen = -1;
   } else {
+    // A waiting spectator whose own index this is gives it up first (MoveOwnIndex).
+    if (!g_playing && REX_LOAD_U8(kLocalSlot) == index) MoveOwnIndex(base, index + 1, "another joiner takes it");
     AddSlot(ctx, base, qm);
   }
   g_slot = int32_t(index);
