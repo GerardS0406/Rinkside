@@ -865,7 +865,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   const bool dev = dev_overlays && std::strcmp(dev_overlays, "1") == 0;
   // The pages shown: Match only while in an online match, Developer only with NHL_DEV_OVERLAYS.
   // tab_ is a page id (kPage*), so a page coming or going doesn't move the one shown.
-  std::vector<int> pages{kPageGraphics, kPageFriends, kPageProfile, kPageVoice};
+  std::vector<int> pages{kPageGraphics, kPageFriends, kPageLobbies, kPageProfile, kPageVoice};
   if (full_settings_) pages.insert(pages.begin(), kPageGeneral);
   if (nhl::voice::GetStatus().in_match && !full_settings_) pages.push_back(kPageMatch);
   if (dev) pages.push_back(kPageDeveloper);
@@ -938,6 +938,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       case kPageGeneral: DrawGeneralTab(); break;
       case kPageGraphics: DrawGraphicsTab(); break;
       case kPageFriends: DrawFriendsTab(); break;
+      case kPageLobbies: DrawLobbiesTab(); break;
       case kPageProfile: DrawProfileTab(); break;
       case kPageVoice: DrawVoiceTab(); break;
       case kPageMatch: DrawMatchTab(); break;
@@ -1027,6 +1028,7 @@ void NhlEnhancementsDialog::DrawHeader(const std::vector<int>& pages, bool invit
       case kPageGeneral: tabs.push_back("General"); break;
       case kPageGraphics: tabs.push_back("Graphics"); break;
       case kPageFriends: tabs.push_back(invite ? "Friends (invite)" : "Friends"); break;
+      case kPageLobbies: tabs.push_back("Lobbies"); break;
       case kPageProfile: tabs.push_back("Profile"); break;
       case kPageVoice: tabs.push_back("Voice"); break;
       case kPageMatch: tabs.push_back("Match"); break;
