@@ -32,7 +32,7 @@ const ENTRY_LEVEL_SEASONS: i64 = 3;
 const DRAFT_GOALIES: i64 = 1;
 const ORG_GOALIES: i64 = 5;
 // The waiver the game posts at the end of a tick (waiver/add) is of the type the game's own processtick lists.
-use super::mailbox::{self, TradeDelete, TRADE_ACCEPTED, TRADE_COMMISH_REJECT, TRADE_DONE, TRADE_REQUEST, WAIVER_REQUEST};
+use super::mailbox::{self, TradeDelete, TRADE_ACCEPTED, TRADE_COMMISH_REJECT, TRADE_DONE, TRADE_REQUEST, WAIVER_CLAIM, WAIVER_REQUEST};
 const OVERALLS: [&str; 2] = ["p_overall", "g_overall"];
 const GAME_RESULT: &[(&str, &str)] = &[("gameid", "gameId"), ("engoalsaway", "engaway"), ("engoalshome", "enghome"),
     ("penaltycountaway", "penaway"), ("penaltycounthome", "penhome"), ("penaltyminuteaway", "penminaway"),
@@ -1566,6 +1566,21 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
                     info!("gmc: league {league} trade {id} goes through");
                 }
             }
+            // The advance's waiver step (each day of it) lists the waivers and the claims, moves each claimed
+            // player, then asks this with both types (sub_83170E78). A claim kept would be carried out again
+            // the next day. The waivers stay: the game deletes one itself once its player has left the team.
+            if kinds.iter().any(|k| eq_s(k, WAIVER_CLAIM)) {
+                let gone: Vec<String> = db
+                    .doc_map(league, "mailBoxItem")?
+                    .iter()
+                    .filter(|(_, d)| eq_s(d.g("mailBoxItemType"), WAIVER_CLAIM))
+                    .map(|(k, _)| k.to_string())
+                    .collect();
+                if !gone.is_empty() {
+                    info!("gmc: league {league} {} waiver claims processed", gone.len());
+                }
+                db.delete_keys(league, "mailBoxItem", &gone)?;
+            }
         }
         return empty();
     }
@@ -1594,6 +1609,36 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
         info!("gmc: league {league} waiver mail {} from {me}: {}", str_of(item.g("mailBoxItemId")),
             json::repr(item.g("metaData")));
         return mail_answer(item);
+    }
+    // A GM claims a waiver: a claim mail from him, which the advance's waiver step carries out. It was
+    // unhandled, so no claim ever reached an advance (player report 2026-12-20).
+    if let Some(m) = re!(r"^waiver/(-?\d+)/accept$").captures(rest) {
+        let id = pint(&m[1])?;
+        let waiver = db.docs(league, "mailBoxItem")?.into_iter()
+            .find(|d| eq_i(d.g("mailBoxItemId"), id) && eq_s(d.g("mailBoxItemType"), WAIVER_REQUEST));
+        let Some(waiver) = waiver else {
+            info!("gmc: league {league} claim on waiver {id} from {me}: no such waiver");
+            return err(404, "no such waiver");
+        };
+        let claimer = members(db, league)?.into_iter()
+            .find(|x| eq_i(x.g("personaid"), me) && !eq_s(x.g("role"), "pending") && !lt(x.gd("teamid", &J::Int(-1)), &J::Int(0)).unwrap_or(true));
+        let Some(claimer) = claimer else {
+            info!("gmc: league {league} claim on waiver {id} from {me} refused: no team");
+            return err(403, "no team");
+        };
+        let sender = claimer.at("id")?.clone();
+        let held = db.docs(league, "mailBoxItem")?.into_iter().any(|d| {
+            eq_s(d.g("mailBoxItemType"), WAIVER_CLAIM) && eq(d.g("senderId"), &sender) && eq(d.g("metaData"), waiver.g("metaData"))
+        });
+        if !held {
+            let mut claim = jobj! {"mailBoxItemId" => -1, "locString" => waiver.gd("locString", &J::s("")).clone(),
+                "senderType" => "", "senderId" => sender.clone(), "recipientType" => "", "recipientId" => sender,
+                "status" => "read", "metaData" => waiver.gd("metaData", &J::s("")).clone()};
+            claim = new_mail(db, league, &claim, me, WAIVER_CLAIM)?;
+            info!("gmc: league {league} waiver {id} claimed by {me} (team {}): claim {}", str_of(claimer.g("teamid")),
+                str_of(claim.g("mailBoxItemId")));
+        }
+        return empty();
     }
     if let Some(m) = re!(r"^trades/(-?\d+)/(accept|approve)$").captures(rest) {
         let id = pint(&m[1])?;
