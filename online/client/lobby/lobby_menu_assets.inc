@@ -216,7 +216,7 @@ Bytes WithSessionGrid(const Bytes &original) {
     const auto skipPoll = a.Label();
     {
       // The server shows each game as one member row (online/rust/crates/blazeserver rooms.rs);
-      // the game's label (its `band`: "5v5  2/12", "5v5  2nd 12:34") goes in the row's wide name
+      // "Player1's Lobby   " and the game's label (its `band`: "5v5  2/12", "5v5  2nd 12:34") go in the row's wide name
       // field: the skill field the stock row patch uses shows only its first word. Redone every
       // tick, so a game list that arrives after the rows, and a match's clock, show too.
       const auto row = a.Label(), rowNext = a.Label(), rowDone = a.Label(), plain = a.Label(), named = a.Label();
@@ -240,7 +240,7 @@ Bytes WithSessionGrid(const Bytes &original) {
       a.Branch(K::kIf,plain);
       a.Reg(4).Mem("band").Op({K::kUndefined,K::kEquals});
       a.Branch(K::kIf,plain);
-      a.Reg(3).Mem("txtGamertag").S("text").Reg(6).Mem("name").S("   ").Op({K::kAdd}).Reg(4).Mem("band");
+      a.Reg(3).Mem("txtGamertag").S("text").Reg(6).Mem("name").S("'s Lobby   ").Op({K::kAdd}).Reg(4).Mem("band");
       a.Op({K::kAdd,K::kSetMember});
       a.Reg(3).Mem("txtSkillLevel").S("_visible").Op({K::kFalse,K::kSetMember});
       a.Branch(K::kJump,named);
