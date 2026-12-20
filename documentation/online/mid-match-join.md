@@ -195,6 +195,11 @@ chooser, the rewritten row labels).
 | r57, r59-r60 | the Classic scorebug's boxes | no board read: widths found, reader fixed |
 | r58, r61 | room join with the new chooser | PASS: logos, score "LA 0 - 0 ANA", period and clock |
 | r62 | `-RoomCount` | PASS: "Player1's Lobby  5v5  1/12" then 2/12, Player2 folded into the row |
+| r63-r64 | room join, the row mid-match | the rig's pad write failed (r63): append-only now; PASS: "Player1's Lobby  5v5  1st 1.6" |
+| r65 | the posted boards | every 5 s, period and clock right; the 1st period's fast clock is the rigs' `NHL_TEST_PERIOD_SECONDS`, not players' |
+| r66 | whole match: two joiners race for H:RW, one quits | PASS: one got it, the other chose again, results "1 left, 1 came in" |
+| r67-r69 | a website watcher opens the chooser with BACK (`-JoinerMenu`) | the rig pressed BACK before the copy had the match: fixed; PASS |
+| r70 | 3 on 3 from the room (`-ThreeOnThree -ChooseSeat H:LD`) | PASS: "3v3  1/8" then 2/8, no RD offered, H:LD taken |
 
 ## How it works for players
 
