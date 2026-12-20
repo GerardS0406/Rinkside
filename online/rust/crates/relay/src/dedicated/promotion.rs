@@ -147,9 +147,6 @@ impl Dedicated {
             p
         };
         o.promoted.store(true, Ordering::SeqCst);
-        if let Some(stream) = &self.stream {
-            stream.note_entry();
-        }
         self.players[slot as usize] = Some(player);
         self.sync_dir();
         self.event("join", Some(slot), None, Some(Obj::new().str("promoted", &o.name).done()));

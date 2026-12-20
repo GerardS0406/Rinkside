@@ -625,6 +625,13 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
     // A waiting spectator whose own index this is gives it up first (MoveOwnIndex).
     if (!g_playing && REX_LOAD_U8(kLocalSlot) == index) MoveOwnIndex(base, index + 1, "another joiner takes it");
     AddSlot(ctx, base, qm);
+    // On the joiner's own copy before JoinerStart (it is still catching up) the entry is an
+    // earlier joiner's, made after this copy's checkpoint: a slot like any, not the join's (runs
+    // r24/r29: Player4 took a quitter's entry for its own).
+    if (g_join.self) {
+      REXLOG_INFO("[midjoin] relay slot {} is game index {}: an earlier joiner's", relay_slot, index);
+      return int32_t(index);
+    }
   }
   g_slot = int32_t(index);
   REXLOG_INFO("[midjoin] relay slot {} is game index {} from this tick", relay_slot, index);

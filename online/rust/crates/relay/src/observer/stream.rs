@@ -108,8 +108,6 @@ pub struct Observer {
     /// Took a position in the match (Dedicated::promote): its game's connection is a player's
     /// now; its stream goes on.
     pub promoted: AtomicBool,
-    /// Waits for the next checkpoint (entry_since_snap): nothing is sent to it yet.
-    pub held: AtomicBool,
     socket: TcpStream,
     joined_ms: i64,
     gone_why: Mutex<Option<String>>,
@@ -190,10 +188,6 @@ pub struct ObserverStream {
     wake: (Mutex<bool>, Condvar),
     snaps: Mutex<VecDeque<(Vec<u8>, String)>>,
     latest_snap: Mutex<Option<(u32, Arc<Vec<u8>>)>>,
-    /// A spectator took a position since the newest checkpoint (note_entry). A copy that starts
-    /// from that checkpoint would replay the entry without knowing whose it is (no RSJOIN for it:
-    /// run r24 2026-12-20), so a new observer waits for the next one (serve).
-    entry_since_snap: AtomicBool,
     agreements: Mutex<Vec<Arc<Mutex<Agreement>>>>,
     compare: Mutex<Compare>,
     spill_path: PathBuf,
@@ -239,7 +233,6 @@ impl ObserverStream {
             wake: (Mutex::new(false), Condvar::new()),
             snaps: Mutex::default(),
             latest_snap: Mutex::new(None),
-            entry_since_snap: AtomicBool::new(false),
             agreements: Mutex::default(),
             compare: Mutex::default(),
             spill_path,
@@ -355,17 +348,11 @@ impl ObserverStream {
         frame.extend_from_slice(cp);
         self.append(&frame);
         *self.latest_snap.lock().unwrap() = Some((x, Arc::new(frame)));
-        self.entry_since_snap.store(false, Ordering::SeqCst);
         self.snaps_appended.fetch_add(1, Ordering::SeqCst);
         crate::log!(Level::Info, "Observers: faceoff checkpoint for record {x} ({} bytes)", cp.len());
         if let Some(t) = &self.ticklog {
             t.write(Obj::new().str("k", "observer").str("ev", "snap").int("x", x).int("bytes", cp.len() as i64));
         }
-    }
-
-    /// A spectator became a player (Dedicated::promote).
-    pub fn note_entry(&self) {
-        self.entry_since_snap.store(true, Ordering::SeqCst);
     }
 
     /// One input round, as built for the players' CombinedInputs (tick thread).
@@ -555,16 +542,10 @@ impl ObserverStream {
             return refuse(&mut tcp, peer, why);
         }
         // OK first on the stream, then the newest checkpoint, so a joiner knows where to start.
-        // A position was taken since that checkpoint: the observer is held (no checkpoint, lobby
-        // or frames) until the next one, which then reaches it in the log (fan_out).
         let _ = tcp.write_all(b"OK\n");
-        let held = self.entry_since_snap.load(Ordering::SeqCst);
         let snap = self.latest_snap.lock().unwrap().as_ref().map(|s| s.1.clone());
-        if let (Some(snap), false) = (snap, held) {
+        if let Some(snap) = snap {
             let _ = tcp.write_all(&snap);
-        }
-        if held {
-            crate::log!(Level::Info, "Observer {name} waits for the next faceoff checkpoint (a position was taken since the last)");
         }
         let Ok(socket) = tcp.try_clone() else { return };
         let _ = socket.set_nonblocking(true); // the fan-out never waits on a full socket
@@ -575,7 +556,6 @@ impl ObserverStream {
             lobby_ready: AtomicBool::new(false),
             join_ready: AtomicBool::new(false),
             promoted: AtomicBool::new(false),
-            held: AtomicBool::new(held),
             socket,
             joined_ms: self.clock.ms(),
             gone_why: Mutex::new(None),
@@ -887,15 +867,6 @@ impl ObserverStream {
             for o in self.live().iter() {
                 if o.gone() {
                     continue;
-                }
-                if o.held.load(Ordering::SeqCst) {
-                    // The game's setup waits 180 s; past HOLD_MAX_MS it starts from the old checkpoint.
-                    const HOLD_MAX_MS: i64 = 150_000;
-                    if self.entry_since_snap.load(Ordering::SeqCst) && now - o.joined_ms < HOLD_MAX_MS {
-                        continue;
-                    }
-                    o.held.store(false, Ordering::SeqCst);
-                    crate::log!(Level::Info, "Observer {o} starts after {} ms", now - o.joined_ms);
                 }
                 self.send_lobby(o);
                 match self.pump(o, end, now, &mut spill) {
