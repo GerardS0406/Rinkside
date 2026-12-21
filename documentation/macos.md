@@ -690,8 +690,9 @@ an existing SDK.
 
 Before the first frame, the Mac replays the profile’s stored pipelines and
 adds missing states from [the warmup list](../shared/gpu/macos/metal_warmup.inc).
-This covers the recorded menus, arena presentation, opening face-off and
-gameplay. First launch can take a few extra seconds. Later launches reuse
+The 398 recorded pipeline states cover menus, arena presentation, the
+opening face-off, gameplay and CPU vs. CPU goal replays. First launch
+can take a few extra seconds. Later launches reuse
 the Metal libraries and archive. Unseen materials and effects can still
 compile during play.
 
