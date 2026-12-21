@@ -37,12 +37,11 @@ try {
 } finally { Pop-Location }
 if (Test-Path $GmcTemplate) { Copy-Item $GmcTemplate (Join-Path $stage "matchserver\gmc-template.json.gz") }
 else { Write-Warning "no GM Connected league template at $GmcTemplate - GM Connected will be off" }
-Copy-Item tools\deploy\backup_db.py $stage
 Copy-Item -Recurse online\matchserver\web (Join-Path $stage "matchserver\web")
 if (Test-Path $RosterPack) { Copy-Item $RosterPack (Join-Path $stage "latest.nhlpack") }
 else { Write-Warning "no roster pack at $RosterPack - the server will offer none" }
-# LF line endings: bash rejects CRLF scripts.
-foreach ($script in "setup.sh", "blaze_deploy.sh") {
+# LF line endings: Linux cannot run a CRLF script.
+foreach ($script in "setup.sh", "blaze_deploy.sh", "backup_db.py") {
     $text = (Get-Content (Join-Path tools\deploy $script) -Raw) -replace "`r`n", "`n"
     [IO.File]::WriteAllText((Join-Path $stage $script), $text)
 }
