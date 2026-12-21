@@ -183,24 +183,29 @@ struct Skater {
 };
 
 struct BlueLine {
-  bool armed = false, delayed = false;
+  bool armed = false;
   float remaining = 0;
 
   void update(Zone zone, Skater& skater, float depth, float dt, bool ready) {
-    // The entry latch can still describe the last play at the drop. Only a
-    // fresh crossing, seen from outside the zone while on station, counts.
+    // Ignore the previous play's latches at the drop and while returning
+    // to the line.
     if (!ready) {
-      armed = delayed = false;
+      armed = false;
       remaining = skater.wave = skater.raised = 0;
       return;
     }
-    if (!zone.entered && depth < 7.35f && skater.raised == 0) armed = true;
+    // The game can register a re-entry between rendered samples. Its
+    // warning is authoritative even when we missed the neutral-zone tick.
+    // Only the onside washout needs a witnessed crossing.
+    const bool delayed = zone.entered && zone.offside;
     if (delayed) {
-      if (!zone.entered || !zone.offside) delayed = false;
+      armed = false;
+      remaining = skater.wave = 0;
+    } else if (!zone.entered && depth < 7.35f && skater.raised == 0) {
+      armed = true;
     } else if (armed && zone.entered && depth > 7.5f) {
       armed = false;
-      delayed = zone.offside;
-      remaining = delayed ? 0.f : 1.2f;
+      remaining = 1.2f;
     }
     remaining = std::max(0.f, remaining - dt);
     const float wave = std::min(1.f, remaining * 4.f);

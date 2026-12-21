@@ -247,6 +247,12 @@ struct NhlVkCommandProcessor::Officials {
       const float c = std::cos(angle), s = std::sin(angle);
       return {{c, 0, -s}, {0, 1, 0}, {s, 0, c}};
     }
+    static Joint twist(Vec axis, float angle) {
+      axis = axis.unit();
+      const float c = std::cos(angle), s = std::sin(angle);
+      auto turn = [&](Vec v) { return v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1 - c)); };
+      return {turn({1, 0, 0}), turn({0, 1, 0}), turn({0, 0, 1})};
+    }
     static Joint aim(Vec from, Vec to) {
       const Vec a = from.unit(), b = to.unit(), axis = a.cross(b);
       const float k = 1.f / std::max(.0001f, 1.f + a.dot(b));
@@ -447,14 +453,14 @@ struct NhlVkCommandProcessor::Officials {
       const float high = half ? 0.f : p.raised;
       const float point = half ? 0.f : p.point;
       const float gesture = std::min(1.f, p.wave + high + point);
-      // Rotate the whole chain forward about the shoulder for an arm up.
-      // A washout opens sideways. Keep the elbow hinge across the body
-      // and carry the thumb through the same arc as the sleeve.
+      // Raise in front of the shoulder before extending overhead. Swing
+      // out as well as forward so the sleeve never flips against the chest.
       const float bend_elbow = half ? 0.f : p.windup;
       const float brace = tuck * (1.f - gesture);
-      const float lift = 3.02f * high + 1.14f * point + .54f * bend_elbow - .34f * brace;
-      const float arm_angle = .14f + 1.43f * p.wave - .14f * point + .15f * brace;
-      const Joint shoulder_turn = Joint::roll(side * arm_angle).then(Joint::pitch(-lift));
+      const float lift = .04f * high + 1.14f * point + .54f * bend_elbow - .34f * brace;
+      const float arm_angle = .14f + 2.86f * high + 1.43f * p.wave - .14f * point + .15f * brace;
+      Joint shoulder_turn = Joint::roll(side * arm_angle).then(Joint::pitch(-lift));
+      if (high > 0) shoulder_turn = Joint::pitch(-2.9f * high * (1.f - high)).then(shoulder_turn);
       const Joint rest = Joint::roll(-side * .892f).then(Joint::pitch(.27f));
       Joint upper = rest.then(Joint::pitch(.08f - .16f * gesture)).then(shoulder_turn);
       // Fingers run along +Z in the bind pose. Both thumbs face forward
@@ -464,18 +470,28 @@ struct NhlVkCommandProcessor::Officials {
       // down in line with the upper arm. Keep the thumb on top throughout.
       const float flex = .35f - .27f * gesture + .58f * drive * (1.f - gesture) + 1.38f * bend_elbow;
       const Joint forearm = grip.then(Joint::pitch(-flex)).then(shoulder_turn);
-      // The hand mesh already includes a partial roll and a relaxed
-      // wrist. Counter both so the flat of the palm is vertical.
-      const Joint turn = Joint::roll(1.12f * point);
-      Joint lower = Joint::aim(wrist - elbow, {0, 0, 1}).then(Joint::roll(.78f * point)).then(forearm);
+      // The sleeve and hand have different bind rotations. Keep the
+      // forearm stripes aligned with the band and the raised palm inward.
+      const Joint turn = Joint::roll(1.12f * point + 3.79f * high);
+      const Joint cuff = Joint::roll(.78f * point + 4.51f * high);
+      Joint lower = Joint::aim(wrist - elbow, {0, 0, 1}).then(cuff).then(forearm);
       Joint hand = turn.then(forearm).then(Joint::pitch(-.25f * point));
-      const bool pointing = point > 0;
-      Vec pivot = torso.apply(shoulder);
-      if (pointing && weight > 0) {
+      // Elevate the clavicle at the sternum and externally rotate the
+      // humerus as the arm rises. Pitch alone folds the sleeve onto the chest.
+      Joint collar = torso;
+      if (high > 0) {
+        const Vec sternum{.022f, 1.610f, .050f};
+        collar = Joint::roll(.30f * high).anchor(sternum, sternum).then(torso);
+        upper = Joint::twist(elbow - shoulder, 2.60f * high).then(upper);
+      }
+      const bool articulated = point > 0 || high > 0;
+      Vec pivot = collar.apply(shoulder);
+      if (articulated && weight > 0) {
         // Interpolate orientations, never the two endpoint positions.
         // Finish leaving the stride before the forearm swings past vertical.
-        const float follow = weight * std::max(0.f, 1.f - point * 2.f);
-        pivot = pivot + (motion(arm).apply(shoulder) - pivot) * weight;
+        const float blend = weight * (1.f - signal);
+        const float follow = blend * std::max(0.f, 1.f - point * 2.f);
+        pivot = pivot + (motion(arm).apply(shoulder) - pivot) * blend;
         upper = upper.rotation_toward(motion(arm), follow);
         lower = lower.rotation_toward(motion(arm + 2), follow);
         hand = hand.rotation_toward(motion(arm + 5), follow);
@@ -483,10 +499,26 @@ struct NhlVkCommandProcessor::Officials {
       upper = upper.anchor(shoulder, pivot);
       lower = lower.anchor(elbow, upper.apply(elbow));
       hand = hand.anchor(wrist, lower.apply(wrist));
-      pose(arm - 1, arm - 1, torso);
-      pose(arm, arm + 1, upper, pointing);
-      pose(arm + 2, arm + 4, lower, pointing);
-      pose(arm + 5, arm + 29, hand, pointing);
+      pose(arm - 1, arm - 1, collar);
+      // The skin has roll helpers along each sleeve. The elbow follows
+      // the hinge alone, then the cuff turns progressively with the hand.
+      const Vec humerus = elbow - shoulder, radius = wrist - elbow;
+      Joint cap = collar.then(Joint::aim(collar.rotate(humerus), upper.rotate(humerus)));
+      // Carry the inner mesh panel toward the head without rolling the
+      // palm with it. Share the rotation with the shoulder seam.
+      if (high > 0) cap = Joint::twist(humerus, 1.65f * high).then(cap);
+      const Joint hinge = upper.then(Joint::aim(upper.rotate(radius), lower.rotate(radius)));
+      // Both rotations agree on the elbow-to-wrist axis. Halve the
+      // roll in the perpendicular plane to keep the entire seam on axis.
+      const Vec seam = radius.cross({0, 1, 0});
+      const Vec start = hinge.rotate(seam), end = lower.rotate(seam);
+      const Joint middle = hinge.then(Joint::aim(start, start + end));
+      pose(arm, arm, upper, articulated);
+      pose(arm + 1, arm + 1, cap.anchor(shoulder, pivot), articulated);
+      pose(arm + 2, arm + 2, lower, articulated);
+      pose(arm + 3, arm + 3, hinge.anchor(elbow, upper.apply(elbow)), articulated);
+      pose(arm + 4, arm + 4, middle.anchor(elbow, upper.apply(elbow)), articulated);
+      pose(arm + 5, arm + 29, hand, articulated);
 
       // Stable planted stance for stops, signals and a tuck at the wall.
       // In motion the native ankle and blade matrices pass through intact.
