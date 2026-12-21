@@ -502,6 +502,25 @@ conversion and pipeline creation. The encoder waits for the actual pipeline.
 Geometry emulation and memory exports keep their synchronous paths.
 Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 
+### Gameplay frame pacing
+
+The Mac render thread calls the original D3D completion check. If the GPU
+is still busy after 50 microseconds of polling, the thread sleeps for
+100 microseconds between checks. This follows the PC wait policy and saves
+CPU time in long waits. A successful check returns immediately. This does
+not change the simulation clock, controller input or frame cap.
+
+To compare against continuous polling, run the same offline Play Now
+matchup with `NHL_GPU_POLL_SLEEP=0` and again with the variable unset.
+Warm the shader cache first. Keep the window size, render resolution, frame
+cap, V-Sync and camera the same on both runs. For a timing trace, set
+`XE_FRAME_PACING_CENSUS=1`, `XE_FRAME_PACING_SLOW_WALL_MS=19` and
+`XE_FRAME_PACING_SLOW_AFTER` to a swap number near puck drop. Use
+`FramePacing` to compare equal groups of 128 submissions during live play.
+`FramePacingSlow` includes individual gaps and GPU waits for up to 400
+events. Stop counting individual gaps if the log hits that limit. These
+timings measure submissions, not when the display shows each frame.
+
 ### Metal shader warmup
 
 Before the first frame, the Mac replays the profile’s stored pipelines and

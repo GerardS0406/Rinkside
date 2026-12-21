@@ -56,3 +56,28 @@ REX_HOOK_RAW(sub_827F0F38) {
   }
   __imp__sub_827F0F38(ctx, base);
 }
+
+// As on PC, give the GPU worker a chance to catch up when D3D polls a
+// pending fence. The guest's delay instructions compile away on this host.
+// Preserve the original status and never delay a successful check.
+REX_EXTERN(__imp__sub_827E2BC8);
+REX_HOOK_RAW(sub_827E2BC8) {
+  __imp__sub_827E2BC8(ctx, base);
+  using Clock = std::chrono::steady_clock;
+  thread_local Clock::time_point waiting_since{};
+  if (!ctx.r3.u32) {
+    waiting_since = {};
+    return;
+  }
+  static const bool sleep_on = [] {
+    const char* value = std::getenv("NHL_GPU_POLL_SLEEP");
+    return !value || *value != '0';
+  }();
+  if (!sleep_on) return;
+
+  const auto now = Clock::now();
+  if (waiting_since == Clock::time_point{}) waiting_since = now;
+  if (now - waiting_since >= std::chrono::microseconds(50)) {
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+  }
+}
