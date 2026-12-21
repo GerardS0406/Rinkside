@@ -416,14 +416,7 @@ do {
         child.arguments = Array(args.dropFirst())
         child.environment = environment
         child.currentDirectoryURL = profile
-        child.terminationHandler = { _ in DispatchQueue.main.async { NSApp.terminate(nil) } }
-        try child.run()
-        MainActor.assumeIsolated {
-            let panel = CommunityWindow(identity: session.account, service: session.service)
-            NSApp.delegate = panel
-            withExtendedLifetime(panel) { NSApp.run() }
-        }
-        exit(child.terminationStatus)
+        try CommunityBridge(service: session.service, token: session.account.token).run(child)
     }
     for (key, value) in graphics { setenv(key, value, 0) }
     var argv = args.map { strdup($0) } + [nil]

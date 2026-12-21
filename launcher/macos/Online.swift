@@ -102,8 +102,10 @@ final class RinkSideService {
         return GameIdentity(name: login.username, id: login.id_name, ticket: result.ticket, token: login.token)
     }
 
-    func postMessage(_ text: String, token: String) async throws {
-        _ = try await fetch("api/chat", fields: ["text": text], token: token)
+    func postMessage(_ text: String, token: String, game: UInt64 = 0) async throws {
+        var fields = ["text": text]
+        if game != 0 { fields["game"] = String(game) }
+        _ = try await fetch("api/chat", fields: fields, token: token)
     }
 
     // Build a versioned, read-only overlay. Never edit the source installation,

@@ -1,6 +1,7 @@
 // Included by netplay_hooks.cpp. Resolve the original import from this app's
 // kernel module, never through the executable's own interposed symbol.
 #include "shared/app/macos/netplay.h"
+#include "shared/app/macos/social.h"
 #include "shared/input/pad_tuning.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/netplay/sim_pass.h"
@@ -46,7 +47,9 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
     const auto ptr = ctx.r5.u32;
     original(ctx, base);
     if (!ctx.r3.u32 && ptr) {
-      nhl::pad_tuning::Apply(user, reinterpret_cast<rex::input::X_INPUT_STATE*>(REX_RAW_ADDR(ptr)));
+      auto* state = reinterpret_cast<rex::input::X_INPUT_STATE*>(REX_RAW_ADDR(ptr));
+      nhl::pad_tuning::Apply(user, state);
+      if (nhl::social::Capturing()) state->gamepad = {};
     }
     return;
   }
@@ -101,7 +104,7 @@ REX_HOOK_RAW(__imp__XamInputGetCapabilities) {
 
 REX_HOOK_RAW(__imp__XamInputGetKeystrokeEx) {
   static auto original = KernelImport("__imp__XamInputGetKeystrokeEx");
-  if (!nhl::netplay::Active()) return original(ctx, base);
+  if (!nhl::netplay::Active() && !nhl::social::Capturing()) return original(ctx, base);
   ctx.r3.u64 = 0x10D2;  // ERROR_EMPTY
 }
 namespace {

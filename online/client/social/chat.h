@@ -74,7 +74,8 @@ uint64_t Count(Room room);
 bool Available();
 // The player typed a line: filtered and sent to the current room (the game
 // room shows it at once; the global room as the server takes it).
-void Post(std::string_view text);
+// A specified destination prevents a pending draft moving to another room.
+void Post(std::string_view text, Room destination = Room::kNone);
 // A room's newest messages, oldest first (kNone: both open rooms, by time).
 std::vector<Message> Recent(Room room, size_t max);
 // Bumped on every new message and room change (lets the box notice cheaply).

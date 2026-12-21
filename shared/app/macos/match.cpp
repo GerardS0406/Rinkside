@@ -1,5 +1,4 @@
-// Metal uses a native chat window. Keep the same Blaze session, rule and
-// simulation boundaries that the Windows chat, observer and probe hooks own.
+// The shared chat pump owns the Blaze session and match rules on both platforms.
 #include <atomic>
 #include <cstdlib>
 #include "online/client/netplay/sim_pass.h"
@@ -12,14 +11,9 @@
 #include "online/client/spectating/observer.h"
 
 namespace {
-std::atomic<uint64_t> game_id{0};
 std::atomic<uint16_t> relay_port{0};
 thread_local bool in_sim_pass = false;
 std::atomic<uint32_t> input_index{0};
-}
-
-namespace nhl::chat {
-uint64_t GameId() { return game_id.load(); }
 }
 
 // The native launcher only joins as a player.
@@ -40,22 +34,6 @@ uint32_t StreamIndex() { return input_index.load(); }
 void SetStreamIndex(uint32_t index) { input_index.store(index); }
 }
 
-REX_EXTERN(__imp__sub_82E972E8);
-REX_HOOK_RAW(sub_82E972E8) {
-  const auto caller = uint32_t(ctx.lr);
-  __imp__sub_82E972E8(ctx, base);
-  if (caller != nhl::registry::kPumpCaller || !nhl::online::Enabled()) return;
-  uint64_t id = 0;
-  const uint32_t game = nhl::registry::CurrentGame(ctx, base, &id);
-  const auto previous = game_id.exchange(id);
-  if (previous != id) {
-    if (previous) REXLOG_INFO("[match] left game {} at input record {}", previous, input_index.load());
-    if (id) REXLOG_INFO("[match] joined game {}", id);
-  }
-  nhl::online::SetInGame(game != 0);
-  nhl::online::UpdateMatchRules(ctx, base, game);
-}
-
 void CamGateMatchStart();
 void StoryBarrierMatchStart(uint8_t* base);
 REX_EXTERN(__imp__sub_8313E798);
@@ -63,7 +41,7 @@ REX_HOOK_RAW(sub_8313E798) {
   nhl::det::SimRngStartMatch();
   CamGateMatchStart();
   StoryBarrierMatchStart(base);
-  if (game_id.load()) REXLOG_INFO("[match] starting game {}, team play {}", game_id.load(), nhl::online::TeamPlayGame());
+  if (nhl::chat::GameId()) REXLOG_INFO("[match] starting game {}, team play {}", nhl::chat::GameId(), nhl::online::TeamPlayGame());
   __imp__sub_8313E798(ctx, base);
 }
 
@@ -85,8 +63,8 @@ REX_HOOK_RAW(sub_8313A8B8) {
   __imp__sub_8313A8B8(ctx, base);
   if (removes) {
     const auto index = input_index.fetch_add(1) + 1;
-    if ((index == 1 || index % 300 == 0) && game_id.load())
-      REXLOG_INFO("[match] game {} consumed input record {}", game_id.load(), index);
+    if ((index == 1 || index % 300 == 0) && nhl::chat::GameId())
+      REXLOG_INFO("[match] game {} consumed input record {}", nhl::chat::GameId(), index);
   }
 }
 
@@ -106,7 +84,7 @@ REX_HOOK_RAW(sub_8340A670) {
   OnATick();
   __imp__sub_8340A670(ctx, base);
   static thread_local uint64_t live_game = 0;
-  const uint64_t id = game_id.load();
+  const uint64_t id = nhl::chat::GameId();
   if (id && id != live_game && ReadPlayState(base).live()) {
     live_game = id;
     REXLOG_INFO("[match] game {} reached live play at input record {}", id, input_index.load());

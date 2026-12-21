@@ -25,7 +25,8 @@
 #include "shared/app/macos/netplay.h"
 #include "online/client/netplay/netplay.h"
 #include "online/client/network/online.h"
-void UpdateMacInvites();
+#include "shared/app/macos/social.h"
+#include "online/client/social/chat.h"
 #include "shared/app/language.h"
 #include "shared/frontend/branding.h"
 #include "shared/frontend/ice_partners.h"
@@ -56,7 +57,10 @@ namespace {
 
 // Like LooseTreeDevice on Windows, redraw only the arena files the title actually opens.
 std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesystem::path& path) {
-  if (path.extension() == ".big") nhl::online::OnAssetOpen(path.string());
+  if (path.extension() == ".big") {
+    nhl::online::OnAssetOpen(path.string());
+    nhl::chat::OnAssetOpen(path.string());
+  }
   if (path.extension() != ".rx2") return {};
   const auto folder = path.parent_path().filename();
   if (folder != "icesurface" && folder != "stadium" && folder != "jumbotron" &&
@@ -82,6 +86,11 @@ SDL_GamepadButton ButtonForCommand(std::string_view command) {
   if (command == "b") return SDL_GAMEPAD_BUTTON_EAST;
   if (command == "x") return SDL_GAMEPAD_BUTTON_WEST;
   if (command == "y") return SDL_GAMEPAD_BUTTON_NORTH;
+  if (command == "back") return SDL_GAMEPAD_BUTTON_BACK;
+  if (command == "ls") return SDL_GAMEPAD_BUTTON_LEFT_STICK;
+  if (command == "rs") return SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+  if (command == "lb") return SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
+  if (command == "rb") return SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
   if (command == "start") return SDL_GAMEPAD_BUTTON_START;
   if (command == "up") return SDL_GAMEPAD_BUTTON_DPAD_UP;
   if (command == "down") return SDL_GAMEPAD_BUTTON_DPAD_DOWN;
@@ -95,6 +104,10 @@ bool SetBenchmarkInput(SDL_Joystick* pad, std::string_view command, bool pressed
     const auto axis = command == "lt" ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
     return SDL_SetJoystickVirtualAxis(
         pad, axis, pressed ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
+  }
+  if (command == "chat" || command == "friends") {
+    SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_BACK, pressed);
+    return SDL_SetJoystickVirtualButton(pad, command == "chat" ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_NORTH, pressed);
   }
   const auto button = ButtonForCommand(command);
   return button != SDL_GAMEPAD_BUTTON_INVALID && SDL_SetJoystickVirtualButton(pad, button, pressed);
@@ -205,7 +218,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
       if (!RunFrame()) {
         return false;
       }
-      if (nhl::online::Enabled()) UpdateMacInvites();
+      if (nhl::online::Enabled() || std::getenv("NHL_CHAT_ECHO")) nhl::social::Tick();
       if (direct && !nhl::netplay::Active()) {
         return abort_session("Could not start direct play. Check the host address and UDP port.");
       }
@@ -261,7 +274,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
       nhl::KeyboardGamepad keyboard;
       while (run_frame()) {
         const bool* keys = SDL_GetKeyboardFocus() ? SDL_GetKeyboardState(nullptr) : nullptr;
-        keyboard.Update(keys);
+        keyboard.Update(nhl::social::Capturing() ? nullptr : keys);
       }
       return;
     }

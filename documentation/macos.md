@@ -23,11 +23,11 @@ Windows generated file intact when rebuilding on Mac.
 Sign in through **Play Online**. Both players need to be friends on RinkSide
 and signed into the game. Open **Online Versus → Play a Friend**, create a
 session, then press **F1** (Fn-F1 on some keyboards) or **Command-I**.
-Choose **Invite** next to the other player. A click on the left stick on
-game setup screens also opens the list. Use **Refresh** after adding a friend.
-The recipient can click **Accept** or **Decline** in a native floating panel.
+Click the left stick at team selection to open the same list. Choose a
+friend and press A to invite. X refreshes the list. The recipient presses
+A to accept or B to decline. During a match, use F3 or F4 so gameplay
+buttons cannot answer a request. See [all social controls](../launcher/macos/README.md#in-game-friends-and-chat).
 Invitation delivery and joining use the same game tunnel as on Windows.
-The companion window handles community chat separately.
 
 To reproduce locally, use the two-account private setup below. Add the
 accounts as friends on that server first. Leave player two at the main
@@ -37,6 +37,15 @@ acceptance. Verify both players on the same team selection screen and
 two mesh connections for the same game in Blaze. These steps passed
 on two Mac clients. A public Windows opponent is still unverified.
 
+For a repeatable controller check with no network connection, run this
+from the repository root. The rig uses the in-memory echo mode, creates
+a fresh profile under `out/evidence` and verifies the edited message,
+its reply and the overlay closing.
+
+```sh
+python3 tools/e2e/macos_social.py --app out/macos/RinkSide.app --game out/game
+```
+
 ## Launcher integration
 
 The [Rust launcher in this checkout](../launcher/macos/README.md)
@@ -44,8 +53,11 @@ packages a matching local build of this app as a helper. It supplies
 `RINKSIDE_GAME` and starts the helper with `--launcher-session`. Standard
 input is empty for offline play or carries a JSON object containing the
 release, community URL, profile identifiers, game ticket and account
-token. Keep that pipe private. The token stays with the chat companion
-and the guest receives only the ticket. The helper validates the disc
+token. Keep that pipe private. The token stays in the Swift helper. It opens
+an anonymous socket pair for the game's standard input. Only typed chat
+requests, chat pages and the lobby summary cross this connection. The
+helper fixes the request routes and uses the existing account service.
+The game gets the short-lived game ticket. The helper validates the disc
 and release and uses the same profile roots as a standalone launch.
 
 ## Build
@@ -174,9 +186,9 @@ to the official service on sign-in and game ticket requests. The standalone app
 keeps the token in memory. The Rust launcher persists its own session in
 `~/Library/Application Support/RinkSide Launcher`. Both pass the game a
 short-lived ticket. Online saves go
-under `RinkSide Mac/Online/<account>`. Click the launcher in the Dock to
-reopen the companion window with live lobbies and community chat. The chat
-is public to signed-in accounts. Private team chat is separate.
+under `RinkSide Mac/Online/<account>`. Press F2 for live lobbies or Return to
+open chat in the game window. Global is public to signed-in players.
+Game reaches players in the same online session.
 
 Use **Play → Online → Online Versus Play → Ranked Quick Match** in the game.
 Public Windows interoperability still needs a live test with two accounts.
@@ -343,8 +355,11 @@ leaves the game in its 30-team mode.
 Two native Mac processes reached live gameplay through private Ranked
 Quick Match on loopback. Both used the same roster reconstructed from
 the public service. The test exercised login, roster checks, the verified
-UDP tunnel, matchmaking and team selection. A separate test exercised
-the companion window with private server chat and lobby data.
+UDP tunnel, matchmaking and team selection. Two Mac clients exchanged
+invitations and game messages using virtual controllers, including
+declining, resending, accepting and joining the same session. A read-only
+check verified Global history, lobby retrieval and unsent keyboard input
+against the community service.
 Two Mac clients also joined a private Team Play session with EASHL
 players through the dedicated relay and played past puck drop.
 These tests did not exercise remote
@@ -352,8 +367,9 @@ latency, a Windows peer, a complete match or persistent results. Servers
 that enforce a supported release or machine ID may decline this experimental
 build. Public matchmaking, cross-platform invites, voice, spectating, GM Connected, HUT
 and full club play are unverified or incomplete.
-The port does not include the Windows F1 overlay, automatic
-executable updates, save migration or arbitrary mod writes to guest memory.
+The port does not include the full Windows F1 settings menu, save
+migration or arbitrary mod writes to guest memory. Local builds do not
+update executables. See [distribution builds](macos-release.md).
 Online options may still appear in the original menus. Leave existing saves
 in their original profile. Test franchise play with a new save.
 

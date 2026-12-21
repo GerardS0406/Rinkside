@@ -34,8 +34,8 @@ struct LobbySnapshot: Decodable {
     }
 }
 
-struct ChatPage: Decodable {
-    struct Message: Decodable { let id: Int; let from, text: String }
+struct ChatPage: Codable {
+    struct Message: Codable { let id: Int; let from, text: String }
     let messages: [Message]
     let last: Int
 }
@@ -80,107 +80,79 @@ private func communityText(height: CGFloat) -> (NSScrollView, NSTextView) {
     return (scroll, text)
 }
 
-// The launcher keeps the account token. Only the game ticket goes to the
-// child. The signed-in community chat is separate from Blaze team messages.
-@MainActor
-final class CommunityWindow: NSObject, NSApplicationDelegate {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 410, height: 560),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                          backing: .buffered, defer: false)
+// The helper holds the account token. Only chat and the public lobby summary
+// cross the private socket. The game cannot supply a URL or arbitrary request.
+struct CommunityBridge {
     let service: RinkSideService
     let token: String
-    let input = NSTextField()
-    let status = NSTextField(labelWithString: "")
-    let send = NSButton(title: "Send", target: nil, action: nil)
-    private var refresh: Task<Void, Never>?
-    private var sending: Task<Void, Never>?
-    private var lines = [String]()
-    private var cursor = 0
 
-    init(identity: GameIdentity, service: RinkSideService) {
-        self.token = identity.token
-        self.service = service
-        super.init()
-        window.title = "RinkSide  ·  " + identity.name
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 360, height: 500)
-        let (games, lobby) = communityText(height: 135)
-        let (messages, chat) = communityText(height: 155)
-        input.placeholderString = "Message the RinkSide community"
-        input.target = self
-        input.action = #selector(sendLine)
-        send.target = self
-        send.action = #selector(sendLine)
-        let row = NSStackView(views: [input, send])
-        row.orientation = .horizontal
-        let heading = NSTextField(labelWithString: "Live lobbies")
-        let label = NSTextField(labelWithString: "Community chat")
-        for h in [heading, label] { h.font = .boldSystemFont(ofSize: 14) }
-        status.font = .systemFont(ofSize: 11)
-        status.textColor = .secondaryLabelColor
-        status.lineBreakMode = .byTruncatingTail
-        let stack = NSStackView(views: [heading, games, label, messages, row, status])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-        for item in [games, messages, row, status] {
-            item.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
-        }
-        games.heightAnchor.constraint(equalTo: messages.heightAnchor, multiplier: 0.78).isActive = true
-        window.contentView = stack
-        window.setContentSize(NSSize(width: 410, height: 560))
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        refresh = Task { [weak self] in
-            while !Task.isCancelled {
-                if let self, self.window.isVisible && !self.window.isMiniaturized {
-                    await self.update(lobby: lobby, chat: chat)
-                }
-                try? await Task.sleep(for: .seconds(5))
-            }
-        }
+    private struct Request: Decodable {
+        let game: UInt64
+        let after: UInt64?
+        let text: String?
+        let lobbies: Bool?
+    }
+    private struct Reply: Encodable {
+        var error: String?
+        var summary: String?
     }
 
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        window.makeKeyAndOrderFront(nil)
-        return true
-    }
-
-    func stop() { refresh?.cancel(); sending?.cancel() }
-
-    private func update(lobby: NSTextView, chat: NSTextView) async {
-        do {
+    private func reply(_ data: Data) async throws -> Data {
+        let request = try JSONDecoder().decode(Request.self, from: data)
+        let encoder = JSONEncoder()
+        if request.lobbies == true {
             let rooms: LobbySnapshot = try await service.get("api/lobbies")
-            if lobby.string != rooms.summary { lobby.string = rooms.summary }
-        } catch { lobby.string = "Could not refresh lobbies. " + error.localizedDescription }
-        do {
-            let page: ChatPage = try await service.get("api/chat", token: token,
-                                            query: [.init(name: "after", value: String(cursor))])
-            if page.last < cursor { cursor = 0; lines.removeAll(); chat.string = ""; return }
-            for m in page.messages where m.id > cursor { lines.append(m.from + "   " + m.text) }
-            if !page.messages.isEmpty {
-                lines = Array(lines.suffix(100))
-                chat.string = lines.joined(separator: "\n")
-                chat.scrollToEndOfDocument(nil)
-            }
-            cursor = page.last
-            if status.stringValue.hasPrefix("Chat offline") { status.stringValue = "" }
-        } catch { status.stringValue = "Chat offline. " + error.localizedDescription }
+            return try encoder.encode(Reply(summary: rooms.summary))
+        }
+        if let text = request.text {
+            guard !text.isEmpty, text.utf8.count <= 96 else { throw ServiceError("Invalid chat length") }
+            try await service.postMessage(text, token: token, game: request.game)
+            return try encoder.encode(Reply())
+        }
+        var query = [URLQueryItem(name: "after", value: String(request.after ?? 0))]
+        if request.game != 0 { query.append(.init(name: "game", value: String(request.game))) }
+        let page: ChatPage = try await service.get("api/chat", token: token, query: query)
+        return try encoder.encode(page)
     }
 
-    @objc private func sendLine() {
-        let body = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty, send.isEnabled else { return }
-        guard body.unicodeScalars.count <= 96 else { status.stringValue = "Use up to 96 characters."; return }
-        send.isEnabled = false
-        sending = Task {
-            defer { send.isEnabled = true }
-            do {
-                try await service.postMessage(body, token: token)
-                if input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == body { input.stringValue = "" }
-                status.stringValue = "Sent"
-            } catch { status.stringValue = error.localizedDescription }
+    func serve(_ local: FileHandle) async {
+        defer { try? local.close() }
+        do {
+            var request = Data()
+            for try await byte in local.bytes {
+                if byte != 10 {
+                    guard request.count < 2048 else { return }
+                    request.append(byte)
+                    continue
+                }
+                var answer: Data
+                do { answer = try await reply(request) }
+                catch { answer = try JSONEncoder().encode(Reply(error: error.localizedDescription)) }
+                answer.append(10)
+                try local.write(contentsOf: answer)
+                request.removeAll(keepingCapacity: true)
+            }
+        } catch { return } // The game closed the channel.
+    }
+
+    func run(_ game: Process) throws -> Never {
+        var pair = [Int32](repeating: -1, count: 2)
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw ServiceError("Cannot connect chat") }
+        var one: Int32 = 1
+        for fd in pair {
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         }
+        let local = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
+        let remote = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
+        game.standardInput = remote
+        game.environment = (game.environment ?? ProcessInfo.processInfo.environment).merging(
+            ["RINKSIDE_CHAT_SOCKET": "1"]) { _, value in value }
+        NSApp.setActivationPolicy(.prohibited)
+        try game.run()
+        try? remote.close()
+        Task.detached { await serve(local) }
+        game.waitUntilExit()
+        exit(game.terminationStatus)
     }
 }

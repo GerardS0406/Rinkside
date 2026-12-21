@@ -323,9 +323,7 @@ void ScriptClockFallback() {
 }  // namespace
 
 void OnATick() {
-#ifndef __APPLE__
   nhl::chat::OnSimTick();  // the match is still being played (the global chat room stays closed)
-#endif
   ScriptClockFallback();
   if (!g_held.load(std::memory_order_acquire)) return;
   const uint64_t ticks = g_ticks.load(std::memory_order_relaxed);

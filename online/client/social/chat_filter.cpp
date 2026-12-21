@@ -7,7 +7,11 @@
 #include <vector>
 
 #ifndef NHL_CHAT_FILTER_TEST  // tools/tests/test_chat_filter.cpp builds this without the SDK
+#ifdef __APPLE__
+#include <rex/platform/file.h>
+#else
 #include <rex/filesystem.h>
+#endif
 #endif
 
 namespace nhl::chat {
@@ -142,7 +146,11 @@ const std::vector<Banned>& BannedWords() {
     std::vector<Banned> words;
     for (const char* w : kDefaultWords) Add(words, w);
 #ifndef NHL_CHAT_FILTER_TEST
+#ifdef __APPLE__
+    std::ifstream extra(rex::platform::GetExecutableFolder() / "chat_filter.txt");
+#else
     std::ifstream extra(rex::filesystem::GetExecutableFolder() / "chat_filter.txt");
+#endif
     for (std::string line; std::getline(extra, line);) {
       while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) line.pop_back();
       if (!line.empty() && line[0] != '#') Add(words, line);

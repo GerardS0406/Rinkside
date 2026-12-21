@@ -34,9 +34,13 @@ add_custom_command(OUTPUT "${goalie_source}"
     VERBATIM)
 
 set(CMAKE_OBJCXX_STANDARD 23)
-set_source_files_properties(shared/app/macos/invites.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+set_source_files_properties(shared/app/macos/social.mm shared/app/macos/chat_account.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 add_executable(nhllegacy shared/app/macos/main.cpp
-    shared/app/macos/invites.mm
+    shared/app/macos/social.mm
+    shared/app/macos/chat_account.mm
+    online/client/social/chat.cpp
+    online/client/social/chat_filter.cpp
+    online/client/social/chat_hooks.cpp
     online/client/social/friends_invites.cpp
     shared/app/language.cpp
     shared/input/pad_tuning.cpp

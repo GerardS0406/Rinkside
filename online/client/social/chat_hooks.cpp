@@ -24,7 +24,14 @@
 #include <string>
 
 #include <rex/logging.h>
+#ifdef __APPLE__
+#include <rex/hook.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/thread_state.h>
+#include "online/client/network/online.h"
+#else
 #include <rex/system/kernel_state.h>
+#endif
 
 #include "online/client/social/chat.h"
 #include "online/client/network/game_registry.h"
@@ -72,7 +79,13 @@ struct Scratch {
 const Scratch &SendScratch(uint8_t *base) {
   static const Scratch scratch = [base] {
     Scratch s;
+#ifdef __APPLE__
+    auto* thread = rex::kernel::ThreadState::Get();
+    if (!thread) return s;
+    const uint32_t block = thread->GetAddressSpace()->SystemHeapAlloc(0x80 + 0x400);
+#else
     const uint32_t block = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x80 + 0x400);
+#endif
     if (!block) return s;
     s.listener = block;
     const uint32_t vtable = block + 0x10;
@@ -137,10 +150,17 @@ void Send(PPCContext &ctx, uint8_t *base, uint32_t game, const std::string &text
 }  // namespace
 
 // Network pump: refresh the session state and send queued lines.
+#ifdef __APPLE__
+REX_HOOK_RAW(sub_82E972E8) {
+#else
 extern "C" REX_FUNC(sub_82E972E8) {
+#endif
   const uint32_t lr = uint32_t(ctx.lr);
   __imp__sub_82E972E8(ctx, base);
   if (lr != kPumpCaller) return;
+#ifdef __APPLE__
+  if (!nhl::online::Enabled()) return;
+#endif
   uint64_t game_id = 0;
   const uint32_t game = CurrentGame(ctx, base, &game_id);
   const bool connected = game != 0;
@@ -154,9 +174,11 @@ extern "C" REX_FUNC(sub_82E972E8) {
                 game, game_id);
     was_connected = connected;
   }
-#ifdef NHL_HAVE_VULKAN_BACKEND
+#if defined(NHL_HAVE_VULKAN_BACKEND) || defined(__APPLE__)
   nhl::online::SetInGame(connected);  // friend games (online/client/network/online.h)
   nhl::online::UpdateMatchRules(ctx, base, game);  // EASHL: no game misconducts
+#endif
+#ifdef NHL_HAVE_VULKAN_BACKEND
   if (auto format = nhl::online::FormatMessage(connected ? game_id : 0); !format.empty())
     Send(ctx, base, game, format, 0x72666D74); // 'rfmt' private server control
   nhl::vote_kick::SetGame(connected, nhl::online::OnlineTeamPlay());
@@ -174,6 +196,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
     if (!line) break;
     Send(ctx, base, game, *line);
   }
+#ifndef __APPLE__
   for (int i = 0; i < 2; ++i) {
     auto line = nhl::vote_kick::TakeOutgoing();
     if (!line) break;
@@ -184,6 +207,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
     if (!line) break;
     Send(ctx, base, game, *line, nhl::forfeit::kType);
   }
+#endif
 }
 
 // The SDK messaging component's NotifyMessage dispatch, r4 = the decoded
@@ -192,13 +216,18 @@ extern "C" REX_FUNC(sub_82E972E8) {
 //   payload = u32[m + 160]: TYPE u32 at +52; ATTR map at u32[payload + 100],
 //   a sorted array of 16-byte {u32 key, char* value} from u32[map + 4] to
 //   u32[map + 8]; NAME char* at u32[m + 32].
+#ifdef __APPLE__
+REX_HOOK_RAW(sub_82520218) {
+#else
 extern "C" REX_FUNC(sub_82520218) {
+#endif
   const uint32_t message = ctx.r4.u32;
   // Vote kick and forfeit lines from the server (online/client/match/vote_kick.h, online/client/match/forfeit.h): no listener of the
   // game's knows the types.
   if (const uint32_t payload = message ? REX_LOAD_U32(message + 160) : 0;
       payload && (REX_LOAD_U32(payload + 52) == nhl::vote_kick::kType || REX_LOAD_U32(payload + 52) == nhl::forfeit::kType)) {
     const uint32_t type = REX_LOAD_U32(payload + 52);
+#ifndef __APPLE__
     if (const uint32_t map = REX_LOAD_U32(payload + 100)) {
       const uint32_t first = REX_LOAD_U32(map + 4), end = REX_LOAD_U32(map + 8);
       for (uint32_t entry = first; first && entry < end && entry - first < 16 * 32; entry += 16)
@@ -209,6 +238,7 @@ extern "C" REX_FUNC(sub_82520218) {
           break;
         }
     }
+#endif
     REX_STORE_U32(payload + 52, 0);
     __imp__sub_82520218(ctx, base);
     REX_STORE_U32(payload + 52, type);

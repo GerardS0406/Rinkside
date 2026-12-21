@@ -25,20 +25,41 @@ the parent of the `game` directory in **Install location** and click
 An interrupted installation has a `.nhl-legacy-install.incomplete` marker.
 Retry in an empty folder.
 
-## Friends and invites
+## In-game friends and chat
 
-Add the other account under **Friends** and have the other player accept.
-Both players must start the game online. At team selection in **Online
-Versus → Play a Friend**, press **F1**, **Fn-F1** or **⌘I** on Mac, then
-click **Invite**. The recipient can accept or decline the floating invitation
-in the game. Use **Refresh** if the friendship was just added.
+Add each other under **Friends** in the launcher and both choose **Play Online**.
+Create a session in **Online Versus → Play a Friend** before inviting.
+Use Xbox button names for the controller shortcuts below.
+
+| Action | Controller | Keyboard |
+|---|---|---|
+| Open friends | Click the left stick at team selection, or hold View/Back and press Y in menus | F1 or ⌘I |
+| Choose a friend | D-pad or left stick, LB/RB to page | ↑/↓ or Page Up/Down |
+| Invite or accept | A | Return |
+| Refresh friends | X | R |
+| Decline or close | B | Esc |
+| Open chat | Hold View/Back and press X | Return, or T in menus |
+| Switch Game / Global | LB or RB | Tab |
+| Type | D-pad or left stick, A to type, X to delete, Y for space | Type normally, Backspace to delete, ⌘V to paste |
+| Send | Menu/Start | Return |
+| Browse live lobbies | D-pad after opening | F2, then ↑/↓ |
+| Hide or show chat notifications | | F6 |
+
+On Mac keyboards use Fn with function keys if needed. A game invitation
+during live play leaves the controller with the game. Use **F3** to accept
+or **F4** to decline. League invitations are informational.
+
+**Global** is public to signed-in players and closes during a match.
+**Game** is for your online session. Check the highlighted room before
+sending. Switching rooms or closing chat discards the draft. Chat uses
+the shared 96-byte limit and word filter. Vote commands are unavailable on Mac.
 
 The launcher stores its own session and configuration in
 `~/Library/Application Support/RinkSide Launcher`. Sign-in and game ticket
 requests to the community service include the same hashed device identifier
 as the standalone Mac client. A private pipe carries the session to the
 native entry point. Only the game ticket goes to the game process. The
-companion handles community chat. Saves stay under the existing RinkSide Mac
+helper handles authenticated chat requests in the background. Saves stay under the existing RinkSide Mac
 profile. Use the standalone app for private servers.
 
 ## Updates
