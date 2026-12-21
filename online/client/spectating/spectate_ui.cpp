@@ -272,7 +272,9 @@ bool JoinCardNow(JoinCard* out) {
     if (left != logged) REXLOG_INFO("[join-card] {} s to go", logged = left);  // rigs: otp_match.ps1
     if (!out->title.empty()) out->lines.insert(out->lines.begin(), out->title);
     out->title = joining ? "Joining the match" : "Catching up to live play";
-    out->lines.push_back(left > 0 ? fmt::format("Catching up: about {} s to go", left) : "Loading the match...");
+    out->lines.push_back(left > 1   ? fmt::format("Catching up: about {} s to go", left)
+                         : left == 1 ? "Almost there..."
+                                     : "Loading the match...");
   }
   return true;
 }

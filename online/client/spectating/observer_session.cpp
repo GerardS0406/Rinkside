@@ -187,8 +187,10 @@ void NoteBehind(uint32_t ticks) {
   static double left = -1;
   const uint32_t was = g_behind.exchange(ticks, std::memory_order_relaxed);
   const int64_t now = NowMs();
-  // A new match, or the jump to the starting checkpoint: no speed yet.
-  if (!ticks || ticks + 200 < was || ticks > was + 200) {
+  // The jump to the starting checkpoint, or an intermission replayed at once: its speed is not the
+  // play's. The number stands (run d1: it went from 1 s to 7 after an intermission).
+  if (ticks + 200 < was) seen.clear();
+  if (!ticks || ticks > was + 200) {  // a new match
     seen.clear();
     left = -1;
     g_left.store(-1);
