@@ -7,7 +7,9 @@
 #include <cctype>
 #include <chrono>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -221,24 +223,28 @@ bool JoinCardNow(JoinCard* out) {
     c.open = seats.open;
     c.pick = seats.pick;
     c.humans = nhl::midjoin::TeamHumans();
-    // The score: the players' boards from the match server, as this copy may still be replaying
-    // the match behind them; this copy's own board once it plays live, or when the server has none.
+    // The score: the players' boards from the match server while this copy still replays the match behind
+    // them, then this copy's own board. That one is off the screen in an intermission (run t1: no logos,
+    // no score), where the server's serves, else the last one shown.
     static std::chrono::steady_clock::time_point asked;
     if (const auto now = std::chrono::steady_clock::now(); now - asked > std::chrono::seconds(5)) {
       asked = now;
       nhl::account::RefreshLiveGames();
     }
-    const std::string id = std::to_string(nhl::chat::GameId());
-    for (const auto& g : nhl::account::GetLiveGames().games)
-      if (g.id == id && !g.score.away.empty() && cover) {
-        c.away = g.score.away, c.home = g.score.home, c.period = g.score.period, c.clock = g.score.clock;
-        c.away_score = g.score.away_score, c.home_score = g.score.home_score;
-      }
-    if (c.away.empty())
-      if (const auto board = nhl::live_score::Shown()) {
-        c.away = board->away, c.home = board->home, c.period = board->period, c.clock = board->clock;
-        c.away_score = board->away_score, c.home_score = board->home_score;
-      }
+    static uint64_t board_game = 0;
+    static nhl::live_score::Board last;
+    const uint64_t game = nhl::chat::GameId();
+    if (std::exchange(board_game, game) != game) last = {};
+    std::optional<nhl::live_score::Board> board;
+    if (!cover) board = nhl::live_score::Shown();
+    if (!board)
+      for (const auto& g : nhl::account::GetLiveGames().games)
+        if (g.id == std::to_string(game) && !g.score.away.empty())
+          board = {g.score.away, g.score.home, g.score.away_score, g.score.home_score, g.score.period, g.score.clock};
+    if (!board) board = nhl::live_score::Shown();
+    if (board) last = *board;
+    c.away = last.away, c.home = last.home, c.period = last.period, c.clock = last.clock;
+    c.away_score = last.away_score, c.home_score = last.home_score;
   } else {
     switch (seats.state) {
       case V::kAsked:
