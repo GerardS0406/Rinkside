@@ -291,6 +291,11 @@ longer in its game ("ParallelSync 0 timed out"). Blaze (Rust) now keeps such a l
 the newcomer's game has loaded (`observer_loaded`, from the relay through the node; `Ticket::player_left` and
 `observers::loaded` in `state/observers.rs`).
 
+A copy that joins drops the players who left before its checkpoint as soon as it loads, before the restore puts
+the earlier joiners in its lineup. With the starter of a side gone and a joiner playing there, it saw that side
+empty and ended the match for itself (run a4). Until its checkpoint is loaded the count no longer ends the match
+(`midjoin_leave.cpp`, `sub_8313ABE8`).
+
 ### Random numbers
 
 Every A tick of an online match starts the main RNG from the match's port and the A ticks counted since

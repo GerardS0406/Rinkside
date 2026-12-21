@@ -55,3 +55,17 @@ extern "C" REX_FUNC(sub_8313DFB8) {
   REX_STORE_U32(record + kUserHeld, held);
   ctx.r3.u64 = record;
 }
+
+// Whether the match goes on with these humans left (r4 home, r5 away): 0 ends it, as when a side has
+// none. A joiner's copy drops the players who left before its checkpoint while it still has none of the
+// earlier joiners in its lineup, so it saw their side empty and left the match at once (run a4
+// 2026-12-21). Players only send a checkpoint from a match that goes on.
+REX_EXTERN(__imp__sub_8313ABE8);
+extern "C" REX_FUNC(sub_8313ABE8) {
+  const uint32_t home = ctx.r4.u32, away = ctx.r5.u32;
+  __imp__sub_8313ABE8(ctx, base);
+  if ((ctx.r3.u32 & 0xFF) || !nhl::observer::On() || nhl::observer::JoinSettled() || nhl::observer::LeaveRequested())
+    return;
+  REXLOG_INFO("[midjoin] {} home and {} away humans before the checkpoint: the match goes on", home, away);
+  ctx.r3.u64 = 1;
+}
