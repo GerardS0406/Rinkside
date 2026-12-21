@@ -59,6 +59,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/spectating/midjoin.h"
+#include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
@@ -127,6 +128,9 @@ bool Capturing() { return (!g_dir.empty() || nhl::observer::RelayPort()) && !nhl
 // checkpoints from players' addresses only). Its own thread; 5 s limits; never retried.
 // `hello`: "RSC1 1" (a checkpoint) or "RSLU 1" (the lineup, online/client/spectating/midjoin.h LineupText).
 void SendToRelay(uint16_t port, std::string hello, std::vector<uint8_t> body, std::string what);
+// "RSJR 2": this copy has room for `join`'s slot, and waits for the player he brings, which the relay
+// has once his game plays live. Its own thread, until it holds it or the join is off.
+void AwaitPro(uint16_t port, std::string join);
 
 }  // namespace
 
@@ -142,9 +146,7 @@ void nhl::c1::SendLineup(uint8_t* base, const char* why) {
 void nhl::c1::SendJoinKnown(const std::string& join) {
   const uint16_t port = nhl::observer::RelayPort();
   if (!port) return;
-  std::thread(SendToRelay, port, std::string("RSJR 1"), std::vector<uint8_t>(join.begin(), join.end()),
-              fmt::format("ready for the join {}", join))
-      .detach();
+  std::thread(AwaitPro, port, join).detach();
 }
 
 namespace {
@@ -216,6 +218,44 @@ void CloseRelay(SOCKET s) {
   if (s == INVALID_SOCKET) return;
   closesocket(s);
   WSACleanup();
+}
+
+void AwaitPro(uint16_t port, std::string join) {
+  static std::atomic<uint32_t> asks{0};
+  const uint32_t mine = ++asks;
+  while (mine == asks && nhl::midjoin::Announced(join)) {
+    const SOCKET s = ConnectRelay(port);
+    // The relay answers once the joiner is live, or gives up after 45 s (stream.rs PRO_WAIT).
+    const DWORD timeout_ms = 50000;
+    if (s != INVALID_SOCKET) setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+    std::string message = "RSJR 2\n";
+    for (int i = 0; i < 4; ++i) message += char(uint8_t(join.size() >> (8 * i)));
+    message += join;
+    std::string answer;
+    char c;
+    if (s != INVALID_SOCKET && send(s, message.data(), int(message.size()), 0) == int(message.size()))
+      while (answer.size() < 64 && recv(s, &c, 1, 0) == 1 && c != '\n') answer += c;
+    unsigned size = 0;
+    if (std::sscanf(answer.c_str(), "PRO %u", &size) == 1 && size <= 1024) {
+      std::vector<uint8_t> player(size);
+      size_t have = 0;
+      for (int n; have < size && (n = recv(s, reinterpret_cast<char*>(player.data()) + have, int(size - have), 0)) > 0;) have += size_t(n);
+      if (have == size) {
+        nhl::midjoin::KeepPro(join, std::move(player));
+        const bool sent = send(s, "K", 1, 0) == 1;
+        // The relay closes its end once it has counted this copy.
+        const bool counted = sent && recv(s, &c, 1, 0) == 0;
+        CloseRelay(s);
+        REXLOG_INFO("[c1] ready for the join {}: holds the player he brings ({} bytes){}", join, size, counted ? "" : ", not confirmed");
+        if (counted) return;
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        continue;
+      }
+    }
+    CloseRelay(s);
+    if (!answer.empty()) REXLOG_WARN("[c1] not taken as ready for the join {}: {}", join, answer);
+    std::this_thread::sleep_for(std::chrono::seconds(5));  // the relay takes 20 hellos a minute
+  }
 }
 
 // The agreement's connection, opened at FACEOFF enter (X's A tick) on its own thread so the
@@ -465,8 +505,9 @@ struct Reader {
 
 constexpr char kScalesTag[4] = {'H', 'G', 'T', '1'};
 constexpr char kHumansTag[4] = {'L', 'U', 'P', '1'};
-constexpr char kRunTag[4] = {'T', 'R', 'L', '1'};
+constexpr char kTrailTag[4] = {'T', 'R', 'L', '1'};
 constexpr char kRatingsTag[4] = {'A', 'T', 'R', '1'};
+constexpr char kProsTag[4] = {'P', 'R', 'O', '1'};
 constexpr char kRngTag[4] = {'R', 'N', 'G', '1'};
 
 // A player object's ratings: 29 words at +0x4D8 and 3 at +0x79C, all that sub_83325438 loads.
@@ -579,7 +620,7 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     Put32(out, uint32_t(h.name.size()));
     out.insert(out.end(), h.name.begin(), h.name.end());
   }
-  out.insert(out.end(), kRunTag, kRunTag + 4);
+  out.insert(out.end(), kTrailTag, kTrailTag + 4);
   for (const uint32_t h : c.trail) Put32(out, h);
   out.insert(out.end(), kRatingsTag, kRatingsTag + 4);
   Put32(out, uint32_t(c.ratings.size()));
@@ -590,6 +631,12 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
   out.insert(out.end(), kRngTag, kRngTag + 4);
   Put32(out, c.rng.ticks);
   for (const uint32_t word : c.rng.words) Put32(out, word);
+  out.insert(out.end(), kProsTag, kProsTag + 4);
+  Put32(out, uint32_t(c.pros.size()));
+  for (const auto& p : c.pros) {
+    out.insert(out.end(), {p.team, p.roster});
+    out.insert(out.end(), p.player.begin(), p.player.end());
+  }
   return out;
 }
 
@@ -642,7 +689,7 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
     }
     if (!r.ok) c.humans.clear();
   }
-  if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kRunTag, 4) == 0) {
+  if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kTrailTag, 4) == 0) {
     r.at += 4;
     for (uint32_t& h : c.trail) h = r.U32();
   }
@@ -663,6 +710,16 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
     r.at += 4;
     c.rng.ticks = r.U32();
     for (uint32_t& word : c.rng.words) word = r.U32();
+  }
+  if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kProsTag, 4) == 0) {
+    r.at += 4;
+    const uint32_t count = r.U32();
+    for (uint32_t i = 0; r.ok && i < count && i < 12; ++i) {
+      if (r.at + 2 + nhl::midjoin::kProSize > bytes.size()) break;
+      const auto at = bytes.begin() + r.at;
+      c.pros.push_back({at[0], at[1], {at + 2, at + 2 + nhl::midjoin::kProSize}});
+      r.at += 2 + nhl::midjoin::kProSize;
+    }
   }
   return c;
 }
@@ -825,6 +882,7 @@ void SpectatorAgree(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t archi
   g_agreed_scales = {};
   for (const auto& [object, bits] : first->scales)
     if (object < 40) g_agreed_scales[object] = bits;
+  nhl::midjoin::AgreePros(ctx, base, first->pros);
   AgreeRatings(base, *first);
   nhl::c1::AgreeRng(base, *first, false);
   // A joiner seated while this copy caught up (its entry replayed with this copy's own join
@@ -956,6 +1014,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     if (fits) c.ratings.emplace_back(i, values);
   }
   c.rng = nhl::det::SimRngNow(base);
+  c.pros = nhl::midjoin::SeatedPros();
 
   const uint32_t slot = REX_LOAD_U8(kLocalSlot);
   REXLOG_INFO("[c1] captured: X {} (seq {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
@@ -998,6 +1057,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
                     Fnv(first->archive.data(), first->archive.size()));
       }
       if (same_faceoff) {
+        nhl::midjoin::AgreePros(ctx, base, first->pros);
         AgreeRatings(base, *first);
         nhl::c1::AgreeRng(base, *first, false);
         std::string differ;

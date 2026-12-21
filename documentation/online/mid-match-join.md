@@ -111,7 +111,7 @@ agrees on, and the only one the game can load is the faceoff checkpoint: the joi
 the last one and replays every tick since at x8 until live. Saving the game's state in the middle
 of play is not something it does safely, so the replay stays; the joiner's screen is covered
 instead: "Joining the match / Catching up to live play" with the seconds left:
-the backlog over the rate it closed at in the last 4 s (`observer_session.cpp` `CatchUpSecondsLeft`), and
+the backlog over the rate it closed at in the last 8 s, never going up (`observer_session.cpp` `CatchUpSecondsLeft`), and
 no number while the match loads or before a rate is known. The replay draws a frame only every 4 ms
 (50 ms before 2026-12-20, which let a busy PC replay slower than the match ran, so the time went up)
 (`spectate_ui.cpp` `JoinCardNow`, drawn first in `nhl_chat_overlay.cpp`; logs `[join-card] catch-up
@@ -124,7 +124,8 @@ longer take a faceoff each (run c3 2026-12-21: two were ready before the same fa
 came in 70 s after the first, at the next one). The relay lets a joiner in during the first 60 ticks
 of a faceoff (`promotion.rs` `FACEOFF_TICKS`; the shortest faceoff in the rigs' logs is 117), and only
 when every player's copy has said it knows the join and has room for its slot (`c1::SendJoinKnown`,
-hello `RSJR 1`; a copy that never says so holds it up 10 s at most). It then keeps back the lineups
+hello `RSJR 2`; a copy says so once it also holds the player the joiner brings, below, and no join goes
+ahead without every copy). It then keeps back the lineups
 that show the joiner until every copy's does (`stream.rs` `Seating`, 10 s at most). So Blaze never
 announces the next join while a slow copy has still to make this one, which that copy would have
 dropped for the next: a split. Before it was only a matter of timing. Run d1: 0.3 s apart, each
@@ -335,6 +336,31 @@ from the next tick, all match. In run e1 both joiners missed four faceoffs in a 
 everybody's 0x10 with the right byte), waited four minutes, then started at the fifth and split. The gate is now
 the game's own; `tools/tests/test_observer_feed.cpp` covers it and `-LateFirstInput` on the rig makes it happen.
 The rig fails a joiner that misses a faceoff ("every joiner found its first faceoff").
+
+### The joiner's own player
+
+A joiner plays with their own EASHL player for the position they took: ratings, name, number, height, equipment
+and face, as if they had been in the lobby (`midjoin_pro.cpp`). Until 2026-12-21 they played as the CPU skater.
+
+1. Live, the joiner's copy builds the player from its profile as the lobby does (`OwnPro`, 556 bytes) and sends
+   it on its stream (`P`, u16 length) before `J`. A new seat request asks for both again: another position is
+   another build.
+2. Each player's copy, on `RSJOIN`, asks the relay for it (`RSJR 2`, `c1_capture.cpp` `AwaitPro`). The relay
+   answers once the joiner is live, and counts the copy as ready when it says it holds it (`K`). Spectators get it
+   on the stream (frame type 6, `PRO`, right before the slot's `OWNER`).
+3. At the hand-over, on the same record everywhere, `SeatPro` writes it over the position's first-line player as
+   `sub_832170E0` does, in both of the match's team tables, and loads the skater's ratings again. It draws no
+   random number.
+4. The renderer rebuilds that skater's model: his name and number are drawn again on the texture all forty
+   jerseys share (`sub_8362E3C0`, done for everyone only while the match loads), his old model goes, the new assets load, and he is not drawn until
+   they are in (`UpdateModel`, log `[pro] skater N's model rebuilt in M ms`). Another copy taking longer changes
+   nothing in the match.
+5. The faceoff checkpoint carries the players brought so far (tag `PRO1`), for a copy that starts later and for
+   one that missed one. A player stays when his joiner leaves, as a starter's does.
+
+A profile with no created player, or one that does not fit the position (a skater in goal), brings none and the
+CPU skater stays. The rig fails a run where two copies seat different players ("every copy seated the same
+player for each joiner").
 
 ### Freezes and crashes while a joiner loads
 

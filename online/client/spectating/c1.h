@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "online/client/netplay/sim_pass.h"
+#include "online/client/spectating/midjoin_pro.h"
 
 struct PPCContext;
 
@@ -59,6 +60,9 @@ struct Checkpoint {
   // rewrites them mid-match from each copy's own tables (a player leaving), and one that differs
   // splits the copies a few ticks into the next play (run w4 2026-12-21).
   std::vector<std::pair<uint32_t, std::array<uint16_t, 32>>> ratings;
+  // The players mid-match joiners brought (midjoin_pro.h), behind the tag "PRO1" at the very end: a copy
+  // that starts here has not made those hand-overs, and a joiner's player stays when he leaves.
+  std::vector<nhl::midjoin::SeatedPro> pros;
   // The main RNG at R, behind the tag "RNG1" at the end (online/client/netplay/sim_rng.cpp).
   nhl::det::SimRngState rng;
 };

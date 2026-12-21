@@ -1,7 +1,7 @@
 //! Joining the match in progress (documentation/online/mid-match-join.md): a spectator's game
 //! becomes the player in a free slot at a faceoff. Blaze asks with `Handle::request_join` (its
 //! seat claim); the tick thread waits until the observer's game plays live ('J' on its stream)
-//! and every player's copy knows who comes ("RSJR"), and promotes it in the first ticks of a
+//! and every player's copy knows who comes and holds the player they bring ("RSJR"), and promotes it in the first ticks of a
 //! faceoff (from its checkpoint, which the players' games send as they load it). The next claim
 //! comes once every copy has seated this one, so several joiners get in at one faceoff.
 //! NHL_DEDICATED_TEST_PROMOTE=<s> (rigs): the first spectator is promoted to the first free slot
@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 /// Ticks after a faceoff's checkpoint a joiner may still come in. The shortest faceoff in the rigs'
 /// logs lasts 117 ticks, and the copies make the hand-over about 20 after the promotion.
 const FACEOFF_TICKS: i64 = 60;
-/// A copy that never says it knows the join (its message was lost) holds it up this long at most.
-const READY_LIMIT: Duration = Duration::from_secs(10);
+/// A join a copy has not said it is ready for is logged as held up after this long.
+const READY_LATE: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 pub struct Promotions {
@@ -29,6 +29,7 @@ pub struct Promotions {
     /// The faceoff checkpoints so far, and the tick the last one came in.
     faceoffs: u32,
     faceoff_tick: i64,
+    late_logged: bool,
 }
 
 fn test_promote_ms() -> i64 {
@@ -47,6 +48,7 @@ impl super::Handle {
             return false;
         }
         p.wanted = Some((name.to_string(), Instant::now()));
+        p.late_logged = false;
         drop(p);
         crate::log!(Level::Info, "Observer {name} takes a position at the first faceoff once its game plays live");
         true
@@ -109,15 +111,18 @@ impl Dedicated {
                 if !ready {
                     return;
                 }
-                let join = stream.all_ready_for(&name);
-                if join.is_none() {
-                    if since.elapsed() < READY_LIMIT {
-                        return;
+                // Never without every copy: one that does not hold the joiner's own player would
+                // play on with the CPU's and part from the others. A copy that is gone is dropped
+                // by its own rules, and then no longer counts.
+                let Some(join) = stream.all_ready_for(&name) else {
+                    if since.elapsed() > READY_LATE && !p.late_logged {
+                        p.late_logged = true;
+                        crate::log!(Level::Warn, "Not every copy is ready for {name} yet: the join waits");
                     }
-                    crate::log!(Level::Warn, "Not every copy has said it knows {name} comes in: going on");
-                }
+                    return;
+                };
                 p.wanted = None;
-                (name, slot, join)
+                (name, slot, Some(join))
             }
         };
         let observer = stream.live().iter().find(|o| o.name == name).cloned();

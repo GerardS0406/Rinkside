@@ -1049,6 +1049,7 @@ try {
     if ($gatedMenu) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1" }
     # The full-screen RinkSide menu is opt-in for players: off unless a step tests it.
     $env:NHL_FULLSCREEN_MENU = if ($fullMenu) { "1" } else { "0" }
+    $env:NHL_3V3_TRACE = "1"  # who is on the ice and in the box: a bench or box verdict needs it
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
@@ -1939,6 +1940,17 @@ try {
             }
         }
         Verdict "the players' first inputs landed in different ticks" ($first.Count -ge 2 -and $first[0] -ne $first[1]) "slot 0 at $($first[0]), slot 1 at $($first[1])"
+    }
+    # The player each joiner brought: the same one, on the same record, in every copy that was there.
+    $seated = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[pro\] record (\d+): (\d:\d:\S+) plays (team \d skater \d+ .+)$" -ErrorAction SilentlyContinue)
+    if ($JoinSeat) {
+        $by = $seated | Group-Object { $_.Matches[0].Groups[2].Value }
+        $apart = @($by | Where-Object { @($_.Group | ForEach-Object { $_.Matches[0].Groups[3].Value.Trim() } | Select-Object -Unique).Count -ne 1 })
+        $none = @($seated | Where-Object { $_.Line -match "as he was" })
+        Verdict "every copy seated the same player for each joiner" ($seated.Count -and -not $apart -and -not $none) $(if ($none) { $none[0].Line } elseif ($apart) { ($apart[0].Group | ForEach-Object { $_.Line }) -join " / " } else { ($by | ForEach-Object { "$($_.Name) on $($_.Count) copies" }) -join ", " })
+        $late = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[pro\] skater \d+'s model is not in after" -ErrorAction SilentlyContinue)
+        $built = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[pro\] skater \d+'s model rebuilt in (\d+) ms" -ErrorAction SilentlyContinue)
+        Verdict "every copy rebuilt the joiners' models" ($built.Count -ge $seated.Count -and -not $late) "$($built.Count) of $($seated.Count), slowest $(($built | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Maximum).Maximum) ms"
     }
     # A joiner that cannot find X waits for the next faceoff, over and over (run e1 2026-12-21: four minutes).
     $missed = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[join\] no X for checkpoint" -ErrorAction SilentlyContinue)

@@ -26,6 +26,7 @@
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/social/chat.h"
 #include "online/client/spectating/midjoin.h"
+#include "online/client/spectating/midjoin_pro.h"
 #include "shared/gameplay/skater_state.h"
 
 #include <algorithm>
@@ -103,6 +104,7 @@ std::string g_announced;  // under the mutex: the latest RSJOIN
 // Sim / game thread (one thread: the net pump runs on the sim thread).
 Join g_join = Parse(g_env_join ? g_env_join : "");
 bool g_ready_sent = false;  // the joiner's copy told the relay it is live
+std::atomic<bool> g_seat_asked{false};  // SeatAsked, for OnFeed
 uint32_t g_count_floor = 0;  // a player's copy: DirtySDK's player count this match's joiners need (BeforeReceive)
 uint32_t g_comm = 0;      // the multi comm (sub_83210B60's r3)
 bool g_row_set = false;   // a player's copy: the comm row for the relay slot is ours
@@ -358,6 +360,7 @@ void Give(PPCContext& ctx, uint8_t* base) {
   c = Frame(ctx, base, 0x400);
   sub_8313D6F0(c, base);
   SkaterWatch(base, "after sub_8313D6F0");
+  nhl::midjoin::SeatPro(ctx, base, fmt::format("{}:{}:{}", g_join.team, g_join.entry, g_join.name), g_join.team, g_join.entry);
   // A team killing a penalty: its lines take the new human in now (a repeat's come with the restore).
   if (!g_repeat_quiet && g_repeat_roster < 0) {
     c = Frame(ctx, base, 0x400);
@@ -503,8 +506,16 @@ void Announce(const std::string& rsjoin) {
   g_announced = rsjoin;
 }
 
-void OnFeed(uint8_t* base, bool live) {
+bool Announced(const std::string& join) {
+  std::lock_guard lock(g_announced_mutex);
+  return g_env_join ? join == g_env_join : join == g_announced;
+}
+
+void SeatAsked() { g_seat_asked = true; }
+
+void OnFeed(PPCContext& ctx, uint8_t* base, bool live) {
   Adopt(base);
+  if (g_seat_asked.exchange(false)) g_ready_sent = false;
   // The humans each team has now, for the chooser (TeamHumans).
   if (const uint32_t gd = REX_LOAD_U32(kGameData))
     for (uint32_t team = 0; team < 2; ++team) {
@@ -539,7 +550,8 @@ void OnFeed(uint8_t* base, bool live) {
   // the relay hands the position over at the next faceoff, and a copy that takes it with the
   // EASHL intermission screen up keeps that screen over half of its view (runs 63-66).
   if (nhl::observer::AutoConfirm()) return;
-  g_ready_sent = nhl::observer::SendJoinReady();
+  // His player first: every copy must hold it before the relay lets him in.
+  g_ready_sent = nhl::observer::SendOwnPro(OwnPro(ctx, base, g_join.entry)) && nhl::observer::SendJoinReady();
   if (g_ready_sent) REXLOG_INFO("[midjoin] live: told the relay this copy may take its position");
 }
 
@@ -859,6 +871,7 @@ void Reset() {
   g_other = Other{};
   g_named.clear();
   g_count_floor = 0;
+  ResetPros();
   if (!g_env_join) g_join = Join{};  // the next match's RSJOIN, when it has one
   ResetSeats();
 }

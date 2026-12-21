@@ -18,8 +18,13 @@ namespace nhl::midjoin {
 // joins (a join under way finishes first); NHL_TEST_JOIN (rigs) overrides it.
 void Announce(const std::string& rsjoin);
 // The spectator feeder's pump: `live` once this copy plays within a second of the relay's
-// newest tick at x1. The joiner's copy then tells the relay it is ready (SendJoinReady).
-void OnFeed(uint8_t* base, bool live);
+// newest tick at x1. The joiner's copy then sends the relay its own player and that it is ready
+// (SendOwnPro, SendJoinReady).
+void OnFeed(PPCContext& ctx, uint8_t* base, bool live);
+// This copy asked for a position: the relay wants its player and its ready again. Any thread.
+void SeatAsked();
+// `join` is still the join announced (RSJOIN). Any thread.
+bool Announced(const std::string& join);
 // The humans' positions now, "<team>:<lineup entry>:<gamertag>,..." (team 0 home; entries C, RW,
 // LW, RD, LD, G as the side select lists them; online/blazeserver/MidMatch.cs). Sent to the relay
 // with each faceoff checkpoint (c1_capture.cpp), which passes it to Blaze.

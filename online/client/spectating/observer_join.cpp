@@ -39,6 +39,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/spectating/midjoin.h"
+#include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/c1.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/diagnostics/probe.h"
@@ -361,6 +362,7 @@ extern "C" REX_FUNC(sub_83426430) {
   bool loaded = false;
   if (g_restore_pending.exchange(false) && g_c1) {
     nhl::midjoin::RepeatHandOvers(ctx, base, g_c1->humans);
+    nhl::midjoin::AgreePros(ctx, base, g_c1->pros);
     Load(base, ctx.r3.u32);
     g_step = Step::kLive;
     loaded = true;

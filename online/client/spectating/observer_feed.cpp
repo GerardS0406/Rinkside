@@ -57,6 +57,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/spectating/midjoin.h"
+#include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/spectating/observer_modes.h"  // G2
@@ -243,7 +244,9 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
         }
       } else if (buf[0] == 5 && len > 2) {
         nhl::midjoin::NoteOwner(buf[1], std::string(buf.begin() + 2, buf.end()));
-      } else if (buf[0] <= 5) {
+      } else if (buf[0] == 6 && len > 2 && len >= 2u + buf[1]) {
+        nhl::midjoin::KeepPro(std::string(buf.begin() + 2, buf.begin() + 2 + buf[1]), {buf.begin() + 2 + buf[1], buf.end()});
+      } else if (buf[0] <= 6) {
         REXLOG_WARN("[observer] malformed frame type {} ({} bytes)", buf[0], len);
       }
     }
@@ -515,6 +518,17 @@ bool SendJoinReady() {
   return send(g_socket, &j, 1, 0) == 1;
 }
 
+bool SendOwnPro(const std::vector<uint8_t>& player) {
+  // 'P', u16 length, the player.
+  std::string message = "P";
+  message += char(uint8_t(player.size()));
+  message += char(uint8_t(player.size() >> 8));
+  message.append(player.begin(), player.end());
+  std::lock_guard lock(g_socket_mutex);
+  if (g_socket == INVALID_SOCKET) return false;
+  return send(g_socket, message.data(), int(message.size()), 0) == int(message.size());
+}
+
 bool SendSeatRequest(const std::string& seat) {
   // 'S', u8 n, n bytes: ask for an open position ("H:RW"); n = 0 withdraws the request (the
   // relay passes it to Blaze, online/zamboni/ZamboniDedicated/ObserverStream.cs).
@@ -524,7 +538,9 @@ bool SendSeatRequest(const std::string& seat) {
   message += seat;
   std::lock_guard lock(g_socket_mutex);
   if (g_socket == INVALID_SOCKET) return false;
-  return send(g_socket, message.data(), int(message.size()), 0) == int(message.size());
+  if (send(g_socket, message.data(), int(message.size()), 0) != int(message.size())) return false;
+  nhl::midjoin::SeatAsked();
+  return true;
 }
 
 void ResetFeed() {
@@ -533,6 +549,7 @@ void ResetFeed() {
   for (auto& q : g_queue) q.clear();
   g_records = g_frames_done = 0;
   g_pushed_n = 0;
+  NoteBehind(0);
   g_stuck_logged = g_over = false;
   g_early_drops = g_gone = 0;
   g_started = true;
@@ -644,7 +661,7 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   SetFast(!g_over && FastForward(g_fast.load(), g_live.load(std::memory_order_relaxed), sim));
   // Live: the sim within a second of the newest tick the relay may send, at x1.
   const uint32_t live = g_live.load(std::memory_order_relaxed);
-  nhl::midjoin::OnFeed(base, g_pushed_n > 0 && !g_over && !g_fast.load() && live <= sim + 30);
+  nhl::midjoin::OnFeed(ctx, base, g_pushed_n > 0 && !g_over && !g_fast.load() && live <= sim + 30);
 }
 
 void FeedIdle(PPCContext& ctx, uint8_t* base) {
