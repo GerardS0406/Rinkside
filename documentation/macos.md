@@ -504,6 +504,13 @@ Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 
 ### Gameplay frame pacing
 
+With an explicit offline FPS cap, the render thread requests macOS
+user-interactive scheduling priority at its first D3D swap. This helps it
+resume frame preparation on time. For waits longer than 2 ms the limiter
+sleeps for seven eighths of the wait, then sleeps until the original frame
+deadline. This reduces timer jitter without busy-waiting. Default, Uncapped,
+signed-in and Direct Play sessions skip both changes.
+
 The Mac render thread calls the original D3D completion check. If the GPU
 is still busy after 50 microseconds of polling, the thread sleeps for
 100 microseconds between checks. This follows the PC wait policy and saves
@@ -520,6 +527,16 @@ cap, V-Sync and camera the same on both runs. For a timing trace, set
 `FramePacingSlow` includes individual gaps and GPU waits for up to 400
 events. Stop counting individual gaps if the log hits that limit. These
 timings measure submissions, not when the display shows each frame.
+
+For short CPU traces, set `RINKSIDE_FRAME_TIMES=1`. Each `MacFrame` line
+reports microseconds between consecutive D3D swap returns. `prep` includes
+game work, thread scheduling and synchronization before entering the limiter.
+`limit` covers the limiter, `swap` covers the original D3D call and `total`
+covers all three. Per-frame logging adds overhead, so enable it on both
+sides of a comparison. `live=1` means the last simulation tick reported
+active play. Compare equal stretches of consecutive live frames, excluding
+the first 100 after puck drop and the last 30 before a stoppage. Check
+the 99th percentile and gaps over 20 ms alongside the mean FPS.
 
 ### Metal shader warmup
 

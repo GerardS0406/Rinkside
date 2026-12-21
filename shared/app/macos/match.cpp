@@ -9,6 +9,7 @@
 #include "online/client/diagnostics/probe.h"
 #include "online/client/social/chat.h"
 #include "online/client/spectating/observer.h"
+#include "shared/app/macos/frame_trace.h"
 
 namespace {
 std::atomic<uint16_t> relay_port{0};
@@ -83,6 +84,9 @@ REX_EXTERN(__imp__sub_8340A670);
 REX_HOOK_RAW(sub_8340A670) {
   OnATick();
   __imp__sub_8340A670(ctx, base);
+  if (nhl::mac::frame_trace::Enabled()) {
+    nhl::mac::frame_trace::live_play.store(ReadPlayState(base).live(), std::memory_order_relaxed);
+  }
   static thread_local uint64_t live_game = 0;
   const uint64_t id = nhl::chat::GameId();
   if (id && id != live_game && ReadPlayState(base).live()) {

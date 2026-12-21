@@ -1,12 +1,14 @@
 // Native Metal counterpart of shared/performance/frame_pacing.cpp.
 #include <chrono>
 #include <cstdlib>
+#include <pthread/qos.h>
 #include <thread>
 
 #include "generated/default/nhllegacy_init.h"
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include "online/client/network/online.h"
+#include "shared/app/macos/frame_trace.h"
 
 namespace {
 int OfflineCap() {
@@ -44,17 +46,45 @@ REX_HOOK_RAW(sub_827F0F38) {
     REXLOG_INFO("[macOS] Offline frame cap {} fps", fps);
     return std::chrono::nanoseconds(1'000'000'000 / fps);
   }();
+  const bool trace = nhl::mac::frame_trace::Enabled();
+  const auto ready = trace ? Clock::now() : Clock::time_point{};
   if (period.count()) {
+    // Only the capped render thread needs precise wakeups. Raising its
+    // priority without the limiter can delay other work on busy frames.
+    [[maybe_unused]] thread_local const int qos =
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     thread_local Clock::time_point slot{};
     const auto now = Clock::now();
     if (now - slot > period) {
       slot = now;
     } else {
       slot += period;
+      // macOS can coalesce long sleeps by a fraction of their duration.
+      // Leave a short final sleep to reduce late frames without spinning.
+      const auto remaining = slot - now;
+      if (remaining > std::chrono::milliseconds(2)) {
+        std::this_thread::sleep_until(slot - remaining / 8);
+      }
       std::this_thread::sleep_until(slot);
     }
   }
+  const auto begin = trace ? Clock::now() : Clock::time_point{};
   __imp__sub_827F0F38(ctx, base);
+  if (trace) {
+    const auto end = Clock::now();
+    thread_local Clock::time_point last{};
+    thread_local unsigned frame = 0;
+    ++frame;
+    const auto us = [](auto duration) {
+      return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+    };
+    if (last != Clock::time_point{}) {
+      REXLOG_INFO("MacFrame {} live={} prep={} limit={} swap={} total={}", frame,
+                  int(nhl::mac::frame_trace::live_play.load(std::memory_order_relaxed)),
+                  us(ready - last), us(begin - ready), us(end - begin), us(end - last));
+    }
+    last = end;
+  }
 }
 
 // As on PC, give the GPU worker a chance to catch up when D3D polls a
