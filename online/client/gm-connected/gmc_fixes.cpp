@@ -392,7 +392,16 @@ extern "C" REX_FUNC(sub_831D0FF8) {
 // currently not available": the game words them all alike; tools/content/roster_default.py adds the
 // cause). Logged with its caller, so a player's log says which request failed and why.
 REX_EXTERN(__imp__sub_8316D6B8);
+namespace {
+// Set while a request that is about to be made again runs (sub_82A30F58 below): its error is kept, not shown.
+thread_local bool g_hold_error = false;
+thread_local int32_t g_held_error = 0;
+}  // namespace
 extern "C" REX_FUNC(sub_8316D6B8) {
+  if (g_hold_error) {
+    g_held_error = int32_t(ctx.r3.u32);
+    return;
+  }
   REXLOG_WARN("[gmc] league service error {} shown (caller {:08X})", int32_t(ctx.r3.u32), uint32_t(ctx.lr));
   __imp__sub_8316D6B8(ctx, base);
 }
@@ -414,6 +423,53 @@ extern "C" REX_FUNC(sub_83193BA0) {
   const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
   if (ctx.r3.u32 != 0 || ms >= 3000)
     REXLOG_WARN("[gmc] league request -> {} after {} ms (caller {:08X})", int32_t(ctx.r3.u32), ms, lr);
+}
+
+// A GM Connected game is made (sub_82A35DF0) with both teams' rosters read again from the league service
+// (sub_82A30F58(r3, r4 = team ids, r5 = the rosters), called at 0x82A365FC). The game does not look at the result:
+// after a failure it went on with the rosters this console had, which need not be the opponent's. The request makes
+// three tries itself, then shows the error and leaves the service. For this one call a lost connection (error 2) now
+// gets up to two more rounds before the error is shown; none starts after kRosterRetryLimit, since the opponent waits.
+// A failed round leaves the caller's rosters as they were.
+REX_EXTERN(__imp__sub_82A30F58);
+namespace {
+constexpr uint32_t kMakeGameRosters = 0x82A36600;  // the return address in sub_82A35DF0
+constexpr int kRosterRounds = 3;
+constexpr auto kRosterRetryLimit = std::chrono::seconds(20);
+constexpr int32_t kErrorConnection = 2;
+}  // namespace
+extern "C" REX_FUNC(sub_82A30F58) {
+  if (uint32_t(ctx.lr) != kMakeGameRosters) {
+    __imp__sub_82A30F58(ctx, base);
+    return;
+  }
+  const PPCRegister r3 = ctx.r3, r4 = ctx.r4, r5 = ctx.r5;
+  const auto started = std::chrono::steady_clock::now();
+  for (int round = 1;; ++round) {
+    const bool last = round == kRosterRounds;
+    ctx.r3 = r3;
+    ctx.r4 = r4;
+    ctx.r5 = r5;
+    ctx.lr = kMakeGameRosters;
+    g_held_error = 0;
+    g_hold_error = !last;
+    __imp__sub_82A30F58(ctx, base);
+    g_hold_error = false;
+    if (ctx.r3.u32 & 0xFF) return;
+    const bool again = !last && g_held_error == kErrorConnection &&
+                       std::chrono::steady_clock::now() - started < kRosterRetryLimit;
+    REXLOG_WARN("[gmc] the game's rosters were not read (round {}, error {}): {}", round, g_held_error,
+                again ? "asked again" : "the game goes on with the rosters this console has");
+    if (again) continue;
+    if (g_held_error) {  // held back above: show it now, as the request would have
+      const PPCRegister result = ctx.r3;
+      ctx.r3.s64 = g_held_error;
+      ctx.lr = kMakeGameRosters;
+      sub_8316D6B8(ctx, base);
+      ctx.r3 = result;
+    }
+    return;
+  }
 }
 
 // The two reply handlers' failure callbacks that say "not available (error: connection)" on
