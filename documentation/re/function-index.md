@@ -573,6 +573,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8330D1E0` | STORYTELLER hands the FE the callback sub_8330D1E0 and parks (S+0x3C = 2); the FE runs it (S+0x3C = 3), shows the intermission screens and holds the intermission (sub-state 3) until every player's input shows 0x4, ... | named in comments only | online/observer_join.cpp | spectator copy only |
 | `8330D460` | PRE_FACEOFF exit (SITCOM table 0x83AA5B20 entry 1, +8). | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `8330EAB0` | The Y check of a human player's input update sub_83522198 is the call to sub_8330EAB0(input, 30, 2) returning to 0x83522FEC, with the player in r28; a Y is stamped with the record index. | hooked | online/fight_rules.cpp | sim (lockstep-sensitive) |
+| `832C48B0` | The pre-game adaptor's match-start callback (r3 its listener): sends EVENT_START_GAME to the front end, then sets +276. | hooked | online/client/spectating/late_start.cpp | UI thread |
 | `83310128` | (unknown; no comment in code) | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
 | `83311140` | ... get, sub_83381B00 set); +432 an overtime phase the callers below test (2 as it starts, 3 once under way) sub_83311140(team) a penalty: one skater fewer, never below 3 (a further one waits) sub_8330BEA0(team) a ... | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `83311BA8` | Back to 5 on 5 (a reset, a new game): regulation rules again. | hooked | overtime.cpp | sim (lockstep-sensitive) |

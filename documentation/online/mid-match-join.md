@@ -295,11 +295,20 @@ the newcomer's game has loaded (`observer_loaded`, from the relay through the no
 
 Every A tick of an online match starts the main RNG from the match's port and the A ticks counted since
 StartMatch (`online/client/netplay/sim_rng.cpp`). A joiner counted its own loading and none of the match it had
-skipped (3 where the players had 103), so its seeds were never theirs. Little of the sim draws from that
-generator, so most joins stayed in step; when a goalie or a CPU skater did, the joiner's copy parted (runs w4h
-and q1: 230 and 305 ticks after the faceoff, first a goalie, then an away winger). The checkpoint now carries the
-count and the generator's words (tag `RNG1`), taken by joiners, spectators and players alike. Two players'
-copies differed too (100 and 103) until the opening faceoff.
+skipped (3 where the players had 103), so its seeds were never theirs. The checkpoint now carries the count and
+the generator's words (tag `RNG1`), taken by joiners, spectators and players alike. Two players' copies differed
+too (100 and 103) until the opening faceoff. No drift has been traced to this: the ones first put down to it were
+the wrong record X, next.
+
+### Starting on the players' own record
+
+X is found by its sequence byte and, among records in a row that carry the same one, its place (tag `RUN1`). The
+capture took the byte from the next record to be read and the place from the one read before it. Where one of the
+two sat in a run of equal bytes, the joiner started a record early (run q1: 203 for 204) or late (h3: 204 for 203,
+w4h: 830 for 828) and played every input a tick off, until a CPU skater or a goalie reacted to one (220 to 305
+ticks later). About 4 % of faceoffs are like that. Both are now the next record's. The players' copies and the
+joiner each log the eight sequence bytes up to X, and the rig fails a run where they differ ("every joiner started
+on the players' record X").
 
 ### Freezes and crashes while a joiner loads
 
@@ -307,8 +316,12 @@ copies differed too (100 and 103) until the opening faceoff.
   lost decode job never gave back; the render thread waited for it for ever, the sim crawled at 7 ticks a second
   and the joiner lost the server (run n3). `shared/media/movie_shutdown.cpp` ends both waits after a second.
   Rig: `NHL_TEST_MOVIE_STUCK=1` treats every closing movie that way (runs q1, e1, e2).
-- One AI object held floats in place of its pointers at a match load (run m1, twice in production):
-  `shared/runtime/ai_tuning_guard.cpp` logs its words and skips it. What overwrites it is not known.
+- A joiner whose first packet reached the relay before the relay knew it got the match start a second late, when
+  the side-select screen was already up. That screen answers it by leaving the game ("The game timed out before you
+  were ready"); the match load went on without a game and crashed (runs m1 and h2). A joiner's lobby screens no
+  longer get the event (`online/client/spectating/late_start.cpp`). Rig: `NHL_TEST_DROP_FIRST_DATAGRAM=1`.
+- At such a load, and twice in production, an AI object was null or held floats in place of its pointers:
+  `shared/runtime/ai_tuning_guard.cpp` logs its words and skips it.
 
 The rig checks these on every run: "no human sat on the bench while a CPU played" (10 s of play off the
 ice, out of the box), "the joiners' cameras look from their own end", "countdown never went up".

@@ -213,6 +213,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_FIND_STRING` | Dev: `<text>` logs where the game image holds that text | `online/client/network/xnet.cpp` |
 | `NHL_TUNNEL_DUMP` | `1`: log the first packets of each ProtoTunnel virtual connection (hook `sub_82595D48`) | `online/client/network/datagrams.cpp` |
 | `NHL_PROBE` | `1`: Phase 0B probe build (press latency, sim CPU per tick, fine digest per confirmed tick, stats upload) | `online/client/diagnostics/probe.cpp`, `online/client/diagnostics/probe_digest.cpp`, `online/client/spectating/c1.h`, `online/client/spectating/observer.cpp` |
+| `NHL_PROBE_DUMP_RANGE` | `<from>:<to>` with `NHL_PROBE=1`: writes the probe's memory areas at every record in that range (`probe_dump_*.bin`) | `online/client/diagnostics/probe_digest.cpp` |
 | `NHL_PROBE_INPUT_TRACE` | `1` with `NHL_PROBE=1`: first 32 live A ticks per match log game time, index, main-RNG hash and raw OCUQ input record; off by default | `online/client/diagnostics/probe_digest.cpp` |
 | `NHL_C1_AGREE` | `0` turns off faceoff agreement (default on) | `online/client/spectating/c1_capture.cpp` |
 | `NHL_C1_DIR` | Directory for C1 faceoff checkpoint files | `online/client/spectating/c1_capture.cpp`, `online/client/spectating/observer_join.cpp` |
@@ -231,6 +232,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_RINK_FEED_SCALE` | Float multiplier for every rink coordinate (default 1; e.g. 0.3048 if the units turn out to be feet) | `online/client/spectating/rink_feed.cpp` |
 | `NHL_LOBBY_POSITIONS` | `0` turns off lineup position assignment and the Club Rules on goalie correction (the lineup is still logged) | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_HOLD_GOALIE` | `0` leaves a Team Play team's starting goalie byte as the game data has it (default: one that is not 18/19 is set to 18 before the controller pass) | `online/client/lobby/lobby_positions.cpp` |
+| `NHL_TEST_DROP_FIRST_DATAGRAM` | Rig only: `1` loses the first packet a mid-match joiner sends, so the match starts for it a second late | `online/client/network/datagrams.cpp` |
+| `NHL_TEST_MOVIE_STUCK` | Rig only: `1` treats every closing movie as one whose decoder never gets its picture buffer | `shared/media/movie_shutdown.cpp` |
 | `NHL_TEST_TEAM_GOALIE` | Rig only: team 1's starting goalie byte is first set to this + the last number of `NHL_ONLINE_IP` (a different wrong goalie per copy) | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_SERVICE_GUARD` | `0` turns off the rebuild of a null front-end service (u32[0x83B6DD58]) | `shared/frontend/service_guard.cpp` |
 | `NHL_TEST_NULL_SERVICE` | Rig only: `1` empties the front-end service slot when Versus team select first asks for it | `shared/frontend/service_guard.cpp` |

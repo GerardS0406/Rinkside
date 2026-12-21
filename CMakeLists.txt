@@ -244,7 +244,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Observer (NHL_OBSERVER=1): a slotless copy plays the relay's input stream, walks its own
     # menus and shows the match with a spectator camera.
     target_sources(nhllegacy PRIVATE online/client/spectating/observer.cpp online/client/spectating/observer_feed.cpp
-      online/client/spectating/observer_walk.cpp online/client/spectating/observer_camera.cpp online/client/spectating/overlay_clock.cpp online/client/spectating/midjoin_leave.cpp online/client/spectating/observer_session.cpp)
+      online/client/spectating/observer_walk.cpp online/client/spectating/observer_camera.cpp online/client/spectating/overlay_clock.cpp online/client/spectating/midjoin_leave.cpp online/client/spectating/late_start.cpp online/client/spectating/observer_session.cpp)
     # Observers of Versus/HUT matches and of full 12-player lobbies (online/client/spectating/observer_modes.h).
     target_sources(nhllegacy PRIVATE online/client/spectating/observer_versus.cpp online/client/spectating/observer_alias.cpp)
     # Faceoff checkpoints for a live mid-match spectator join (documentation/online/spectating-live-join.md).
