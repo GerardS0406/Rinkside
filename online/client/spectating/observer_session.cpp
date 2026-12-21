@@ -187,10 +187,14 @@ void NoteBehind(uint32_t ticks) {
   static double left = -1;
   const uint32_t was = g_behind.exchange(ticks, std::memory_order_relaxed);
   const int64_t now = NowMs();
-  // The jump to the starting checkpoint, or an intermission replayed at once: its speed is not the
-  // play's. The number stands (run d1: it went from 1 s to 7 after an intermission).
-  if (ticks + 200 < was) seen.clear();
-  if (!ticks || ticks > was + 200) {  // a new match
+  // A jump either way (the starting checkpoint, an intermission) says nothing about the replay's speed.
+  // The number stands (run d1: it went from 1 s to 7 after an intermission, f1: from 1 to 10).
+  if (ticks + 200 < was || ticks > was + 200) {
+    REXLOG_INFO("[observer] {} records behind, was {}", ticks, was);
+    seen.clear();
+  }
+  if (!ticks && left >= 0) {  // live, or a new match (ResetFeed)
+    REXLOG_INFO("[observer] caught up");
     seen.clear();
     left = -1;
     g_left.store(-1);
@@ -198,13 +202,16 @@ void NoteBehind(uint32_t ticks) {
   if (!seen.empty() && now - seen.back().ms < 200) return;
   const double step = seen.empty() ? 0 : double(now - seen.back().ms) / 1000;
   seen.push_back({now, ticks});
-  while (now - seen.front().ms > 3000) seen.pop_front();
+  while (now - seen.front().ms > 8000) seen.pop_front();
   const double span = double(now - seen.front().ms) / 1000;
   const double gained = double(seen.front().ticks) - double(ticks);
-  if (span < 0.5 || gained < 2) return;  // held or loading: the last number stands
+  // Held or loading: the last number stands. None before 2 s: the first ones are the fastest (run p1:
+  // 15 s said for 34).
+  if (span < (left < 0 ? 2 : 0.5) || gained < 2) return;
   // The replay's first second is slow, and its speed alone gave 49 s for a wait of 11 (run t1b). So
-  // the measured speed is averaged with 2 s of a usual one (100 records a second, runs t1b-t4).
-  const double estimate = std::max(0.0, double(ticks) - 30) / ((gained + 100 * 2) / (span + 2));
+  // the measured speed is averaged with half a second of a usual one (100 records a second, runs t1b-t4; more of it
+  // said 6 s for 23 on a computer that gains 22 a second, run f1).
+  const double estimate = std::max(0.0, double(ticks) - 30) / ((gained + 50) / (span + 0.5));
   // It counts down with the clock and drifts towards the newest estimate: always down, slower when
   // the wait turns out longer (at 0.4 of the clock) and faster when shorter (at most 3 times).
   const double due = left - step;
