@@ -19,6 +19,9 @@ and native game together. See [installation and testing](../launcher/macos/READM
 The Mac builder reads the same disc and expands EB archives in Rust. The app
 checks the community release and synchronizes content. It skips the loose
 Windows and Linux binary updaters to preserve the local signature.
+When built with Sparkle, the Mac launcher checks a signed appcast for a
+complete replacement bundle. See [offline checks](macos.md#fork-checks).
+Ordinary local builds have no appcast or Sparkle dependency.
 
 ## Where is ...
 

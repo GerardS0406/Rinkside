@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 import IOKit
 
-// Gameplay release from upstream tag v0.33.14. This is separate from the
+// Gameplay release stamped before compilation by tools/release/macos/version.py. This is separate from the
 // bundle build number. Never infer the local version from a remote response.
 let rinkSideRelease = "0.33.14"
 let community = URL(string: "https://play.zamboni.gg")!

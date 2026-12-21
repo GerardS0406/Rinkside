@@ -43,10 +43,13 @@ profile. Use the standalone app for private servers.
 
 ## Updates
 
-The launcher synchronizes current rosters and picture packs at startup. **Settings** controls the startup release check. When the server
-requires a newer game, rebuild the matching game and launcher together.
-Executable updates require a Mac distribution channel with signed bundles.
-Windows and Linux updates cannot replace files inside the signed Mac app.
+The launcher synchronizes rosters and picture packs separately from the app.
+Local builds check compatibility and require a rebuild for new executables.
+Only a distribution build with the signed Mac updater offers **Update
+automatically** in **Settings**. It checks at startup and periodically,
+downloads signed updates and lets you finish playing before restarting.
+Use **Check for updates** to check manually. The launcher, installer and
+game update together. Keep your separate installation and saves in place.
 
 ## Build locally
 

@@ -77,7 +77,7 @@ support C++23. The SDK builds its own SDL and audio dependencies.
 3. Pick an empty path for the SDK. The setup script checks out the
    [Metal revision](https://github.com/rexglue/rexglue-sdk/commit/f5a34069d3f0daeb2c7fa5a075a1e0a361ede149)
    from [ReXGlue PR 634](https://github.com/rexglue/rexglue-sdk/pull/634),
-   initializes its submodules and applies the three Mac patches. Keep the checkout
+   initializes its submodules and applies the four Mac patches. Keep the checkout
    separate from the Windows SDK.
 
    ```bash
@@ -92,6 +92,28 @@ support C++23. The SDK builds its own SDL and audio dependencies.
    limit compiler parallelism. Subsequent builds reuse the SDK and generated
    sources. The app is signed locally with an ad hoc signature. Never upload
    the app, a disc image, generated sources, converter libraries or player data.
+
+## Fork checks
+
+The **Mac checks** workflow runs on Apple Silicon without signing credentials
+or game files. It compiles the launcher and installer, runs Rust tests and
+rehearses a whole-app update. It does not launch the programs or upload artifacts.
+To repeat the packaging check locally in a clean checkout from the repository root:
+
+```bash
+export RINKSIDE_SPARKLE_DIR="$PWD/out/sparkle"
+bash tools/release/macos/sparkle.sh
+(cd launcher && cargo build --locked -p rinkside -p nhl-legacy-builder)
+bash tools/e2e/macos_release.sh "${CARGO_TARGET_DIR:-$PWD/launcher/target}/debug"
+unset RINKSIDE_SPARKLE_DIR
+```
+
+The rehearsal stamps a temporary copy, bundles a tiny stand-in game, creates a
+throwaway key and checks a signed XML feed and ZIP on disk. It verifies the
+restored bundle and rejects a key mismatch and changed bytes. The only update
+host in the fixture is `updates.invalid`. An optional second argument is an
+absolute path to a local game app to copy in place of the stand-in. Never
+supply private inputs to pull request jobs.
 
 ## Play
 

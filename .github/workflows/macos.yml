@@ -36,3 +36,10 @@ jobs:
       - name: Test the launcher and ISO installer
         working-directory: launcher
         run: cargo +stable test --locked -p rinkside-core -p nhl-legacy-builder -p rinkside
+      - name: Rehearse a signed update offline with a dummy game
+        env:
+          RINKSIDE_SPARKLE_DIR: ${{ runner.temp }}/sparkle
+        run: |
+          bash tools/release/macos/sparkle.sh
+          (cd launcher && cargo +stable build --locked -p rinkside -p nhl-legacy-builder)
+          bash tools/e2e/macos_release.sh launcher/target/debug

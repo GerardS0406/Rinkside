@@ -293,6 +293,7 @@ impl App {
             auto_update: cfg.auto_update,
             game_supported: game_runs_here(),
             apple_silicon: cfg!(target_os = "macos"),
+            bundle_updates: cfg!(rinkside_sparkle),
             show_runner: cfg!(target_os = "linux") && game_runs_here(),
             proton_dir: cfg.proton_dir.clone(),
             iso_path: cfg.last_iso.clone(),
@@ -662,6 +663,12 @@ impl App {
 
     // ------------------------------------------------------------ updates --
 
+    #[cfg(rinkside_sparkle)]
+    pub fn can_replace_bundle(&mut self) -> bool {
+        !self.game_running() && !self.busy_with_game_files()
+            && self.install.try_lock().is_ok_and(|install| !install.running)
+    }
+
     pub fn start_update(&mut self) {
         // A Mac bundle must stay intact. Never run the loose-file updater on it.
         if !rinkside_core::GAME_RUNS_HERE || !updater::packaged_release(&self.exe_dir) || self.update.busy() || self.game_running() {
@@ -704,7 +711,11 @@ impl App {
                     self.update_note = if u.version == updater::release_version(&self.exe_dir) {
                         format!("Mac build matches RinkSide {}", u.version)
                     } else {
-                        let notice = format!("RinkSide {} is available. A new Mac build is required.", u.version);
+                        let notice = if cfg!(rinkside_sparkle) {
+                            format!("The server lists RinkSide {}. Check for a compatible Mac update.", u.version)
+                        } else {
+                            format!("RinkSide {} is available. A new Mac build is required.", u.version)
+                        };
                         self.toast(notice.clone());
                         notice
                     };
@@ -2281,10 +2292,18 @@ impl App {
                 self.cfg.runner = setting;
                 self.cfg.save();
             }
-            "check_updates" => self.start_update(),
+            "check_updates" => {
+                #[cfg(rinkside_sparkle)]
+                if !self.game_running() {
+                    crate::mac_updates::check(self.cfg.auto_update, true);
+                }
+                self.start_update();
+            }
             "set_auto_update" => {
                 self.cfg.auto_update = flag("on");
                 self.view.auto_update = self.cfg.auto_update;
+                #[cfg(rinkside_sparkle)]
+                crate::mac_updates::check(self.cfg.auto_update, false);
                 self.cfg.save();
             }
             "discord_login" => self.start_discord("login"),

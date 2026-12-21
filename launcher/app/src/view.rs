@@ -139,6 +139,7 @@ pub struct View {
     pub installed: bool,
     pub game_supported: bool,
     pub apple_silicon: bool,
+    pub bundle_updates: bool,
     pub current_install: String,
     pub classic_rosters: bool,
     /// With classic_rosters: the mod whose rosters are used ("" for the game's own).

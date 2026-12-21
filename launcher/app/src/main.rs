@@ -11,6 +11,8 @@ mod app;
 mod gmc_leagues;
 mod gmc_roster;
 mod installer;
+#[cfg(rinkside_sparkle)]
+mod mac_updates;
 mod jobs;
 mod profile;
 mod view;
@@ -176,6 +178,8 @@ fn main() {
             let previews = rinkside_core::paths::config_dir().join("music-preview");
             let _ = std::fs::create_dir_all(&previews);
             let _ = tauri::Manager::asset_protocol_scope(t).allow_directory(&previews, false);
+            #[cfg(rinkside_sparkle)]
+            mac_updates::initialize(Arc::clone(&for_setup), auto_update);
             app::start(t.handle().clone(), for_setup);
             Ok(())
         })

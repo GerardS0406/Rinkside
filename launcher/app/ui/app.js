@@ -385,9 +385,12 @@
     const supported = S.game_supported;
     if (S.apple_silicon) {
       setText($("#spaceHint"), "Choose an empty folder with at least 24 GB free.");
-      setText($("#autoRow b"), "Check for releases at startup");
-      setText($("#autoRow small"), "Checks game compatibility. Mac app updates require a new Apple Silicon build.");
-      $("#autoSwitch").setAttribute("aria-label", "Check for releases at startup");
+      const label = S.bundle_updates ? "Update automatically" : "Check for releases at startup";
+      setText($("#autoRow b"), label);
+      setText($("#autoRow small"), S.bundle_updates
+        ? "Download signed launcher and game updates. Finish your game before restarting to install."
+        : "Checks game compatibility. Mac app updates require a new Apple Silicon build.");
+      $("#autoSwitch").setAttribute("aria-label", label);
       show($("#macAccount"), true);
     }
     const onlineReady = supported && S.installed && !S.classic_rosters && S.signed_in;
