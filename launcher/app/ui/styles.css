@@ -162,6 +162,15 @@ body.booting .app { opacity: 0; }
 .spinbar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 40%; background: var(--red); animation: slide 1.3s var(--ease-io) infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 
+.coffee {
+  display: flex; align-items: center; gap: 7px; height: 32px; margin-right: 8px; padding: 0 13px 0 10px; border-radius: 999px; flex: none;
+  background: #ffdd00; color: #111111;
+  font-size: 13px; font-weight: 700; white-space: nowrap;
+  transition: background-color .2s var(--ease), transform .12s var(--ease);
+}
+.coffee:hover { background: #ffe633; }
+.coffee:active { transform: scale(.96); }
+
 .chip {
   display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 14px 0 4px; border-radius: 999px;
   font-size: 13px; font-weight: 700;

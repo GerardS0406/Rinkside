@@ -405,7 +405,7 @@ card's "GM Connected league roster" picker, shown when signed in on the 2026-27 
 `gmc_league_delete` (`gmc_leagues.rs`: the card's "Your GM Connected leagues" list from `/api/gmc/leagues`,
 asked once per sign-in and on opening Install; Delete asks for a second click, then `DELETE /api/gmc/leagues/<id>`),
 `play_online`, `play_offline`, `report_problem`, `refresh_profile`,
-`open_leaderboard`, `accept_friend`, `remove_friend`, `add_friend`, `refresh_friends`,
+`open_leaderboard`, `open_kofi` (the yellow "Buy us a coffee" button in the top bar, left of the account chip; opens https://ko-fi.com/rinksidedevs), `accept_friend`, `remove_friend`, `add_friend`, `refresh_friends`,
 `set_graphic`, `set_voice_input`, `set_voice_enabled`, `set_runner`, `check_updates`,
 `set_auto_update`, `discord_login`, `discord_link`, `discord_reset`, `discord_cancel`,
 `discord_unlink`, `sign_out`, `set_staging`, `change_username`, `change_password`.
