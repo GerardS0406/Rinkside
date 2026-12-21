@@ -1832,6 +1832,21 @@ try {
     } elseif ($watch -and ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3")) {
         $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
         Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })
+        # The card's countdown: never up, and each number close to the wait that followed.
+        $shown = @(); $live = $null
+        foreach ($m in (Select-String -Path (Join-Path $ol "p3/nhllegacy_p3.log") -Pattern "^\[(\S+ \S+?)\].*\[join-card\] (?:(-?\d+) s to go|catch-up cover (off))" -ErrorAction SilentlyContinue)) {
+            $t = [datetime]::Parse($m.Matches[0].Groups[1].Value)
+            if ($m.Matches[0].Groups[3].Success) { if ($shown) { $live = $t; break } }
+            elseif ([int]$m.Matches[0].Groups[2].Value -gt 0) { $shown += ,@($t, [int]$m.Matches[0].Groups[2].Value) }
+        }
+        if ($live) {
+            $rise = 0; $off = 0
+            for ($i = 0; $i -lt $shown.Count; $i++) {
+                if ($i) { $rise = [Math]::Max($rise, $shown[$i][1] - $shown[$i - 1][1]) }
+                $off = [Math]::Max($off, [Math]::Abs($shown[$i][1] - ($live - $shown[$i][0]).TotalSeconds))
+            }
+            Verdict "Player3's countdown never went up and was within 5 s" ($rise -le 0 -and $off -le 5) "$(($shown | ForEach-Object { $_[1] }) -join ' '); up $rise, off by $([Math]::Round($off, 1)) s"
+        }
         $listed = @(Select-String -Path (Join-Path $Out "blaze.log") -Pattern "room \d+: the list shows (\d+)" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
         if ($listed) { Verdict "the room list counted the joiner too" (($listed | Measure-Object -Maximum).Maximum -ge 3) "$($listed -join ', ')" }
         # "sent" too: the closed game's held poll counts as an open game for a while.
