@@ -29,6 +29,7 @@
   // --- Icons ---------------------------------------------------------------
 
   const P = {
+    coffee: '<path d="M6 7.5h12l-1.4 12.2a1.5 1.5 0 0 1-1.5 1.3H8.9a1.5 1.5 0 0 1-1.5-1.3z"/><path d="M5 7.5h14"/><path d="M7 7.5l.6-2.6A1.5 1.5 0 0 1 9 3.8h6a1.5 1.5 0 0 1 1.4 1.1l.6 2.6"/><path d="M7.4 12.5c2-.9 3.4.6 5.2-.2 1.3-.6 2.4-.4 3.8.2"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M15.5 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18 14.3c2.1.8 3.5 2.9 3.5 5.7"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>',
     refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/>',
@@ -320,6 +321,7 @@
   }
   $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) navigate(b.dataset.page); });
   document.addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) navigate(g.dataset.go); });
+  $("#coffeeBtn").addEventListener("click", () => call("open_kofi"));
   $("#accountChip").addEventListener("click", () => navigate(S && S.signed_in ? "Profile" : "Account"));
 
   let railOpen = true;
