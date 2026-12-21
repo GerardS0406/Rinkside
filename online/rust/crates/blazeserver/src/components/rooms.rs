@@ -181,6 +181,8 @@ fn team_play(srv: &Server) -> HashSet<i64> {
         .flat_map(|q| std::iter::once(q.player.user.blaze_id).chain(q.companions.iter().map(|c| c.user.blaze_id))).collect();
     for g in gm.games.values().filter(|g| g.attr("OSDK_gameMode") == Some("3")) {
         ids.extend(g.members.iter().filter(|m| m.entry.player_name.as_deref().is_some_and(|n| !n.is_empty())).map(|m| m.entry.player_id));
+        // Who joined the match in progress stays an observer to Blaze; who still catches up counts too.
+        ids.extend(g.observers.iter().filter(|o| o.player.observer().is_some_and(|t| t.spectator)).map(|o| o.player.id()));
     }
     ids
 }
@@ -274,21 +276,37 @@ fn sync(r: &mut Rooms, id: u32, gs: &Groups) {
     }
 }
 
+type Send1 = Box<dyn FnOnce() + Send>;
+
+/// `send` runs LATER from now, in the order asked for: one timer a notification let two of the same
+/// moment overtake each other.
+fn in_order(send: Send1) {
+    static QUEUE: LazyLock<tokio::sync::mpsc::UnboundedSender<(tokio::time::Instant, Send1)>> = LazyLock::new(|| {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(tokio::time::Instant, Send1)>();
+        tokio::spawn(async move {
+            while let Some((at, send)) = rx.recv().await {
+                tokio::time::sleep_until(at).await;
+                send();
+            }
+        });
+        tx
+    });
+    let _ = QUEUE.send((tokio::time::Instant::now() + LATER, send));
+}
+
 /// Sent 50 ms from now, after the command's answer.
 fn later<T: Message + Send + 'static>(to: Vec<Arc<Player>>, id: u16, body: T) {
-    tokio::spawn(async move {
-        tokio::time::sleep(LATER).await;
+    in_order(Box::new(move || {
         for p in to {
             p.conn.notify(ROOMS, id, &body, false);
         }
-    });
+    }));
 }
 
 /// `to` hears of the user `who` (UserAdded and their session data, without their address), then
 /// that they are in the room: the game shows a member once it knows the user.
 fn member_joined_later(to: Arc<Player>, who: Arc<Player>, member: RoomMemberData) {
-    tokio::spawn(async move {
-        tokio::time::sleep(LATER).await;
+    in_order(Box::new(move || {
         to.conn.notify(USER_SESSIONS, NOTIFY_USER_ADDED, &NotifyUserAdded { user_info: who.user.clone() }, false);
         let mut ext = who.ext.lock().unwrap().clone();
         if !Arc::ptr_eq(&to, &who) {
@@ -296,7 +314,7 @@ fn member_joined_later(to: Arc<Player>, who: Arc<Player>, member: RoomMemberData
         }
         to.conn.notify(USER_SESSIONS, NOTIFY_EXTENDED_DATA_UPDATE, &UserSessionExtendedDataUpdate { extended_data: ext, user_id: who.user.blaze_id }, false);
         to.conn.notify(ROOMS, N_MEMBER_JOINED, &member, false);
-    });
+    }));
 }
 
 fn send_population(srv: &Server, r: &mut Rooms, tp: &HashSet<i64>) {
@@ -393,7 +411,11 @@ fn leave(srv: &Server, r: &mut Rooms, id: u32, p: &Arc<Player>, kicked: bool, tp
     log_info!("RoomsComponent", "room {id} \"{}\": {} {} ({})", room.data.name.as_deref().unwrap_or(""), p.name,
         if kicked { "kicked" } else { "left" }, room.members.len());
     // The others hear it from sync, if they had them as a row.
-    later(vec![p.clone()], N_MEMBER_LEFT, RoomMemberRemoved { room_id: id, user_id: p.user.blaze_id });
+    let own_left = RoomMemberRemoved { room_id: id, user_id: p.user.blaze_id };
+    let own_first = std::env::var("RINKSIDE_TEST_LEFT_FIRST").is_ok_and(|v| v == "1");
+    if own_first {
+        later(vec![p.clone()], N_MEMBER_LEFT, own_left.clone());
+    }
     if room.data.is_user_created && room.members.is_empty() {
         log_info!("RoomsComponent", "room {id} \"{}\" closed (empty)", room.data.name.as_deref().unwrap_or(""));
         if let Some(pw) = r.rooms.remove(&id).and_then(|x| x.data.password).filter(|p| !p.is_empty()) {
@@ -416,6 +438,9 @@ fn leave(srv: &Server, r: &mut Rooms, id: u32, p: &Arc<Player>, kicked: bool, tp
     }
     sync(r, id, gs);
     population_changed(srv, r, tp);
+    if !own_first {
+        later(vec![p.clone()], N_MEMBER_LEFT, own_left);
+    }
 }
 
 /// A player in a room is in no other: joining one leaves the last.
@@ -717,8 +742,9 @@ pub fn set_member_attributes(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> An
 
 pub fn lookup_room_data(srv: &Server, req: &Struct) -> Answer {
     let q = LookupRoomDataRequest::from_struct(req)?;
+    let tp = team_play(srv);
     let r = STATE.lock().unwrap();
-    let list = q.room_id_list.unwrap_or_default().iter().filter_map(|id| r.rooms.get(id)).map(|x| snapshot(srv, x, None)).collect();
+    let list = q.room_id_list.unwrap_or_default().iter().filter_map(|id| r.rooms.get(id)).map(|x| snapshot(srv, x, Some(&tp))).collect();
     Ok(LookupRoomDataList { room_data_list: Some(list) }.to_struct())
 }
 

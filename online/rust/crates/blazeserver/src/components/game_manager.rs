@@ -197,13 +197,17 @@ pub async fn reset_dedicated_server(srv: &Arc<Server>, conn: &Conn, req: &Struct
 /// A website Watch names the game id with "RSWP" in the top half of the inviter's external id.
 const GAME_ID_INVITER_TAG: u64 = 0x52535750;
 
+fn website_watch(r: &JoinGameRequest) -> bool {
+    r.user.external_id >> 32 == GAME_ID_INVITER_TAG
+}
+
 /// A friend's invite (or joining a friend) names the player, not the game.
 fn find_by_inviter(srv: &Server, gm: &Gm, r: &JoinGameRequest) -> Option<u64> {
     if r.game_id != 0 || (r.join_method != JoinMethod::JOIN_BY_INVITES && r.join_method != JoinMethod::JOIN_BY_PLAYER) {
         return None;
     }
     let u = &r.user;
-    if u.external_id >> 32 == GAME_ID_INVITER_TAG {
+    if website_watch(r) {
         let id = u.external_id as u32 as u64;
         return gm.games.contains_key(&id).then_some(id);
     }
@@ -270,6 +274,11 @@ pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         if let Some(asked) = asked {
             join_seat(srv, &mut gm, id, &p, &asked, &r)?;
             return joined(id);
+        }
+        // A full match takes nobody from the lobby; the website's Watch still watches it.
+        if game.data.game_state == GameState::IN_GAME && !website_watch(&r) && midmatch_flow::full(srv, game) {
+            log_info!("GameManager", "{}: joinGame {id} refused (every position is taken)", p.name);
+            return Err(code(GM_ERR_GAME_FULL));
         }
         // C8: a player in no game joining a match in progress that takes spectators watches it.
         if gm.game_of(&p).is_none() && r.game_protocol_version_string == game.data.game_protocol_version_string

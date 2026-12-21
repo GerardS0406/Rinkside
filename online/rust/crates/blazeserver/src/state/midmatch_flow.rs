@@ -41,7 +41,8 @@ pub fn test_seat() -> Option<&'static (String, String)> {
     }).as_ref()
 }
 
-/// Only position-locked games (OTP Club Rules on, 5 on 5 or 3 on 3): the hand-over gives the
+/// Only Team Play and EASHL games (never Versus, HUT or a GM Connected game), position-locked (Club
+/// Rules on, 5 on 5 or 3 on 3): the hand-over gives the
 /// joiner a lineup entry and its position's skater. On a relay with an input stream.
 pub fn takes_joins(srv: &Server, g: &Game) -> bool {
     takes_joins_cfg(&srv.cfg, g)
@@ -49,8 +50,14 @@ pub fn takes_joins(srv: &Server, g: &Game) -> bool {
 
 pub fn takes_joins_cfg(cfg: &crate::config::Config, g: &Game) -> bool {
     let test = test_seat().is_some();
-    !cfg.observer_key.is_empty() && (cfg.mid_match_joins || test) && (g.attr("ClubRules") == Some("1") || test)
+    let team_play = matches!(g.attr("OSDK_gameMode"), Some("3" | "5"));
+    !cfg.observer_key.is_empty() && (cfg.mid_match_joins || test) && ((team_play && g.attr("ClubRules") == Some("1")) || test)
         && observers::relay(g).is_some()
+}
+
+/// Every position is a human's: nobody comes in (a website Watch still watches).
+pub fn full(srv: &Server, g: &Game) -> bool {
+    takes_joins(srv, g) && g.mid.lineup_known() && g.mid.vacant().is_empty()
 }
 
 /// The game left (or entered) IN_GAME: each match its own record.
