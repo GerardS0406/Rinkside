@@ -89,7 +89,7 @@ support C++23. The SDK builds its own SDL and audio dependencies.
 3. Pick an empty path for the SDK. The setup script checks out the
    [Metal revision](https://github.com/rexglue/rexglue-sdk/commit/f5a34069d3f0daeb2c7fa5a075a1e0a361ede149)
    from [ReXGlue PR 634](https://github.com/rexglue/rexglue-sdk/pull/634),
-   initializes its submodules and applies the four Mac patches. Keep the checkout
+   initializes its submodules and applies the Mac patches. Keep the checkout
    separate from the Windows SDK.
 
    ```bash
@@ -134,6 +134,18 @@ Choose **Install** in RinkSide Launcher to install from a supported ISO,
 or select a completed installation. **Play** starts the bundled Mac game.
 The launcher and native installer are built from the same checkout as the
 game. Use `RINKSIDE_GAME_ONLY=1` for a standalone development build.
+
+### Player profiles
+
+The launcher and standalone app share the same saves. The game stores your
+favorite team, controller preset and changes from **Customize → Settings**
+in the player profile. Back out of settings and wait for the save indicator
+to disappear before quitting. Offline play and each online account have
+separate saves. Use the same account and mode to resume a profile.
+
+Existing saves stay in place. If an earlier Mac build created duplicate
+profiles, the game can now see them. Check the loaded settings before
+changing them. There is no automatic merge or sync between computers.
 
 ### Standalone game
 
@@ -395,6 +407,14 @@ The script prints the directory under `out/` containing the log, PPM frames and
 isolated profile. To check another installation or app, pass `--game` or `--app`.
 The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.
 
+Run `python3 tools/e2e/macos_profile.py` with the same optional paths to
+test two offline launches using a disposable named player. It changes the
+display name while keeping the account ID, checks for a single profile and
+its header, and writes logs and frames under `out/evidence/`. Inspect
+`reload-1800.ppm` for the Calgary matchup and `reload-2700.ppm` for Hybrid
+controls. To check later edits, switch vibration off, change shooting to
+Always Up, back out, quit after saving and reopen Controller Settings.
+
 Run `python3 tools/e2e/macos_netplay.py` for a two-process loopback check.
 It launches two fresh clients with independent controllers and profiles,
 checks that both acknowledge the peer, then compares the frame numbers and
@@ -428,7 +448,11 @@ The Metal XMA patch ports the Windows output-ring fix to the pinned SDK.
 An empty decoder pass leaves the output valid so the game cannot confuse
 a drained ring with a full one and replay old samples. Both decode and
 consume-only passes clear the flag when a write fills the ring.
-Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
+The profile patch exposes a typed XAM setter. After title load and before
+guest startup, `BindContentUser` assigns the same XUID used by the game's
+sign-in hooks to the storage profile. This lets enumeration and load find
+packages written under that account. Unnamed offline play keeps the SDK
+default. Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 
 For audio checks, set `NHL_AUDIO_STATS=1` in a local test process. Inspect
 `NHL audio:` during menus and gameplay, then `SDL playback pulls` after

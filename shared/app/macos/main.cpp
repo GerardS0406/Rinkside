@@ -26,6 +26,7 @@
 #include "online/client/netplay/netplay.h"
 #include "online/client/network/online.h"
 #include "shared/app/macos/social.h"
+#include "shared/profile/profile.h"
 #include "online/client/social/chat.h"
 #include "shared/app/language.h"
 #include "shared/frontend/branding.h"
@@ -119,6 +120,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
 
  protected:
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    nhl::profile::BindContentUser();
     nhl::netplay::input = &GetInput();
     nhl::netplay::membase = title.GetMembase().GetBase();
     nhl::netplay::Init();

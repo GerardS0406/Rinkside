@@ -13,6 +13,8 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #ifdef __APPLE__
+#include <rex/xam/user_profile.h>
+#include "shared/profile/profile.h"
 #include "generated/default/nhllegacy_init.h"
 #include "shared/app/macos/kernel_import.h"
 #else
@@ -105,6 +107,15 @@ void StoreBE64(uint8_t* p, uint64_t v) {
 }
 
 }  // namespace
+
+#ifdef __APPLE__
+void nhl::profile::BindContentUser() {
+  // Saves carry the guest XUID, but enumeration uses XAM's attached profile.
+  // Bind on every title launch, even when Get() has already cached the account.
+  const Profile& profile = Get();
+  if (profile.active) rex::xam::UserProfile::SetCurrentXUID(profile.xuid);
+}
+#endif
 
 REX_HOOK_RAW(__imp__XamUserGetName) {
   const Profile& p = Get();

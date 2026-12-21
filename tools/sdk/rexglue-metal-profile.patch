@@ -1,0 +1,29 @@
+diff --git a/include/rex/xam/user_profile.h b/include/rex/xam/user_profile.h
+index 5ce75bf..50102d6 100644
+--- a/include/rex/xam/user_profile.h
++++ b/include/rex/xam/user_profile.h
+@@ -249,6 +249,9 @@ class UserProfile {
+
+   REX_XAM_API UserProfile();
+
++  /** Set the attached title's player ID after load, before any guest threads start. */
++  static REX_XAM_API void SetCurrentXUID(u64 xuid);
++
+   /**
+    * Sets the content manager that locates the title specific settings.
+    *
+diff --git a/src/xam/xam_state.cpp b/src/xam/xam_state.cpp
+index 851e7b5..7899c6d 100644
+--- a/src/xam/xam_state.cpp
++++ b/src/xam/xam_state.cpp
+@@ -37,6 +37,10 @@ XAMState& CurrentXAM() {
+   return *state;
+ }
+
++void UserProfile::SetCurrentXUID(u64 xuid) {
++  CurrentXAM().GetUserProfile().xuid_ = xuid;
++}
++
+ const XAMTitle& CurrentTitle() {
+   return CurrentXAM().GetTitle();
+ }
