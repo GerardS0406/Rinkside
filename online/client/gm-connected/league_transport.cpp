@@ -3,6 +3,7 @@
 #include <unordered_set>
 #include <cstdlib>
 #include "online/client/gm-connected/gmc32.h"
+#include "online/client/gm-connected/gmc_perf.h"
 
 using nhl::online::detail::Cfg;
 using nhl::online::detail::IpStr;
@@ -87,10 +88,17 @@ REX_HOOK_RAW(__imp__NetDll_send) {
     REX_KERNEL_MEMORY()->SystemHeapFree(copy);
     if (Cfg().trace) REXLOG_INFO("[online] league request: {} bytes, +{} header bytes, sent {}", len, extra, sent);
   }
+  if (league && nhl::gmc::advancing && ctx.r3.s32 >= 1024) ++nhl::gmc::leagueTransfers;
   if (Cfg().trace >= 2) TraceCall("NetDll_send", a, ctx.r3.u32);
 }
 
 namespace nhl::online::detail {
+void NoteLeagueRead(uint32_t socket) {
+  if (!nhl::gmc::kFastAdvance) return;
+  std::lock_guard lock(g_league_mutex);
+  if (g_league_sockets.count(socket)) ++nhl::gmc::leagueTransfers;
+}
+
 bool IsLoopbackOrAny(uint32_t net) {
   return net == 0 || (ntohl(net) >> 24) == 127;
 }
