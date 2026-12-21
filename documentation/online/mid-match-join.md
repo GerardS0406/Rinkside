@@ -285,6 +285,12 @@ As a net for anything alike, the faceoff checkpoint also carries every skater's 
 whose own differ takes the first copy's and warns "our skater ratings differed". Rig fault:
 `NHL_C1_TEST_RATING=<object>@<profile name>` (run r1).
 
+After a starting player had left, nobody could join any more (run w4g): Blaze told the newcomer's game of the
+leave at once, and its setup, which takes the recorded lobby of every starting player, waited for one who was no
+longer in its game ("ParallelSync 0 timed out"). Blaze (Rust) now keeps such a leave until the relay reports that
+the newcomer's game has loaded (`observer_loaded`, from the relay through the node; `Ticket::player_left` and
+`observers::loaded` in `state/observers.rs`).
+
 The rig checks these on every run: "no human sat on the bench while a CPU played" (10 s of play off the
 ice, out of the box), "the joiners' cameras look from their own end", "countdown never went up".
 

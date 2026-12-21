@@ -254,6 +254,7 @@ pub fn mid_match_event(srv: &Arc<Server>, uuid: &str, f: &Json) {
             let slot = f["slot"].as_u64().and_then(|s| u8::try_from(s).ok());
             midmatch_flow::joined(srv, &mut gm, id, &s("name"), slot);
         }
+        Some("observer_loaded") => crate::state::observers::loaded(&gm.games[&id], &s("name")),
         _ => {}
     }
 }
@@ -419,7 +420,7 @@ pub fn start_local(srv: &Arc<Server>) -> Result<(), String> {
             match f["t"].as_str() {
                 Some("play_started") => play_started(&srv, uuid),
                 Some("observer_hello") => observer_hello(&srv, uuid, f["name"].as_str().unwrap_or(""), f["ip"].as_str().unwrap_or("")),
-                Some("lineup" | "seat_request" | "joined") => mid_match_event(&srv, uuid, &f),
+                Some("lineup" | "seat_request" | "joined" | "observer_loaded") => mid_match_event(&srv, uuid, &f),
                 Some("instance_ended") if f["abnormal"] == true => {
                     server_failure(&srv, uuid, &format!("its relay ended abnormally (code {})", f["code"]));
                 }

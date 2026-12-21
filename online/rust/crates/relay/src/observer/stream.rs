@@ -170,6 +170,8 @@ pub struct ObserverStream {
     on_hello: Option<HelloFn>,
     pub on_seat: std::sync::OnceLock<SeatFn>,
     pub on_lineup: std::sync::OnceLock<LineupFn>,
+    /// An observer's game (its name) has loaded the match and starts it.
+    pub on_loaded: std::sync::OnceLock<LineupFn>,
     last_lineup: Mutex<Option<String>>,
     /// Faceoff checkpoints appended so far (one per faceoff of the match): a promotion waits for
     /// the next one.
@@ -217,6 +219,7 @@ impl ObserverStream {
             key, game, max, listener, clock, ticklog, dir, on_hello,
             on_seat: std::sync::OnceLock::new(),
             on_lineup: std::sync::OnceLock::new(),
+            on_loaded: std::sync::OnceLock::new(),
             last_lineup: Mutex::new(None),
             snaps_appended: AtomicU32::new(0),
             log: Mutex::default(),

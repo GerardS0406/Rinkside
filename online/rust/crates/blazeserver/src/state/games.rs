@@ -166,6 +166,11 @@ impl Game {
         self.data.uuid.as_deref().unwrap_or("")
     }
 
+    /// Was this player in the game when its match began?
+    pub fn started_match(&self, id: i64) -> bool {
+        matches!(self.since_lobby().first(), Some(GameEvent::StateChanged { roster: Some(r), .. }) if r.iter().any(|p| p.player_id == id))
+    }
+
     pub fn slots(&self) -> usize {
         self.data.slot_capacities.as_deref().unwrap_or_default().iter().map(|&c| c as usize).sum()
     }
@@ -731,8 +736,12 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
     }
     game.note(GameEvent::PlayerLeft(leaver.user.blaze_id, reason));
     let removed = NotifyPlayerRemoved { game_id, player_id: leaver.user.blaze_id, player_removed_reason: reason, player_removed_title_context: 0 };
+    let started = game.started_match(leaver.user.blaze_id);
     for w in game.watchers() {
-        notify(w, N_PLAYER_REMOVED, &removed, false);
+        match w.observer() {
+            Some(t) => t.player_left(w, started, leaver.user.blaze_id, reason),
+            _ => notify(w, N_PLAYER_REMOVED, &removed, false),
+        }
     }
     game.members.retain(|m| !Arc::ptr_eq(&m.player, leaver));
     if member {

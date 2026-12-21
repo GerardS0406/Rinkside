@@ -122,6 +122,7 @@ pub fn run(args: &[String]) -> i32 {
     handle.on_mid_match(
         Box::new(|name, text| emit(&format!(r#"{{"ev":"seat_request","name":{},"text":{}}}"#, json::string(name), json::string(text)))),
         Box::new(|text| emit(&format!(r#"{{"ev":"lineup","text":{}}}"#, json::string(text)))),
+        Box::new(|name| emit(&format!(r#"{{"ev":"observer_loaded","name":{}}}"#, json::string(name)))),
     );
     // (stopped, stop requested)
     let state = Arc::new((Mutex::new((false, false)), Condvar::new()));

@@ -566,11 +566,12 @@ fn observer_mesh(gm: &mut Gm, p: &Arc<Player>, t: &Ticket, list: Vec<PlayerConne
         notify(p, N_GAME_PLAYER_STATE_CHANGE, &NotifyGamePlayerStateChange { game_id: gid as u32, player_id: me, player_state: PlayerState::ACTIVE_CONNECTED }, false);
         notify(p, N_PLAYER_JOIN_COMPLETED, &NotifyPlayerJoinCompleted { game_id: gid as u32, player_id: me }, false);
         // HYPOTHESIS (C#): its game then walks setup and loads as theirs did.
-        for e in t.replay.lock().unwrap().take().unwrap_or_default() {
+        let replay = t.replay.lock().unwrap().take().unwrap_or_default();
+        let started = |id: i64| matches!(replay.first(), Some(GameEvent::StateChanged { roster: Some(r), .. }) if r.iter().any(|p| p.player_id == id));
+        for e in replay.iter().cloned() {
             match e {
                 GameEvent::StateChanged { to, .. } => notify(p, N_GAME_STATE_CHANGE, &NotifyGameStateChange { game_id: gid, new_game_state: to }, true),
-                GameEvent::PlayerLeft(id, reason) => notify(p, N_PLAYER_REMOVED, &NotifyPlayerRemoved {
-                    player_removed_title_context: 0, game_id: gid, player_id: id, player_removed_reason: reason }, true),
+                GameEvent::PlayerLeft(id, reason) => t.player_left(p, started(id), id, reason),
                 // HYPOTHESIS (C#): joining and its completion back to back stand for that player's connect.
                 GameEvent::PlayerJoined(entry) => {
                     let id = entry.player_id;

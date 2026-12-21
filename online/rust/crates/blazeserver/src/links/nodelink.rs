@@ -264,7 +264,7 @@ impl NodeLink {
                     gameserver::observer_hello(srv, &g, name, ip);
                 }
             }
-            Some("lineup" | "seat_request" | "joined") => {
+            Some("lineup" | "seat_request" | "joined" | "observer_loaded") => {
                 if let Some(g) = self.owns(node, f) {
                     gameserver::mid_match_event(srv, &g, f);
                 }

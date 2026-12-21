@@ -44,10 +44,11 @@ impl super::Handle {
     }
 
     /// Seat requests from the spectators' streams and the players' lineups go to these.
-    pub fn on_mid_match(&self, seat: crate::observer::stream::SeatFn, lineup: crate::observer::stream::LineupFn) {
+    pub fn on_mid_match(&self, seat: crate::observer::stream::SeatFn, lineup: crate::observer::stream::LineupFn, loaded: crate::observer::stream::LineupFn) {
         if let Some(s) = &self.stream {
             let _ = s.on_seat.set(seat);
             let _ = s.on_lineup.set(lineup);
+            let _ = s.on_loaded.set(loaded);
         }
     }
 

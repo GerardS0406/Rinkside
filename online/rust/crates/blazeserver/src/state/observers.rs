@@ -46,6 +46,34 @@ pub struct Ticket {
     hello_seen: tokio::sync::Notify,
     /// A mid-match joiner's events since the match began, sent once its own join completes.
     pub replay: Mutex<Option<Vec<GameEvent>>>,
+    /// The players who started the match and left before this observer's game had loaded it. Its
+    /// setup takes the recorded lobby of every starting player, and with one gone from its game it
+    /// waited for theirs for ever (rig run w4g 2026-12-21), so it hears of them once loaded.
+    held: Mutex<Option<Vec<(i64, PlayerRemovedReason)>>>,
+}
+
+impl Ticket {
+    /// Tells the observer that a player left, or keeps it for `loaded`.
+    pub fn player_left(&self, p: &Player, started: bool, id: i64, reason: PlayerRemovedReason) {
+        if started {
+            if let Some(held) = self.held.lock().unwrap().as_mut() {
+                return held.push((id, reason));
+            }
+        }
+        notify(p, games::N_PLAYER_REMOVED, &NotifyPlayerRemoved {
+            game_id: self.game_id, player_id: id, player_removed_reason: reason, player_removed_title_context: 0 }, true);
+    }
+}
+
+/// The relay starts this observer's match: its game has loaded.
+pub fn loaded(g: &Game, name: &str) {
+    for o in &g.observers {
+        let Some(t) = o.player.observer().filter(|t| t.name == name) else { continue };
+        let held = t.held.lock().unwrap().take().unwrap_or_default();
+        for (id, reason) in held {
+            t.player_left(&o.player, false, id, reason);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -92,6 +120,7 @@ impl Observers {
             hellos: Mutex::default(),
             hello_seen: tokio::sync::Notify::new(),
             replay: Mutex::default(),
+            held: Mutex::new(Some(Vec::new())),
         });
         let mut tickets = self.tickets.lock().unwrap();
         // Expired tickets go at most once a minute, not on every mint.

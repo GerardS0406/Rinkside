@@ -94,7 +94,7 @@ pub fn watch(node: Arc<Node>, port: u16, tags: Value, out: ChildStdout, err: Chi
                         node.on_observer_hello(port, name, ip);
                     }
                 }
-                Some(t @ ("lineup" | "joined" | "seat_request")) => node.forward(port, t, v.clone()),
+                Some(t @ ("lineup" | "joined" | "seat_request" | "observer_loaded")) => node.forward(port, t, v.clone()),
                 Some("stopped") => {}
                 Some("kicked") => {
                     let mut ev = tags.clone();
