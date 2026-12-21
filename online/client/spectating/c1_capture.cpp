@@ -324,13 +324,29 @@ uint64_t Fnv(const uint8_t* p, size_t n) {
 
 // A valid address range is not enough: an allocated guest page can still be unmapped in the
 // host view. Match the guarded diagnostic reads used by shared/diagnostics/guest_read.h before using REX_LOAD.
+// VirtualQuery walks the whole region, milliseconds each and more as the match touches more memory:
+// asked for every read, this log held the sim thread 0.2 s at the first faceoff and 3 s by the third
+// period, with the camera stuck on the last cut-in while the other copies played (run s11). So the
+// regions found readable are kept for the 50 ms one faceoff's reads take.
+thread_local std::array<std::pair<uintptr_t, uintptr_t>, 16> t_readable{};
+thread_local size_t t_readable_count = 0;
+thread_local std::chrono::steady_clock::time_point t_readable_at{};
+
 bool GuestReadable(uint8_t* base, uint32_t address, size_t size) {
   if (!address || address < 0x40000000u || uint64_t(address) + size > 0xFFFF0000ull) return false;
-  MEMORY_BASIC_INFORMATION mbi{};
   const auto* host = base + address + REX_PHYS_HOST_OFFSET(address);
+  const uintptr_t from = reinterpret_cast<uintptr_t>(host), to = from + size;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - t_readable_at > std::chrono::milliseconds(50)) t_readable_count = 0;
+  for (size_t i = 0; i < t_readable_count; ++i)
+    if (from >= t_readable[i].first && to <= t_readable[i].second) return true;
+  MEMORY_BASIC_INFORMATION mbi{};
   if (!VirtualQuery(host, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
       (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-  return reinterpret_cast<uintptr_t>(host) + size <= reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+  const uintptr_t start = reinterpret_cast<uintptr_t>(mbi.BaseAddress), end = start + mbi.RegionSize;
+  if (!t_readable_count) t_readable_at = now;
+  if (t_readable_count < t_readable.size()) t_readable[t_readable_count++] = {start, end};
+  return to <= end;
 }
 
 bool ReadU32(uint8_t* base, uint32_t address, uint32_t& value) {
