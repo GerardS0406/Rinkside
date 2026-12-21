@@ -113,6 +113,10 @@ std::atomic<int> g_team_humans[2] = {0, 0};  // TeamHumans, from the feed (sim t
 // The joiner's copy took its position at this steady-clock ms.
 std::atomic<int64_t> g_given_ms{0};
 bool g_leftover_cleared = false;  // sim thread
+// The joiner's copy: stagings since its own hand-over, -1 before. Apart from g_given and g_after_give,
+// which the next RSJOIN clears (Adopt): Blaze can send it in the same instant as the hand-over, and the
+// leftover screen was then never closed (run w2, seen by a player: Coach Feedback over half the screen).
+int32_t g_own_after = -1;
 std::atomic<int64_t> g_leftover_ms{0};  // the joiner's copy had a leftover screen at its first staging
 std::atomic<bool> g_screen_up{false};   // an intermission or pause screen covers this copy (OnAptTrace)
 int64_t NowMs() {
@@ -214,6 +218,7 @@ void Give(PPCContext& ctx, uint8_t* base) {
   g_any_joined = true;
   g_given_ms = NowMs();
   g_after_give = 0;
+  if (g_join.self && g_playing) g_own_after = 0;
   const uint32_t gd = REX_LOAD_U32(kGameData);
   const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * g_join.team) : 0;
   if (!lineup) return;
@@ -800,6 +805,7 @@ void Reset() {
   g_given_ms = 0;
   g_leftover_ms = 0;
   g_leftover_cleared = false;
+  g_own_after = -1;
   g_row_set = g_given = g_ready_sent = false;
   g_playing = false;
   g_own_team = -1;
@@ -892,11 +898,19 @@ extern "C" REX_FUNC(sub_8360E7D8) {
   // ran out) in its own flags at its first staging as a player. Its pad then gets A taps
   // (CloseLeftoverScreen), and 2.5 s later that 0x4000 is cleared, once, as the screen's own close
   // would have (it goes out in this copy's input).
-  if (g_given && g_playing) {
+  if (g_own_after >= 0 && g_playing) {
+    ++g_own_after;
     const uint32_t local = REX_LOAD_U32(kNhlLocal), own = REX_LOAD_U8(kLocalSlot);
     const uint32_t at = local && own < 12 ? local + 448 + 8 * own : 0;
     const bool leftover = at && REX_LOAD_U8(at + 4) && (REX_LOAD_U32(at) & 0x4000);
-    if (g_after_give == 1 && (leftover || g_screen_up.load()) && !g_leftover_ms.load()) {
+    static int64_t first = 0;
+    static bool warned = false;
+    if (g_own_after == 1) first = NowMs(), warned = false;
+    if (!warned && g_screen_up.load() && NowMs() - first > 8000) {
+      if (NowMs() - first < 9000) REXLOG_WARN("[midjoin] a screen still covers this copy 8 s after the hand-over");
+      warned = true;
+    }
+    if (g_own_after == 1 && (leftover || g_screen_up.load()) && !g_leftover_ms.load()) {
       g_leftover_ms = NowMs();
       REXLOG_INFO("[midjoin] a screen left open from spectating: closing it (A taps)");
     }

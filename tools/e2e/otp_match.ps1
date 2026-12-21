@@ -1883,6 +1883,9 @@ try {
         # A killed joiner (-JoinerQuitAfter) may die with the cover on (a later catch-up, e.g. at a period start).
         Verdict "Player3's catch-up was covered, then shown live" ($on -ge 1 -and $off -ge $on - [int][bool]$quitDone) "$on on, $off off"
         $end = @(Select-String -Path (Join-Path $Out "nhllegacy_p[34]*.log") -Pattern "camera: the wrong end in play" -ErrorAction SilentlyContinue).Count
+        # A pause menu a rig's moves open does not count: the log line is for the first 8 s only.
+        $covered = @(Select-String -Path (Join-Path $Out "nhllegacy_p[34]*.log") -Pattern "a screen still covers this copy 8 s after" -ErrorAction SilentlyContinue).Count
+        Verdict "no screen left open over a joiner's game" ($covered -eq 0) $(if ($covered) { "$covered time(s)" })
         Verdict "the joiners' cameras look from their own end" ($end -eq 0) $(if ($end) { "$end time(s)" })
         if ($JoinSeat -and $JoinSeat -ne "any" -and $SecondJoiner -ne $JoinSeat) {
             Verdict "Player3 got $JoinSeat" (Blaze "player=@?Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")

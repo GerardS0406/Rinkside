@@ -255,7 +255,8 @@ chooser, the rewritten row labels).
   spectator's is 4, and only a player number above 0 hid that, so a home LW (player 0) attacked down the
   screen. The hand-over sets it (`observer_camera.cpp` `OwnEnd`).
 - **Coach Feedback.** An intermission screen left open while spectating is closed after the hand-over
-  (`CloseLeftoverScreen`): it kept the joiner's pad from the game.
+  (`CloseLeftoverScreen`): it covered half the picture and kept the joiner's pad from the game. It has its
+  own state, since Blaze can clear `RSJOIN` in the same instant as the hand-over (run w2: never closed).
 - **Countdown.** "Catching up" shows the replay left at the measured speed; it only ever goes down
   (`observer_session.cpp` `NoteBehind`). It can be a few seconds off when the replay changes speed.
 
