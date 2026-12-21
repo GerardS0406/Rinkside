@@ -633,6 +633,30 @@ queues and visits only occupied bits in the existing 64 KiB page index.
 The precise overlap and producer type still decide whether a draw must
 wait. There is no change to texture data, shading or draw count.
 
+A single vertex or index range goes straight to the shared memory page
+scan after validation. Batches still sort and merge their ranges. Both
+paths use the same allocation, lock, invalidation flags and upload logic.
+
+When all requested texture slots are current and no memory watch has
+reported an invalidation, the cache can reuse its bindings. A watch
+notification still forces a reset. Metal checks base and mip flags in
+one atomic read at preparation and checks them again when binding.
+For a new render pass, the encoder looks up each active attachment
+descriptor once. It reads texture sizes for traffic statistics only
+when the pass census is enabled. Load, clear, store and resolve actions
+remain unchanged.
+
+To measure replay cost without an idle human skater, start Play Now with
+the controller in the middle on Select Teams. Confirm Yes when asked
+to continue without choosing a side. Use the same teams, difficulty,
+display settings and period length in each run. Start measuring at the
+first live frame and record goal replays separately from live play.
+For diagnostic runs, `XE_METAL_DRAW_PHASE_TIMING=1` logs the time
+through vertex fetch, texture routing and encoder setup in
+`MetalDrawPhases`. Compare these with the draw counts in
+`MetalFrameStats` for the same 128 swaps. Turn detailed timing off
+for a final gameplay check. CPU games do not follow a fixed script.
+
 The Mac app publishes batches of 4096 bytes to the encoder and lets it
 poll up to 512 times before sleeping. Drains with outstanding published work wake the
 encoder immediately. To compare with the previous scheduling, set

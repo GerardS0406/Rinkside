@@ -1,0 +1,299 @@
+diff --git a/src/gpu/xenos/shared_memory.cpp b/src/gpu/xenos/shared_memory.cpp
+--- a/src/gpu/xenos/shared_memory.cpp
++++ b/src/gpu/xenos/shared_memory.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <cstring>
+ #include <memory>
++#include <span>
+ #include <utility>
+
+ #include <rex/assert.h>
+@@ -368,46 +369,60 @@
+     return true;
+   }
+
+-  std::vector<std::pair<u32, u32>> merged_ranges;
+-  merged_ranges.reserve(count);
+-  for (size_t i = 0; i < count; ++i) {
+-    u32 start = ranges[i].first;
+-    u32 length = ranges[i].second;
+-    if (!length) {
+-      continue;
++  REX_PROFILE_SCOPE("gpu");
++  // The single vertex fetch case is already sorted and disjoint. Borrow
++  // the caller's range for the same allocation and locked page scan.
++  std::vector<std::pair<u32, u32>> batch;
++  std::span<const std::pair<u32, u32>> merged_ranges;
++  if (count == 1) {
++    const auto [start, length] = ranges[0];
++    if (!length) {
++      return true;
+     }
+-    if (start > kBufferSize || (kBufferSize - start) < length) {
++    if (start > kBufferSize || length > kBufferSize - start) {
+       return false;
+     }
+-    merged_ranges.emplace_back(start, length);
+-  }
+-  if (merged_ranges.empty()) {
+-    return true;
+-  }
+-
+-  REX_PROFILE_SCOPE("gpu");
+-
+-  std::sort(
+-      merged_ranges.begin(), merged_ranges.end(),
+-      [](const std::pair<u32, u32>& a, const std::pair<u32, u32>& b) { return a.first < b.first; });
+-  size_t merged_write = 0;
+-  for (size_t i = 1; i < merged_ranges.size(); ++i) {
+-    std::pair<u32, u32>& range_previous = merged_ranges[merged_write];
+-    const std::pair<u32, u32>& range_current = merged_ranges[i];
+-    u64 previous_end =
+-        static_cast<u64>(range_previous.first) + static_cast<u64>(range_previous.second);
+-    u64 current_start = static_cast<u64>(range_current.first);
+-    if (current_start <= previous_end) {
+-      u64 current_end = current_start + static_cast<u64>(range_current.second);
+-      if (current_end > previous_end) {
+-        range_previous.second =
+-            static_cast<u32>(current_end - static_cast<u64>(range_previous.first));
++    merged_ranges = {ranges, 1};
++  } else {
++    batch.reserve(count);
++    for (size_t i = 0; i < count; ++i) {
++      u32 start = ranges[i].first;
++      u32 length = ranges[i].second;
++      if (!length) {
++        continue;
+       }
+-    } else {
+-      merged_ranges[++merged_write] = range_current;
++      if (start > kBufferSize || (kBufferSize - start) < length) {
++        return false;
++      }
++      batch.emplace_back(start, length);
+     }
++    if (batch.empty()) {
++      return true;
++    }
++
++    std::sort(
++        batch.begin(), batch.end(),
++        [](const std::pair<u32, u32>& a, const std::pair<u32, u32>& b) { return a.first < b.first; });
++    size_t merged_write = 0;
++    for (size_t i = 1; i < batch.size(); ++i) {
++      std::pair<u32, u32>& range_previous = batch[merged_write];
++      const std::pair<u32, u32>& range_current = batch[i];
++      u64 previous_end =
++          static_cast<u64>(range_previous.first) + static_cast<u64>(range_previous.second);
++      u64 current_start = static_cast<u64>(range_current.first);
++      if (current_start <= previous_end) {
++        u64 current_end = current_start + static_cast<u64>(range_current.second);
++        if (current_end > previous_end) {
++          range_previous.second =
++              static_cast<u32>(current_end - static_cast<u64>(range_previous.first));
++        }
++      } else {
++        batch[++merged_write] = range_current;
++      }
++    }
++    batch.resize(merged_write + 1);
++    merged_ranges = batch;
+   }
+-  merged_ranges.resize(merged_write + 1);
+
+   for (const std::pair<u32, u32>& range : merged_ranges) {
+     if (!AllocateHostGPUMemory(range.first, range.second)) {
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -261,7 +261,14 @@
+ void TextureCache::RequestTextures(u32 used_texture_mask) {
+   const auto& regs = GetRegisterFile();
+
+-  if (texture_became_outdated_.exchange(false, std::memory_order_acquire)) {
++  // The command thread owns the binding mask. A watch callback can
++  // invalidate it asynchronously. Avoid a read-modify-write on clean
++  // draws, but still acquire the watch notification before reusing slots.
++  if (!texture_became_outdated_.load(std::memory_order_acquire)) {
++    if (!(used_texture_mask & ~texture_bindings_in_sync_)) {
++      return;
++    }
++  } else if (texture_became_outdated_.exchange(false, std::memory_order_acquire)) {
+     ResetTextureBindings();
+   }
+
+diff --git a/src/gpu/xenos/metal/metal_shared_texture_cache.mm b/src/gpu/xenos/metal/metal_shared_texture_cache.mm
+--- a/src/gpu/xenos/metal/metal_shared_texture_cache.mm
++++ b/src/gpu/xenos/metal/metal_shared_texture_cache.mm
+@@ -1874,8 +1874,10 @@
+     bits = ((bits) & ((bits) - 1));
+     const TextureBinding* binding = GetValidTextureBinding(index);
+     const Texture* texture = binding ? binding->texture : nullptr;
+-    const bool prep_current = texture && !(texture->GetOutdatedMask() & texture->kOutdatedBitBase) != 0 &&
+-                              !(texture->GetOutdatedMask() & texture->kOutdatedBitMips) != 0;
++    // Base and mip flags share one atomic word. Take one snapshot per
++    // check, and check again at serve time for intervening invalidations.
++    const bool prep_current = texture && !(texture->GetOutdatedMask() &
++        (texture->kOutdatedBitBase | texture->kOutdatedBitMips));
+     binding_slots_[index].prep_current = prep_current;
+     binding_slots_[index].serve_latched = false;
+     if (!prep_current) {
+@@ -1909,7 +1911,8 @@
+   }
+   Texture* texture = binding->texture;
+   MetalTexture* metal_texture = static_cast<MetalTexture*>(texture);
+-  if ((texture->GetOutdatedMask() & texture->kOutdatedBitBase) != 0 || (texture->GetOutdatedMask() & texture->kOutdatedBitMips) != 0) {
++  if (texture->GetOutdatedMask() &
++      (texture->kOutdatedBitBase | texture->kOutdatedBitMips)) {
+     // Invalidated between prep and serve. The content loaded at prep is what
+     // the D3D12 cache binds too (a watch firing after RequestTextures marks
+     // the texture for the NEXT request); only a texture that was NOT loaded
+diff --git a/src/gpu/xenos/metal/metal_command_processor.mm b/src/gpu/xenos/metal/metal_command_processor.mm
+--- a/src/gpu/xenos/metal/metal_command_processor.mm
++++ b/src/gpu/xenos/metal/metal_command_processor.mm
+@@ -4237,23 +4237,24 @@
+     }
+     // Always LOAD: textures are cleared at creation; content comes from
+     // ownership transfers / persistence, clears from guest resolve clears.
+-    pass.colorAttachments[i].texture =
++    MTLRenderPassColorAttachmentDescriptor* attachment = pass.colorAttachments[i];
++    attachment.texture =
+         (__bridge id<MTLTexture>)color_targets[i];
+-    pass.colorAttachments[i].loadAction = probe_load;
++    attachment.loadAction = probe_load;
+     double clear_color[4];
+     if (render_target_cache_->TakePendingClearLoad(i, clear_color)) {
+       // Untouched whole-tile resolve clear in canonical EDRAM: open on the
+       // value the materialize would have written instead of copying it.
+-      pass.colorAttachments[i].loadAction = MTLLoadActionClear;
+-      pass.colorAttachments[i].clearColor = MTLClearColorMake(
++      attachment.loadAction = MTLLoadActionClear;
++      attachment.clearColor = MTLClearColorMake(
+           clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
+     }
+     if (ms_resolve_store) {
+-      pass.colorAttachments[i].resolveTexture =
++      attachment.resolveTexture =
+           (__bridge id<MTLTexture>)color_resolves[i];
+-      pass.colorAttachments[i].storeAction = probe_store_resolve;
++      attachment.storeAction = probe_store_resolve;
+     } else {
+-      pass.colorAttachments[i].storeAction = probe_store;
++      attachment.storeAction = probe_store;
+     }
+   }
+   // Depth attachment: cleared to the GUEST's depth-clear value (RB_DEPTH_CLEAR,
+@@ -4267,37 +4268,39 @@
+       render_target_cache_->TakePendingDepthClearLoad(&depth_clear_value,
+                                                       &stencil_clear_value);
+   if (depth && bind_depth_plane) {
+-    pass.depthAttachment.texture = (__bridge id<MTLTexture>)depth;
+-    pass.depthAttachment.loadAction = probe_load;
++    MTLRenderPassDepthAttachmentDescriptor* attachment = pass.depthAttachment;
++    attachment.texture = (__bridge id<MTLTexture>)depth;
++    attachment.loadAction = probe_load;
+     if (depth_clear_load) {
+-      pass.depthAttachment.loadAction = MTLLoadActionClear;
+-      pass.depthAttachment.clearDepth = depth_clear_value;
++      attachment.loadAction = MTLLoadActionClear;
++      attachment.clearDepth = depth_clear_value;
+     }
+     if (ms_resolve_store) {
+-      pass.depthAttachment.resolveTexture =
++      attachment.resolveTexture =
+           (__bridge id<MTLTexture>)depth_resolve;
+-      pass.depthAttachment.depthResolveFilter =
++      attachment.depthResolveFilter =
+           MTLMultisampleDepthResolveFilterSample0;
+-      pass.depthAttachment.storeAction = probe_store_resolve;
++      attachment.storeAction = probe_store_resolve;
+     } else {
+-      pass.depthAttachment.storeAction = probe_store;
++      attachment.storeAction = probe_store;
+     }
+   }
+   if (depth && bind_stencil_plane) {
+-    pass.stencilAttachment.texture = (__bridge id<MTLTexture>)depth;
+-    pass.stencilAttachment.loadAction = probe_load;
++    MTLRenderPassStencilAttachmentDescriptor* attachment = pass.stencilAttachment;
++    attachment.texture = (__bridge id<MTLTexture>)depth;
++    attachment.loadAction = probe_load;
+     if (depth_clear_load) {
+-      pass.stencilAttachment.loadAction = MTLLoadActionClear;
+-      pass.stencilAttachment.clearStencil = stencil_clear_value;
++      attachment.loadAction = MTLLoadActionClear;
++      attachment.clearStencil = stencil_clear_value;
+     }
+     if (ms_resolve_store) {
+-      pass.stencilAttachment.resolveTexture =
++      attachment.resolveTexture =
+           (__bridge id<MTLTexture>)depth_resolve;
+-      pass.stencilAttachment.stencilResolveFilter =
++      attachment.stencilResolveFilter =
+           MTLMultisampleStencilResolveFilterSample0;
+-      pass.stencilAttachment.storeAction = probe_store_resolve;
++      attachment.storeAction = probe_store_resolve;
+     } else {
+-      pass.stencilAttachment.storeAction = probe_store;
++      attachment.storeAction = probe_store;
+     }
+   }
+   if (!depth && primary_color_target && dummy_depth_pass_) {
+@@ -4490,6 +4493,9 @@
+   {
+     // The Load + Store set this pass binds (scratch DontCare attachments of
+     // memexport and dummy-depth passes move no tile traffic and are excluded).
++    // Coverage determines encoder reuse. Reading back Metal texture
++    // properties for traffic accounting is only needed by the census.
++    const bool census = PassCensusEnabled();
+     uint32_t bound = 0;
+     uint64_t attachment_bytes[metal::kMetalPassAttachmentCount] = {};
+     for (uint32_t i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
+@@ -4497,29 +4503,37 @@
+         continue;
+       }
+       bound |= metal::MetalPassColorAttachmentBit(i);
+-      id<MTLTexture> t = (__bridge id<MTLTexture>)color_targets[i];
+-      attachment_bytes[metal::kMetalPassAttachmentColorShift + i] =
+-          uint64_t(t.width) * t.height * t.sampleCount *
+-          AttachmentBytesPerPixel(t.pixelFormat);
++      if (census) {
++        id<MTLTexture> t = (__bridge id<MTLTexture>)color_targets[i];
++        attachment_bytes[metal::kMetalPassAttachmentColorShift + i] =
++            uint64_t(t.width) * t.height * t.sampleCount *
++            AttachmentBytesPerPixel(t.pixelFormat);
++      }
+     }
+     if (depth) {
+-      id<MTLTexture> t = (__bridge id<MTLTexture>)depth;
+-      uint64_t pixels = uint64_t(t.width) * t.height * t.sampleCount;
+       if (bind_depth_plane) {
+         bound |= metal::kMetalPassAttachmentDepth;
+-        attachment_bytes[0] = pixels * AttachmentBytesPerPixel(t.pixelFormat);
+       }
+       if (bind_stencil_plane) {
+         bound |= metal::kMetalPassAttachmentStencil;
+-        attachment_bytes[1] = pixels;  // the stencil plane
+       }
++      if (census) {
++        id<MTLTexture> t = (__bridge id<MTLTexture>)depth;
++        uint64_t pixels = uint64_t(t.width) * t.height * t.sampleCount;
++        if (bind_depth_plane) {
++          attachment_bytes[0] = pixels * AttachmentBytesPerPixel(t.pixelFormat);
++        }
++        if (bind_stencil_plane) {
++          attachment_bytes[1] = pixels;
++        }
++      }
+     }
+     encoder_bound_attachments_ = bound;
+     encoder_pass_signature_ = pending_pass_signature_;
+     encoder_depth_stencil_state_ = nullptr;
+     encoder_stencil_ref_front_ = encoder_stencil_ref_back_ = ~0u;
+     ResetEncoderDedupe();
+-    if (PassCensusEnabled()) {
++    if (census) {
+       pass_census_.BeginPass(want_key, bound, attachment_bytes);
+     }
+   }
