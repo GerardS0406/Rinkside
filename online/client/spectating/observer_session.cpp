@@ -212,6 +212,7 @@ void NoteBehind(uint32_t ticks) {
 
 // C9.
 bool Active() { return On(); }
+uint32_t BehindTicks() { return On() ? g_behind.load(std::memory_order_relaxed) : 0; }
 int CatchUpSecondsLeft() { return On() ? g_left.load(std::memory_order_relaxed) : -1; }
 int DelaySeconds() { return On() ? g_delay.load(std::memory_order_relaxed) : -1; }
 int WatchersOnThisGame() { return g_watchers.load(std::memory_order_relaxed); }

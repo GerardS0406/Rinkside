@@ -45,6 +45,9 @@ bool SendJoinReady();
 bool SendSeatRequest(const std::string& seat);
 // Real seconds until the replay reaches live play at its measured speed; -1: not known yet.
 int CatchUpSecondsLeft();
+// The newest relay tick this copy knows of, and how many ticks its sim is behind it.
+uint32_t LiveTick();
+uint32_t BehindTicks();
 int DelaySeconds();
 // Leaves the game by a stock path, then the role resets (observer_session.cpp).
 void RequestLeave();

@@ -26,6 +26,7 @@
 // time in us and whether it was live play (sim_pass.h): not state, digest_compare skips them.
 // A body whose vtable is not a trajectory's (or a null object) hashes as a 0 marker.
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -85,14 +86,16 @@ const std::vector<uint32_t> g_dump_objects = [] {
       const unsigned long n = std::strtoul(p, &end, 10);
       if (end == p) break;
       if (n < 40) out.push_back(uint32_t(n));
-      p = *end ? end + 1 : end;
+      p = *end ? end + 1 : end;  // any separator
     }
   return out;
 }();
 FILE* g_dump = nullptr;
+std::atomic<int> g_dump_soon{0};  // ticks still to dump whatever their number (DumpSoon)
 
 void DumpObjects(uint8_t* base, uint32_t stream_index, uint32_t sub) {
-  if (g_dump_objects.empty() || stream_index % 32 != 0 || sub != 0) return;
+  const bool soon = g_dump_soon.load() > 0 && g_dump_soon.fetch_sub(1) > 0;
+  if (g_dump_objects.empty() || (stream_index % 32 != 0 && !soon) || sub != 0) return;
   if (!g_dump && !(g_dump = std::fopen(fmt::format("probe_dump_{}.bin", _getpid()).c_str(), "wb"))) return;
   auto block = [&](uint32_t tag, uint32_t va, uint32_t n) {
     if (!Guest(va, n)) return;
@@ -111,6 +114,8 @@ void DumpObjects(uint8_t* base, uint32_t stream_index, uint32_t sub) {
 }  // namespace
 
 namespace nhl::probe {
+
+void DumpSoon(int ticks) { g_dump_soon.store(ticks); }
 
 void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bool live) {
   auto bytes = [&](Fnv& f, uint32_t va, uint32_t n) {

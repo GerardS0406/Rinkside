@@ -1,0 +1,57 @@
+// Mid-match join: a player leaves (the stock drop handler sub_831423E0). It gives the skater the
+// leaver held his roster ratings back (sub_83325438: speed, shooting, ... at object +0x4D8) and
+// finds him by a lookup of the leaver's user record (team, lineup slot) in the setup at
+// 0x83C172E0. That table is each copy's own and a join does not reach it:
+//  - a joiner's own record there still says team 0, slot 0, so when the home centre left, his
+//    copy gave its skater 0 other ratings and left the centre's as they were: out of step a few
+//    ticks into the next play (run w4 2026-12-21);
+//  - a joiner who leaves has no record on any copy, so every copy read guest address 0 as one and
+//    gave the team's skater 0 the ratings of a created player who does not exist.
+// The lineup is the same on every copy, so once anyone has joined, and on every spectator's copy,
+// the lookup answers from it while a player is being dropped.
+#include <cstdint>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/types.h>
+
+#include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/midjoin.h"
+#include "online/client/spectating/observer.h"
+
+REX_EXTERN(__imp__sub_8313DFB8);
+
+namespace {
+
+constexpr uint32_t kGameData = 0x83BFE99C;  // u32: gd (+0x68 / +0x6C the lineups)
+constexpr uint32_t kEntry = 48, kHeld = 0x28;
+constexpr uint32_t kUserOwner = 100, kUserHeld = 108;
+bool g_dropping = false;  // sim thread
+
+}  // namespace
+
+namespace nhl::midjoin {
+
+void Dropping(bool on) { g_dropping = on; }
+
+}  // namespace nhl::midjoin
+
+// The user record of (r4 team, r5 lineup slot), 0 when there is none.
+extern "C" REX_FUNC(sub_8313DFB8) {
+  const uint32_t team = ctx.r4.u32, slot = ctx.r5.u32, gd = REX_LOAD_U32(kGameData);
+  __imp__sub_8313DFB8(ctx, base);
+  if (!g_dropping || !gd || team > 1 || slot > 5) return;
+  const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team);
+  if (!lineup) return;
+  const uint32_t held = REX_LOAD_U32(lineup + kEntry * slot + kHeld), user = ctx.r3.u32;
+  const bool own_table = !nhl::observer::On() && !nhl::midjoin::AnyJoined();
+  REXLOG_INFO("[midjoin] leaver at team {} entry {}: holds {}, user record {:08X} (owner {}, holds {}){}", team, slot,
+              int32_t(held), user, user ? int32_t(REX_LOAD_U32(user + kUserOwner)) : 0,
+              user ? int32_t(REX_LOAD_U32(user + kUserHeld)) : 0, own_table ? "" : ": the lineup's");
+  if (own_table) return;
+  // The handler reads the two words straight after the call: a record below its stack frame does.
+  const uint32_t record = (ctx.r1.u32 - 0x400) & ~0xFu;
+  REX_STORE_U32(record + kUserOwner, 1);  // 0 is this copy's own user
+  REX_STORE_U32(record + kUserHeld, held);
+  ctx.r3.u64 = record;
+}

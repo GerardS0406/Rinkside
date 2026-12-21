@@ -383,6 +383,10 @@ bool ApplyFrame(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
+}  // namespace
+uint32_t nhl::observer::LiveTick() { return g_live.load(std::memory_order_relaxed); }
+namespace {
+
 uint32_t QueuedRecords(uint8_t* base, uint32_t ocuq) { return REX_LOAD_U32(ocuq + kOcuqFrames) / 2; }
 
 // C3b: hands over the stream's lobby messages up to relay tick `sim` (all of them with

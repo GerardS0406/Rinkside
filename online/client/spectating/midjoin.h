@@ -40,6 +40,8 @@ bool Playing();
 int OwnTeam();
 // A joiner entered this match (on any copy: the players' too). Reset with the match.
 bool AnyJoined();
+// The stock drop handler is running (midjoin_leave.cpp).
+void Dropping(bool on);
 // The joiner's copy, just after the hand-over, still has a timed EASHL screen up (an intermission's
 // Coach Feedback, left open while it spectated): its pad gets A taps until it closes (input_block.cpp).
 bool CloseLeftoverScreen();

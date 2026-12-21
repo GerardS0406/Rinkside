@@ -32,6 +32,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/diagnostics/probe.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer_modes.h"
 #include "online/client/network/online.h"
@@ -106,12 +107,12 @@ extern "C" REX_FUNC(sub_832170E0) {
 extern "C" REX_FUNC(sub_831423E0) {
   const uint32_t gd = REX_LOAD_U32(kGameData);
   nhl::midjoin::Dump(base, "before drop");
-  if (!Aliased() || !gd) {
-    __imp__sub_831423E0(ctx, base);
-    nhl::midjoin::Dump(base, "after drop");
-    return;
-  }
-  WithFreeIndex(base, gd, [&] { __imp__sub_831423E0(ctx, base); });
+  nhl::probe::DumpSoon(300);
+  nhl::midjoin::Dropping(true);
+  if (!Aliased() || !gd) __imp__sub_831423E0(ctx, base);
+  else WithFreeIndex(base, gd, [&] { __imp__sub_831423E0(ctx, base); });
+  nhl::midjoin::Dropping(false);
+  nhl::midjoin::Dump(base, "after drop");
 }
 
 // Flag test (r3 flag block, r4 slot, r5 mask): true if the slot's flags carry the mask.
