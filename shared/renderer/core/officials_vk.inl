@@ -453,14 +453,13 @@ struct NhlVkCommandProcessor::Officials {
       const float high = half ? 0.f : p.raised;
       const float point = half ? 0.f : p.point;
       const float gesture = std::min(1.f, p.wave + high + point);
-      // Raise in front of the shoulder before extending overhead. Swing
-      // out as well as forward so the sleeve never flips against the chest.
+      // Build the arm in its lowered frame. Unbend the elbow there, then
+      // lift the entire chain about one transverse axis at the shoulder.
       const float bend_elbow = half ? 0.f : p.windup;
       const float brace = tuck * (1.f - gesture);
-      const float lift = .04f * high + 1.14f * point + .54f * bend_elbow - .34f * brace;
-      const float arm_angle = .14f + 2.86f * high + 1.43f * p.wave - .14f * point + .15f * brace;
-      Joint shoulder_turn = Joint::roll(side * arm_angle).then(Joint::pitch(-lift));
-      if (high > 0) shoulder_turn = Joint::pitch(-2.9f * high * (1.f - high)).then(shoulder_turn);
+      const float lift = 1.14f * point + .54f * bend_elbow - .34f * brace;
+      const float arm_angle = .14f + 1.43f * p.wave - .14f * point + .15f * brace;
+      const Joint shoulder_turn = Joint::roll(side * arm_angle).then(Joint::pitch(-lift));
       const Joint rest = Joint::roll(-side * .892f).then(Joint::pitch(.27f));
       Joint upper = rest.then(Joint::pitch(.08f - .16f * gesture)).then(shoulder_turn);
       // Fingers run along +Z in the bind pose. Both thumbs face forward
@@ -470,19 +469,19 @@ struct NhlVkCommandProcessor::Officials {
       // down in line with the upper arm. Keep the thumb on top throughout.
       const float flex = .35f - .27f * gesture + .58f * drive * (1.f - gesture) + 1.38f * bend_elbow;
       const Joint forearm = grip.then(Joint::pitch(-flex)).then(shoulder_turn);
-      // The sleeve and hand have different bind rotations. Keep the
-      // forearm stripes aligned with the band and the raised palm inward.
-      const Joint turn = Joint::roll(1.12f * point + 3.79f * high);
-      const Joint cuff = Joint::roll(.78f * point + 4.51f * high);
+      // These are bind corrections, constant from rest through arm-up.
+      // The washout, goal point and board brace have their own grips.
+      const float neutral = side * (1.f - std::max({p.wave, point, brace}));
+      upper = Joint::twist(elbow - shoulder, -.54f * neutral).then(upper);
+      const Joint turn = Joint::roll(1.12f * point + .65f * neutral);
+      const Joint cuff = Joint::roll(.78f * point + 1.37f * neutral);
       Joint lower = Joint::aim(wrist - elbow, {0, 0, 1}).then(cuff).then(forearm);
       Joint hand = turn.then(forearm).then(Joint::pitch(-.25f * point));
-      // Elevate the clavicle at the sternum and externally rotate the
-      // humerus as the arm rises. Pitch alone folds the sleeve onto the chest.
+      // Share the lift with the collar so the jersey has room to fold.
       Joint collar = torso;
       if (high > 0) {
         const Vec sternum{.022f, 1.610f, .050f};
-        collar = Joint::roll(.30f * high).anchor(sternum, sternum).then(torso);
-        upper = Joint::twist(elbow - shoulder, 2.60f * high).then(upper);
+        collar = Joint::pitch(-1.35f * high).then(Joint::roll(.30f * high)).anchor(sternum, sternum).then(torso);
       }
       const bool articulated = point > 0 || high > 0;
       Vec pivot = collar.apply(shoulder);
@@ -496,25 +495,26 @@ struct NhlVkCommandProcessor::Officials {
         lower = lower.rotation_toward(motion(arm + 2), follow);
         hand = hand.rotation_toward(motion(arm + 5), follow);
       }
+      if (high > 0) {
+        const Joint raise = Joint::pitch(-3.02f * high);
+        upper = upper.then(raise);
+        lower = lower.then(raise);
+        hand = hand.then(raise);
+      }
       upper = upper.anchor(shoulder, pivot);
       lower = lower.anchor(elbow, upper.apply(elbow));
       hand = hand.anchor(wrist, lower.apply(wrist));
       pose(arm - 1, arm - 1, collar);
-      // The skin has roll helpers along each sleeve. The elbow follows
-      // the hinge alone, then the cuff turns progressively with the hand.
-      const Vec humerus = elbow - shoulder, radius = wrist - elbow;
-      Joint cap = collar.then(Joint::aim(collar.rotate(humerus), upper.rotate(humerus)));
-      // Carry the inner mesh panel toward the head without rolling the
-      // palm with it. Share the rotation with the shoulder seam.
-      if (high > 0) cap = Joint::twist(humerus, 1.65f * high).then(cap);
+      // The shoulder seam rides with the upper sleeve. The forearm's
+      // helper bones share the same hinge and wrist axis.
+      const Vec radius = wrist - elbow;
       const Joint hinge = upper.then(Joint::aim(upper.rotate(radius), lower.rotate(radius)));
       // Both rotations agree on the elbow-to-wrist axis. Halve the
       // roll in the perpendicular plane to keep the entire seam on axis.
       const Vec seam = radius.cross({0, 1, 0});
       const Vec start = hinge.rotate(seam), end = lower.rotate(seam);
       const Joint middle = hinge.then(Joint::aim(start, start + end));
-      pose(arm, arm, upper, articulated);
-      pose(arm + 1, arm + 1, cap.anchor(shoulder, pivot), articulated);
+      pose(arm, arm + 1, upper, articulated);
       pose(arm + 2, arm + 2, lower, articulated);
       pose(arm + 3, arm + 3, hinge.anchor(elbow, upper.apply(elbow)), articulated);
       pose(arm + 4, arm + 4, middle.anchor(elbow, upper.apply(elbow)), articulated);
