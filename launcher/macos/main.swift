@@ -390,8 +390,12 @@ do {
     // gpu.vsync selects the guest vblank clock. Use the fast clock only with an
     // explicit offline limit or Uncapped. CAMetalLayer handles display V-Sync.
     let fastClock = offline && (cap == -1 || (30...240).contains(cap))
-    // Two guest refresh ticks per replay frame, as in the 60 fps game setting.
-    let graphics = ["SDL_VIDEO_MAC_FULLSCREEN_SPACES": display == "1" ? "0" : "1",
+    // Match one guest mix period per SDL pull at 48 kHz. Large pulls
+    // wake the guest mixer in bursts and can return silent intro blocks
+    // even when the output queue is full.
+    let defaults = ["SDL_AUDIO_DEVICE_SAMPLE_FRAMES": "256",
+                    "SDL_VIDEO_MAC_FULLSCREEN_SPACES": display == "1" ? "0" : "1",
+                    // Two guest refresh ticks per replay frame at 60 fps.
                     "REX_UI_VIDEO_MODE_REFRESH_RATE": "120", "XE_METAL_RESOLVE_COMMIT_MIN_DRAWS": "96",
                     "XE_METAL_RESOLVE_WATCH_SCOPE": "range", "XE_METAL_DEFER_RESOLVE_READBACK": "1",
                     "XE_METAL_ARCHIVE_SAVE_INTERVAL_S": "30"]
@@ -409,7 +413,7 @@ do {
         "--ui.video_mode_width=640", "--ui.video_mode_height=480"
     ]
     if let session = onlineSession {
-        var environment = env.merging(graphics) { existing, _ in existing }
+        var environment = env.merging(defaults) { existing, _ in existing }
         for key in environment.keys where key.hasPrefix("NHL_NETPLAY") || key.hasPrefix("NHL_ONLINE") {
             environment.removeValue(forKey: key)
         }
@@ -431,7 +435,7 @@ do {
         child.currentDirectoryURL = profile
         try CommunityBridge(service: session.service, token: session.account.token).run(child)
     }
-    for (key, value) in graphics { setenv(key, value, 0) }
+    for (key, value) in defaults { setenv(key, value, 0) }
     var argv = args.map { strdup($0) } + [nil]
     execv(executable, &argv)
     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

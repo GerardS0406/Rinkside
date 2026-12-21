@@ -487,12 +487,35 @@ sign-in hooks to the storage profile. This lets enumeration and load find
 packages written under that account. Unnamed offline play keeps the SDK
 default. The display patch configures CAMetalLayer display sync and
 the final presentation rectangle independently of guest rendering.
+The shader patch reuses Metal libraries when the shader stage and translated
+DXBC match, even if the guest shader variants differ. Startup replay can
+still read the previous cache keys. For deferred draws the command processor
+prepares texture and sampler bindings, then the existing Metal workers finish
+conversion and pipeline creation. The encoder waits for the actual pipeline.
+Geometry emulation and memory exports keep their synchronous paths.
 Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
+
+To check a camera cut, compare the same Play Now matchup and presentation
+settings in a fresh offline profile and again in that profile after a clean
+exit. Let the intro play through the opening face-off. Check the timestamps of
+`IssueSwap` groups across the switch to the player camera. At a 60 FPS cap,
+60 submissions take about one second. Compare `msc_dup`, `stall_build_ms`,
+`deferred_wait_ms` and `async_skips` in `MetalShaderCensus`. The build counters
+alone do not measure the time between displayed frames.
+
+The Mac app requests 256 sample frames per SDL buffer, one guest mix period
+at 48 kHz. Pulling four periods together could leave isolated silent blocks
+in the intro music even with a full guest queue. This default applies to
+windowed, borderless and fullscreen play. For comparison, set
+`SDL_AUDIO_DEVICE_SAMPLE_FRAMES=1024` in the test process.
 
 For audio checks, set `NHL_AUDIO_STATS=1` in a local test process. Inspect
 `NHL audio:` during menus and gameplay, then `SDL playback pulls` after
 a clean exit. Those counters measure queue underruns and device timing.
-They cannot detect a stale decoded sample by themselves.
+CoreAudio can request two short buffers together. An interval above the
+threshold alone does not prove audio was lost. Listen to the intro and the
+arena audio, and check for isolated silent 256-frame blocks in a test capture
+if needed. A full queue cannot detect silence already present in the mix.
 
 The read-only rendering mount can supply same-size
 replacements to both file reads and mapped views for the arena art.
