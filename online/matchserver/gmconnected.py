@@ -1403,7 +1403,9 @@ class GmConnected:
     # unanswered, no trade ever went through. A waiver is the same shape (waiver/add, locString
     # TXT_UNICORN_WAIVER, the game posts it at the end of a tick): it goes into the mailbox of the
     # member the game named (the commissioner), of the type the game's own processtick lists
-    # (waiver_request). It was unhandled, so no waiver ever reached a mailbox.
+    # (waiver_request). It was unhandled, so no waiver ever reached a mailbox. A GM claims one with
+    # waiver/<id>/accept: a claim mail from him (waiver_accept), which the advance's waiver step carries
+    # out. It was unhandled, so no claim ever reached an advance (player report 2026-12-20).
     def trade_route(self, db, league, rest, q, b, me):
         if rest.endswith("/processtick"):
             if rest == "mailboxitem/processtick":
@@ -1433,6 +1435,27 @@ class GmConnected:
             log.info("gmc: league %d waiver mail %d from %s: %s", league, item["mailBoxItemId"],
                      me, item.get("metaData"))
             return 200, mail_answer(item)
+        m = re.fullmatch(r"waiver/(-?\d+)/accept", rest)
+        if m:
+            waiver = self.mail_by_id(db, league, int(m.group(1)))
+            if waiver is None or waiver.get("mailBoxItemType") != WAIVER_REQUEST:
+                log.info("gmc: league %d claim on waiver %s from %s: no such waiver", league, m.group(1), me)
+                return 404, {"error": "no such waiver"}
+            claimer = next((x for x in self.members(db, league) if x["personaid"] == me
+                            and x.get("role") != "pending" and isinstance(x.get("teamid"), int) and x["teamid"] >= 0), None)
+            if claimer is None:
+                log.info("gmc: league %d claim on waiver %s from %s refused: no team", league, m.group(1), me)
+                return 403, {"error": "no team"}
+            held = any(d.get("mailBoxItemType") == WAIVER_CLAIM and d.get("senderId") == claimer["id"]
+                       and d.get("metaData") == waiver.get("metaData") for d in self.docs(db, league, "mailBoxItem"))
+            if not held:
+                claim = self.new_mail(db, league, {
+                    "mailBoxItemId": -1, "locString": waiver.get("locString", ""), "senderType": "",
+                    "senderId": claimer["id"], "recipientType": "", "recipientId": claimer["id"], "status": "read",
+                    "metaData": waiver.get("metaData", "")}, me, WAIVER_CLAIM)
+                log.info("gmc: league %d waiver %s claimed by %s (team %s): claim %d", league, m.group(1), me,
+                         claimer.get("teamid"), claim["mailBoxItemId"])
+            return 200, {}
         m = re.fullmatch(r"trades/(-?\d+)/(accept|approve)", rest)
         if m:
             item = self.mail_by_id(db, league, int(m.group(1)))
@@ -1516,8 +1539,9 @@ class GmConnected:
         """What of the league's one mailbox is the asker's: a join request is the commissioner's; a trade offer
         is only its recipient's (it showed in every GM's mailbox, and its sender could accept it for the other
         GM); an accepted or processed one, its two GMs' and the commissioner's (who may turn it down before the
-        advance carries it out); one he turned down, its two GMs'; a waiver, the member it names and the
-        commissioner (it showed in every GM's mailbox); a free agent's answer, the GM of the team that made the offer
+        advance carries it out); one he turned down, its two GMs'; a waiver, everyone's (any GM may claim it;
+        the game names member 1 for every waiver); a claim, its sender's and the commissioner's (whose game runs
+        the advance); a free agent's answer, the GM of the team that made the offer
         (a CPU team's, the commissioner); a trade the league or a GM turned down, the member it names, else the
         other team's GM. Everything else is everyone's."""
         out = []
@@ -1543,10 +1567,8 @@ class GmConnected:
                 seen = me in gms or (not gms and commish)
             elif kind in TRADE_TURNED_DOWN:  # the member it names, else the other team's GM (a decline names -1)
                 seen = me in self.trade_recipients(db, league, d)
-            elif kind == WAIVER_REQUEST:
-                to = d.get("recipientId")
-                seen = commish or any(x["personaid"] == me and to in (x.get("id"), x.get("personaid"))
-                                      for x in self.members(db, league) if x.get("role") != "pending")
+            elif kind == WAIVER_CLAIM:
+                seen = commish or me == self.sender(db, league, d)
             else:
                 seen = True
             if seen:
@@ -1602,7 +1624,20 @@ class GmConnected:
     def process_mail(self, db, league, kinds):
         """mailboxitem/processtick: the accepted trades become trade_accept (the advance lists those and
         moves the players). Contract offers need nothing: the advance decides them, signs the player
-        and marks his free agent record signed (availableStatus 0) itself."""
+        and marks his free agent record signed (availableStatus 0) itself.
+
+        The advance's waiver step (each day of it) lists the waivers and the claims, moves each claimed player,
+        then asks this with both types (sub_83170E78): a claim kept would be carried out again the next day. The
+        waivers stay: the game deletes one itself once its player has left the team."""
+        if WAIVER_CLAIM in kinds:
+            mail = self.doc_map(db, league, "mailBoxItem")
+            gone = [k for k, d in mail.items() if d.get("mailBoxItemType") == WAIVER_CLAIM]
+            db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'mailBoxItem' AND key = ?",
+                           [(league, k) for k in gone])
+            for k in gone:
+                del mail[k]
+            if gone:
+                log.info("gmc: league %d %d waiver claims processed", league, len(gone))
         if TRADE_ACCEPTED not in kinds:
             return
         done = [dict(d, mailBoxItemType=TRADE_DONE) for d in self.docs(db, league, "mailBoxItem")
@@ -2422,6 +2457,9 @@ TRADE_TURNED_DOWN = ("trade_league_reject", "trade_gm_reject")
 HEALTHY_INJURY = ("imsInjuryStatus", "injurySeverity", "imsInjuryStatusEndDate", "injuryDate", "injuryOrigDays",
                   "injurylongterm", "injuryDaysLeft", "isInjuryPlayable", "injuryDailyMinutes")
 WAIVER_REQUEST = "waiver_request"
+# a GM's claim on a waiver (waiver/<id>/accept): the advance's waiver step moves the player to the team of the
+# member in senderId (sub_83173BD0 matches it to member/list?role=gm)
+WAIVER_CLAIM = "waiver_accept"
 GAME_YEAR_BASE = 1900       # a record's years count from 1900 (the game adds it when it reads one)
 # A player's years as the game's records keep them (years since 1900; -1 = none). The game adds 1900 to these
 # when it reads a player (sub_831D0FF8) and takes it off when it writes one (sub_831E0800); a template made

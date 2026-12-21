@@ -157,7 +157,7 @@ fixes (`fix_years`, `fix_free_agents`, `fix_free_agent_kinds`, recorded in table
 | `team/<org>/players` | `org_page` |
 | `player/...` | `player_route` |
 | `stats/...`, `.../boxscore/...` | `stats_route` |
-| `trades/...`, `waiver/add`, `*/processtick` | `trade_route` |
+| `trades/...`, `waiver/add`, `waiver/<id>/accept`, `*/processtick` | `trade_route` |
 | `fa/list` | `free_agents` |
 | `mailboxitem/<id>/delete` | delete exactly one mail item by `mailBoxItemId` |
 | everything else | `collection_route` (generic) |
@@ -505,7 +505,7 @@ filters (sub_83139248, sub_83139FB0) and does not match the recipient itself, so
 recipients (`trade_recipients`: the member whose `id` (or persona) is `recipientId`, else the GMs of the other teams in
 `metaData`); an accepted or processed one (`trade_gm_accept`, `trade_accept`) to its two GMs and the commissioner; one
 the commissioner turned down (`trade_commish_reject`, the game's own type, TXT_TRADE_COMMISH_REJECT) to its two GMs;
-a waiver to the member it names and the commissioner; a join request to the commissioner; a free agent's answer
+a waiver to every member (any GM may claim it); a GM's claim (`waiver_accept`) to its sender and the commissioner; a join request to the commissioner; a free agent's answer
 (`fa_offer_accept`, `fa_offer_reject`, posted by the advance: the game names member 1 for every team) to the GM of
 the team in its `offerteamid`, a CPU team's to the commissioner; a trade the league or a GM turned down
 (`trade_league_reject`, `trade_gm_reject`) to its `trade_recipients` (the member it names; a GM's decline names -1,
@@ -546,7 +546,33 @@ invalid.
 A waiver is a mail item of the same shape (`waiver/add`, `locString` `TXT_UNICORN_WAIVER`, the game posts it at the
 end of a tick, `?endoftick=true`): it goes into the mailbox of the member the game names (the commissioner, `id` 1 in
 every league), of the type the game's own `processtick` lists (`waiver_request`). It was unhandled, so no waiver ever
-reached a mailbox. It is listed only to that member and the commissioner (it showed in every GM's mailbox).
+reached a mailbox. It is listed to every member: the game names member 1 for every waiver, and any GM may claim it.
+From 2026-12-12 to 2026-12-20 it was listed only to the commissioner, so no other GM could claim one.
+
+A GM claims a waiver with `waiver/<id>/accept` (empty body). It was unhandled, so claimed players stayed on their
+teams (player report 2026-12-20; four claims in the prod log that day, each `gmc: unhandled waiver/<id>/accept`). The
+service now stores a claim: a `waiver_accept` mail (the game's own type, mailbox type 8) with `senderId` and
+`recipientId` = the claimer's member id, the waiver's `locString` and `metaData`, status `read`; one per member and
+waiver. A claim on no waiver is 404, from a member without a team 403.
+
+What the advance does with them (RE 2026-12-20, from a `NHL_DUMP_IMAGE` dump):
+- The advance's waiver step (`Tick - waivers`, sub_831746E0 calls sub_83174250) runs on every day of the advance
+  (one advance is about 14 days). It lists `waiver_request` and `waiver_accept` mail (sub_83139FB0).
+- sub_83173A48 keeps each waiver whose player (`metaData` playerid, mail offset +108) is still on the waiving team
+  (+104). For a waiver whose player has left that team it sends `mailboxitem/<id>/delete` (sub_83127BB8).
+- sub_83173BD0 lists `member/list?role=gm` and matches each claim's `senderId` (+24) to a member's id. It adds that
+  member's team to the waiver's claims. A claim on no kept waiver makes a waiver of its own.
+- sub_83170DA0 moves each player (WaiverBrain), then sub_83170E78 posts `mailboxitem/processtick` with both types.
+  The service then drops every `waiver_accept`, because a claim kept would be carried out again the next day. It
+  leaves the waivers, which the game deletes itself as above.
+- Mail field offsets (parser sub_8320DFC0): +0 `mailBoxItemId`, +4 `locString`, +24 `senderId`, +32 `recipientId`,
+  +136 `mailBoxItemType`, +152 `senderType`, +168 `recipientType`. Mail type table at 0x83A871E0 (0 any, 7
+  `waiver_request`, 8 `waiver_accept`, 12 `trade_gm_accept`), role table at 0x83A75D40 (2 = `gm`).
+- Waivers the game posts during an advance are processed by the next day's step, so GMs can claim only waivers
+  posted on its last day. That is the game's own design.
+
+Checked by the harness checks `gmc.waiver_recipients` and `gmc.waiver_claim` (both fail on the old server). No in-game
+rig run yet: the claim's path into the advance is from RE, not seen in a game.
 
 ### 1.15 Members, roles, invites
 
