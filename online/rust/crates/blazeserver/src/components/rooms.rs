@@ -412,10 +412,6 @@ fn leave(srv: &Server, r: &mut Rooms, id: u32, p: &Arc<Player>, kicked: bool, tp
         if kicked { "kicked" } else { "left" }, room.members.len());
     // The others hear it from sync, if they had them as a row.
     let own_left = RoomMemberRemoved { room_id: id, user_id: p.user.blaze_id };
-    let own_first = std::env::var("RINKSIDE_TEST_LEFT_FIRST").is_ok_and(|v| v == "1");
-    if own_first {
-        later(vec![p.clone()], N_MEMBER_LEFT, own_left.clone());
-    }
     if room.data.is_user_created && room.members.is_empty() {
         log_info!("RoomsComponent", "room {id} \"{}\" closed (empty)", room.data.name.as_deref().unwrap_or(""));
         if let Some(pw) = r.rooms.remove(&id).and_then(|x| x.data.password).filter(|p| !p.is_empty()) {
@@ -438,9 +434,7 @@ fn leave(srv: &Server, r: &mut Rooms, id: u32, p: &Arc<Player>, kicked: bool, tp
     }
     sync(r, id, gs);
     population_changed(srv, r, tp);
-    if !own_first {
-        later(vec![p.clone()], N_MEMBER_LEFT, own_left);
-    }
+    later(vec![p.clone()], N_MEMBER_LEFT, own_left);
 }
 
 /// A player in a room is in no other: joining one leaves the last.
@@ -474,10 +468,15 @@ fn join(srv: &Server, r: &mut Rooms, id: u32, me: &Arc<Player>, tp: &HashSet<i64
     sync(r, id, gs);
     population_changed(srv, r, tp);
     let room = &r.rooms[&id];
+    // The game is in the room once it has heard of as many members as this answer counts: with more
+    // than it is shown (one row a game), it gave up after 20 s ("the room you attempted to enter is
+    // no longer available") and refused every later try.
+    let mut room_data = snapshot(srv, room, None);
+    room_data.population = 1 + r.shown.get(&id).and_then(|v| v.get(&me.user.blaze_id)).map_or(0, |v| v.len()) as u32;
     Ok(JoinRoomResponse {
         view_data: view(srv, r),
         category_data: r.categories[&room.data.category_id].clone(),
-        room_data: snapshot(srv, room, None),
+        room_data,
         member_data: member,
         failed_criteria: s(""),
         map_version: 1,

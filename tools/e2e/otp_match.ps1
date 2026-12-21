@@ -93,10 +93,13 @@
 #   -JoinerMenu        with -WatchAt: Player3 joins from its spectator controls (BACK, RIGHT to Home RW, A;
 #                      screenshots p3_jm_*) 10 s after its copy plays live, and once it plays, opens
 #                      the player pause menu and walks its items (screenshots p3_pm_*)
-#   -RoomReentry       Player3 leaves the Team Play Lobby room for the main menu and enters it again,
-#                      four times, with Player1 and Player2 staying in it; the run fails if a
-#                      screen other than the room comes up. -Env RINKSIDE_TEST_LEFT_FIRST=1 has
-#                      Blaze send the leaver's messages in the order that broke it (2026-12-20)
+#   -RoomReentry       Player3 leaves the Team Play Lobby room and enters it again, by the main menu,
+#                      straight from the room list and with A pressed twice, with Player1 and
+#                      Player2 staying in it; the run fails if it does not get in or a popup comes up.
+#   -RoomWays "<w>,.." with -RoomReentry: the ways in, in order: first [<ms>] (from the main menu, the
+#                      first entry), menu, list, double <ms>, menu double <ms> (A twice, <ms> apart)
+#   -RoomFormed        with -RoomReentry: Player3 first enters once Player1 and Player2 share a
+#                      session, as in the 2026-12-20 "room is no longer available" report
 #   -RoomCount         Player3 waits in the Team Play Lobby room while Player1 creates its lobby and
 #                      Player2 joins it: Player3 must see one row, Player1's, labelled 1/12 then 2/12
 #                      (Blaze's "band" lines). Window shots p3_win_count_one / p3_win_count_two.
@@ -118,6 +121,8 @@
 #   -ColdJoin          with -JoinSeat: Player3's game is closed when Join is pressed for it (as
 #                      the launcher's Join with no game running), then started; it must take the
 #                      join once signed in.
+#   -SecondJoinDelay <s> with -SecondJoinLate: that many seconds after Player3 plays (default 0)
+#   -Player2QuitAt <s> with a mid-match join: Player2's game is killed that many seconds into play
 #   -SecondJoinLate    with -SecondJoiner: Player4 presses Join only once Player3 plays (its copy
 #                      then starts from a checkpoint with Player3 in the match).
 #   -SecondJoiner <seat> with -JoinSeat: a fourth copy (Player4) presses Join for <seat> at the same
@@ -181,6 +186,8 @@ param(
     [switch]$JoinFromLobby,
     [switch]$RoomCount,
     [switch]$RoomReentry,
+    [string]$RoomWays = "",
+    [switch]$RoomFormed,
     [string]$ChooseSeat = "H:RW",
     [string]$JoinSeat = "",
     [string]$JoinPassword = "",
@@ -770,6 +777,42 @@ function ToRoom([int[]]$who) {
     if ($Versus) { Press $who "UP" "RoomListScreen\] localEventHandler_Navigating: keyCode = 38," }
     Go "in the room" $who @("shot p_04_rooms", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
 }
+# Player3 goes in and out of the room (-RoomReentry), one -RoomWays entry each.
+function ReenterRoom([int]$entered) {
+    # Ways in: "menu" (out to the main menu, Lobby again), "list" (back one screen, A on the
+    # same row), "double" (as "list", A pressed twice).
+    $first = $entered; $i = 0
+    $ways = if ($RoomWays) { $RoomWays -split "," } else { "menu", "list", "double 300", "menu double 100", "menu double 300", "menu double 500", "list", "menu" }
+    foreach ($way in $ways) {
+        $i++
+        $joins = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player3: joinRoom").Count
+        Pause 2
+        $from = LogSize 3
+        if ($way -like "first*") {
+            # From the main menu, where Player3 has waited: Lobby, then A (twice, <N> ms apart).
+            Send 3 (@("Y", "wait 2500", "DOWN", "wait 600", "A 80") + $(if ($way -match "(\d+)") { @("wait $($Matches[1])", "A 80") }))
+            Pause 9
+        } elseif ($way -eq "menu") {
+            Send 3 @("B", "wait 3000", "B", "wait 3000")
+            Pause 7
+            try { ToRoom 3 } catch { Say "$_" }
+        } elseif ($way -like "menu double*") {
+            Send 3 @("B", "wait 3000", "B", "wait 3000", "Y", "wait 2500", "A 80", "wait $($way.Split(' ')[2])", "A 80")
+            Pause 15
+        } else {
+            Send 3 (@("B", "wait 2500", "A 80") + $(if ($way -like "double*") { @("wait $($way.Split(' ')[1])", "A 80") }))
+            Pause 7
+        }
+        Send 3 @("shot p_re_$i")
+        WindowShot 3 "reentry_$i"
+        $in = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player3: joinRoom").Count -gt $joins
+        $popup = (LogFrom 3 $from) -match "Flow popup change: true|showBasic"
+        Say "way $i ($way): entered $in, popup $popup"
+        if ($in -and -not $popup) { $entered++ }
+        if ($popup) { Send 3 @("A", "wait 1000") }
+    }
+    Verdict "Player3 entered the room every time" ($entered -eq $ways.Count + $first) "$entered of $($ways.Count + $first)"
+}
 # Steers Player $n's position chooser to $seat ("H:RW") by its "[seat] choosing <seat>" lines: LEFT /
 # RIGHT to the away / home team, DOWN through that team's open positions; then a shot ($tag) and A.
 # True when it reached $seat (else A takes whatever is chosen).
@@ -1212,24 +1255,11 @@ try {
                 return
             }
         } else {
-        if ($SessionGrid -or $RoomCount) { ToRoom 1, 2, 3 } else { ToRoom 1, 2 }
+        if ($SessionGrid -or $RoomCount) { ToRoom (@(1, 2) + $(if (-not $RoomFormed) { 3 })) } else { ToRoom 1, 2 }
         }
         Until "both in the room (Blaze)" 10 { (Blaze "Player1: (joinRoom|createRoom)") -and (Blaze "Player2: joinRoom") }
         InviteKey "room" $false
-        if ($RoomReentry) {
-            $entered = 1
-            foreach ($i in 1..4) {
-                $joins = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player3: joinRoom").Count
-                Pause 2
-                Send 3 @("B", "wait 3000", "shot p_re_$($i)_a", "B", "wait 3000", "shot p_re_$($i)_b")
-                Pause 8
-                try { ToRoom 3 } catch { WindowShot 3 "reentry_$i"; Say "entry $($i + 1): $_"; break }
-                if (@(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player3: joinRoom").Count -le $joins) { Say "entry $($i + 1): no joinRoom reached Blaze"; break }
-                $entered++
-            }
-            Verdict "Player3 entered the room every time" ($entered -eq 5) "$entered of 5"
-            $ok = $true; Say "done (room re-entry)"; return
-        }
+        if ($RoomReentry -and -not $RoomFormed) { ReenterRoom 1; $ok = $true; Say "done (room re-entry)"; return }
         WindowShot 2 "empty_sessions"
         Go "Player1's create session screen" 1 @("shot p_05_room", "X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
         Send 1 @("A")                  # Create Session (defaults: Unranked)
@@ -1252,7 +1282,7 @@ try {
     if ($RoomCount) {
         Until "Player1's lobby labelled 1/12" 15 { Blaze "game \d+ band '5v5  1/12'" }
         Pause 2
-        WindowShot 3 "count_one"
+        if (-not $RoomFormed) { WindowShot 3 "count_one" }
     }
     if ($SessionGrid) {
         Go "second host in session settings" 3 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
@@ -1292,8 +1322,9 @@ try {
     if ($RoomCount) {
         Until "Player1's lobby labelled 2/12" 15 { Blaze "game \d+ band '5v5  2/12'" }
         Pause 2
-        WindowShot 3 "count_two"
+        if (-not $RoomFormed) { WindowShot 3 "count_two" }
     }
+    if ($RoomFormed) { ReenterRoom 0; $ok = $true; Say "done (room re-entry)"; return }
     if ($SessionGrid) {
         Until "joined the selected 3v3 session" 25 {
             (LogFrom 2 0) -match "Skaters '3'[\s\S]*nhlsideselectscreen\.big[\s\S]*onAnimateInComplete"
@@ -1755,7 +1786,7 @@ try {
         Verdict "the quitter's position $JoinSeat reopened in the lobby list" ($reopenedAt -ge 0) $(if ($reopenedAt -ge 0) { "at $([int]$reopenedAt) s" })
         Verdict "Player4 took the quitter's position $JoinSeat" ([bool](Blaze "player=@?Player4 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")) $joinAnswer4
     }
-    if ($RoomCount) {
+    if ($RoomCount -and -not $RoomReentry) {
         $first = [regex]::Match((Get-Content -Raw (Join-Path $repo "out\online-test\blaze\blaze.log")), "game (\d+) band '5v5  1/12'")
         $same = $first.Success -and (Blaze "game $($first.Groups[1].Value) band '5v5  2/12'")
         Verdict "Player1's lobby went from 1/12 to 2/12 as Player2 joined" $same
