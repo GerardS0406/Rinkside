@@ -32,6 +32,7 @@ struct NhlVkCommandProcessor::Officials {
     uint32_t data[kPoseBytes / 4];
   };
   officials::Crew crew;
+  uint64_t boxed = 0;
   uint32_t allocation = 0, page = 0, source = 0;
   uint32_t match = 0;
   uint64_t frame = ~0ull;
@@ -50,6 +51,7 @@ struct NhlVkCommandProcessor::Officials {
     newest = 0;
     std::fill(history.begin(), history.end(), Sample{});
     crew = {};
+    boxed = 0;
     sampled = 0;
     run.clear();
     for (auto& cycle : cycles) cycle.clear();
@@ -81,7 +83,7 @@ struct NhlVkCommandProcessor::Officials {
     return std::abs(p.x) < 16 && std::abs(p.z) < 34;
   }
 
-  bool scene(Scene& s) const {
+  bool scene(Scene& s) {
     s.phase = word(0x83C1D220);
     s.goals = scorer_banner::GoalSequence();
     s.seconds = word(0x83C876B0) & 65535;
@@ -102,6 +104,18 @@ struct NhlVkCommandProcessor::Officials {
     const bool enabled =
         rules && word(rules + 12) != 0 && read(0x83C952C8, entered, 2) && read(0x83C85EE0 + 112, warning, 2);
     s.penalty = read(skaters::kPenaltyBox + 2168, &pending, 1) && pending > 0 && pending <= 10;
+    // An immediate call can skip the pending byte between two frames.
+    // Read the box once per recorded tick, including coincidental minors.
+    if (s.tick != newest) {
+      uint8_t entries[40][48];
+      if (read(skaters::Penalty(0, 0), entries, sizeof(entries))) {
+        uint64_t current = 0;
+        for (unsigned i = 0; i < 40; i++)
+          if (entries[i][2]) current |= uint64_t{1} << i;
+        s.boxed = (current & ~boxed) != 0;
+        boxed = current;
+      }
+    }
     for (unsigned team = 0; team < 2; ++team) {
       const uint32_t club = word(0x83C1D26C + team * 4);
       if (!club) continue;
@@ -335,21 +349,32 @@ struct NhlVkCommandProcessor::Officials {
     const auto& cycle = cycles[dir];
     const float time = std::fmod(phase, float(std::max<size_t>(1, cycle.size())));
     const size_t frame_a = size_t(time);
-    const float weight = std::min(1.f, drive * 4.f) * (1.f - std::max({p.raised, p.wave, p.point, tuck}));
+    const Vec pelvis{0, 1.094f, 0};
+    const Vec centre{0, 1.035f - .09f * drive - .16f * tuck, 0};
+    // A referee raising his arm still pushes and glides. Keep the entire
+    // lower chain native. Carry the signal with the moving pelvis so the
+    // shirt and trousers meet throughout the blend.
+    const float signal = i < 2 ? p.raised : 0.f;
+    const float weight =
+        (stock || !cycle.empty())
+            ? std::min(1.f, drive * 4.f) * (1.f - std::max({i < 2 ? 0.f : p.raised, p.wave, p.point, tuck}))
+            : 0.f;
+    auto motion = [&](int n) {
+      if (cycle.empty()) return stock->bones[n];
+      const auto& a = cycle[frame_a].bones[n];
+      const auto& b = cycle[(frame_a + 1) % cycle.size()].bones[n];
+      Joint moving = a.blend(b, time - float(frame_a));
+      if (stock && p.native > 0) moving = moving.blend(stock->bones[n], p.native);
+      return moving;
+    };
+    Vec transfer{};
+    if (signal > 0 && weight > 0) transfer = (motion(0).apply(pelvis) - centre) * (weight * signal);
     auto pose = [&](int first, int last, const Joint& local) {
       for (int n = first; n <= last; ++n) {
-        Joint transform = local;
-        if (weight > 0) {
-          if (!cycle.empty()) {
-            const auto& a = cycle[frame_a].bones[n];
-            const auto& b = cycle[(frame_a + 1) % cycle.size()].bones[n];
-            Joint moving = a.blend(b, time - float(frame_a));
-            if (stock && p.native > 0) moving = moving.blend(stock->bones[n], p.native);
-            transform = local.blend(moving, weight);
-          } else if (stock) {
-            transform = local.blend(stock->bones[n], weight);
-          }
-        }
+        const bool upper = n >= 1 && n < 110;
+        const float blend = upper ? weight * (1.f - signal) : weight;
+        Joint transform = blend > 0 ? local.blend(motion(n), blend) : local;
+        if (upper) transform.offset = transform.offset + transfer;
         const Joint m = transform.then(world);
         const uint32_t encoded[12] = {encode(m.x.x), encode(m.y.x), encode(m.z.x), encode(m.offset.x),
                                       encode(m.x.y), encode(m.y.y), encode(m.z.y), encode(m.offset.y),
@@ -357,8 +382,6 @@ struct NhlVkCommandProcessor::Officials {
         std::memcpy(data + n * 12, encoded, sizeof(encoded));
       }
     };
-    const Vec pelvis{0, 1.094f, 0};
-    const Vec centre{0, 1.035f - .09f * drive - .16f * tuck, 0};
     const Joint hips = Joint{}.anchor(pelvis, centre);
     const Joint torso = Joint::pitch(.17f + .16f * drive).anchor(pelvis, centre);
     const Vec neck{0, 1.678f, -.029f};
@@ -379,7 +402,7 @@ struct NhlVkCommandProcessor::Officials {
       // Rotate the whole chain forward about the shoulder for an arm up.
       // A washout opens sideways. Keep the elbow hinge across the body
       // and carry the thumb through the same arc as the sleeve.
-      const float lift = 3.02f * high + 1.32f * point + .8f * tuck;
+      const float lift = 3.02f * high + 1.32f * point + .8f * tuck * (1.f - gesture);
       const float arm_angle = .14f + 1.43f * p.wave - .16f * point;
       const Joint shoulder_turn = Joint::roll(side * arm_angle).then(Joint::pitch(-lift));
       const Joint rest = Joint::roll(-side * .892f).then(Joint::pitch(.27f));
@@ -471,9 +494,9 @@ struct NhlVkCommandProcessor::Officials {
     // The pause menu can scrub without setting the broadcast replay flag.
     playback |= shown && shown + 6 < key;
     if (!playback) {
+      s.tick = key;
       if (!scene(s)) return false;
       if (newest != key) {
-        s.tick = key;
         crew.update(s);
         history[key % kHistory] = {key, crew};
         newest = key;
@@ -534,7 +557,7 @@ struct NhlVkCommandProcessor::Officials {
           "lines={:.1f}/{:.1f} wall={} wave={:.1f}/{:.1f} arm={:.1f}/{:.1f} "
           "penalty={} refsUp={:.1f}/{:.1f} zone={}/{} off={}/{} clearance={:.2f} dropPos={:.1f}/{:.1f} "
           "back={} returning={} point={:.2f}/{:.2f} perch={:.2f}/{:.2f} refX={:.1f}/{:.1f} "
-          "lineX={:.1f}/{:.1f}",
+          "lineX={:.1f}/{:.1f} lineHop={:.2f}/{:.2f} reporting={}",
           s.period, s.phase, s.seconds, display.dropper, key, a, b, fraction, playback, s.puck.x, s.puck.z,
           display.skaters[0].pos.z, display.skaters[1].pos.z, display.skaters[2].pos.z,
           display.skaters[3].pos.z, crew.wall, display.skaters[2].wave, display.skaters[3].wave,
@@ -544,13 +567,17 @@ struct NhlVkCommandProcessor::Officials {
           display.skaters[display.dropper].pos.z, crew.backing, crew.returning, display.skaters[0].point,
           display.skaters[1].point, display.skaters[0].perch, display.skaters[1].perch,
           display.skaters[0].pos.x, display.skaters[1].pos.x, display.skaters[2].pos.x,
-          display.skaters[3].pos.x);
+          display.skaters[3].pos.x, display.skaters[2].perch, display.skaters[3].perch, display.reporting);
     }
     return true;
   }
 
   bool turn_drop = false, first_angle = false;
-  bool original() const { return display.at_dot && !turn_drop; }
+  int native_index() const {
+    if (display.reporting >= 0) return display.reporting;
+    return display.at_dot && !turn_drop ? display.dropper : -1;
+  }
+  bool original() const { return native_index() >= 0; }
 
   void prepare(NhlVkCommandProcessor& cp, Texture bones) {
     active = false;
@@ -574,6 +601,7 @@ struct NhlVkCommandProcessor::Officials {
         return;
       display.at_dot = display.holding = display.centre = true;
       display.dropper = 0;
+      display.reporting = -1;
       first_angle = turn_drop = true;
       place(0, native);
       if (std::getenv("NHL_OFFICIALS_TRACE") && frame % 15 == 0)
@@ -586,7 +614,7 @@ struct NhlVkCommandProcessor::Officials {
     turn_drop = false;
     Step stock;
     bool have_stock = false;
-    if (!display.at_dot) {
+    if (!display.at_dot && display.reporting < 0) {
       auto* src = memory->TranslatePhysical<const uint8_t*>(bones.base_address << 12);
       if (ReadProcessMemory(GetCurrentProcess(), src + 120 * kRowBytes, &current, kRowBytes, nullptr))
         have_stock = sample(current, stock);
@@ -607,7 +635,7 @@ struct NhlVkCommandProcessor::Officials {
     }
     auto& regs = *cp.register_file_;
     for (unsigned i = 0; i < 4; ++i) {
-      if (i == display.dropper && original()) continue;
+      if (int(i) == native_index()) continue;
       const auto p = display.skaters[i].pos;
       auto clip = [&](unsigned j) {
         auto v = [&](unsigned r) { return std::bit_cast<float>(regs[0x4030 + r * 4 + j]); };
@@ -811,7 +839,7 @@ struct NhlVkCommandProcessor::Officials {
         }
       }
       if (!original()) return true;
-      if (!jersey || display.dropper < 2) return false;
+      if (!jersey || native_index() < 2) return false;
       auto put = [&](Texture t) {
         unsigned j = kFetch + 6;
         for (auto value : std::bit_cast<std::array<uint32_t, 6>>(t)) cp.WriteRegister(j++, value);
@@ -842,7 +870,7 @@ struct NhlVkCommandProcessor::Officials {
       }
       if (!active || frame != cp.frames_total_) return opening();
       if (!original()) return true;
-      if (k == 1 && display.dropper >= 2) {
+      if (k == 1 && native_index() >= 2) {
         auto old = regs.GetTextureFetch(1);
         auto bind = [&](Texture t) {
           unsigned j = kFetch + 6;
