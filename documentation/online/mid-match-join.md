@@ -119,6 +119,20 @@ cover on/off`). The players see nothing of it. In 4-copy rigs the players' frame
 during a joiner's catch-up: that is the one test PC running four copies plus an x8 replay (with
 three copies they stay at 40-60 fps), not a stall in the protocol.
 
+**Several joiners at one faceoff.** Blaze still announces one joiner at a time (`RSJOIN`), but they no
+longer take a faceoff each (run c3 2026-12-21: two were ready before the same faceoff and the second
+came in 70 s after the first, at the next one). The relay lets a joiner in during the first 60 ticks
+of a faceoff (`promotion.rs` `FACEOFF_TICKS`; the shortest faceoff in the rigs' logs is 117), and only
+when every player's copy has said it knows the join and has room for its slot (`c1::SendJoinKnown`,
+hello `RSJR 1`; a copy that never says so holds it up 10 s at most). It then keeps back the lineups
+that show the joiner until every copy's does (`stream.rs` `Seating`, 10 s at most). So Blaze never
+announces the next join while a slow copy has still to make this one, which that copy would have
+dropped for the next: a split. Before it was only a matter of timing. Run d1: 0.3 s apart, each
+hand-over on the same record on all four copies.
+A copy that starts from this faceoff's checkpoint learns whose each slot is from the stream (frame
+type 5, `OWNER`: the slot and `RSJOIN`'s text, ahead of its first input; `NoteOwner`, `g_named`), and
+makes each hand-over on the slot's first record as the players did.
+
 **More than one joiner.** Blaze announces one joiner at a time (`RSJOIN`) and the next only once a
 lineup shows the last one seated; the players' copies send that lineup right after a hand-over
 (`c1::SendLineup`, "after the hand-over"), not at the next faceoff. Each waiting joiner's copy starts

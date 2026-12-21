@@ -137,6 +137,14 @@ void nhl::c1::SendLineup(uint8_t* base, const char* why) {
       .detach();
 }
 
+void nhl::c1::SendJoinKnown(const std::string& join) {
+  const uint16_t port = nhl::observer::RelayPort();
+  if (!port) return;
+  std::thread(SendToRelay, port, std::string("RSJR 1"), std::vector<uint8_t>(join.begin(), join.end()),
+              fmt::format("ready for the join {}", join))
+      .detach();
+}
+
 namespace {
 
 void SendToRelay(uint16_t port, std::string hello, std::vector<uint8_t> body, std::string what) {

@@ -45,6 +45,10 @@ pub const TICK: u8 = 1;
 pub const LIVE: u8 = 2;
 pub const LOBBY: u8 = 3;
 pub const SNAP: u8 = 4;
+/// u8 relay slot, then the join it is ("<team>:<lineup entry>:<gamertag>"): before the slot's first input.
+pub const OWNER: u8 = 5;
+/// The copies that have not confirmed a joiner in their lineup by now no longer hold up the next join.
+const SEATED_LIMIT: Duration = Duration::from_secs(10);
 // Under the game's own wait (kAgreeWaitMs, 1.5 s per receive), with room for the transfer.
 const AGREE_WAIT_MS: i64 = 1000;
 // A faceoff ordinal starts over every period: a vote joins a faceoff only with X within this
@@ -56,6 +60,11 @@ const FACEOFF_MAX_APART: u32 = 1800;
 pub struct PlayerDir {
     /// (address, the player as logged) per connected player, in slot order.
     pub players: Mutex<Vec<(IpAddr, String)>>,
+}
+
+/// Whether "<team>:<lineup entry>:<gamertag>" is `name`'s (an observer's name starts with '@').
+fn joiner_in(join: &str, name: &str) -> bool {
+    join.splitn(3, ':').nth(2) == Some(name.trim_start_matches('@'))
 }
 
 impl PlayerDir {
@@ -71,6 +80,30 @@ impl PlayerDir {
     fn slots_at(&self, a: IpAddr) -> usize {
         self.players.lock().unwrap().iter().filter(|p| p.0 == a).count()
     }
+}
+
+/// What each player's copy said about one join, by address (two players may share one).
+#[derive(Default)]
+struct Told {
+    join: String,
+    from: HashMap<IpAddr, usize>,
+}
+
+impl Told {
+    fn by_all(&self, dir: &PlayerDir) -> bool {
+        let players = dir.players.lock().unwrap();
+        players.iter().all(|p| {
+            self.from.get(&p.0).copied().unwrap_or(0) >= players.iter().filter(|q| q.0 == p.0).count()
+        })
+    }
+}
+
+/// A joiner the copies are seating: their lineups go on once every copy's has them.
+struct Seating {
+    name: String,
+    since: Instant,
+    told: Told,
+    lineup: Option<String>,
 }
 
 /// An observer's game as the relay's DirtySDK peer (Dedicated): under the observer's lock.
@@ -173,6 +206,9 @@ pub struct ObserverStream {
     /// An observer's game (its name) has loaded the match and starts it.
     pub on_loaded: std::sync::OnceLock<LineupFn>,
     last_lineup: Mutex<Option<String>>,
+    /// The copies that know who comes next ("RSJR 1").
+    acks: Mutex<Told>,
+    seating: Mutex<Option<Seating>>,
     /// Faceoff checkpoints appended so far (one per faceoff of the match): a promotion waits for
     /// the next one.
     snaps_appended: AtomicU32,
@@ -221,6 +257,8 @@ impl ObserverStream {
             on_lineup: std::sync::OnceLock::new(),
             on_loaded: std::sync::OnceLock::new(),
             last_lineup: Mutex::new(None),
+            acks: Mutex::default(),
+            seating: Mutex::new(None),
             snaps_appended: AtomicU32::new(0),
             log: Mutex::default(),
             published: AtomicU64::new(0),
@@ -305,6 +343,7 @@ impl ObserverStream {
 
     /// Tick thread, once per tick after the round's frames.
     pub fn kick(&self) {
+        self.release_lineup();
         let now = self.clock.ms();
         let snaps: Vec<_> = self.snaps.lock().unwrap().drain(..).collect();
         {
@@ -520,6 +559,10 @@ impl ObserverStream {
             let early = buf[end + 1..len].to_vec();
             return self.take_lineup(&mut tcp, peer, early);
         }
+        if hello == "RSJR 1" {
+            let early = buf[end + 1..len].to_vec();
+            return self.take_ack(&mut tcp, peer, early);
+        }
         let mut name = String::new();
         let mut why = match hello.strip_prefix("RSOBS 1 ") {
             None => Some("bad-token"),
@@ -647,14 +690,12 @@ impl ObserverStream {
         }
     }
 
-    /// A player's lineup at a faceoff, after its hello ("RSLU 1"): u32 length, then
-    /// "<team>:<lineup entry>:<gamertag>,..." for the humans (online/client/spectating/midjoin.h
-    /// LineupText). Passed on (on_lineup) for the open positions of a mid-match join; a repeat of
-    /// the last one is not.
-    fn take_lineup(&self, tcp: &mut TcpStream, peer: IpAddr, early: Vec<u8>) {
-        const LINEUP_LIMIT: usize = 1024;
+    /// The text after a player's "RSLU 1" or "RSJR 1" hello: u32 length, then it. Answered here.
+    fn take_text(&self, tcp: &mut TcpStream, peer: IpAddr, early: Vec<u8>) -> Option<String> {
+        const TEXT_LIMIT: usize = 1024;
         if !self.dir.is_player(peer) {
-            return refuse(tcp, peer, "not-a-player");
+            refuse(tcp, peer, "not-a-player");
+            return None;
         }
         let deadline = Instant::now() + Duration::from_millis(HELLO_TIMEOUT_MS);
         let mut have = early;
@@ -671,19 +712,96 @@ impl ObserverStream {
             true
         };
         if !read_to(4, &mut have) {
-            return;
+            return None;
         }
         let size = u32::from_le_bytes(have[..4].try_into().unwrap()) as usize;
-        if size > LINEUP_LIMIT {
-            return refuse(tcp, peer, "bad-size");
+        if size > TEXT_LIMIT {
+            refuse(tcp, peer, "bad-size");
+            return None;
         }
         if !read_to(4 + size, &mut have) {
-            return;
+            return None;
         }
         let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
         let _ = tcp.write_all(b"OK\n");
         let _ = tcp.shutdown(Shutdown::Write);
-        let lineup = String::from_utf8_lossy(&have[4..4 + size]).into_owned();
+        Some(String::from_utf8_lossy(&have[4..4 + size]).into_owned())
+    }
+
+    /// A player's copy knows the join announced (RSJOIN's text) and has made room for its slot.
+    fn take_ack(&self, tcp: &mut TcpStream, peer: IpAddr, early: Vec<u8>) {
+        let Some(join) = self.take_text(tcp, peer, early) else { return };
+        crate::log!(Level::Info, "Ready for the join '{join}': {peer}");
+        let mut acks = self.acks.lock().unwrap();
+        if acks.join != join {
+            *acks = Told { join, ..Default::default() };
+        }
+        *acks.from.entry(peer).or_default() += 1;
+    }
+
+    /// The join `name` waits for, once every player's copy is ready for it.
+    pub fn all_ready_for(&self, name: &str) -> Option<String> {
+        let acks = self.acks.lock().unwrap();
+        (joiner_in(&acks.join, name) && acks.by_all(&self.dir)).then(|| acks.join.clone())
+    }
+
+    pub fn clear_acks(&self) {
+        *self.acks.lock().unwrap() = Told::default();
+    }
+
+    /// `name` took `slot`: the observers hear whose it is, and the lineups with them in it wait
+    /// here until every copy has made the hand-over. The first copy's alone let Blaze announce the
+    /// next join, which a copy that had not seen this one's slot yet took instead of it.
+    pub fn seat(&self, name: &str, slot: u8, join: Option<&str>) {
+        if let Some(join) = join {
+            let mut frame = Vec::with_capacity(6 + join.len());
+            frame.extend_from_slice(&(2 + join.len() as u32).to_le_bytes());
+            frame.extend_from_slice(&[OWNER, slot]);
+            frame.extend_from_slice(join.as_bytes());
+            self.append(&frame);
+        }
+        self.clear_acks();
+        let name = name.trim_start_matches('@').to_string();
+        *self.seating.lock().unwrap() = Some(Seating { name, since: Instant::now(), told: Told::default(), lineup: None });
+    }
+
+    fn release_lineup(&self) {
+        let lineup = {
+            let mut seating = self.seating.lock().unwrap();
+            let Some(s) = seating.as_ref() else { return };
+            let all = s.lineup.is_some() && s.told.by_all(&self.dir);
+            if !all && s.since.elapsed() < SEATED_LIMIT {
+                return;
+            }
+            if !all {
+                crate::log!(Level::Warn, "Not every copy has shown {} in its lineup ({} did)", s.name, s.told.from.len());
+            }
+            seating.take().unwrap().lineup
+        };
+        if let Some(l) = lineup {
+            self.pass_lineup(l);
+        }
+    }
+
+    /// A player's lineup at a faceoff or after a hand-over: "<team>:<lineup entry>:<gamertag>,..."
+    /// for the humans (online/client/spectating/midjoin.h LineupText). Passed on (on_lineup) for the
+    /// open positions of a mid-match join; a repeat of the last one is not.
+    fn take_lineup(&self, tcp: &mut TcpStream, peer: IpAddr, early: Vec<u8>) {
+        let Some(lineup) = self.take_text(tcp, peer, early) else { return };
+        {
+            let mut seating = self.seating.lock().unwrap();
+            if let Some(s) = seating.as_mut() {
+                if lineup.split(',').any(|h| joiner_in(h, &s.name)) {
+                    *s.told.from.entry(peer).or_default() += 1;
+                    s.lineup = Some(lineup);
+                    return; // kick passes it on once every copy has said so
+                }
+            }
+        }
+        self.pass_lineup(lineup);
+    }
+
+    fn pass_lineup(&self, lineup: String) {
         {
             let mut last = self.last_lineup.lock().unwrap();
             if last.as_deref() == Some(lineup.as_str()) {
@@ -691,7 +809,7 @@ impl ObserverStream {
             }
             *last = Some(lineup.clone());
         }
-        crate::log!(Level::Info, "Lineup from {peer}: {}", if lineup.is_empty() { "no humans" } else { &lineup });
+        crate::log!(Level::Info, "Lineup: {}", if lineup.is_empty() { "no humans" } else { &lineup });
         if let Some(f) = self.on_lineup.get() {
             f(&lineup);
         }

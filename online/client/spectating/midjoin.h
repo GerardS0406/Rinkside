@@ -64,6 +64,10 @@ uint32_t FeedCount(uint32_t qm_count);
 void JoinerStart(PPCContext& ctx, uint8_t* base);
 // The first input from such a slot: its game index (the slot is live from this tick), or -1.
 int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot);
+// Whose a relay slot is ("<team>:<lineup entry>:<gamertag>"), from the relay's stream, ahead of the
+// slot's first input. Any thread. Cleared when a stream opens.
+void NoteOwner(uint8_t relay_slot, const std::string& join);
+void ClearOwners();
 // A game index dropped (its human left).
 void FeedDropped(int32_t index);
 

@@ -1,8 +1,9 @@
 //! Joining the match in progress (documentation/online/mid-match-join.md): a spectator's game
 //! becomes the player in a free slot at a faceoff. Blaze asks with `Handle::request_join` (its
 //! seat claim); the tick thread waits until the observer's game plays live ('J' on its stream)
-//! and promotes it at the first faceoff checkpoint after that, which the players' games send as
-//! they load it, before the puck drops.
+//! and every player's copy knows who comes ("RSJR"), and promotes it in the first ticks of a
+//! faceoff (from its checkpoint, which the players' games send as they load it). The next claim
+//! comes once every copy has seated this one, so several joiners get in at one faceoff.
 //! NHL_DEDICATED_TEST_PROMOTE=<s> (rigs): the first spectator is promoted to the first free slot
 //! once its game has been in the match that long.
 
@@ -13,13 +14,21 @@ use crate::observer::stream::Observer;
 use crate::player::Player;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Ticks after a faceoff's checkpoint a joiner may still come in. The shortest faceoff in the rigs'
+/// logs lasts 117 ticks, and the copies make the hand-over about 20 after the promotion.
+const FACEOFF_TICKS: i64 = 60;
+/// A copy that never says it knows the join (its message was lost) holds it up this long at most.
+const READY_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub struct Promotions {
-    /// Blaze's claim: this spectator takes the first free slot once its game is live.
-    wanted: Option<String>,
-    /// (name, slot, faceoff checkpoints seen when it was set; None until the next tick counts them).
-    promotion: Option<(String, u8, Option<u32>)>,
+    /// Blaze's claim, and since when: this spectator takes the first free slot.
+    wanted: Option<(String, Instant)>,
+    /// The faceoff checkpoints so far, and the tick the last one came in.
+    faceoffs: u32,
+    faceoff_tick: i64,
 }
 
 fn test_promote_ms() -> i64 {
@@ -34,10 +43,10 @@ impl super::Handle {
             return false;
         }
         let mut p = self.promotions.lock().unwrap();
-        if p.wanted.as_deref().is_some_and(|w| w != name) || p.promotion.as_ref().is_some_and(|x| x.0 != name) {
+        if p.wanted.as_ref().is_some_and(|w| w.0 != name) {
             return false;
         }
-        p.wanted = Some(name.to_string());
+        p.wanted = Some((name.to_string(), Instant::now()));
         drop(p);
         crate::log!(Level::Info, "Observer {name} takes a position at the first faceoff once its game plays live");
         true
@@ -54,11 +63,11 @@ impl super::Handle {
 
     pub fn cancel_join(&self, name: &str) {
         let mut p = self.promotions.lock().unwrap();
-        if p.wanted.as_deref() == Some(name) {
+        if p.wanted.as_ref().is_some_and(|w| w.0 == name) {
             p.wanted = None;
-        }
-        if p.promotion.as_ref().is_some_and(|x| x.0 == name) {
-            p.promotion = None;
+            if let Some(s) = &self.stream {
+                s.clear_acks();
+            }
         }
     }
 }
@@ -74,52 +83,50 @@ impl Dedicated {
             return;
         }
         let now = self.clock.ms();
+        let mut test = None;
         if test_promote_ms() > 0 && !self.test_promoted {
-            for o in stream.live().iter() {
+            test = stream.live().iter().find(|o| {
                 let g = o.game.lock().unwrap();
-                if g.ready_sent && now - g.ready_sent_ms >= test_promote_ms() {
-                    drop(g);
-                    self.test_promoted = true;
-                    if let Some(free) = self.free_slot() {
-                        let mut p = self.h.promotions.lock().unwrap();
-                        if p.promotion.is_none() {
-                            p.promotion = Some((o.name.clone(), free, None));
-                            crate::log!(Level::Info, "Test: {o} takes slot {free} at the next faceoff");
-                        }
-                    }
-                    break;
-                }
-            }
+                g.ready_sent && now - g.ready_sent_ms >= test_promote_ms()
+            }).map(|o| o.name.clone());
         }
-        let (name, slot) = {
+        let (name, slot, join) = {
             let mut p = self.h.promotions.lock().unwrap();
-            if p.promotion.is_none() {
-                if let Some(name) = p.wanted.clone() {
-                    let live = stream.live();
-                    let ready = live.iter().find(|o| o.name == name && o.join_ready.load(Ordering::SeqCst) && !o.promoted.load(Ordering::SeqCst) && o.game.lock().unwrap().ready_sent);
-                    if let (Some(o), Some(free)) = (ready, self.free_slot()) {
-                        p.promotion = Some((name, free, None));
-                        p.wanted = None;
-                        crate::log!(Level::Info, "Observer {o} takes slot {free} at the next faceoff");
-                    }
+            if stream.snaps() != p.faceoffs {
+                p.faceoffs = stream.snaps();
+                p.faceoff_tick = self.ticks_run;
+            }
+            if p.faceoffs == 0 || self.ticks_run - p.faceoff_tick > FACEOFF_TICKS {
+                return;
+            }
+            let Some(slot) = self.free_slot() else { return };
+            if let Some(name) = test {
+                self.test_promoted = true;
+                (name, slot, None)
+            } else {
+                let Some((name, since)) = p.wanted.clone() else { return };
+                let ready = stream.live().iter().any(|o| o.name == name && o.join_ready.load(Ordering::SeqCst) && !o.promoted.load(Ordering::SeqCst) && o.game.lock().unwrap().ready_sent);
+                if !ready {
+                    return;
                 }
+                let join = stream.all_ready_for(&name);
+                if join.is_none() {
+                    if since.elapsed() < READY_LIMIT {
+                        return;
+                    }
+                    crate::log!(Level::Warn, "Not every copy has said it knows {name} comes in: going on");
+                }
+                p.wanted = None;
+                (name, slot, join)
             }
-            let Some((name, slot, seen)) = p.promotion.clone() else { return };
-            // From the request on: the next checkpoint is a faceoff under way now.
-            let Some(seen) = seen else {
-                p.promotion = Some((name, slot, Some(stream.snaps())));
-                return;
-            };
-            if stream.snaps() <= seen {
-                return;
-            }
-            p.promotion = None;
-            (name, slot)
         };
         let observer = stream.live().iter().find(|o| o.name == name).cloned();
         let done = observer.is_some_and(|o| self.promote(&o, slot));
         if !done {
             crate::log!(Level::Warn, "Observer {name} could not take slot {slot}: the join is given up");
+        }
+        if done {
+            stream.seat(&name, slot, join.as_deref());
         }
         if let Some(e) = &self.events {
             (e.joined)(&name, done.then_some(slot));

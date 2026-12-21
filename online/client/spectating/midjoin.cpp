@@ -32,12 +32,14 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <mutex>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 #include <rex/hook.h>
@@ -83,7 +85,7 @@ Join Parse(const std::string& v) {
   j.text = v;
   unsigned team = 0, entry = 0;
   char name[17] = {};
-  if (std::sscanf(v.c_str(), "%u:%u:%16s", &team, &entry, name) == 3 && team < 2 && entry < 6) {
+  if (std::sscanf(v.c_str(), "%u:%u:%16[^\n]", &team, &entry, name) == 3 && team < 2 && entry < 6) {
     j.set = true;
     j.team = team;
     j.entry = entry;
@@ -136,6 +138,12 @@ struct Other {
   int32_t slot = -1;
 };
 Other g_other;
+// Entries the relay named (NoteOwner) that are not the announced join's: each one's hand-over is
+// made on its slot's first record, as the players' copies made it. With several joiners at one
+// faceoff, a copy starting from its checkpoint has more than the one still to come that it names.
+std::vector<Other> g_named;
+std::mutex g_owner_mutex;
+std::map<uint8_t, Join> g_owners;  // under it: by relay slot
 uint32_t g_seen_type = 0;  // the last message type logged for the slot that is not live
 
 uint32_t Qm(uint8_t* base) {
@@ -478,6 +486,7 @@ void Adopt(uint8_t* base) {
   g_row_set = g_given = g_ready_sent = false;
   g_slot = g_after_give = -1;
   g_seen_type = 0;
+  if (g_join.set && nhl::observer::On() && g_playing) nhl::c1::SendJoinKnown(g_join.text);
   if (g_join.set)
     REXLOG_INFO("[midjoin] next join: team {} entry {} for {}{}", g_join.team, g_join.entry, g_join.name,
                 g_join.self ? " (this copy)" : "");
@@ -597,6 +606,7 @@ std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::
   for (const auto& h : humans) {
     if (h.team > 1 || h.entry > 5) continue;
     if (h.slot == 0xFF) {
+      if (std::any_of(g_named.begin(), g_named.end(), [&](const Other& o) { return o.join.name == h.name; })) continue;
       // Still to be handed over: by this copy too, when its slot enters (NoteOther), unless it is
       // this copy's announced join already.
       if ((!g_join.set || h.name != g_join.name) && !g_other.join.set) {
@@ -608,8 +618,11 @@ std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::
       continue;
     }
     // The announced join (this copy's own, or one whose hand-over this copy is about to make)
-    // comes by its own hand-over: twice would change the lineup twice.
-    if (g_join.set && h.name == g_join.name) continue;
+    // comes by its own hand-over: twice would change the lineup twice. Unless the players made it
+    // before this copy's start: that one is this checkpoint's.
+    std::erase_if(g_named, [&](const Other& o) { return o.slot == h.slot; });
+    const bool announced = g_join.set && !g_join.self && !g_given && g_slot == h.slot && h.name == g_join.name;
+    if (g_join.set && h.name == g_join.name && !announced) continue;
     const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * h.team);
     if (!lineup) continue;
     const uint32_t at = lineup + kEntry * h.entry;
@@ -632,7 +645,7 @@ std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::
     g_join = join;
     g_slot = slot;
     g_after_give = after;
-    g_given = given;
+    g_given = given || announced;
     g_given_ms = given_ms;
   }
   return done;
@@ -692,6 +705,7 @@ void BeforeReceive(uint8_t* base, uint32_t comm) {
     g_row_set = true;
     g_row = i;
     REXLOG_INFO("[midjoin] relay slot {} will be game index {}", i, index);
+    nhl::c1::SendJoinKnown(g_join.text);
     return;
   }
 }
@@ -712,7 +726,21 @@ void MoveOwnIndex(uint8_t* base, uint32_t to, const char* why) {
   REXLOG_INFO("[midjoin] this copy's game index {} -> {} ({})", from, to, why);
 }
 
+void NoteOwner(uint8_t relay_slot, const std::string& join) {
+  const Join j = Parse(join);
+  if (!j.set) return;
+  REXLOG_INFO("[midjoin] relay slot {} is {}'s (team {} entry {})", relay_slot, j.name, j.team, j.entry);
+  std::lock_guard lock(g_owner_mutex);
+  g_owners[relay_slot] = j;
+}
+
+void ClearOwners() {
+  std::lock_guard lock(g_owner_mutex);
+  g_owners.clear();
+}
+
 void FeedDropped(int32_t index) {
+  std::erase_if(g_named, [&](const Other& o) { return o.slot == index; });
   if (g_unowned == index) g_unowned = -1;
 }
 
@@ -764,6 +792,23 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
   // already decoded by then, and a second joiner's copy made the first one's hand-over 418
   // records late and split.)
   const bool own = g_join.set && g_join.self && g_frozen >= 0;
+  Join owner;
+  {
+    std::lock_guard lock(g_owner_mutex);
+    if (const auto it = g_owners.find(relay_slot); it != g_owners.end()) owner = it->second;
+  }
+  if (nhl::observer::On() && !own && owner.set) {
+    const uint32_t index = REX_LOAD_U32(qm + kQmCount);
+    if (!g_playing && REX_LOAD_U8(kLocalSlot) == index) MoveOwnIndex(base, index + 1, "an earlier joiner has it");
+    AddSlot(ctx, base, qm);
+    REXLOG_INFO("[midjoin] relay slot {} is game index {} from this tick: {}'s", relay_slot, index, owner.name);
+    if (g_join.set && !g_join.self && !g_given && g_slot < 0 && g_join.text == owner.text)
+      g_slot = int32_t(index);
+    else
+      g_named.push_back({owner, int32_t(index)});
+    if (g_other.join.name == owner.name) g_other = Other{};
+    return int32_t(index);
+  }
   const bool others = nhl::observer::On() && !own &&
                       (!nhl::observer::JoinSettled() || !g_join.set || g_slot >= 0 ||
                        (g_other.join.set && g_other.slot < 0));
@@ -812,6 +857,7 @@ void Reset() {
   g_slot = g_frozen = g_after_give = -1;
   g_unowned = -1;
   g_other = Other{};
+  g_named.clear();
   g_count_floor = 0;
   if (!g_env_join) g_join = Join{};  // the next match's RSJOIN, when it has one
   ResetSeats();
@@ -973,27 +1019,29 @@ extern "C" REX_FUNC(sub_8360E7D8) {
       REXLOG_INFO("[midjoin] localdump users {:08X} ({:08X}) count {}: {}", manager, list, n, hex(list, 4 + 12 * n));
     }
   }
-  if (g_other.join.set && g_other.slot >= 0) {
+  // As the players' copies did on this record. True once made.
+  auto give_other = [&](const Other& other) {
     const uint32_t input = REX_LOAD_U32(kInputSystem);
-    if (input && REX_LOAD_U8(input + 0x14 + 8 * uint32_t(g_other.slot) + 4)) {
-      // As the players' copies did on this record: Give works on the announced join, put back after.
-      const Join join = g_join;
-      const int32_t slot = g_slot, after = g_after_give;
-      const bool given = g_given;
-      const int64_t given_ms = g_given_ms;
-      g_join = g_other.join;
-      g_slot = g_other.slot;
-      g_repeat_quiet = true;
-      Give(ctx, base);
-      g_repeat_quiet = false;
-      g_join = join;
-      g_slot = slot;
-      g_after_give = after;
-      g_given = given;
-      g_given_ms = given_ms;
-      g_other = Other{};
-    }
-  }
+    if (!input || !REX_LOAD_U8(input + 0x14 + 8 * uint32_t(other.slot) + 4)) return false;
+    // Give works on the announced join, put back after.
+    const Join join = g_join;
+    const int32_t slot = g_slot, after = g_after_give;
+    const bool given = g_given;
+    const int64_t given_ms = g_given_ms;
+    g_join = other.join;
+    g_slot = other.slot;
+    g_repeat_quiet = !g_playing;  // a joiner's copy that plays tells of it as any player's
+    Give(ctx, base);
+    g_repeat_quiet = false;
+    g_join = join;
+    g_slot = slot;
+    g_after_give = after;
+    g_given = given;
+    g_given_ms = given_ms;
+    return true;
+  };
+  if (g_other.join.set && g_other.slot >= 0 && give_other(g_other)) g_other = Other{};
+  std::erase_if(g_named, give_other);
   if (!g_join.set || g_given || g_slot < 0) return;
   const uint32_t input = REX_LOAD_U32(kInputSystem);
   if (input && REX_LOAD_U8(input + 0x14 + 8 * uint32_t(g_slot) + 4)) Give(ctx, base);

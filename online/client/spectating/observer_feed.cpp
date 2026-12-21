@@ -209,6 +209,7 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&none), sizeof none);
     std::vector<uint8_t> buf;
     uint64_t frames = 0;
+    nhl::midjoin::ClearOwners();
     for (;;) {
       uint8_t len_bytes[4];
       if (!ReadExact(s, len_bytes, 4)) break;
@@ -240,7 +241,9 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
           REXLOG_INFO("[observer] stream checkpoint for record {} ({} bytes)", SnapX(snap), snap.size());
           g_snap = std::move(snap);
         }
-      } else if (buf[0] <= 4) {
+      } else if (buf[0] == 5 && len > 2) {
+        nhl::midjoin::NoteOwner(buf[1], std::string(buf.begin() + 2, buf.end()));
+      } else if (buf[0] <= 5) {
         REXLOG_WARN("[observer] malformed frame type {} ({} bytes)", buf[0], len);
       }
     }
