@@ -367,6 +367,24 @@ std::mutex g_pop_mutex;
 nhl::probe::LastPop g_last_pop;
 }  // namespace
 
+uint32_t nhl::probe::RecordHash(const uint8_t* record) {
+  uint32_t h = 2166136261u;
+  const auto add = [&](const uint8_t* p, size_t n) {
+    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 16777619u;
+  };
+  add(record + 2, 1);
+  add(record + 6, 2);
+  const uint32_t positions = uint32_t(record[6]) << 8 | record[7];
+  for (uint32_t i = 0; i < 12; ++i) {
+    const uint8_t* flags = record + 0xC + 8 * i;
+    const uint8_t valid = flags[4] != 0;
+    add(&valid, 1);
+    if (valid) add(flags, 4);
+    if (positions >> i & 1) add(record + 0x6C + 12 * i, 12);
+  }
+  return h;
+}
+
 nhl::probe::LastPop nhl::probe::LastPopped() {
   std::lock_guard lock(g_pop_mutex);
   return g_last_pop;
@@ -397,9 +415,8 @@ extern "C" REX_FUNC(sub_8313A8B8) {
       for (uint32_t i = 0; i < 0xFC; ++i) g_last_pop.bytes[i] = REX_LOAD_U8(head + i);
     static bool fresh = true;  // the record's first pop
     if (fresh) {
-      g_last_pop.run = g_last_pop.seq == REX_LOAD_U8(head + 2) ? g_last_pop.run + 1 : 1;
       std::copy(g_last_pop.trail.begin() + 1, g_last_pop.trail.end(), g_last_pop.trail.begin());
-      g_last_pop.trail.back() = REX_LOAD_U8(head + 2);
+      g_last_pop.trail.back() = nhl::probe::RecordHash(REX_RAW_ADDR(head));
     }
     fresh = removes;
     g_last_pop.seq = REX_LOAD_U8(head + 2);

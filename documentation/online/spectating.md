@@ -146,7 +146,7 @@ Declares the whole API used by the other files. Groups:
 - **Header-only, guest-free, unit-tested by `tools/tests/test_observer_feed.cpp`:**
   - `SpectateSession` (state machine: with `active` from env it takes the first game and stops when the game changes; otherwise starts when a game with a token appears; `Stopped()` remembers `done_` so the same game does not restart after an abort until the copy has left it).
   - `ParseLive`, `ParseLobby`, `ParseTick`, structs `TickFrame`, `TickEntry`, `LobbyFrame`, `Contribution`.
-  - `SlotRules`: the multi comm's per-slot input rules with the start gate per slot (nothing from a slot until it first sends a real input; Empty then repeats the saved bytes; Disconnected or a missing slot after it appeared drops once and stays gone).
+  - `SlotRules`: the multi comm's input rules (nothing counts until every slot has sent a real input, the start gate; Empty then repeats the slot's saved bytes; a later slot puts in nothing until its first input; Disconnected or a missing slot after it appeared drops once and stays gone).
   - `FastForward(fast, live, sim)` with `kFastFrom = 60`, `kFastUntil = 30` relay ticks (x8 from more than 2 s behind, back to x1 within 1 s).
   - `SyncCheck`: matches sync records `{tag, state, time}` from players (carried in their inputs) with this copy's own by game time (4096 kept).
 

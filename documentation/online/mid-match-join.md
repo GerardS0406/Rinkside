@@ -195,16 +195,18 @@ therefore also carries the announced join not yet handed over (`LUP1` entry with
 copy starting from it makes that hand-over on the same record as the players (`g_other`,
 `NoteOther`; run r47).
 
-**Finding X.** A joining copy takes X as the record with the checkpoint's sequence byte, every
-valid slot's 0x10 and the checkpoint's valid slots (`observer_join.cpp`): the sequence byte is the
-first present slot's, so a neighbour record could carry it too (run r37: one record early, out of
-step all match).
-While the players wait at a faceoff, several records in a row can carry one sequence byte and the
-same flags (run t1b: 4). The checkpoint therefore also says which of them X was (tag `RUN1`,
-`c1.h` `run_x`), and the copy counts them the same way. Run t1: X was the second, the copy took the
-first and played a record off until its next faceoff. Its own check could not see it: sync records
-come every 10 ticks from the last restore, so none of its records fell on a player's game time.
-A copy whose records nobody matches now logs `sync mismatch: 60 records in a row`, which the rig fails.
+**Finding X.** A joining copy takes X as the record whose last eight, X's included, are the
+players' (`observer_join.cpp` `JoinGate`; `c1.h` `trail`, tag `TRL1`), with every valid slot's 0x10.
+Each is a hash of what the record says for every player: sequence byte, positions, flags and pads
+(`probe.cpp` `RecordHash`). The copy counts the records itself to know where to look: relay ticks run
+ahead of them (20 by record 8266 in run e1), because a tick with nobody's input makes none. When no
+record fits it waits for the next faceoff; it never starts on a neighbour.
+Until 2026-12-21 the record was told by its sequence byte (run r37: one record early), then by its
+place among records in a row with that byte as well (tag `RUN1`; runs t1, q1). See "Starting on the
+players' own record".
+Sync records come every 10 ticks from the last restore, so none of a copy a record off falls on a
+player's game time and its own check cannot see it. A copy whose records nobody matches logs
+`sync mismatch: 60 records in a row`, which the rig fails.
 
 **Join with the game closed.** The launcher sends the join and then starts the game; the request
 waits 60 s (`SPECTATE_TTL`). A game polls again only after it acked what it took, so a taken
@@ -321,13 +323,18 @@ the wrong record X, next.
 
 ### Starting on the players' own record
 
-X is found by its sequence byte and, among records in a row that carry the same one, its place (tag `RUN1`). The
-capture took the byte from the next record to be read and the place from the one read before it. Where one of the
-two sat in a run of equal bytes, the joiner started a record early (run q1: 203 for 204) or late (h3: 204 for 203,
-w4h: 830 for 828) and played every input a tick off, until a CPU skater or a goalie reacted to one (220 to 305
-ticks later). About 4 % of faceoffs are like that. Both are now the next record's. The players' copies and the
-joiner each log the eight sequence bytes up to X, and the rig fails a run where they differ ("every joiner started
-on the players' record X").
+A joiner that starts a record early or late (runs q1, h3, w4h) plays every input a tick off, until a CPU skater
+or a goalie reacts to one 220 to 305 ticks later. X was told by one byte of its record, which its neighbours can
+share; now by the last eight records, for every player (above). The players' copies and the joiner each log the
+eight, and the rig fails a run where they differ ("every joiner started on the players' record X").
+
+**The start gate.** The game counts nobody's inputs until every player has sent one (`sub_83210B60`,
+`sub_8320EED0`). The joiner's `SlotRules` let each player in at their own first input. When two players' first
+inputs reach the relay a tick apart, every record of the joiner's then held one player's input beside another's
+from the next tick, all match. In run e1 both joiners missed four faceoffs in a row that way (X never showed
+everybody's 0x10 with the right byte), waited four minutes, then started at the fifth and split. The gate is now
+the game's own; `tools/tests/test_observer_feed.cpp` covers it and `-LateFirstInput` on the rig makes it happen.
+The rig fails a joiner that misses a faceoff ("every joiner found its first faceoff").
 
 ### Freezes and crashes while a joiner loads
 

@@ -39,6 +39,8 @@ bool CatchingUp();
 // the hello, says this copy is live and may take its position at the next faceoff. False when no
 // stream is open.
 bool SendJoinReady();
+// Before it: the player this copy brings into the match (midjoin_pro.h; empty: none).
+bool SendOwnPro(const std::vector<uint8_t>& player);
 // A spectator asks for an open position ("H:RW"; "" withdraws): 'S', u8 length, the text on the
 // same stream. Blaze claims it (or refuses) and announces it in RSWAIT / RSJOIN. False when no
 // stream is open.
@@ -338,16 +340,25 @@ struct Contribution {
   std::vector<uint8_t> bytes;
 };
 
-// The multi comm's per-slot input rules (r8 findings 2 and 15), with the start gate per slot
-// (spec 6.3): nothing until the slot first sends a real input, then Empty repeats its last
-// bytes. A slot that shows Disconnected, or is missing after it appeared, drops once and
-// stays gone.
+// The multi comm's per-slot input rules (r8 findings 2 and 15): inputs are saved but count for nobody
+// until every slot has sent one (the start gate, sub_83210B60 / sub_8320EED0), then Empty repeats a
+// slot's last bytes. Per slot instead (until 2026-12-21), two first inputs a tick apart left one
+// slot's records a tick off for the whole match: a joiner missed his faceoffs, then split (run e1).
+// A slot that comes later puts in nothing until its first input. One that shows Disconnected, or is
+// missing after it appeared, drops once and stays gone.
 class SlotRules {
  public:
-  void Reset() { slots_ = {}; }
+  void Reset() { slots_ = {}; open_ = false; }
   std::vector<Contribution> Apply(const TickFrame& f) {
     std::vector<Contribution> out;
     std::array<bool, 256> seen{};
+    if (!open_) {
+      open_ = !f.entries.empty();
+      for (const TickEntry& e : f.entries) {
+        slots_[e.slot].sent |= e.kind != kEmpty;
+        open_ &= slots_[e.slot].sent;
+      }
+    }
     for (const TickEntry& e : f.entries) {
       Slot& s = slots_[e.slot];
       seen[e.slot] = true;
@@ -361,7 +372,7 @@ class SlotRules {
         s.saved = e.bytes;
         s.delivered = true;
       }
-      if (s.delivered) out.push_back({e.slot, false, s.saved});
+      if (open_ && s.delivered) out.push_back({e.slot, false, s.saved});
     }
     for (size_t k = 0; k < slots_.size(); ++k)
       if (slots_[k].present && !seen[k]) Drop(uint8_t(k), out);
@@ -370,7 +381,7 @@ class SlotRules {
 
  private:
   struct Slot {
-    bool present = false, delivered = false, gone = false;
+    bool present = false, sent = false, delivered = false, gone = false;
     std::vector<uint8_t> saved;
   };
   void Drop(uint8_t slot, std::vector<Contribution>& out) {
@@ -379,6 +390,7 @@ class SlotRules {
     out.push_back({slot, true, {}});
   }
   std::array<Slot, 256> slots_{};
+  bool open_ = false;  // the start gate
 };
 
 }  // namespace nhl::observer

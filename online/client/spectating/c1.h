@@ -50,10 +50,10 @@ struct Checkpoint {
   // hold the lineups: a spectator that starts after a mid-match hand-over repeats it from these
   // (midjoin.h RepeatHandOvers).
   std::vector<HumanEntry> humans;
-  // X's place among the records in a row that carry seq_x (1: the first), behind the tag "RUN1" after
-  // the lineups; 0 when not given. While the players wait at a faceoff several records in a row can
-  // carry one sequence byte and the same flags (run t1b: 4).
-  uint32_t run_x = 0;
+  // RecordHash of the eight records up to X, X's last, behind the tag "TRL1" after the lineups. A
+  // joiner starts only where its own last eight are these: one byte of X's is not enough to tell it
+  // from its neighbours (runs r37, t1b, q1), nor to see one player's inputs a tick off (run e1).
+  std::array<uint32_t, 8> trail{};
   // Each skater's ratings (speed, shooting, ...: kRatingWords words of his object), as {object
   // index, values}, behind the tag "ATR1" at the end. The archive does not hold them, the game
   // rewrites them mid-match from each copy's own tables (a player leaving), and one that differs

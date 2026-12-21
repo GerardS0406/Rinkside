@@ -31,10 +31,14 @@ int main() {
   assert(!ParseTick(other, sizeof other, f));
 
   SlotRules rules;
-  // Frame 7: slot 1 has never sent a real input, so it contributes nothing yet.
+  // Frame 7: slot 1 has never sent a real input, so the start gate is shut and nobody's counts
+  // (sub_83210B60: saved, not posted), however often slot 0 sends or repeats.
   assert(ParseTick(v + 4, sizeof v - 4, f));
   auto c = rules.Apply(f);
-  assert(c.size() == 1 && c[0].slot == 0 && !c[0].drop && c[0].bytes.size() == 2);
+  assert(c.empty());
+  c = rules.Apply(Frame(8, {{0, kEmpty, {}}, {1, kEmpty, {}}}));
+  assert(c.empty());
+  // Slot 1's first input opens it for both: from here each frame is one record of every slot.
   // Empty repeats the last bytes; a zero-length Guaranteed counts as Empty.
   c = rules.Apply(Frame(8, {{0, kEmpty, {}}, {1, kSupersedable, {0xCC}}}));
   assert(c.size() == 2 && (c[0].bytes == std::vector<uint8_t>{0xAA, 0xBB}) && c[1].bytes[0] == 0xCC);
@@ -45,6 +49,20 @@ int main() {
   assert(c.size() == 2 && c[0].slot == 0 && c[0].drop && c[1].slot == 1 && c[1].drop);
   c = rules.Apply(Frame(11, {{0, kGuaranteed, {1}}, {1, kGuaranteed, {2}}}));
   assert(c.empty());
+  // A slot that joins mid-match does not shut the gate: nothing from it until its first input.
+  rules.Reset();
+  c = rules.Apply(Frame(1, {{0, kGuaranteed, {1}}}));
+  assert(c.size() == 1);
+  c = rules.Apply(Frame(2, {{0, kGuaranteed, {2}}, {2, kEmpty, {}}}));
+  assert(c.size() == 1 && c[0].slot == 0);
+  c = rules.Apply(Frame(3, {{0, kEmpty, {}}, {2, kGuaranteed, {3}}}));
+  assert(c.size() == 2 && c[0].bytes[0] == 2 && c[1].bytes[0] == 3);
+  // Someone who leaves before sending anything drops and no longer holds it shut.
+  rules.Reset();
+  c = rules.Apply(Frame(1, {{0, kGuaranteed, {1}}, {1, kEmpty, {}}}));
+  assert(c.empty());
+  c = rules.Apply(Frame(2, {{0, kEmpty, {}}, {1, kDisconnected, {}}}));
+  assert(c.size() == 2 && c[0].slot == 0 && !c[0].drop && c[1].drop);
   // A slot that never appeared does not drop.
   rules.Reset();
   c = rules.Apply(Frame(1, {{3, kDisconnected, {}}}));

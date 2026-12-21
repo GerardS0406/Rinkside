@@ -51,6 +51,7 @@
 #include <utility>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/types.h>
@@ -109,7 +110,8 @@ struct Entry {
   std::array<uint8_t, 96> staged{};
 };
 Entry g_last, g_at_x;
-uint32_t g_x = 0, g_seq_x = 0, g_run_x = 0;
+uint32_t g_x = 0, g_seq_x = 0;
+std::array<uint32_t, 8> g_trail_x{};
 uint32_t g_spec_x = 0;  // a spectator's copy (a mid-match joiner's too): X at FACEOFF enter
 
 // A spectator's copy loads the stream's checkpoint for X at the restore, as players load the
@@ -463,7 +465,7 @@ struct Reader {
 
 constexpr char kScalesTag[4] = {'H', 'G', 'T', '1'};
 constexpr char kHumansTag[4] = {'L', 'U', 'P', '1'};
-constexpr char kRunTag[4] = {'R', 'U', 'N', '1'};
+constexpr char kRunTag[4] = {'T', 'R', 'L', '1'};
 constexpr char kRatingsTag[4] = {'A', 'T', 'R', '1'};
 constexpr char kRngTag[4] = {'R', 'N', 'G', '1'};
 
@@ -578,7 +580,7 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     out.insert(out.end(), h.name.begin(), h.name.end());
   }
   out.insert(out.end(), kRunTag, kRunTag + 4);
-  Put32(out, c.run_x);
+  for (const uint32_t h : c.trail) Put32(out, h);
   out.insert(out.end(), kRatingsTag, kRatingsTag + 4);
   Put32(out, uint32_t(c.ratings.size()));
   for (const auto& [object, values] : c.ratings) {
@@ -642,7 +644,7 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
   }
   if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kRunTag, 4) == 0) {
     r.at += 4;
-    c.run_x = r.U32();
+    for (uint32_t& h : c.trail) h = r.U32();
   }
   if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kRatingsTag, 4) == 0) {
     r.at += 4;
@@ -760,7 +762,7 @@ extern "C" REX_FUNC(sub_8331E8A8) {
     g_x = nhl::probe::StreamIndex();
     g_at_x = g_last;
     g_seq_x = 0;
-    g_run_x = 0;
+    g_trail_x = {};
     const uint32_t ocuq = REX_LOAD_U32(kOcuq);
     const uint32_t inner = ocuq ? REX_LOAD_U32(ocuq + 0xC) : 0;
     if (inner) {
@@ -768,15 +770,16 @@ extern "C" REX_FUNC(sub_8331E8A8) {
       if (read != REX_LOAD_U32(inner + 0x18)) {
         g_seq_x = REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 2);
         // X is the queue's head. The last pop was X's own only when it left frames in the record;
-        // otherwise it was the record before, whose place is not X's (runs w4h, q1 and h3
-        // 2026-12-21: the joiner started a record off and his copy parted from the players').
+        // otherwise it was the record before (runs w4h, q1 and h3 2026-12-21: the joiner started a
+        // record off and his copy parted from the players').
         const auto pop = nhl::probe::LastPopped();
-        g_run_x = pop.seq != g_seq_x ? 1 : pop.left == 1 ? pop.run + 1 : pop.run;
+        g_trail_x = pop.trail;
+        if (pop.left == 1) {
+          std::copy(g_trail_x.begin() + 1, g_trail_x.end(), g_trail_x.begin());
+          g_trail_x.back() = nhl::probe::RecordHash(REX_RAW_ADDR(REX_LOAD_U32(inner + 4) + read * 0xFC));
+        }
         // The rig compares this with the joiner's own trail (tools/e2e/otp_match.ps1).
-        std::string trail;
-        for (size_t i = pop.left == 1 ? 1 : 0; i < pop.trail.size(); ++i) trail += fmt::format(" {}", pop.trail[i]);
-        if (pop.left == 1) trail += fmt::format(" {}", g_seq_x);
-        REXLOG_INFO("[c1] X {} is place {}, records up to it:{}", g_x, g_run_x, trail);
+        REXLOG_INFO("[c1] X {}, records up to it: {:08x}", g_x, fmt::join(g_trail_x, " "));
       }
     }
     if (const uint16_t port = nhl::observer::RelayPort(); port && g_agree) StartPreConnect(port);
@@ -912,7 +915,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
   c.take_tick = REX_LOAD_U32(mgr + 0xC);
   c.ordinal = REX_LOAD_U32(kSitcom + 0x44);
   c.seq_x = g_seq_x;
-  c.run_x = g_run_x;
+  c.trail = g_trail_x;
   c.skip_counter = g_at_x.counter;
   c.staged = g_at_x.staged;
   c.archive.assign(REX_RAW_ADDR(buffer), REX_RAW_ADDR(buffer) + used);
@@ -955,9 +958,9 @@ extern "C" REX_FUNC(sub_8341C8C8) {
   c.rng = nhl::det::SimRngNow(base);
 
   const uint32_t slot = REX_LOAD_U8(kLocalSlot);
-  REXLOG_INFO("[c1] captured: X {} (seq {} run {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
+  REXLOG_INFO("[c1] captured: X {} (seq {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
               "hash {:016x}, {} controllers",
-              c.x, c.seq_x, c.run_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
+              c.x, c.seq_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
               c.controllers.size());
   std::vector<uint8_t> out = nhl::c1::Serialize(c);
   const uint16_t relay_port = nhl::observer::RelayPort();

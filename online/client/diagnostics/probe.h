@@ -46,12 +46,14 @@ void SetStreamIndex(uint32_t index);
 struct LastPop {
   int seq = -1;
   uint32_t left = 0, pops = 0;
-  uint32_t run = 0;  // this record's place among the records in a row with its sequence byte (1: the first)
-  std::array<uint8_t, 8> trail{};  // the sequence bytes of the last records popped, this one's last
+  std::array<uint32_t, 8> trail{};  // RecordHash of the last records popped, this one's last
   uint64_t hash = 0;
   uint8_t bytes[0xFC] = {};  // the record, with NHL_PROBE_INPUT_TRACE only
 };
 LastPop LastPopped();
+// What one 0xFC-byte record says for every player: sequence, positions, flags and pads. Leaves out
+// what may differ between copies of one match (padding, the frames left, drop bits).
+uint32_t RecordHash(const uint8_t* record);
 
 }  // namespace nhl::probe
 

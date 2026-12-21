@@ -123,6 +123,9 @@
 #                      join once signed in.
 #   -SecondJoinDelay <s> with -SecondJoinLate: that many seconds after Player3 plays (default 0)
 #   -Player2QuitAt <s> with a mid-match join: Player2's game is killed that many seconds into play
+#   -LateFirstInput    one player's packets reach the relay 100 ms late, so the two players' first
+#                      inputs land in different ticks (a joiner's copy must still pair them as the
+#                      players' do: documentation/online/mid-match-join.md, "The start gate")
 #   -SecondJoinLate    with -SecondJoiner: Player4 presses Join only once Player3 plays (its copy
 #                      then starts from a checkpoint with Player3 in the match).
 #   -SecondJoiner <seat> with -JoinSeat: a fourth copy (Player4) presses Join for <seat> at the same
@@ -195,6 +198,7 @@ param(
     [string]$SecondJoiner = "",
     [switch]$RejoinAfterQuit,
     [switch]$SecondJoinLate,
+    [switch]$LateFirstInput,
     [int]$SecondJoinDelay = 0,
     [int]$Player2QuitAt = -1,
     [switch]$ColdJoin,
@@ -235,6 +239,11 @@ if ($ChatCheck) {
     # (run chat-check-1209-vs2: Player2 kicked after 31 s): the chat checks need the real end.
     $env:NHL_DEDICATED_LAGKICK = "0"
 }
+if ($LateFirstInput) {
+    $env:NHL_DEDICATED_LAG = "127.0.0.3,delay=100,dir=up"
+    $env:NHL_DEDICATED_TICKLOG = Join-Path (New-Item -ItemType Directory -Force $Out).FullName "ticklog"
+    Remove-Item (Join-Path $env:NHL_DEDICATED_TICKLOG "tick-*.jsonl") -ErrorAction SilentlyContinue
+} else { Remove-Item Env:NHL_DEDICATED_LAG, Env:NHL_DEDICATED_TICKLOG -ErrorAction SilentlyContinue }
 # The switch without -ToEnd: -Seconds is the play after the switch.
 if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
 if ($DirectCut -ge 0) { $Direct = $true }
@@ -1850,7 +1859,9 @@ try {
                 if ($i) { $rise = [Math]::Max($rise, $shown[$i][1] - $shown[$i - 1][1]) }
                 $off = [Math]::Max($off, [Math]::Abs($shown[$i][1] - ($live - $shown[$i][0]).TotalSeconds))
             }
-            Verdict "Player3's countdown never went up and was within 7 s" ($rise -le 0 -and $off -le 7) "$(($shown | ForEach-Object { $_[1] }) -join ' '); up $rise, off by $([Math]::Round($off, 1)) s"
+            # Four copies replay slower on one PC than the usual speed the estimate starts from.
+            $within = if ($copies.Count -gt 3) { 12 } else { 7 }
+            Verdict "Player3's countdown never went up and was within $within s" ($rise -le 0 -and $off -le $within) "$(($shown | ForEach-Object { $_[1] }) -join ' '); up $rise, off by $([Math]::Round($off, 1)) s"
         }
         $listed = @(Select-String -Path (Join-Path $Out "blaze.log") -Pattern "room \d+: the list shows (\d+)" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
         if ($listed) { Verdict "the room list counted the joiner too" (($listed | Measure-Object -Maximum).Maximum -ge 3) "$($listed -join ', ')" }
@@ -1910,11 +1921,28 @@ try {
     }
     # A joiner a record off plays on until a CPU skater reacts to an input a tick late: caught here at once.
     $players = @{}
-    Select-String -Path (Join-Path $Out "nhllegacy_p[12]*.log") -Pattern "\[c1\] X (\d+) is place \d+, records up to it:(.*)" -ErrorAction SilentlyContinue |
+    Select-String -Path (Join-Path $Out "nhllegacy_p[12]*.log") -Pattern "\[c1\] X (\d+), records up to it:(.*)" -ErrorAction SilentlyContinue |
         ForEach-Object { $players[$_.Matches[0].Groups[1].Value] = $_.Matches[0].Groups[2].Value.Trim() }
     $starts = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[join\] X (\d+), records up to it:(.*)" -ErrorAction SilentlyContinue)
     $off = @($starts | Where-Object { $players[$_.Matches[0].Groups[1].Value] -ne $_.Matches[0].Groups[2].Value.Trim() })
     if ($starts) { Verdict "every joiner started on the players' record X" ($off.Count -eq 0) $(if ($off) { "$($off[0].Line) / players:$($players[$off[0].Matches[0].Groups[1].Value])" } else { "$($starts.Count) join(s)" }) }
+    if ($LateFirstInput) {
+        # Each relay slot's first tick with an input of its own (k 1 is none): apart, or the run proves nothing.
+        $first = @{}
+        $log = Get-ChildItem (Join-Path $env:NHL_DEDICATED_TICKLOG "tick-*.jsonl") -ErrorAction SilentlyContinue | Select-Object -Last 1
+        if ($log) {
+            foreach ($line in [IO.File]::ReadLines($log.FullName)) {
+                if ($line -notmatch '"k":"tick"') { continue }
+                $t = $line | ConvertFrom-Json
+                foreach ($entry in $t.e) { if ($entry.k -ne 1 -and -not $first.ContainsKey([int]$entry.s)) { $first[[int]$entry.s] = $t.n } }
+                if ($first.Count -ge 2) { break }
+            }
+        }
+        Verdict "the players' first inputs landed in different ticks" ($first.Count -ge 2 -and $first[0] -ne $first[1]) "slot 0 at $($first[0]), slot 1 at $($first[1])"
+    }
+    # A joiner that cannot find X waits for the next faceoff, over and over (run e1 2026-12-21: four minutes).
+    $missed = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[join\] no X for checkpoint" -ErrorAction SilentlyContinue)
+    if ($JoinSeat) { Verdict "every joiner found its first faceoff" ($missed.Count -eq 0) $(if ($missed) { "$($missed.Count) missed; $($missed[0].Line.Substring(0, 160))" }) }
     # Two players' copies may still differ by a few ticks when they first agree, at the opening faceoff.
     $opening = Select-String -Path (Join-Path $Out "nhllegacy_p1.log") -Pattern "captured: X (\d+) " -ErrorAction SilentlyContinue | Select-Object -First 1
     $random = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "our random tick count" -ErrorAction SilentlyContinue |
