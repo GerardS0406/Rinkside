@@ -22,7 +22,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Verify Apple Silicon and build native tools
@@ -31,8 +31,8 @@ jobs:
           test "$(uname -m)" = arm64
           rustup toolchain install stable --profile minimal
           cargo +stable build --locked -p rinkside -p nhl-legacy-builder
-          lipo -verify_arch arm64 target/debug/rinkside
-          lipo -verify_arch arm64 target/debug/nhl-legacy-builder
+          lipo target/debug/rinkside -verify_arch arm64
+          lipo target/debug/nhl-legacy-builder -verify_arch arm64
       - name: Test the launcher and ISO installer
         working-directory: launcher
         run: cargo +stable test --locked -p rinkside-core -p nhl-legacy-builder -p rinkside

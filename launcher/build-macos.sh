@@ -8,7 +8,7 @@ codesign --verify --deep --strict "$game"
 version=$(plutil -extract CFBundleShortVersionString raw "$game/Contents/Info.plist")
 grep -Fxq "version = \"$version\"" macos/payload/manifest.toml || { echo "Game version mismatch" >&2; exit 1; }
 grep -Fxq "let rinkSideRelease = \"$version\"" macos/Online.swift || { echo "Game ticket version mismatch" >&2; exit 1; }
-lipo -verify_arch arm64 "$game/Contents/MacOS/nhllegacy"
+lipo "$game/Contents/MacOS/nhllegacy" -verify_arch arm64
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 cargo build --locked --release -p rinkside -p nhl-legacy-builder
 mkdir -p "$CARGO_TARGET_DIR/mac"
@@ -22,7 +22,7 @@ ditto "$game" "$app/Contents/Helpers/RinkSide.app"
 ditto macos/payload "$app/Contents/Resources/payload"
 for name in nhl-legacy-builder rinkside; do
     cp "$CARGO_TARGET_DIR/release/$name" "$bin/"
-    lipo -verify_arch arm64 "$bin/$name"
+    lipo "$bin/$name" -verify_arch arm64
     codesign --force --sign - "$bin/$name"
 done
 codesign --force --sign - "$app"

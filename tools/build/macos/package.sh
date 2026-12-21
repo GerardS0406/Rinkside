@@ -30,7 +30,7 @@ xcrun swiftc -O -target arm64-apple-macos15.0 launcher/macos/*.swift -o "$bin/Ri
 cp "$build/nhllegacy" "$build"/librex*.dylib "$build/libSDL3.0.dylib" \
    "$METAL_TOOLS/lib/libdxilconv.dylib" "$METAL_TOOLS/converter/lib/libmetalirconverter.dylib" "$bin/"
 for binary in "$bin"/nhllegacy "$bin"/*.dylib; do
-    lipo -verify_arch arm64 "$binary"
+    lipo "$binary" -verify_arch arm64
     # Remove build-machine search paths, even from modules loaded via dlopen.
     case "${binary##*/}" in
         libSDL*|libdxilconv*|libmetalirconverter*) continue ;;

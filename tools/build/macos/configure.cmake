@@ -5,6 +5,8 @@ endif()
 set(REXGLUE_USE_METAL ON)
 set(REXGLUE_USE_VULKAN OFF)
 set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "")
+# SDL has Objective-C sources. Enable both languages before the SDK configures SDL.
+enable_language(OBJC OBJCXX)
 add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 
 rexglue_project(nhllegacy_macos OUTPUT_DIR generated/default)
@@ -31,7 +33,6 @@ add_custom_command(OUTPUT "${goalie_source}"
     DEPENDS tools/codegen/goalie_interference_gen.py tools/codegen/gmc32_gen.py ${recomp_units}
     VERBATIM)
 
-enable_language(OBJCXX)
 set(CMAKE_OBJCXX_STANDARD 23)
 set_source_files_properties(shared/app/macos/invites.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 add_executable(nhllegacy shared/app/macos/main.cpp
