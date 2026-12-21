@@ -6,7 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\online_test.ps1
 #   -Role1 / -Role2 <dev|donator>   give Player1 / Player2 a gamertag role
 #   -Rating1 / -Rating2 <elo>       start them at this rating, already placed
-#   -Count <2..4>                   game copies (Player1..PlayerN), default 2
+#   -Count <2..12>                  game copies (Player1..PlayerN), default 2
 #   -Database <conn>                the Blaze server's PostgreSQL (EASHL clubs, HUT), e.g.
 #                                   "Host=127.0.0.1;Port=5433;Username=postgres;Database=rinkside"
 #   -Server <ipv4>                  the address the games reach the Blaze server at (a test proxy)
@@ -48,7 +48,7 @@ param(
     [int]$Rating1 = 0,
     [int]$Rating2 = 0,
     [string]$GameRoot = "",
-    [ValidateRange(2, 4)][int]$Count = 2,
+    [ValidateRange(2, 12)][int]$Count = 2,
     [switch]$Otp,
     [switch]$VersusRelay,
     [switch]$Tunnel,

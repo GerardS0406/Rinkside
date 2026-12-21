@@ -6,12 +6,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <rex/logging.h>
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/diagnostics/probe.h"
 #include "online/client/diagnostics/trajectory_body.h"
 #include "online/client/netplay/sim_pass.h"
 #include "shared/gameplay/skater_state.h"
@@ -123,8 +125,29 @@ bool PlaceShot(uint8_t* base, int team, bool reentry = false) {
 
 }  // namespace
 
+namespace {
+void Whistles(PPCContext& ctx, uint8_t* base) {
+  static const uint32_t every = [] { const char* v = std::getenv("NHL_TEST_WHISTLE"); return v ? uint32_t(std::atoi(v)) : 0u; }();
+  static int last = 0;
+  static bool was_live = false;
+  if (!every) return;
+  const bool live = REX_LOAD_U32(kPuck) && ReadPlayState(base).live();
+  if (std::exchange(was_live, live) != live) REXLOG_INFO("[test-events] record {}: play is {}", nhl::probe::StreamIndex(), live ? "live" : "stopped");
+  const int clock = int16_t(REX_LOAD_U16(kClockLeft));
+  if (const int was = std::exchange(last, clock); !live || clock >= was || clock <= 0 || clock % int(every)) return;
+  const PPCContext saved = ctx;
+  sub_8346F7E8(ctx, base);  // the rules; the call as for a penalty's stoppage (kPenaltyWhistle)
+  ctx.r4.u64 = 3;
+  ctx.r5.u64 = 0;
+  sub_83481038(ctx, base);
+  ctx = saved;
+  REXLOG_INFO("[test-events] record {}: whistle, {} s left", nhl::probe::StreamIndex(), clock);
+}
+}  // namespace
+
+void BeforeATick(PPCContext& ctx, uint8_t* base) { Whistles(ctx, base); }
+
 void AfterATick(PPCContext& ctx, uint8_t* base) {
-  (void)ctx;
   const auto& events = Events();
   if (events.empty()) return;
   static uint32_t puck_object = 0, tick = 0;

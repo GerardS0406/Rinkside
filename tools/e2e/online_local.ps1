@@ -8,7 +8,7 @@
 #
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\online_local.ps1 -GameRoot "C:\...\NHL Legacy\game"
-#   -Count <1..4>     copies to start (default 2)
+#   -Count <1..12>    copies to start (default 2)
 #   -Server <ipv4>    Blaze server address (default 127.0.0.1)
 #   -Trace <0|1|2>    NHL_ONLINE_TRACE (2 = also per-packet calls)
 #   -Tunnel <h:port>  route peer traffic through the match server's game tunnel
@@ -24,7 +24,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
-    [ValidateRange(1, 4)][int]$Count = 2,
+    [ValidateRange(1, 12)][int]$Count = 2,
     [string]$Server = "127.0.0.1",
     [int]$Trace = 1,
     [string]$Tunnel = "",

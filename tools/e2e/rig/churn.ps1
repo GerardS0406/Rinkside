@@ -1,0 +1,169 @@
+# otp_match.ps1 -Churn "<step>; <step>; ...": players join, leave and come back during one match, in
+# the order given. Dot-sourced by the rig (its helpers: JoinAs, LogFrom, Send, Feed, Until, Say).
+#   join <n> <seat>[, <n> <seat>...]   those copies press Join at once; each must play
+#   press <n> <seat>                   presses Join and goes on
+#   leave <n>[, <n>...]                leaves by the pause menu, together; each must be back in the menus
+#   kill <n>                           its game is killed; boot <n> starts it again, to the main menu
+#   menu <n>                           that copy must get back to the menus by itself (A for popups)
+#   repause <n>                        opens the pause menu, resumes, and must open it again
+#   wait <seconds>
+# A step fails the run at once: a copy out of step, a join that never comes in, a black screen.
+$script:churnLeft = @{}
+function CopyProcess([int]$n) {
+    Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*nhllegacy_p$n.log*" }
+}
+function PlayingNow { @($copyList | Where-Object { $churnIn[$_] }) }
+# Skates everyone who plays, and looks for a copy out of step.
+function ChurnTick {
+    Check
+    foreach ($n in PlayingNow) {
+        if ($churnHold[$n]) { continue }
+        if (-not $feedQ[$n].Count) { $script:feedQ[$n] = @($moves[(($n - 1) % 2) + 1] + @("wait 1760")) }
+        Feed $n
+    }
+    if ($clock.Elapsed.TotalSeconds -lt $script:churnLook) { return }
+    $script:churnLook = $clock.Elapsed.TotalSeconds + 3
+    if (Blaze "DESYNC") { throw "a copy is out of step at the relay (DESYNC)" }
+    foreach ($n in $copyList) {
+        $text = LogFrom $n ([long]$churnFrom[$n])
+        $script:churnFrom[$n] = LogSize $n
+        foreach ($m in [regex]::Matches($text, "\[observer\] sync mismatch.*mine tag \d+ state (\S+), theirs tag \d+ state (\S+)")) {
+            if ($m.Groups[1].Value -ne $m.Groups[2].Value -and $Env -notmatch "NHL_PROBE") { throw "Player$n is out of step: $($m.Value)" }
+        }
+        if ($churnIn[$n] -and $text -match "\[chat\] match over") { throw "Player$n lost the match while playing" }
+    }
+}
+function ChurnUntil([string]$what, [int]$max, [scriptblock]$cond) {
+    $end = $clock.Elapsed.TotalSeconds + $max
+    while (-not (& $cond)) {
+        if ($clock.Elapsed.TotalSeconds -ge $end) {
+            foreach ($n in $copyList) { try { WindowShot $n "stuck" } catch { } }
+            throw "no $what after $max s"
+        }
+        ChurnTick; Start-Sleep -Milliseconds 250
+    }
+}
+# The front end draws its menus' background again once a match is really left; a copy on a black screen
+# never does. A clears the popups on the way ("lost connection").
+function ChurnMenu([int]$n, [long]$from, [string[]]$press = @("A")) {
+    $script:churnTap = $clock.Elapsed.TotalSeconds + 6
+    ChurnUntil "menus on Player$n" 60 {
+        if ($clock.Elapsed.TotalSeconds -ge $churnTap) { Send $n $press; $script:churnTap = $clock.Elapsed.TotalSeconds + 5 }
+        (LogFrom $n $from) -match "nhlmainmenubackground\.big"
+    }
+    Say "Player$n is back in the menus"
+}
+function ChurnPlays([int]$n, [long]$from) { (LogFrom $n $from) -match "\[midjoin\] record \d+: team \d entry \d is Player$n's \(slot \d+, this copy\)" }
+function ChurnRepause([int]$n) {
+    $menu = "\[asset-open\] \S*\\limitedpausemenu\.big[\s\S]*Flow menu change: true"
+    $script:churnHold[$n] = $true; $script:feedQ[$n] = @()
+    foreach ($k in 1..3) {
+        $at = LogSize $n
+        ChurnUntil "live play" 60 { (LogFrom $n $at) -match "\[test-events\] record \d+: play is live" }
+        $at = LogSize $n
+        Send $n @("wait 300", "START")
+        ChurnUntil "pause menu number $k on Player$n" 5 { (LogFrom $n $at) -match "Screen Stack = game/screens/blank,game/screens/pause/limitedPauseMenu" }
+        Send $n @("wait 1500", "A")
+    }
+    $script:churnHold[$n] = $false
+    Say "Player$n paused and resumed 3 times"
+}
+function ChurnLeave([int[]]$who) {
+    $shared = "Handle_OnlineOverlay :: sAction = SHOW sData = 1\|"
+    $menu = "\[asset-open\] \S*\\limitedpausemenu\.big[\s\S]*Flow menu change: true"
+    $from = @{}
+    foreach ($n in $who) {
+        $script:churnIn[$n] = $false; $script:feedQ[$n] = @()
+        for ($try = 1; ; $try++) {
+            if ($try -gt 5) { WindowShot $n "stuck"; throw "Player$n never reached the quit prompt" }
+            # The pause menu opens in live play only.
+            $at = LogSize $n
+            ChurnUntil "live play" 60 { (LogFrom $n $at) -match "\[test-events\] record \d+: play is live" }
+            $at = LogSize $n
+            Send $n @("START", "wait 500", "shot p$($n)_leave_$try")
+            $end = $clock.Elapsed.TotalSeconds + 4
+            while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom $n $at) -notmatch $menu) { ChurnTick; Start-Sleep -Milliseconds 150 }
+            if ((LogFrom $n $at) -notmatch $menu) { continue }   # a stoppage's own screen was up, or the shared pause
+            $at = LogSize $n
+            Send $n @("wait 500", "DOWN", "wait 300", "A")
+            $end = $clock.Elapsed.TotalSeconds + 4
+            while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom $n $at) -notmatch "Flow popup change: true") { ChurnTick; Start-Sleep -Milliseconds 150 }
+            if ((LogFrom $n $at) -match "Flow popup change: true") { break }
+        }
+    }
+    foreach ($n in $who) { $from[$n] = LogSize $n }
+    # Yes is above the highlighted No; an UP while the prompt still slides in is lost, so again if need be.
+    foreach ($n in $who) { Send $n @("wait 700", "UP", "wait 400", "A") }
+    Say "Player$($who -join ' and Player') left by the pause menu"
+    foreach ($n in $who) { ChurnMenu $n $from[$n] @("UP", "wait 400", "A") }
+}
+function Churn {
+    $script:churnIn = @{ 1 = $true; 2 = $true }; $script:churnHold = @{}
+    $script:churnFrom = @{}; $script:churnLook = 0
+    foreach ($n in $copyList) { $script:churnFrom[$n] = LogSize $n }
+    $game = (LogMatch (Join-Path $test "blaze\blaze.log") "game (\d+): play started").Groups[1].Value
+    foreach ($n in @($copyList | Where-Object { $_ -gt 2 })) {
+        ChurnUntil "sign-in of Player$n" 90 { Blaze "Player$($n): logged in" }
+    }
+    $signed = $clock.Elapsed.TotalSeconds
+    ChurnUntil "main menus" 40 { $clock.Elapsed.TotalSeconds - $signed -ge 10 }
+    $i = 0
+    foreach ($step in @($Churn -split ";" | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        $i++
+        Say "step ${i}: $step"
+        $verb, $rest = $step -split "\s+", 2
+        $began = $clock.Elapsed.TotalSeconds
+        switch ($verb) {
+            { $_ -in "join", "press" } {
+                $asked = @{}
+                foreach ($j in $rest -split ",") {
+                    $n, $seat = $j.Trim() -split "\s+"
+                    $asked[[int]$n] = LogSize $n
+                    for ($try = 1; ; $try++) {   # the seat may still be the leaver's for a moment
+                        $answer = JoinAs "Player$n" $game $seat
+                        if ($answer -like "ok*") { break }
+                        if ($try -ge 15) { throw "Player$n's join ($seat) was refused: $answer" }
+                        $until = $clock.Elapsed.TotalSeconds + 2
+                        while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 200 }
+                    }
+                }
+                if ($verb -eq "join") {
+                    foreach ($n in @($asked.Keys)) {
+                        ChurnUntil "hand-over to Player$n" 150 { ChurnPlays $n $asked[$n] }
+                        $script:churnIn[$n] = $true
+                    }
+                    $script:churnJoins += $asked.Count
+                    Say ("in after {0:0} s" -f ($clock.Elapsed.TotalSeconds - $began))
+                }
+            }
+            "leave" { ChurnLeave @($rest -split "," | ForEach-Object { [int]$_ }) }
+            "kill" {
+                CopyProcess $rest | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+                $script:churnIn[[int]$rest] = $false
+            }
+            "boot" {
+                $n = [int]$rest
+                Copy-Item (LogOf $n) (Join-Path $Out "nhllegacy_p$($n)_before_step$i.log") -ErrorAction SilentlyContinue
+                $token = (Invoke-RestMethod "http://127.0.0.1:8470/api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
+                    -Body (@{ username = "Player$n"; password = "online-test" } | ConvertTo-Json)).token
+                Remove-Item (LogOf $n) -ErrorAction SilentlyContinue
+                & (Join-Path $PSScriptRoot "..\online_local.ps1") -GameRoot $GameRoot -Exe $Exe -Count $n -Only $n -DevPad -Accounts (("," * ($n - 1)) + $token) | Out-Null
+                $script:churnFrom[$n] = 0
+                ChurnUntil "main menu on Player$n" 90 { (LogFrom $n 0) -match "nhlmainmenubackground\.big" }
+                $until = $clock.Elapsed.TotalSeconds + 8
+                while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
+            }
+            "repause" { ChurnRepause ([int]$rest) }
+            "menu" { ChurnMenu ([int]$rest) 0 }
+            "wait" {
+                $until = $clock.Elapsed.TotalSeconds + [double]$rest
+                while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
+            }
+            default { throw "unknown step: $step" }
+        }
+    }
+    $until = $clock.Elapsed.TotalSeconds + 15
+    while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
+    Say "every step done: $churnJoins joins"
+    $script:churnDone = $true
+}

@@ -160,6 +160,7 @@ extern "C" REX_FUNC(sub_8340A670) {
   OnATick();
   if (g_timer && t_in_pass) ++t_a_ticks;
   nhl::observer::SpectatorATick(base);
+  nhl::test_events::BeforeATick(ctx, base);
   __imp__sub_8340A670(ctx, base);
   OvertimeAfterATick(ctx, base);
   nhl::test_events::AfterATick(ctx, base);
