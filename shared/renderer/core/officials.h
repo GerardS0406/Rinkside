@@ -50,7 +50,7 @@ inline Point rink(Point p) {
 struct Skater {
   Point pos, velocity;
   float heading = 0, look = 0, wave = 0, raised = 0, stride = 0, drive = 0;
-  float point = 0, perch = 0, native = 0;
+  float point = 0, windup = 0, perch = 0, native = 0;
   float jump = 0;
   Point landing{};
 
@@ -419,7 +419,7 @@ struct Crew : Formation {
       const bool line = i >= 2;
       const float side = wall * (i % 2 ? -1.f : 1.f) * (line ? 1.f : -1.f);
       const float depth = s.puck.z * end;
-      if (setup) skater.point = 0;
+      if (setup) skater.point = skater.windup = 0;
       if (!live || setup) skater.jump = skater.perch = 0;
       if (line) {
         const bool on_duty = live && s.tick - release > 30 && !(i == dropper && returning);
@@ -488,7 +488,10 @@ struct Crew : Formation {
         } else if (stoppage || (!setup && (target - skater.pos).length() < .48f))
           target = skater.pos;
         const bool point = goal && point_time > 0 && end * skater.pos.z > 21.f;
-        skater.point += std::clamp(float(point) - skater.point, -dt * 3.5f, dt * 5.f);
+        // Cock the elbow, then drive the forearm down toward the net.
+        // Let the straight arm fall naturally instead of rewinding the cue.
+        skater.point += std::clamp(float(point) - skater.point, -dt * 2.8f, dt * 2.1f);
+        skater.windup += std::clamp(float(point && skater.point < .6f) - skater.windup, -dt * 5.f, dt * 5.f);
         if (live && !goal)
           refs[i].clear_lane(s, skater, target, dt);
         else

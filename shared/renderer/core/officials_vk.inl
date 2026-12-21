@@ -26,7 +26,7 @@ struct NhlVkCommandProcessor::Officials {
     rex::graphics::xenos::PrimitiveType primitive{};
     int row;
     uint32_t dma[3], flags[40], vsdata[232 * 4], psdata[256 * 4], raster[3];
-    uint32_t offset, program, context;
+    uint32_t vertex[4], program[3];
   } parts[9]{}, detail[16]{};
   struct Pose {
     uint32_t data[kPoseBytes / 4];
@@ -37,7 +37,8 @@ struct NhlVkCommandProcessor::Officials {
   uint32_t match = 0;
   uint64_t frame = ~0ull;
   unsigned previous = 0, visible = 0;
-  bool active = false, detailed = false;
+  bool active = false, detailed = false, rink_pass = false;
+  Texture palette{};
   Memory* memory = nullptr;
 
   ~Officials() {
@@ -48,11 +49,15 @@ struct NhlVkCommandProcessor::Officials {
     for (auto& part : parts) part.vs = nullptr;
     for (auto& part : detail) part.vs = nullptr;
     source = previous = visible = 0;
+    palette = {};
+    rink_pass = false;
     newest = 0;
     std::fill(history.begin(), history.end(), Sample{});
     crew = {};
     boxed = 0;
-    sampled = 0;
+    sampled = play_key = 0;
+    playback = false;
+    for (auto& row : recorded) row.key = 0;
     run.clear();
     for (auto& cycle : cycles) cycle.clear();
     active = false;
@@ -212,6 +217,13 @@ struct NhlVkCommandProcessor::Officials {
       auto mix = [&](Vec a, Vec v) { return a + (v - a) * t; };
       return {mix(x, b.x), mix(y, b.y), mix(z, b.z), mix(offset, b.offset)};
     }
+    // Keep the longitudinal and transverse axes orthogonal while blending
+    // a sampled stride into a signal. No scale or shear goes into the limb.
+    Joint rotation_toward(const Joint& other, float amount) const {
+      const Vec forward = (z + (other.z - z) * amount).unit();
+      const Vec right = (y + (other.y - y) * amount).cross(forward).unit();
+      return {right, forward.cross(right), forward};
+    }
     Joint anchor(Vec bind, Vec point) const { return {x, y, z, point - rotate(bind)}; }
     Joint then(const Joint& outer) const {
       return {outer.rotate(x), outer.rotate(y), outer.rotate(z), outer.apply(offset)};
@@ -245,6 +257,29 @@ struct NhlVkCommandProcessor::Officials {
     Joint bones[128];
     Vec foot(int leg) const { return bones[leg].apply({leg == 112 ? .126f : -.126f, .175f, -.033f}); }
   };
+
+  // One source pose per tick, shared by the four officials. The native
+  // skin texture can be stale or absent when the replay camera pans away.
+  // Keep just the most recent 34 seconds (6 MiB), then use the stride loops.
+  struct RecordedStep {
+    uint32_t key = 0;
+    Step step;
+  };
+  std::vector<RecordedStep> recorded = std::vector<RecordedStep>(1024);
+  uint32_t play_key = 0;
+  float play_fraction = 0;
+
+  bool recorded_step(Step& out) const {
+    if (!play_key) return false;
+    const auto& a = recorded[play_key % recorded.size()];
+    const auto& b = recorded[(play_key + 1) % recorded.size()];
+    if (a.key != play_key) return false;
+    if (play_fraction == 0 || b.key != play_key + 1)
+      out = a.step;
+    else
+      for (int n = 0; n < 128; ++n) out.bones[n] = a.step.bones[n].blend(b.step.bones[n], play_fraction);
+    return true;
+  }
 
   std::vector<Step> run, cycles[2];
   Point previous_hip{};
@@ -311,6 +346,7 @@ struct NhlVkCommandProcessor::Officials {
     const auto local = Joint::yaw(-std::atan2(pelvis.z.x, pelvis.z.z)).anchor({hip.x, 0, hip.z}, {});
     for (int i = 0; i < 128; i++) stock.bones[i] = bone(i).then(local);
     if (!playback && sampled != newest) {
+      recorded[newest % recorded.size()] = {newest, stock};
       previous_hip = hip;
       // Use the live native animation when the direction and pace fit.
       // Save its blend with the formation so replay follows the same cue.
@@ -336,12 +372,16 @@ struct NhlVkCommandProcessor::Officials {
     const float speed = p.velocity.length();
     const float drive = p.drive;
     const float phase = p.stride + i * 4.f;
-    const Joint facing = Joint::yaw(p.heading);
+    // Sit facing into the rink, including on the curved corner glass.
+    // The contact point is the hip above the dasher, never the blades.
+    const float tuck = p.perch;
+    const float side_wall = p.pos.x < 0 ? 1.f : -1.f;
+    const float corner = std::clamp(p.pos.z, -21.95f, 21.95f) - p.pos.z;
+    const float inward = std::atan2(side_wall * (std::abs(p.pos.x) - 4.42f), corner);
+    const Joint facing = Joint::yaw(p.heading + std::remainder(inward - p.heading, 6.2831853f) * tuck);
     const Vec travel{p.velocity.x, 0, p.velocity.z};
     const float forward = travel.dot(facing.z) / std::max(1.f, speed);
-    const float tuck = p.perch;
-    const float board_side = p.pos.x < 0 ? -1.f : 1.f;
-    const Joint world = facing.anchor({}, {p.pos.x + board_side * .43f * tuck, .83f * tuck, p.pos.z});
+    const Joint world = facing.anchor({}, Vec{p.pos.x, 0, p.pos.z} - facing.z * (.43f * tuck));
     // Retain the game's stride timing, blade rotations and joint motion.
     // Native motion plays at 30 samples/sec with a separate playhead per
     // official. Slow the playhead for a glide and blend only at the stop.
@@ -350,7 +390,8 @@ struct NhlVkCommandProcessor::Officials {
     const float time = std::fmod(phase, float(std::max<size_t>(1, cycle.size())));
     const size_t frame_a = size_t(time);
     const Vec pelvis{0, 1.094f, 0};
-    const Vec centre{0, 1.035f - .09f * drive - .16f * tuck, 0};
+    const float standing = 1.035f - .09f * drive;
+    const Vec centre{0, standing + (1.225f - standing) * tuck + .32f * tuck * (1.f - tuck), 0};
     // A referee raising his arm still pushes and glides. Keep the entire
     // lower chain native. Carry the signal with the moving pelvis so the
     // shirt and trousers meet throughout the blend.
@@ -369,10 +410,10 @@ struct NhlVkCommandProcessor::Officials {
     };
     Vec transfer{};
     if (signal > 0 && weight > 0) transfer = (motion(0).apply(pelvis) - centre) * (weight * signal);
-    auto pose = [&](int first, int last, const Joint& local) {
+    auto pose = [&](int first, int last, const Joint& local, bool articulated = false) {
       for (int n = first; n <= last; ++n) {
         const bool upper = n >= 1 && n < 110;
-        const float blend = upper ? weight * (1.f - signal) : weight;
+        const float blend = articulated ? 0.f : upper ? weight * (1.f - signal) : weight;
         Joint transform = blend > 0 ? local.blend(motion(n), blend) : local;
         if (upper) transform.offset = transform.offset + transfer;
         const Joint m = transform.then(world);
@@ -383,7 +424,7 @@ struct NhlVkCommandProcessor::Officials {
       }
     };
     const Joint hips = Joint{}.anchor(pelvis, centre);
-    const Joint torso = Joint::pitch(.17f + .16f * drive).anchor(pelvis, centre);
+    const Joint torso = Joint::pitch(.17f + .16f * drive - .10f * tuck).anchor(pelvis, centre);
     const Vec neck{0, 1.678f, -.029f};
     const Joint head = Joint::pitch(.055f).then(Joint::yaw(p.look)).anchor(neck, torso.apply(neck));
     pose(0, 0, hips);
@@ -402,25 +443,43 @@ struct NhlVkCommandProcessor::Officials {
       // Rotate the whole chain forward about the shoulder for an arm up.
       // A washout opens sideways. Keep the elbow hinge across the body
       // and carry the thumb through the same arc as the sleeve.
-      const float lift = 3.02f * high + 1.32f * point + .8f * tuck * (1.f - gesture);
-      const float arm_angle = .14f + 1.43f * p.wave - .16f * point;
+      const float bend_elbow = half ? 0.f : p.windup;
+      const float brace = tuck * (1.f - gesture);
+      const float lift = 3.02f * high + 1.14f * point + .54f * bend_elbow - .34f * brace;
+      const float arm_angle = .14f + 1.43f * p.wave - .14f * point + .15f * brace;
       const Joint shoulder_turn = Joint::roll(side * arm_angle).then(Joint::pitch(-lift));
       const Joint rest = Joint::roll(-side * .892f).then(Joint::pitch(.27f));
-      const Joint upper = rest.then(Joint::pitch(.08f - .16f * gesture))
-                              .then(shoulder_turn)
-                              .anchor(shoulder, torso.apply(shoulder));
+      Joint upper = rest.then(Joint::pitch(.08f - .16f * gesture)).then(shoulder_turn);
       // Fingers run along +Z in the bind pose. Both thumbs face forward
       // at rest, palms inward. The forearm straightens as the arm rises.
       const Joint grip{{0, 0, -side}, {side, 0, 0}, {0, -1, 0}};
-      const Joint forearm = grip.then(Joint::pitch(-.35f + .27f * gesture - .58f * drive * (1.f - gesture)))
-                                .then(shoulder_turn);
-      const Joint lower =
-          Joint::aim(wrist - elbow, {0, 0, 1}).then(forearm).anchor(elbow, upper.apply(elbow));
-      const Joint hand = forearm.anchor(wrist, lower.apply(wrist));
+      // Lead with the elbow. The forearm rises past it before snapping
+      // down in line with the upper arm. Keep the thumb on top throughout.
+      const float flex = .35f - .27f * gesture + .58f * drive * (1.f - gesture) + 1.38f * bend_elbow;
+      const Joint forearm = grip.then(Joint::pitch(-flex)).then(shoulder_turn);
+      // The hand mesh already includes a partial roll and a relaxed
+      // wrist. Counter both so the flat of the palm is vertical.
+      const Joint turn = Joint::roll(1.12f * point);
+      Joint lower = Joint::aim(wrist - elbow, {0, 0, 1}).then(Joint::roll(.78f * point)).then(forearm);
+      Joint hand = turn.then(forearm).then(Joint::pitch(-.25f * point));
+      const bool pointing = point > 0;
+      Vec pivot = torso.apply(shoulder);
+      if (pointing && weight > 0) {
+        // Interpolate orientations, never the two endpoint positions.
+        // Finish leaving the stride before the forearm swings past vertical.
+        const float follow = weight * std::max(0.f, 1.f - point * 2.f);
+        pivot = pivot + (motion(arm).apply(shoulder) - pivot) * weight;
+        upper = upper.rotation_toward(motion(arm), follow);
+        lower = lower.rotation_toward(motion(arm + 2), follow);
+        hand = hand.rotation_toward(motion(arm + 5), follow);
+      }
+      upper = upper.anchor(shoulder, pivot);
+      lower = lower.anchor(elbow, upper.apply(elbow));
+      hand = hand.anchor(wrist, lower.apply(wrist));
       pose(arm - 1, arm - 1, torso);
-      pose(arm, arm + 1, upper);
-      pose(arm + 2, arm + 4, lower);
-      pose(arm + 5, arm + 29, hand);
+      pose(arm, arm + 1, upper, pointing);
+      pose(arm + 2, arm + 4, lower, pointing);
+      pose(arm + 5, arm + 29, hand, pointing);
 
       // Stable planted stance for stops, signals and a tuck at the wall.
       // In motion the native ankle and blade matrices pass through intact.
@@ -429,7 +488,8 @@ struct NhlVkCommandProcessor::Officials {
       const Vec knee{side * .118f, .629f, .038f};
       const Vec ankle{side * .126f, .175f, -.033f};
       const Vec origin = hips.apply(hip);
-      const Vec blade{side * (.222f - .08f * tuck), .175f + .24f * tuck, -.03f};
+      // Knees over the ice, shins hanging down from horizontal thighs.
+      const Vec blade{side * (.222f - .045f * tuck), .175f + .565f * tuck, -.03f + .465f * tuck};
       const float dy = blade.y - origin.y;
       const Point reach2 = Point{blade.x - origin.x, blade.z - origin.z}.limit(
           std::sqrt(std::max(0.f, .915f * .915f - dy * dy)));
@@ -488,11 +548,15 @@ struct NhlVkCommandProcessor::Officials {
     const uint32_t module = word(0x83C31E9C);
     if (!module) return false;
     const uint32_t key = word(module + 0x43D8);
+    const bool was_replaying = playback;
     playback = (word(module + 0x43DC) >> 24) == 1;
     if (!key) return false;
     const uint32_t shown = decoded(0x83BE37A4);
     // The pause menu can scrub without setting the broadcast replay flag.
-    playback |= shown && shown + 6 < key;
+    playback |= (shown && shown + 6 < key) || (was_replaying && key == newest);
+    // During a seek the guest can replace both cursors between reads.
+    // Keep the last decoded formation until the cursor is valid again.
+    if (playback && !shown && play_key) return true;
     if (!playback) {
       s.tick = key;
       if (!scene(s)) return false;
@@ -508,27 +572,32 @@ struct NhlVkCommandProcessor::Officials {
     const auto& first = history[a % kHistory];
     const auto& next = history[b % kHistory];
     const bool known = a && first.key == a;
+    play_fraction = 0;
     if (playback && !known) {
       // Cuts sometimes skip a few recorded keys. Hold the closest pose
       // instead of dropping the whole crew. Allow a longer lead-in to
       // the first draw, before a skater pass has captured the uniform.
       for (unsigned off = 1; off <= 100; ++off) {
         const auto& prior = history[(a - off) % kHistory];
-        if (off <= 15 && a > off && prior.key == a - off) {
+        if (a > off && prior.key == a - off) {
+          play_key = prior.key;
           display = prior.formation;
           return true;
         }
         const auto& other = history[(a + off) % kHistory];
-        if (other.key == a + off && (off <= 15 || other.formation.at_dot)) {
+        if (other.key == a + off) {
+          play_key = other.key;
           display = other.formation;
           return true;
         }
       }
       return false;
     }
+    play_key = known ? a : newest;
     display = known ? first.formation : static_cast<const officials::Formation&>(crew);
     if (known && b == a + 1 && next.key == b && fraction >= 0 && fraction <= 1 &&
         display.at_dot == next.formation.at_dot && display.dropper == next.formation.dropper) {
+      play_fraction = fraction;
       for (int i = 0; i < 4; ++i) {
         auto& p = display.skaters[i];
         const auto& q = next.formation.skaters[i];
@@ -539,6 +608,7 @@ struct NhlVkCommandProcessor::Officials {
         p.stride += (q.stride - p.stride) * fraction;
         p.drive += (q.drive - p.drive) * fraction;
         p.point += (q.point - p.point) * fraction;
+        p.windup += (q.windup - p.windup) * fraction;
         p.perch += (q.perch - p.perch) * fraction;
         p.native += (q.native - p.native) * fraction;
         p.wave += (q.wave - p.wave) * fraction;
@@ -614,7 +684,9 @@ struct NhlVkCommandProcessor::Officials {
     turn_drop = false;
     Step stock;
     bool have_stock = false;
-    if (!display.at_dot && display.reporting < 0) {
+    if (playback) {
+      have_stock = recorded_step(stock);
+    } else if (!display.at_dot && display.reporting < 0) {
       auto* src = memory->TranslatePhysical<const uint8_t*>(bones.base_address << 12);
       if (ReadProcessMemory(GetCurrentProcess(), src + 120 * kRowBytes, &current, kRowBytes, nullptr))
         have_stock = sample(current, stock);
@@ -659,9 +731,10 @@ struct NhlVkCommandProcessor::Officials {
     std::memcpy(part.psdata, &regs[0x4400], sizeof(part.psdata));
     std::memcpy(part.raster, &regs[0x2204], sizeof(part.raster));
     std::memcpy(part.dma, &regs[0x21fa], sizeof(part.dma));
-    part.offset = regs[0x2102];
-    part.program = regs[0x2180];
-    part.context = regs[0x2181];
+    // Include the strip restart index (0xffff for skaters, zero for
+    // rink triangles) or separate strips connect across the ice.
+    std::memcpy(part.vertex, &regs[0x2100], sizeof(part.vertex));
+    std::memcpy(part.program, &regs[0x2180], sizeof(part.program));
     std::memcpy(part.fetch, &regs[kFetch], sizeof(part.fetch));
     std::memcpy(part.skin, &regs[kRow], sizeof(part.skin));
   }
@@ -690,15 +763,16 @@ struct NhlVkCommandProcessor::Officials {
       write(0x4400, part.psdata);
       write(0x2204, part.raster);
       write(0x21fa, part.dma);
-      set(0x2102, part.offset);
-      set(0x2180, part.program);
-      set(0x2181, part.context);
+      write(0x2100, part.vertex);
+      write(0x2180, part.program);
       write(kFetch, part.fetch);
       write(kRow, part.skin);
     };
     Part saved;
     snapshot(regs, saved);
-    auto bones = regs.GetTextureFetch(16);
+    // An arena draw has no skin texture in slot 16. Reuse the known
+    // skin layout, with all lookups redirected to our private page.
+    auto bones = palette;
     bones.base_address = page;
     bones.size_2d.height = 31;
     for (unsigned k = 0; k < (hd ? std::size(detail) : std::size(parts)); ++k) {
@@ -725,6 +799,20 @@ struct NhlVkCommandProcessor::Officials {
     cp.active_pixel_shader_ = ps;
   }
 
+  void begin_frame(NhlVkCommandProcessor& cp, Texture bones) {
+    if (frame == cp.frames_total_) return;
+    const uint32_t current = word(0x83C1D274);
+    if (!current || current != match || word(word(0x83C31E9C) + 0x43D8) < newest) {
+      clear();
+      match = current;
+    }
+    frame = cp.frames_total_;
+    previous = 0;
+    rink_pass = false;
+    palette = bones;
+    prepare(cp, bones);
+  }
+
   bool handle(NhlVkCommandProcessor& cp, rex::graphics::xenos::PrimitiveType type, unsigned count,
               IndexBufferInfo* indices, bool major) {
     auto& regs = *cp.register_file_;
@@ -746,6 +834,19 @@ struct NhlVkCommandProcessor::Officials {
         return true;
       }
     }
+    // Each high-detail opaque pass begins with the same rink mesh.
+    // A tight free-roam shot can cull every skater, including all three
+    // native referee rows. Use the rink's camera and depth state here,
+    // once per pass, even when no character draws follow.
+    if (shader == 0x20eeb84c09ffe162ULL && count == 240 && regs[0x2104] == 15 && source &&
+        palette.base_address) {
+      begin_frame(cp, palette);
+      if (active) {
+        detailed = rink_pass = true;
+        draw(cp, major);
+      }
+      return false;
+    }
     if (count <= 20) return false;
     if (bones.format != rex::graphics::xenos::TextureFormat::k_32_32_32_32_FLOAT ||
         bones.size_2d.height != 159 || bones.size_2d.width != 383 || bones.tiled || bones.pitch != 12 ||
@@ -759,16 +860,7 @@ struct NhlVkCommandProcessor::Officials {
     const bool body =
         shader == kBodyShader || shader == 0xd47a68d5c58edfecULL || shader == 0xe5ebd03181e061d2ULL;
     if (shadow || (count > 1000 && body && row < 121 && regs[0x2104] == 15)) {
-      if (frame != cp.frames_total_) {
-        const uint32_t current = word(0x83C1D274);
-        if (!current || current != match || word(word(0x83C31E9C) + 0x43D8) < newest) {
-          clear();
-          match = current;
-        }
-        frame = cp.frames_total_;
-        previous = 0;
-        prepare(cp, bones);
-      }
+      begin_frame(cp, bones);
       if (shadow) {
         if (!active) return false;
         auto swap = [&](Texture t) {
@@ -790,9 +882,9 @@ struct NhlVkCommandProcessor::Officials {
         cp.WriteRegister(kRow, old);
         return !original();
       }
-      detailed = shader != kBodyShader;
+      detailed = rink_pass || shader != kBodyShader;
       // Gameplay has two character passes, each with a group of skater draws.
-      if (active && (!previous || cp.draws_this_frame_ > previous + 100)) draw(cp, major);
+      if (active && !rink_pass && (!previous || cp.draws_this_frame_ > previous + 100)) draw(cp, major);
       previous = cp.draws_this_frame_;
       if (row < 120) return false;
     }
@@ -821,7 +913,8 @@ struct NhlVkCommandProcessor::Officials {
       const auto shirt = regs.GetTextureFetch(1);
       const bool jersey = int(row) == 120 && shirt.size_2d.width == 1023 &&
                           (shader == 0xe5ebd03181e061d2ULL || shader == 0xd47a68d5c58edfecULL);
-      if (shirt.size_2d.width && (int(row) != 120 || shader != 0x8cfcb54b75eb6514ULL)) {
+      // Do not swap in a newly visible LOD halfway through a replay.
+      if (!playback && shirt.size_2d.width && (int(row) != 120 || shader != 0x8cfcb54b75eb6514ULL)) {
         for (unsigned k = jersey ? 1 : 0; k < std::size(detail); ++k) {
           if (k == 1 && !jersey) continue;
           auto& part = detail[k];
