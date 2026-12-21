@@ -10,6 +10,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -24,7 +25,9 @@ namespace nhl {
 
 inline std::filesystem::path SettingsPath() {
 #ifdef __APPLE__
-  // Finder sets the working directory to the writable player profile.
+  // The Mac wrapper keeps graphics preferences outside individual online saves.
+  if (const char* root = std::getenv("RINKSIDE_SETTINGS_ROOT"); root && *root)
+    return std::filesystem::path(root) / "nhl_enhancements.ini";
   return std::filesystem::current_path() / "nhl_enhancements.ini";
 #else
   return rex::filesystem::GetExecutableFolder() / "nhl_enhancements.ini";

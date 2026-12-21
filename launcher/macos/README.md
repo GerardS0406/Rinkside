@@ -39,6 +39,12 @@ shrinks the image. For smoother play start with 720p and System fit.
 See [Mac graphics settings](../../documentation/macos.md#graphics) for
 Retina window sizes and the difference between rendering and output.
 
+In the game, press **F1** (or **Fn-F1**), **⌘,** or **View/Back + RB** to
+open [Performance](../../documentation/macos.md#in-game-performance).
+The game keeps running. Use the arrows and Return or the D-pad and A to
+adjust the crowd or effects. Choose **Restore full quality** to return to
+the defaults. Press Esc or B to close. Changes carry over to online play.
+
 ## In-game friends and chat
 
 Add each other under **Friends** in the launcher and both choose **Play Online**.
@@ -47,7 +53,7 @@ Use Xbox button names for the controller shortcuts below.
 
 | Action | Controller | Keyboard |
 |---|---|---|
-| Open friends | Click the left stick at team selection, or hold View/Back and press Y in menus | F1 or ⌘I |
+| Open friends | Click the left stick at team selection, or hold View/Back and press Y in menus | ⌘I or F5 |
 | Choose a friend | D-pad or left stick, LB/RB to page | ↑/↓ or Page Up/Down |
 | Invite or accept | A | Return |
 | Refresh friends | X | R |

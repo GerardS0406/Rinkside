@@ -2,6 +2,7 @@
 
 #ifdef __APPLE__
 #include "shared/app/macos/netplay.h"
+#include "shared/app/macos/social.h"
 #include <rex/logging.h>
 using SOCKET = int;
 constexpr int INVALID_SOCKET = -1;
@@ -713,7 +714,8 @@ Pad SampleLocalPad(uint32_t frame) {
 Pad SampleController() {
   Pad pad{};
 #ifdef __APPLE__
-  if (input) {
+  // Neutralize only the local pad before lockstep sends it to both players.
+  if (input && !nhl::social::Capturing()) {
     if (const auto reading = input->GetState(0)) {
       const auto& s = reading->state;
       rex::input::X_INPUT_STATE st{};

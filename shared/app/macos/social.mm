@@ -9,6 +9,8 @@
 #include <map>
 #include <vector>
 #include "shared/app/macos/social.h"
+#include "shared/performance/perf_mode.h"
+#include "shared/renderer/core/nhl_settings.h"
 #include "online/client/network/online.h"
 #include "online/client/profile/account.h"
 #include "online/client/social/chat.h"
@@ -21,7 +23,7 @@ namespace {
 using namespace nhl;
 using namespace nhl::online;
 using chat::Room;
-enum class Panel { None, Friends, Invite, Chat, Lobbies };
+enum class Panel { None, Friends, Invite, Chat, Lobbies, Performance };
 enum class Action { None, Accept, Back, Up, Down, Left, Right, Prev, Next, Refresh, Send, Erase, Space, Chat, Friends, Lobbies };
 struct Event {
   SDL_Keycode key = 0;
@@ -52,7 +54,8 @@ bool Watch(void*, SDL_Event* e) {
       if (e->key.repeat && e->key.key != SDLK_BACKSPACE && e->key.key != SDLK_UP && e->key.key != SDLK_DOWN) return true;
       item.key = e->key.key;
       if (e->key.mod & SDL_KMOD_GUI) {
-        if (item.key == SDLK_I) item.key = SDLK_F1;
+        if (item.key == SDLK_I) item.key = SDLK_F5;
+        else if (item.key == SDLK_COMMA) item.key = SDLK_F1;
         else if (item.key == SDLK_V) item.key = SDLK_PASTE;
         else return true;
       }
@@ -90,6 +93,15 @@ void Label(NSString* text, NSRect r, CGFloat size, unsigned color = white,
                                        NSParagraphStyleAttributeName:style}];
 }
 constexpr int rows = 7;
+struct Effect { NSString* __unsafe_unretained label; uint32_t mask; };
+constexpr Effect effects[] = {
+    {@"Post-processing", perf::kHidePostFx}, {@"Ice reflections", perf::kHideIceReflection},
+    {@"Glass reflections", perf::kHideGlassReflection}, {@"Shadows", perf::kHideShadows},
+    {@"Coaches", perf::kHideCoaches}, {@"Camera flashes", perf::kHideCrowdFlashes},
+    {@"Skate spray and particles", perf::kHideParticles},
+};
+constexpr int resetRow = 1 + int(std::size(effects));
+
 constexpr char keys[] = "QWERTYUIOPASDFGHJKL!ZXCVBNM.,?1234567890";
 constexpr int columns = 10;
 struct Hit { NSRect rect; Action action; int index; };
@@ -109,7 +121,9 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
   std::vector<InviteFriend> friends;
   bool loaded, session, league, padKeys, hideChat, waitRelease;
   std::string sender, invitation, draft;
-  int selected, first, letter, scroll;
+  int selected, first, letter, scroll, frameRate;
+  bool socialEnabled;
+  Uint64 nextPerformanceRefresh;
   Uint64 nextRefresh, nextLobby, lastRevision, nextToast;
   std::vector<Hit> hits;
   std::map<SDL_JoystickID, Gamepad> pads;
@@ -135,7 +149,7 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
   for (auto hit : hits) {
     if (!NSPointInRect(NSMakePoint(q.x/self.scale,q.y/self.scale), hit.rect)) continue;
     if (hit.index >= 0) {
-      if (panel == Panel::Friends) selected = hit.index;
+      if (panel == Panel::Friends || panel == Panel::Performance) selected = hit.index;
       if (panel == Panel::Chat) letter = hit.index;
     }
     [self act:hit.action];
@@ -187,6 +201,35 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
     return;
   }
   if (action == Action::Back) { [self show:Panel::None]; return; }
+  if (panel == Panel::Performance) {
+    if (action == Action::Up || action == Action::Down) {
+      selected = (selected + (action == Action::Up ? resetRow : 1)) % (resetRow + 1);
+      return;
+    }
+    if (action != Action::Left && action != Action::Right && action != Action::Accept) return;
+    if (selected == resetRow) {
+      if (action != Action::Accept) return;
+      perf::SetCrowdMode(perf::kCrowdFull);
+      perf::SetHidden(0);
+      SaveCrowdMode(perf::kCrowdFull);
+      SavePerfHide(0);
+    } else if (selected == 0) {
+      const int mode = (perf::GetCrowdMode() + (action == Action::Left ? 2 : 1)) % 3;
+      perf::SetCrowdMode(mode);
+      SaveCrowdMode(mode);
+    } else {
+      const auto bit = effects[selected - 1].mask;
+      const auto current = perf::GetHidden();
+      const auto next = action == Action::Left ? current | bit :
+                        action == Action::Right ? current & ~bit : current ^ bit;
+      if (next != current) {
+        perf::SetHidden(next);
+        SavePerfHide(next);
+      }
+    }
+    return;
+  }
+  if (!socialEnabled) return;
   if (action == Action::Friends && online::Enabled() && !chat::InMatch()) {
     if (panel == Panel::Friends) [self show:Panel::None];
     else { OpenInvites(); [self show:Panel::Friends]; }
@@ -259,7 +302,13 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
     return;
   }
   switch (key) {
-    case SDLK_F1: [self act:Action::Friends]; break;
+    case SDLK_F1:
+      if (panel == Panel::None || panel == Panel::Performance) [self show:panel == Panel::Performance ? Panel::None : Panel::Performance];
+      break;
+    case SDLK_F5: [self act:Action::Friends]; break;
+    case SDLK_LEFT: case SDLK_RIGHT:
+      if (panel == Panel::Performance) [self act:key == SDLK_LEFT ? Action::Left : Action::Right];
+      break;
     case SDLK_F2: [self act:Action::Lobbies]; break;
     case SDLK_ESCAPE: [self act:Action::Back]; break;
     case SDLK_T: if (panel == Panel::None && !chat::InMatch()) [self act:Action::Chat]; break;
@@ -279,7 +328,12 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
   }
 }
 - (void)press:(int)b viewHeld:(BOOL)held {
+  if (held && b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER && (panel == Panel::None || panel == Panel::Performance)) {
+    [self show:panel == Panel::Performance ? Panel::None : Panel::Performance];
+    return;
+  }
   if (panel == Panel::None) {
+    if (!socialEnabled) return;
     if (b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) NoteInviteButton();
     if ((b == SDL_GAMEPAD_BUTTON_LEFT_STICK && LeftStickInvites()) || (held && b == SDL_GAMEPAD_BUTTON_NORTH))
       [self act:Action::Friends];
@@ -306,8 +360,8 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
 }
 - (void)tick {
   const auto now = SDL_GetTicks();
-  const bool playing = chat::InMatch();
-  const auto current = chat::CurrentRoom();
+  const bool playing = socialEnabled && chat::InMatch();
+  const auto current = socialEnabled ? chat::CurrentRoom() : Room::kNone;
   if (current != room) {
     room = current;
     draft.clear();
@@ -315,7 +369,7 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
     if (panel == Panel::Chat && room == Room::kNone) [self show:Panel::None];
     self.needsDisplay = YES;
   }
-  if (now >= nextRefresh) {
+  if (socialEnabled && now >= nextRefresh) {
     nextRefresh = now + 100;
     std::string from, what;
     bool isLeague = false;
@@ -377,6 +431,8 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
       if (!e.text.empty() && panel == Panel::Chat) { padKeys = false; [self append:Text(e.text)]; }
     }
   }
+  // No navigation or release polling during normal play.
+  if (panel == Panel::None && !waitRelease && !captured.load()) return;
   bool held = false;
   for (auto it = pads.begin(); it != pads.end();) {
     auto* controller = SDL_GetGamepadFromID(it->first);
@@ -417,7 +473,51 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
     Label(title,box,15,primary ? dark : white,NSFontWeightBold,NSTextAlignmentCenter);
     hits.push_back({box,action,-1});
   };
-  if (panel == Panel::Invite) {
+  if (panel == Panel::Performance) {
+    const CGFloat x = 22, y = (h - 458) / 2, width = 396;
+    card(NSMakeRect(x,y,width,458), @"PERFORMANCE");
+    Label(frameRate ? [NSString stringWithFormat:@"%d FPS",frameRate] : @"— FPS",
+          NSMakeRect(x+260,y+5,116,38),17,ice,NSFontWeightBold,NSTextAlignmentRight);
+    NSString* thermal = @"Normal";
+    switch (NSProcessInfo.processInfo.thermalState) {
+      case NSProcessInfoThermalStateFair: thermal = @"Fair"; break;
+      case NSProcessInfoThermalStateSerious: thermal = @"Serious"; break;
+      case NSProcessInfoThermalStateCritical: thermal = @"Critical"; break;
+      default: break;
+    }
+    Label([@"Thermal state  ·  " stringByAppendingString:thermal],NSMakeRect(x+18,y+40,197,22),14,muted);
+    Label(@"Play continues",NSMakeRect(x+220,y+40,156,22),14,muted,NSFontWeightMedium,NSTextAlignmentRight);
+    const auto hidden = perf::GetHidden();
+    NSArray* crowds = @[@"Full", @"Empty seats", @"Off"];
+    for (int i=0; i<resetRow; ++i) {
+      const CGFloat top = y + 72 + i*38;
+      const NSRect line = NSMakeRect(x+10,top,width-20,35);
+      const bool active = i == selected;
+      Fill(line,active ? 0x184161 : 0x10253b);
+      if (active) Fill(NSMakeRect(x+10,top+5,3,25),ice,1,1);
+      Label(i ? effects[i-1].label : @"Crowd",NSMakeRect(x+21,top,217,35),15,white,
+            active ? NSFontWeightBold : NSFontWeightMedium);
+      if (!i) {
+        Label(crowds[perf::GetCrowdMode()],NSMakeRect(x+238,top,119,35),15,ice,NSFontWeightSemibold,NSTextAlignmentCenter);
+        Label(@"‹",NSMakeRect(x+217,top,22,34),23,ice,NSFontWeightBold,NSTextAlignmentCenter);
+        Label(@"›",NSMakeRect(x+356,top,22,34),23,ice,NSFontWeightBold,NSTextAlignmentCenter);
+        hits.push_back({NSMakeRect(x+207,top,36,35),Action::Left,i});
+      } else {
+        const bool on = !(hidden & effects[i-1].mask);
+        Label(on ? @"On" : @"Off",NSMakeRect(x+277,top,49,35),14,on ? ice : muted,NSFontWeightSemibold,NSTextAlignmentRight);
+        Fill(NSMakeRect(x+336,top+8,36,19),on ? ice : 0x496076,1,10);
+        Fill(NSMakeRect(x+(on ? 355 : 339),top+11,13,13),on ? dark : white,1,7);
+      }
+      hits.push_back({line,Action::Accept,i});
+    }
+    NSRect reset = NSMakeRect(x+10,y+383,246,36);
+    Fill(reset,selected == resetRow ? ice : 0x213b55);
+    Label(@"Restore full quality",reset,15,selected == resetRow ? dark : white,NSFontWeightBold,NSTextAlignmentCenter);
+    hits.push_back({reset,Action::Accept,resetRow});
+    button(NSMakeRect(x+264,y+383,122,36),@"Done",Action::Back);
+    Label(@"↑ ↓  Select      ← →  Adjust      A  Toggle      B / Esc  Close",
+          NSMakeRect(x+12,y+423,width-24,30),13,muted,NSFontWeightMedium,NSTextAlignmentCenter);
+  } else if (panel == Panel::Invite) {
     bool playing = chat::InMatch();
     CGFloat x = playing ? w-398 : (w-458)/2, y = playing ? 16 : (h-162)/2;
     CGFloat width = playing ? 380 : 458;
@@ -517,7 +617,7 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
 
 namespace nhl::social {
 bool Capturing() { return captured.load(); }
-void Tick() {
+void Tick(int fps) {
   static RSSocialView* overlay;
   @autoreleasepool {
     if (!overlay.window) {
@@ -539,6 +639,12 @@ void Tick() {
       overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
       overlay.wantsLayer = YES;
       [native.contentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+    }
+    overlay->socialEnabled = online::Enabled() || std::getenv("NHL_CHAT_ECHO");
+    overlay->frameRate = fps;
+    if (overlay->panel == Panel::Performance && SDL_GetTicks() >= overlay->nextPerformanceRefresh) {
+      overlay->nextPerformanceRefresh = SDL_GetTicks() + 1000;
+      overlay.needsDisplay = YES;
     }
     [overlay tick];
   }

@@ -408,7 +408,7 @@
       : S.classic_rosters && S.roster_mod_name ? `You're using custom rosters from ${S.roster_mod_name}.`
       : S.classic_rosters ? "You're on the original 2014-15 rosters. Switch to the current rosters on the Install page to play online."
       : !S.signed_in ? "Sign in to play ranked and friendly games online, or play offline without an account."
-      : S.apple_silicon ? "In a game session, press F1 or ⌘I to invite a friend."
+      : S.apple_silicon ? "In game, F1 opens performance settings. Press ⌘I to invite a friend."
       : "Ranked quick matches and games with friends on the RinkSide server.");
 
     // The buttons for where things stand: [label, icon, action, enabled, kind].

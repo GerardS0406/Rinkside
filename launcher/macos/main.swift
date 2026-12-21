@@ -367,6 +367,8 @@ do {
     try files.createDirectory(at: profile, withIntermediateDirectories: true)
     let mode = try MainActor.assumeIsolated { try launcherMode() }
     let game = try chosenGame ?? chooseGame()
+    // Share graphics choices across modes while isolating game saves.
+    let settingsRoot = profile.path
     let profile = env["RINKSIDE_PROFILE"] == nil
         ? mode.map { profile.appendingPathComponent($0) } ?? profile : profile
     try files.createDirectory(at: profile, withIntermediateDirectories: true)
@@ -393,7 +395,8 @@ do {
     // Match one guest mix period per SDL pull at 48 kHz. Large pulls
     // wake the guest mixer in bursts and can return silent intro blocks
     // even when the output queue is full.
-    let defaults = ["SDL_AUDIO_DEVICE_SAMPLE_FRAMES": "256",
+    let defaults = ["RINKSIDE_SETTINGS_ROOT": settingsRoot,
+                    "SDL_AUDIO_DEVICE_SAMPLE_FRAMES": "256",
                     "XE_METAL_UPSCALING": "system",
                     "RINKSIDE_METAL_SHADER_DIR": game.appendingPathComponent("_compiled/shaders").path,
                     "SDL_VIDEO_MAC_FULLSCREEN_SPACES": display == "1" ? "0" : "1",

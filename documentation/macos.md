@@ -22,7 +22,7 @@ Windows generated file intact when rebuilding on Mac.
 
 Sign in through **Play Online**. Both players need to be friends on RinkSide
 and signed into the game. Open **Online Versus → Play a Friend**, create a
-session, then press **F1** (Fn-F1 on some keyboards) or **Command-I**.
+session, then press **Command-I** or **F5**.
 Click the left stick at team selection to open the same list. Choose a
 friend and press A to invite. X refreshes the list. The recipient presses
 A to accept or B to decline. During a match, use F3 or F4 so gameplay
@@ -134,6 +134,28 @@ Choose **Install** in RinkSide Launcher to install from a supported ISO,
 or select a completed installation. **Play** starts the bundled Mac game.
 The launcher and native installer are built from the same checkout as the
 game. Use `RINKSIDE_GAME_ONLY=1` for a standalone development build.
+
+### In-game performance
+
+Press **F1** (Fn-F1 on some Mac keyboards), **Command-comma**, or hold
+**View/Back** and press **RB**. This opens a panel over the game in both
+offline and RinkSide online play. The match continues while the panel is
+open. The counter measures submitted game frames. The thermal state is a
+system-wide indication from macOS, not a temperature or GPU utilization reading.
+
+Use the D-pad, left stick, arrow keys or mouse. Press **A** or **Return**
+to cycle the crowd between Full, Empty seats and Off. Empty seats keeps the
+seats visible. Off hides the seats too. Toggle post-processing, ice and glass
+reflections, shadows, coaches, camera flashes and particles independently.
+**Restore full quality** brings back the full crowd and all seven effects.
+Close with **B**, **Esc**, **F1** or **Done**.
+
+All effects start on. The [shared draw hooks](../shared/performance/perf_mode.cpp)
+apply changes while playing and leave the simulation running. The app saves
+`crowd` and `perf_hide` in
+`~/Library/Application Support/RinkSide Mac/nhl_enhancements.ini` across
+offline and online sessions. An explicit `RINKSIDE_PROFILE` isolates these
+settings for testing. Resolution, frame cap and V-Sync stay in the launcher.
 
 ### Graphics
 
@@ -411,8 +433,9 @@ latency, a Windows peer, a complete match or persistent results. Servers
 that enforce a supported release or machine ID may decline this experimental
 build. Public matchmaking, cross-platform invites, voice, spectating, GM Connected, HUT
 and full club play are unverified or incomplete.
-The port does not include the full Windows F1 settings menu, save
-migration or arbitrary mod writes to guest memory. Local builds do not
+The Mac F1 menu covers the Windows performance controls. The other Windows
+overlay pages, save migration and arbitrary mod writes to guest memory are
+unavailable. Local builds do not
 update executables. See [distribution builds](macos-release.md).
 Online options may still appear in the original menus. Leave existing saves
 in their original profile. Test franchise play with a new save.
@@ -446,6 +469,11 @@ including 1440p with enlargement disabled.
 The logs in `out/evidence/` record the draw scale and final output size.
 Check desktop and Space transitions visually and play through puck drop to
 measure gameplay separately from startup.
+
+Run `python3 tools/e2e/macos_performance.py out/macos/RinkSide.app out/game`
+with your app and game paths. This opens the panel via SDL F1, changes every
+row, restarts with the same disposable profile, opens via View + RB and
+restores full quality. Logs and settings snapshots go to `out/evidence/performance/`.
 
 Run `python3 tools/e2e/macos_profile.py` with the same optional paths to
 test two offline launches using a disposable named player. It changes the

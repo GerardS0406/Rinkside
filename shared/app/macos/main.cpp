@@ -101,14 +101,24 @@ SDL_GamepadButton ButtonForCommand(std::string_view command) {
 }
 
 bool SetBenchmarkInput(SDL_Joystick* pad, std::string_view command, bool pressed) {
+  if (command == "f1") {
+    SDL_Event event{};
+    event.type = pressed ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    event.key.key = SDLK_F1;
+    event.key.scancode = SDL_SCANCODE_F1;
+    event.key.down = pressed;
+    return SDL_PushEvent(&event);
+  }
   if (command == "lt" || command == "rt") {
     const auto axis = command == "lt" ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
     return SDL_SetJoystickVirtualAxis(
         pad, axis, pressed ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
   }
-  if (command == "chat" || command == "friends") {
+  if (command == "chat" || command == "friends" || command == "performance") {
     SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_BACK, pressed);
-    return SDL_SetJoystickVirtualButton(pad, command == "chat" ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_NORTH, pressed);
+    const auto button = command == "chat" ? SDL_GAMEPAD_BUTTON_WEST :
+                        command == "friends" ? SDL_GAMEPAD_BUTTON_NORTH : SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+    return SDL_SetJoystickVirtualButton(pad, button, pressed);
   }
   const auto button = ButtonForCommand(command);
   return button != SDL_GAMEPAD_BUTTON_INVALID && SDL_SetJoystickVirtualButton(pad, button, pressed);
@@ -216,12 +226,13 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     auto sample_start = Clock::now();
     uint64_t previous = 0;
     auto last_status = Status::Waiting;
+    int fps = 0;
     bool first = true;
     const auto run_frame = [&] {
       if (!RunFrame()) {
         return false;
       }
-      if (nhl::online::Enabled() || std::getenv("NHL_CHAT_ECHO")) nhl::social::Tick();
+      nhl::social::Tick(fps);
       if (direct && !nhl::netplay::Active()) {
         return abort_session("Could not start direct play. Check the host address and UDP port.");
       }
@@ -248,7 +259,8 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
         }
         const auto swaps = nhl::netplay::swaps.load(std::memory_order_relaxed);
         if ((!direct || status == Status::Connected) && elapsed >= 1 && swaps > previous) {
-          title += "  •  " + std::to_string(int((swaps - previous) / elapsed + 0.5)) + " FPS";
+          fps = int((swaps - previous) / elapsed + 0.5);
+          title += "  •  " + std::to_string(fps) + " FPS";
         }
         int count = 0;
         if (auto** windows = SDL_GetWindows(&count)) {
