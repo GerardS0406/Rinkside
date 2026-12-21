@@ -77,13 +77,13 @@ std::atomic<int> g_crowd{-1};      // -1 until read from the settings file
 std::atomic<int64_t> g_hidden{-1};  // -1 until read
 
 uint32_t ParseHideNames(const char* s) {
-  // NHL_PERF_HIDE: a number (bits) or names: postfx,ice,glass,shadows,coaches,flashes,particles,all
+  // NHL_PERF_HIDE accepts a numeric mask or a comma-separated list of names.
   if (!s || !*s) return 0;
   if (*s >= '0' && *s <= '9') return uint32_t(std::strtoul(s, nullptr, 0)) & kHideAll;
   static const struct { const char* name; uint32_t bit; } kNames[] = {
       {"postfx", kHidePostFx},   {"ice", kHideIceReflection}, {"glass", kHideGlassReflection},
       {"shadows", kHideShadows}, {"coaches", kHideCoaches},   {"flashes", kHideCrowdFlashes},
-      {"particles", kHideParticles}, {"all", kHideAll}};
+      {"particles", kHideParticles}, {"officials", kHideExtraOfficials}, {"all", kHideAll}};
   uint32_t bits = 0;
   std::string v(s);
   for (auto& n : kNames)
@@ -116,6 +116,9 @@ uint32_t GetHidden() {
   if (h < 0) {
     const char* env = std::getenv("NHL_PERF_HIDE");
     h = env ? ParseHideNames(env) : (nhl::LoadPerfHide(0) & kHideAll);
+    // Keep the original launch override for capture rigs. F1 can still change it live.
+    if (const char* crew = std::getenv("NHL_FOUR_OFFICIALS"))
+      h = *crew == '0' ? (h | kHideExtraOfficials) : (h & ~kHideExtraOfficials);
     g_hidden.store(h, std::memory_order_relaxed);
     // Once per launch, so a player's sent log shows their performance settings.
     REXLOG_INFO("[perf-mode] perf_hide=0x{:X} crowd={}{}", uint32_t(h), GetCrowdMode(),

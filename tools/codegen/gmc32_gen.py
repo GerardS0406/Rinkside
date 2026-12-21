@@ -115,6 +115,8 @@ def apply(func, lines, changes, name=None):
             groups[k] = (addr, [body[0], note] + ["\t" + l for l in ch.new.split("\n")])
         elif ch.kind == "before":  # ours, then the instruction
             groups[k] = (addr, [note] + ["\t" + l for l in ch.new.split("\n")] + body)
+        elif ch.kind == "after":
+            groups[k] = (addr, body + [note] + ["\t" + l for l in ch.new.split("\n")])
         else:
             raise SystemExit(f"unknown change kind {ch.kind}")
     out = [f'extern "C" REX_FUNC({name or f"sub_{func:08X}"}) {{']
@@ -140,6 +142,7 @@ def main():
             "",
             '#include "generated/default/nhllegacy_init.h"',
             '#include "online/client/gm-connected/gmc32.h"',
+            '#include "online/client/gm-connected/gmc_perf.h"',
             '#include "offline/mods/mods.h"',
             "",
             "#pragma clang diagnostic ignored \"-Wunused-label\"",
@@ -153,7 +156,11 @@ def main():
         name = f"gmc32_sub_{func:08X}" if func in taken else None
         if name:
             print(f"sub_{func:08X} is replaced elsewhere in the client: it must call {name} (not __imp__sub_{func:08X})")
-        text += apply(func, function_lines(path, first), by_func[func], name) + [""]
+        lines = apply(func, function_lines(path, first), by_func[func], name)
+        # Strip the recompiler's spaces after operandless mnemonics for new copies only.
+        if any(ch in gmc32_sites.STAGES["performance"] for ch in by_func[func]):
+            lines = [line.rstrip() for line in lines]
+        text += lines + [""]
         total += len(by_func[func])
     pathlib.Path(args.out).write_text("\n".join(text) + "\n", encoding="utf-8", newline="\n")
     print(f"{total} changes in {len(by_func)} functions -> {args.out}")

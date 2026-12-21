@@ -2290,6 +2290,8 @@ impl App {
                 open_url(if default { rinkside_core::config::WEBSITE } else { &self.cfg.server });
             }
 
+            "open_kofi" => open_url(KOFI_URL),
+
             "accept_friend" => self.friend_action("POST", text("name")),
             "remove_friend" => self.friend_action("DELETE", text("name")),
             "add_friend" => self.friend_action("POST", text("name").trim().to_string()),
@@ -3174,6 +3176,9 @@ fn discord_flow(server: &str, token: &str, mode: &str, cancel: &AtomicBool, code
         }
     }
 }
+
+/// The "Buy us a coffee" button in the top bar.
+const KOFI_URL: &str = "https://ko-fi.com/rinksidedevs";
 
 /// Opens a web address in the browser. On Linux through xdg-open, so the
 /// browser starts outside the AppImage's GTK (launch::outside_appimage).
