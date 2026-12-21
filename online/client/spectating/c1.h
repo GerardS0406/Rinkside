@@ -63,12 +63,18 @@ struct Checkpoint {
   // The players mid-match joiners brought (midjoin_pro.h), behind the tag "PRO1" at the very end: a copy
   // that starts here has not made those hand-overs, and a joiner's player stays when he leaves.
   std::vector<nhl::midjoin::SeatedPro> pros;
+  // The skaters whose human left, behind the tag "LFT1" after the players (run k4 2026-12-21: a copy that
+  // joined later kept the leaver's own ratings in the tables, and parted at his next collision).
+  std::vector<nhl::midjoin::LeftSkater> left;
   // The main RNG at R, behind the tag "RNG1" at the end (online/client/netplay/sim_rng.cpp).
   nhl::det::SimRngState rng;
 };
 
 // This copy's main RNG becomes the checkpoint's. A difference is reported, except when joining.
 void AgreeRng(uint8_t* base, const Checkpoint& first, bool joining);
+// The skaters' ratings and height scales as the players' copies have them. A joiner's first start needs them after
+// AgreePros: the game gives a leaver's skater the default ratings, not his own (run ch3).
+void TakeRatings(uint8_t* base, const Checkpoint& c);
 
 std::vector<uint8_t> Serialize(const Checkpoint& c);
 std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes);

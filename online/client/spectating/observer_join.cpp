@@ -362,7 +362,8 @@ extern "C" REX_FUNC(sub_83426430) {
   bool loaded = false;
   if (g_restore_pending.exchange(false) && g_c1) {
     nhl::midjoin::RepeatHandOvers(ctx, base, g_c1->humans);
-    nhl::midjoin::AgreePros(ctx, base, g_c1->pros);
+    nhl::midjoin::AgreePros(ctx, base, g_c1->pros, g_c1->left);
+    nhl::c1::TakeRatings(base, *g_c1);
     Load(base, ctx.r3.u32);
     g_step = Step::kLive;
     loaded = true;

@@ -28,10 +28,12 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/diagnostics/probe.h"
+#include "online/client/spectating/observer.h"
 
 REX_EXTERN(__imp__sub_836B09C8);
 REX_EXTERN(__imp__sub_836651C8);
 REX_EXTERN(__imp__sub_8362E888);
+REX_EXTERN(__imp__sub_83149270);
 
 namespace {
 
@@ -52,6 +54,7 @@ constexpr uint32_t kEntryRoster[6] = {1, 2, 0, 13, 12, 18};
 std::mutex g_mutex;
 std::map<std::string, std::vector<uint8_t>> g_kept;                          // under it: by join text
 std::map<std::pair<uint8_t, uint8_t>, std::vector<uint8_t>> g_seated;        // sim thread
+std::map<std::pair<uint8_t, uint8_t>, nhl::midjoin::LeftSkater> g_left;     // sim thread
 std::array<std::atomic<bool>, 40> g_rebuild{};                               // sim -> render thread
 uint32_t g_scratch = 0;                                                      // guest memory for one player
 
@@ -130,8 +133,34 @@ bool Seat(PPCContext& ctx, uint8_t* base, uint32_t team, uint32_t roster, const 
   }
   Ratings(ctx, base, team, roster);
   g_seated[{uint8_t(team), uint8_t(roster)}] = bytes;
+  g_left.erase({uint8_t(team), uint8_t(roster)});
   g_rebuild[20 * team + roster].store(true, std::memory_order_release);
   return true;
+}
+
+// The drop handler's own steps for a skater whose human left (sub_831423E0 from 0x831428EC): the
+// default ratings over his entry in both team tables, and his ratings read again.
+void Leave(PPCContext& ctx, uint8_t* base, const nhl::midjoin::LeftSkater& s) {
+  const uint32_t gd = REX_LOAD_U32(kGameData), match = REX_LOAD_U32(kMatchTeams);
+  const uint32_t table = gd && s.team < 2 ? REX_LOAD_U32(gd + 124 + 4 * s.team) : 0;
+  if (!table || !match || s.roster >= 20) return;
+  for (const uint32_t t : {table, match + kTeamSize * s.team}) {
+    PPCContext c = Frame(ctx, base);
+    sub_83146BC8(c, base);
+    c.r4.u64 = t;
+    c.r5.u64 = s.roster;
+    c.r6.u64 = s.goalie;
+    c.r7.u64 = s.kept;
+    __imp__sub_83149270(c, base);
+  }
+  PPCContext c = Frame(ctx, base);
+  c.r3.u64 = s.team;
+  c.r4.u64 = s.roster;
+  if (s.goalie)
+    sub_833145B8(c, base);
+  else
+    sub_83325438(c, base);
+  g_left[{s.team, s.roster}] = s;
 }
 
 }  // namespace
@@ -191,7 +220,13 @@ std::vector<SeatedPro> SeatedPros() {
   return out;
 }
 
-void AgreePros(PPCContext& ctx, uint8_t* base, const std::vector<SeatedPro>& pros) {
+std::vector<LeftSkater> LeftSkaters() {
+  std::vector<LeftSkater> out;
+  for (const auto& [where, s] : g_left) out.push_back(s);
+  return out;
+}
+
+void AgreePros(PPCContext& ctx, uint8_t* base, const std::vector<SeatedPro>& pros, const std::vector<LeftSkater>& left) {
   for (const SeatedPro& p : pros) {
     const auto it = g_seated.find({p.team, p.roster});
     if (it != g_seated.end() && it->second == p.player) continue;
@@ -199,10 +234,20 @@ void AgreePros(PPCContext& ctx, uint8_t* base, const std::vector<SeatedPro>& pro
     REXLOG_WARN("[pro] the checkpoint's team {} skater {} is {:08x}: {}", p.team, p.roster, Hash(p.player),
                 in ? "seated here too" : "cannot be seated here");
   }
+  for (const LeftSkater& s : left) {
+    const auto it = g_left.find({s.team, s.roster});
+    if (it != g_left.end() && it->second == s) continue;
+    Leave(ctx, base, s);
+    REXLOG_INFO("[pro] the checkpoint's team {} skater {} lost his human: default ratings here too", s.team, s.roster);
+  }
+  for (const auto& [where, s] : g_left)
+    if (std::find(left.begin(), left.end(), s) == left.end())
+      REXLOG_WARN("[pro] team {} skater {} has the default ratings here, not in the checkpoint", s.team, s.roster);
 }
 
 void ResetPros() {
   g_seated.clear();
+  g_left.clear();
   for (auto& r : g_rebuild) r.store(false);
 }
 
@@ -276,6 +321,20 @@ void UpdateModel(PPCContext& ctx, uint8_t* base, const Model& m) {
 }
 
 }  // namespace
+
+// The drop handler writes the default ratings over the leaver's roster entry (r4 the team table, r5 the
+// roster index, r6 goalie, r7 keep some), once for each of the two tables. A joiner's copy drops those
+// who left before its checkpoint from a lineup that has none of the earlier joiners: the checkpoint
+// names the skaters instead (AgreePros).
+extern "C" REX_FUNC(sub_83149270) {
+  if (nhl::observer::On() && !nhl::observer::JoinSettled()) return;
+  const uint32_t match = REX_LOAD_U32(kMatchTeams), table = ctx.r4.u32, roster = ctx.r5.u32;
+  if (match && roster < 20 && (table == match || table == match + kTeamSize)) {
+    const uint8_t team = table != match;
+    g_left[{team, uint8_t(roster)}] = {team, uint8_t(roster), uint8_t(ctx.r6.u32 & 1), uint8_t(ctx.r7.u32 & 1)};
+  }
+  __imp__sub_83149270(ctx, base);
+}
 
 extern "C" REX_FUNC(sub_8362E888) {
   g_stamp_device.store(ctx.r4.u32, std::memory_order_relaxed);

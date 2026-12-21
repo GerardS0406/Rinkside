@@ -508,6 +508,7 @@ constexpr char kHumansTag[4] = {'L', 'U', 'P', '1'};
 constexpr char kTrailTag[4] = {'T', 'R', 'L', '1'};
 constexpr char kRatingsTag[4] = {'A', 'T', 'R', '1'};
 constexpr char kProsTag[4] = {'P', 'R', 'O', '1'};
+constexpr char kLeftTag[4] = {'L', 'F', 'T', '1'};
 constexpr char kRngTag[4] = {'R', 'N', 'G', '1'};
 
 // A player object's ratings: 29 words at +0x4D8 and 3 at +0x79C, all that sub_83325438 loads.
@@ -637,6 +638,9 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     out.insert(out.end(), {p.team, p.roster});
     out.insert(out.end(), p.player.begin(), p.player.end());
   }
+  out.insert(out.end(), kLeftTag, kLeftTag + 4);
+  Put32(out, uint32_t(c.left.size()));
+  for (const auto& s : c.left) out.insert(out.end(), {s.team, s.roster, s.goalie, s.kept});
   return out;
 }
 
@@ -721,7 +725,23 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
       r.at += 2 + nhl::midjoin::kProSize;
     }
   }
+  if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kLeftTag, 4) == 0) {
+    r.at += 4;
+    const uint32_t count = r.U32();
+    for (uint32_t i = 0; r.ok && i < count && i < 40; ++i) {
+      std::array<uint8_t, 4> s{};
+      r.Bytes(s);
+      if (r.ok && s[0] < 2 && s[1] < 20) c.left.push_back({s[0], s[1], s[2], s[3]});
+    }
+  }
   return c;
+}
+
+void TakeRatings(uint8_t* base, const Checkpoint& c) {
+  g_agreed_scales = {};
+  for (const auto& [object, bits] : c.scales)
+    if (object < 40) g_agreed_scales[object] = bits;
+  AgreeRatings(base, c);
 }
 
 void AgreeRng(uint8_t* base, const Checkpoint& first, bool joining) {
@@ -879,11 +899,8 @@ void SpectatorAgree(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t archi
   }
   // The players' height scales for this faceoff win over the copy's own, as on a player's copy
   // (CanonicalScales): a joined copy built its roster's pros itself and can disagree.
-  g_agreed_scales = {};
-  for (const auto& [object, bits] : first->scales)
-    if (object < 40) g_agreed_scales[object] = bits;
-  nhl::midjoin::AgreePros(ctx, base, first->pros);
-  AgreeRatings(base, *first);
+  nhl::midjoin::AgreePros(ctx, base, first->pros, first->left);
+  nhl::c1::TakeRatings(base, *first);
   nhl::c1::AgreeRng(base, *first, false);
   // A joiner seated while this copy caught up (its entry replayed with this copy's own join
   // announced) has no lineup entry here: it gets it now, with the players' controller for it.
@@ -1015,6 +1032,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
   }
   c.rng = nhl::det::SimRngNow(base);
   c.pros = nhl::midjoin::SeatedPros();
+  c.left = nhl::midjoin::LeftSkaters();
 
   const uint32_t slot = REX_LOAD_U8(kLocalSlot);
   REXLOG_INFO("[c1] captured: X {} (seq {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
@@ -1057,7 +1075,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
                     Fnv(first->archive.data(), first->archive.size()));
       }
       if (same_faceoff) {
-        nhl::midjoin::AgreePros(ctx, base, first->pros);
+        nhl::midjoin::AgreePros(ctx, base, first->pros, first->left);
         AgreeRatings(base, *first);
         nhl::c1::AgreeRng(base, *first, false);
         std::string differ;
