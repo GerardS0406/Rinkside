@@ -38,10 +38,10 @@ bool SameName(const std::string& a, const std::string& b) {
          });
 }
 
-// What the player chose per game while the page is open: the position (0 any, else open[i-1])
-// and the password typed.
+// What the player chose per game while the page is open: the position ("" any) and the password
+// typed. The position by name: the open ones change under the list.
 struct Choice {
-  int seat = 0;
+  std::string seat;
   char password[64] = {};
 };
 std::map<std::string, Choice> g_choices;
@@ -88,9 +88,11 @@ void DrawGame(const nhl::account::LiveGame& g, const std::string& me) {
       // "Any position" first, then the open ones; the chooser opens in the match for "Any".
       std::vector<const char*> items{"Any position"};
       for (const std::string& s : g.open) items.push_back(SeatLabel(s));
-      if (c.seat >= int(items.size())) c.seat = 0;
+      const auto at = std::find(g.open.begin(), g.open.end(), c.seat);
+      int seat = at == g.open.end() ? 0 : int(at - g.open.begin()) + 1;  // taken meanwhile: any
       ImGui::SetNextItemWidth(rinkside::Px(190));
-      rinkside::Combo("##seat", &c.seat, items.data(), int(items.size()));
+      rinkside::Combo("##seat", &seat, items.data(), int(items.size()));
+      c.seat = seat > 0 ? g.open[size_t(seat - 1)] : "";
       ImGui::SameLine();
     }
     if (g.access == "password") {
@@ -101,8 +103,7 @@ void DrawGame(const nhl::account::LiveGame& g, const std::string& me) {
     const bool ready = g.access != "password" || c.password[0];
     const char* label = g.in_progress ? "Join match" : "Join lobby";
     if (rinkside::Button(label, rinkside::Kind::Solid, ImVec2(0, ImGui::GetFrameHeight()), ready)) {
-      const std::string seat = g.in_progress && c.seat > 0 ? g.open[size_t(c.seat - 1)] : "";
-      nhl::account::JoinLiveGame(g.id, seat, c.password);
+      nhl::account::JoinLiveGame(g.id, g.in_progress ? c.seat : "", c.password);
     }
   }
   ImGui::Dummy(ImVec2(0, rinkside::Px(6)));
@@ -119,7 +120,7 @@ void NhlEnhancementsDialog::DrawLobbiesTab() {
                        "going on here.");
     return;
   }
-  if (ImGui::GetTime() - lobbies_polled_at_ > 5.0) {
+  if (ImGui::GetTime() - lobbies_polled_at_ > 2.0) {
     nhl::account::RefreshLiveGames();
     lobbies_polled_at_ = ImGui::GetTime();
   }

@@ -2606,7 +2606,7 @@ impl App {
 
         // What's going on online, while the Play page is up.
         // The Lobbies page shows the live scores: polled more often there.
-        let every = Duration::from_secs(if page == "Lobbies" { 8 } else { 15 });
+        let every = Duration::from_secs(if page == "Lobbies" { 3 } else { 15 });
         self.poll_lobbies(page == "Play" || page == "Lobbies", every);
 
         // Friends.

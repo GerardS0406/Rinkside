@@ -71,6 +71,43 @@ std::string SeatText(int index) {
   return std::string(index < 6 ? "H:" : "A:") + kSeats[index % 6];
 }
 
+namespace {
+int g_pick = -1;  // the position shown while choosing, -1 not choosing
+// A team's positions top to bottom as the chooser lists them: C, LW, RW, LD, RD, G.
+constexpr int kListed[6] = {4, 3, 5, 1, 2, 0};
+int ListedAt(int seat) {
+  for (int k = 0; k < 6; ++k)
+    if (kListed[k] == seat) return k;
+  return 0;
+}
+// Under g_mutex: the next open position on `from`'s team in list order (`from` itself when it is
+// the only one).
+int StepInTeam(int from, int dir) {
+  const int team = from / 6, at = ListedAt(from % 6);
+  for (int k = 1; k <= 6; ++k) {
+    const int i = team * 6 + kListed[((at + dir * k) % 6 + 6) % 6];
+    if (g_open[i]) return i;
+  }
+  return -1;
+}
+// Under g_mutex: where the chooser opens: the first open position in list order, home first.
+int FirstListed() {
+  for (int team : {0, 1})
+    for (int seat : kListed)
+      if (g_open[team * 6 + seat]) return team * 6 + seat;
+  return -1;
+}
+// Under g_mutex: `team`'s position for `from`: the same position when it is open there, else that
+// team's first open one in list order; `from` when that team has none.
+int ToTeam(int from, int team) {
+  if (from / 6 == team) return from;
+  if (g_open[team * 6 + from % 6]) return team * 6 + from % 6;
+  for (int seat : kListed)
+    if (g_open[team * 6 + seat]) return team * 6 + seat;
+  return from;
+}
+}  // namespace
+
 void OnSeats(const std::string& rsopen, const std::string& rswait, const std::string& rsjoin) {
   std::array<bool, 12> open{};
   EachItem(rsopen, [&](std::string_view s) {
@@ -90,6 +127,12 @@ void OnSeats(const std::string& rsopen, const std::string& rswait, const std::st
     REXLOG_INFO("[seat] open positions now '{}'", rsopen);  // rigs and reports read the chooser's offer by it
   g_open = open;
   g_full = rsopen == "-";
+  if (g_pick >= 0 && !g_open[g_pick]) {
+    // Taken while it was highlighted: on to that team's next open position, else the other team's.
+    const int was = g_pick, next = StepInTeam(g_pick, 1);
+    g_pick = next >= 0 ? next : FirstListed();
+    REXLOG_INFO("[seat] {} was taken; choosing {}", SeatText(was), g_pick >= 0 ? SeatText(g_pick) : "nothing: none open");
+  }
   if (waiting >= 0 && (!g_waiting || waiting != g_asked))
     REXLOG_INFO("[seat] Blaze holds {} for this player until the next faceoff", SeatText(waiting));
   if (joining && !g_joining) REXLOG_INFO("[seat] joining now ({})", rsjoin);
@@ -130,56 +173,11 @@ bool AskSeat(int index) {
 // the open positions (or withdraws a request under way), LEFT picks the away team and RIGHT the
 // home team (the chooser shows away on the left), UP/DOWN go through that team's open positions,
 // A asks, B stops.
-namespace {
-int g_pick = -1;  // the position shown while choosing, -1 not choosing
-// A team's positions top to bottom as the chooser lists them: C, LW, RW, LD, RD, G.
-constexpr int kListed[6] = {4, 3, 5, 1, 2, 0};
-int ListedAt(int seat) {
-  for (int k = 0; k < 6; ++k)
-    if (kListed[k] == seat) return k;
-  return 0;
-}
-int Step(int from, int dir) {  // under g_mutex: the next open position from `from`
-  for (int k = 1; k <= 12; ++k) {
-    const int i = ((from + dir * k) % 12 + 12) % 12;
-    if (g_open[i]) return i;
-  }
-  return -1;
-}
-// Under g_mutex: the next open position on `from`'s team in list order (`from` itself when it is
-// the only one).
-int StepInTeam(int from, int dir) {
-  const int team = from / 6, at = ListedAt(from % 6);
-  for (int k = 1; k <= 6; ++k) {
-    const int i = team * 6 + kListed[((at + dir * k) % 6 + 6) % 6];
-    if (g_open[i]) return i;
-  }
-  return -1;
-}
-// Under g_mutex: where the chooser opens: the first open position in list order, home first.
-int FirstListed() {
-  for (int team : {0, 1})
-    for (int seat : kListed)
-      if (g_open[team * 6 + seat]) return team * 6 + seat;
-  return -1;
-}
-// Under g_mutex: `team`'s position for `from`: the same position when it is open there, else that
-// team's first open one in list order; `from` when that team has none.
-int ToTeam(int from, int team) {
-  if (from / 6 == team) return from;
-  if (g_open[team * 6 + from % 6]) return team * 6 + from % 6;
-  for (int seat : kListed)
-    if (g_open[team * 6 + seat]) return team * 6 + seat;
-  return from;
-}
-}  // namespace
-
 void PickButton(PickInput input) {
   int ask = -2;  // -2 nothing to send
   {
     std::lock_guard lock(g_mutex);
     const bool busy = g_joining || g_waiting || g_asked >= 0;
-    if (g_pick >= 0 && !g_open[g_pick]) g_pick = Step(g_pick, 1);  // taken meanwhile
     const int before = g_pick;
     switch (input) {
       case PickInput::kBack:
@@ -268,7 +266,6 @@ void OfferChooser() {
 SeatView Seats() {
   std::lock_guard lock(g_mutex);
   SeatView v;
-  if (g_pick >= 0 && !g_open[g_pick]) g_pick = Step(g_pick, 1);
   v.pick = g_pick;
   v.open = g_open;
   v.asked = g_asked;

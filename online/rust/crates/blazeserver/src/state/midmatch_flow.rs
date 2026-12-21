@@ -258,6 +258,9 @@ pub fn push_seats(srv: &Server, g: &mut Game) {
         if v.is_empty() { "-".into() } else { v }
     };
     let wait = if live { g.mid.waiting_text(|id| srv.player_by_id(id).map(|p| p.name.clone())) } else { String::new() };
+    if attr(&g.data.game_attribs, "RSOPEN").unwrap_or("") != open || attr(&g.data.game_attribs, "RSWAIT").unwrap_or("") != wait {
+        super::presence::SEATS_CHANGED.notify_one();
+    }
     push_attribute(g, "RSOPEN", &open);
     push_attribute(g, "RSWAIT", &wait);
 }

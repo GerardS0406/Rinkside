@@ -1433,6 +1433,12 @@
   const SEATS = { "H:C": "Home C", "H:LW": "Home LW", "H:RW": "Home RW", "H:LD": "Home LD", "H:RD": "Home RD", "H:G": "Home G",
     "A:C": "Away C", "A:LW": "Away LW", "A:RW": "Away RW", "A:LD": "Away LD", "A:RD": "Away RD", "A:G": "Away G" };
   const joinChoice = {};
+  // A chosen position somebody took meanwhile goes back to "Any position".
+  function seatOptions(j, c) {
+    if (c.seat && !(j.open || []).includes(c.seat)) c.seat = "";
+    return `<option value="">Any position</option>${(j.open || [])
+      .map((s) => `<option value="${esc(s)}"${c.seat === s ? " selected" : ""}>${esc(SEATS[s] || s)}</option>`).join("")}`;
+  }
   function lbJoin(g) {
     const j = g.join;
     const me = (S.username || "").toLowerCase();
@@ -1440,8 +1446,7 @@
     const access = { password: "Password", friends: "Friends only" }[j.access] || "Public";
     if (!j.ok) return `<p class="lb-join no"><span>${access}</span>Can't join: ${esc(j.why || "not open right now")}</p>`;
     const c = joinChoice[g.id] || {};
-    const seats = j.in_progress ? `<select data-join-seat="${esc(g.id)}"><option value="">Any position</option>${(j.open || [])
-      .map((s) => `<option value="${esc(s)}"${c.seat === s ? " selected" : ""}>${esc(SEATS[s] || s)}</option>`).join("")}</select>` : "";
+    const seats = j.in_progress ? `<select data-join-seat="${esc(g.id)}">${seatOptions(j, c)}</select>` : "";
     const pass = j.access === "password" ? `<input type="password" data-join-pass="${esc(g.id)}" placeholder="Lobby password" value="${esc(c.password || "")}">` : "";
     return `<div class="lb-join"><span>${access}</span>${seats}${pass}<button type="button" class="btn small" data-join="${esc(g.id)}">${j.in_progress ? "Join match" : "Join lobby"}</button></div>`;
   }
@@ -1449,7 +1454,7 @@
     const id = e.target.dataset.joinSeat || e.target.dataset.joinPass;
     if (!id) return;
     const c = (joinChoice[id] = joinChoice[id] || {});
-    if (e.target.dataset.joinSeat) c.seat = e.target.value; else c.password = e.target.value;
+    if (e.target.dataset.joinSeat) { c.seat = e.target.value; e.target.blur(); } else c.password = e.target.value;
   });
   $("#lbGames").addEventListener("click", (e) => {
     const b = e.target.closest("[data-join]");
@@ -1473,7 +1478,12 @@
       `<span class="lb-queue"><span class="pulse" aria-hidden="true"></span><b>${int(q.players)}</b> searching for ${esc(q.mode)}</span>`).join(""));
     // Not while a password or position is being chosen there: the redraw would drop it.
     const choosing = $("#lbGames").contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName);
-    if (!choosing) rebuild($("#lbGames"), JSON.stringify([d && d.games, S.lobbies_failed, S.username]), () => loading ? none("Loading.")
+    // The open positions still follow the match while a password is typed.
+    if (choosing) (d ? d.games : []).forEach((g) => {
+      const sel = [...document.querySelectorAll("#lbGames [data-join-seat]")].find((x) => x.dataset.joinSeat === String(g.id));
+      if (sel && sel !== document.activeElement && g.join) rebuild(sel, JSON.stringify(g.join.open), () => seatOptions(g.join, joinChoice[g.id] || {}));
+    });
+    else rebuild($("#lbGames"), JSON.stringify([d && d.games, S.lobbies_failed, S.username]), () => loading ? none("Loading.")
       : !d ? none("Couldn't reach the server. It tries again in a few seconds.")
       : d.games.length ? d.games.map(lbGame).join("") : none("No games right now."));
     rebuild($("#lbRooms"), JSON.stringify([d && d.rooms, S.lobbies_failed]), () => loading ? none("Loading.")

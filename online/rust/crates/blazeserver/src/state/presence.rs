@@ -106,6 +106,9 @@ fn games(srv: &Server, gm: &Gm) -> Vec<Json> {
     }).collect()
 }
 
+/// A match's open or held positions changed: the lobby lists hear of it now, not at the next tick.
+pub static SEATS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 pub async fn run(srv: Arc<Server>) {
     if srv.cfg.match_server_url.is_empty() || srv.cfg.match_server_key.is_empty() {
         return;
@@ -116,7 +119,10 @@ pub async fn run(srv: Arc<Server>) {
     let mut tick = tokio::time::interval(Duration::from_secs(5));
     tick.tick().await;
     loop {
-        tick.tick().await;
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = SEATS_CHANGED.notified() => {}
+        }
         let (mut body, club) = {
             let gm = srv.gm.lock().unwrap();
             // Observers are no players.
