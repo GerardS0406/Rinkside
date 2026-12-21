@@ -60,8 +60,7 @@ TEXTS = {
     # Its Forfeit item (team games, online/client/match/forfeit.h) and the confirm.
     "RS_FORFEIT": "Forfeit",
     "RS_FORFEIT_CONFIRM": "Are you sure you want to start a vote to forfeit?",
-    # Blaze refused a new game: a draining slot or an outdated game (online/client/network/version_refusal.cpp,
-    # whose English fallback must match).
+    # Blaze refused a new game: a draining slot or an outdated game (online/client/network/version_refusal.cpp).
     "RS_VERSION_OUT_OF_SYNC": "Client version and server version out of sync, please update your game.",
 }
 

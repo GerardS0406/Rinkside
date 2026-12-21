@@ -1,0 +1,73 @@
+// The English of RinkSide's own texts, for an install whose text files lack them (an older roster and
+// text pack, or a server that serves none): the scripts would show the bare keys. The same list as
+// tools/content/spectate_texts.py TEXTS (test_spectate_texts.py compares them).
+#pragma once
+
+namespace nhl::online {
+
+struct RsText {
+  const char *key, *english;
+};
+
+inline constexpr RsText kRsTexts[] = {
+    {"RS_GB_LIVE", "In Progress"},
+    {"RS_GB_LIVE_WATCHING", "In Progress - <0> Watching"},
+    {"RS_SPECTATE", "Spectate"},
+    {"RS_GB_MIDGAME", "Mid-Game - <0> Open"},
+    {"RS_GB_MIDGAME_FULL", "Mid-Game - Full"},
+    {"RS_GB_JOIN_MIDGAME", "Join Mid-Game"},
+    {"RS_SPECTATING", "SPECTATING"},
+    {"RS_SPEC_LIVE", "LIVE"},
+    {"RS_SPEC_CATCHUP", "Catching up..."},
+    {"RS_SPEC_LEGEND", "LB/RB  Camera     Y  Next Player     START  Menu"},
+    {"RS_CAMERA", "Camera"},
+    {"RS_CAM_BROADCAST", "Broadcast"},
+    {"RS_CAM_PUCK", "Follow Puck"},
+    {"RS_CAM_PLAYER", "Follow Player"},
+    {"RS_NEXT_PLAYER", "Next Player"},
+    {"RS_PREV_PLAYER", "Previous Player"},
+    {"RS_STOP_SPECTATING", "Stop Spectating"},
+    {"RS_STOP_SPECTATING_CONFIRM", "Stop spectating this match and return to the menus?"},
+    {"RS_JOIN_MATCH", "Join Match"},
+    {"RS_JOIN_CANCEL", "Cancel Join"},
+    {"RS_SEAT_0", "Home Goalie"},
+    {"RS_SEAT_1", "Home Left Defense"},
+    {"RS_SEAT_2", "Home Right Defense"},
+    {"RS_SEAT_3", "Home Left Wing"},
+    {"RS_SEAT_4", "Home Center"},
+    {"RS_SEAT_5", "Home Right Wing"},
+    {"RS_SEAT_6", "Away Goalie"},
+    {"RS_SEAT_7", "Away Left Defense"},
+    {"RS_SEAT_8", "Away Right Defense"},
+    {"RS_SEAT_9", "Away Left Wing"},
+    {"RS_SEAT_10", "Away Center"},
+    {"RS_SEAT_11", "Away Right Wing"},
+    {"RS_LEGEND_0", "LB/RB  Camera     Y  Next Player"},
+    {"RS_LEGEND_1", "LB/RB  Camera     Y  Next Player     BACK  Join Match"},
+    {"RS_LEGEND_2", "Team: <2> (<3> playing)  UP/DOWN     Position: <1>  LEFT/RIGHT     A  Join     B  Cancel"},
+    {"RS_TEAM_0", "Home"},
+    {"RS_TEAM_1", "Away"},
+    {"RS_POS_0", "Goalie"},
+    {"RS_POS_1", "Left Defense"},
+    {"RS_POS_2", "Right Defense"},
+    {"RS_POS_3", "Left Wing"},
+    {"RS_POS_4", "Center"},
+    {"RS_POS_5", "Right Wing"},
+    {"RS_POS_6", "Goalie"},
+    {"RS_POS_7", "Left Defense"},
+    {"RS_POS_8", "Right Defense"},
+    {"RS_POS_9", "Left Wing"},
+    {"RS_POS_10", "Center"},
+    {"RS_POS_11", "Right Wing"},
+    {"RS_LEGEND_3", "Asking for <0>...     BACK  Cancel"},
+    {"RS_LEGEND_4", "<0>: you join at the next faceoff     BACK  Cancel"},
+    {"RS_LEGEND_5", "Joining as <0>..."},
+    {"RS_LEGEND_6", "That position is no longer open     BACK  Join Match"},
+    {"RS_LEGEND_7", "Match full: watching until a position opens     LB/RB  Camera"},
+    {"RS_N_WATCHING", "<0> Watching"},
+    {"RS_FORFEIT", "Forfeit"},
+    {"RS_FORFEIT_CONFIRM", "Are you sure you want to start a vote to forfeit?"},
+    {"RS_VERSION_OUT_OF_SYNC", "Client version and server version out of sync, please update your game."},
+};
+
+}  // namespace nhl::online

@@ -324,13 +324,15 @@ assembly list shown in the module comment (`n < 2`, `n < 3`, `n < 5`, `n < 7` br
 `RS_SPEC_CATCHUP`, `RS_SPEC_LEGEND`), spectator pause menu (`RS_CAMERA`, `RS_CAM_BROADCAST`, `RS_CAM_PUCK`,
 `RS_CAM_PLAYER`, `RS_NEXT_PLAYER`, `RS_PREV_PLAYER`, `RS_STOP_SPECTATING`, `RS_STOP_SPECTATING_CONFIRM`), the player's
 pause menu (`RS_N_WATCHING`, Forfeit `RS_FORFEIT` and its confirm `RS_FORFEIT_CONFIRM`) and the blue/green
-refusal text `RS_VERSION_OUT_OF_SYNC` (used by `online/client/network/version_refusal.cpp`, whose C++ English fallback must match).
+refusal text `RS_VERSION_OUT_OF_SYNC` (used by `online/client/network/version_refusal.cpp`).
 `spectate_texts(text)` adds the keys that are missing and encodable (`all(c in codes for c in (key + value).encode())`) and
 returns how many it added. Test: `cd tools; python -m unittest test_spectate_texts` (uses a `FakeLoc`).
 
 **To add a new RS_ text:** add it to `TEXTS`; reference it in an Apt script as `ltxt("RS_...")` (see
 `online/client/spectating/spectate_ui_assets.inc`); rerun `roster_default.py` (it rewrites `_mods/fe/loc/nhl_*.db`) so the keys reach the
-databases; a key a given language file cannot encode is silently left out (the key itself then shows in that language).
+databases; add it to `kRsTexts` (`online/client/network/rs_texts.h`, compared by the test above) too: a key an install's
+text file lacks (an older pack, a server that serves none, a language that cannot encode it) shows that English instead of
+the bare key (`version_refusal.cpp`, hook on `LocalizeString`; log `[texts] <key> is not in this install's text files`).
 Keys already present in the DB are not overwritten.
 
 ### 4.2 `tools/content/roster_default.py` text functions (called from `write_names`)

@@ -17,13 +17,15 @@
 //
 // The lookup is ION_Localization.LocalizeString (sub_826F3830): it reads its key with
 // sub_826EF6F8(0) and hands the text to the scripts with sub_826EAF48(&string). While a swap is
-// on, the first returns the RS_ key; if this install's text files lack it (the localizer then
-// gives an empty text; seen in a run), the second gets the English text. Front-end only:
-// nothing in the sim.
+// on, the first returns the RS_ key. For it and every other RS_ key this install's text files lack
+// (the localizer then gives an empty text; seen in a run), the second gets the English text
+// (rs_texts.h). Front-end only: nothing in the sim.
 
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <iterator>
+#include <utility>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -31,18 +33,19 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/network/rs_texts.h"
 
 namespace {
 
 constexpr uint32_t kProtocolVersionMismatch = 0x000A0004;  // (error 10 << 16) | GameManager (4)
 constexpr char kKey[] = "RS_VERSION_OUT_OF_SYNC";
-constexpr char kEnglish[] = "Client version and server version out of sync, please update your game.";
 // The failure popup follows the callback within a frame or two; a refusal nobody showed must
 // not turn a later real outage into this text.
 constexpr int64_t kWindowMs = 10000;
 
 std::atomic<int64_t> g_refused_at{0};  // steady clock ms of the last refusal, 0: none
 thread_local bool g_swapping = false;   // inside a LocalizeString whose text is swapped
+thread_local int g_text = -1;           // inside a LocalizeString of this one of our texts
 
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -70,7 +73,20 @@ uint32_t GuestText(const char *text, size_t size) {
   return p;
 }
 uint32_t KeyVa() { static const uint32_t va = GuestText(kKey, sizeof kKey); return va; }
-uint32_t EnglishVa() { static const uint32_t va = GuestText(kEnglish, sizeof kEnglish); return va; }
+uint32_t EnglishVa(int i) {  // front end thread
+  static uint32_t va[std::size(nhl::online::kRsTexts)] = {};
+  const char *text = nhl::online::kRsTexts[i].english;
+  if (!va[i]) va[i] = GuestText(text, std::strlen(text) + 1);
+  return va[i];
+}
+
+// Which of our texts the guest string names, or -1.
+int TextOf(uint8_t *base, uint32_t key) {
+  if (REX_LOAD_U8(key) != 'R' || REX_LOAD_U8(key + 1) != 'S' || REX_LOAD_U8(key + 2) != '_') return -1;
+  for (size_t i = 0; i < std::size(nhl::online::kRsTexts); ++i)
+    if (GuestEquals(base, key, nhl::online::kRsTexts[i].key)) return int(i);
+  return -1;
+}
 
 }  // namespace
 
@@ -108,25 +124,29 @@ REX_EXTERN(__imp__sub_826EF6F8);
 REX_EXTERN(__imp__sub_826EAF48);
 REX_EXTERN(__imp__sub_826F3830);
 extern "C" REX_FUNC(sub_826F3830) {
+  // sub_826EF6F8 only reads the scripts' argument stack; it clobbers volatile registers only.
+  const uint64_t r3 = ctx.r3.u64;
+  ctx.r3.u64 = 0;
+  __imp__sub_826EF6F8(ctx, base);
+  const uint32_t key = ctx.r3.u32;
+  ctx.r3.u64 = r3;
   const int64_t at = g_refused_at.load(std::memory_order_relaxed);
-  if (at && NowMs() - at <= kWindowMs) {
-    // sub_826EF6F8 only reads the scripts' argument stack; it clobbers volatile registers only.
-    const uint64_t r3 = ctx.r3.u64;
-    ctx.r3.u64 = 0;
-    __imp__sub_826EF6F8(ctx, base);
-    const uint32_t key = ctx.r3.u32;
-    ctx.r3.u64 = r3;
+  if (key && at && NowMs() - at <= kWindowMs) {
     for (const char *generic : {"OSDK_A_R30", "OSDK_QM_NO_OPPS", "OSDK_GAME_UNAVAILABLE"}) {
-      if (!GuestEquals(base, key, generic) || !KeyVa() || !EnglishVa()) continue;
+      if (!GuestEquals(base, key, generic) || !KeyVa()) continue;
       g_refused_at.store(0, std::memory_order_relaxed);
       REXLOG_INFO("[version] {} -> {}", generic, kKey);
       g_swapping = true;
+      g_text = TextOf(base, KeyVa());
       __imp__sub_826F3830(ctx, base);
       g_swapping = false;
+      g_text = -1;
       return;
     }
   }
+  g_text = key ? TextOf(base, key) : -1;
   __imp__sub_826F3830(ctx, base);
+  g_text = -1;
 }
 
 // The key LocalizeString looks up.
@@ -142,12 +162,15 @@ extern "C" REX_FUNC(sub_826EF6F8) {
 // the localizer found nothing (empty, or the key itself).
 extern "C" REX_FUNC(sub_826EAF48) {
   const uint32_t string = ctx.r3.u32;
-  const uint32_t text = g_swapping ? REX_LOAD_U32(string) : 0;
-  if (!text || (REX_LOAD_U8(text) && !GuestEquals(base, text, kKey))) {
+  const uint32_t text = g_text >= 0 ? REX_LOAD_U32(string) : 0;
+  if (!text || (REX_LOAD_U8(text) && !GuestEquals(base, text, nhl::online::kRsTexts[g_text].key)) || !EnglishVa(g_text)) {
     __imp__sub_826EAF48(ctx, base);
     return;
   }
-  REX_STORE_U32(string, EnglishVa());
+  static bool said[std::size(nhl::online::kRsTexts)] = {};
+  if (!std::exchange(said[g_text], true))
+    REXLOG_INFO("[texts] {} is not in this install's text files: English", nhl::online::kRsTexts[g_text].key);
+  REX_STORE_U32(string, EnglishVa(g_text));
   __imp__sub_826EAF48(ctx, base);
   REX_STORE_U32(string, text);  // the string frees its own buffer later
 }
