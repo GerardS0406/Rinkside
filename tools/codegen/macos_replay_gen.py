@@ -40,23 +40,25 @@ def command_reader(folder):
     load = instructions[0x832351E8]
     if load[-1].strip() != "ctx.r4.u64 = REX_LOAD_U32(ctx.r11.u32 + 0);":
         raise SystemExit("Unexpected command read at 832351E8")
-    load[-1] = '''    if ((ctx.r11.u32 & 0xFFFu) > 0xFFCu) {
+    load[-1] = '''    if ((ctx.r11.u32 >> 12) != readable_page || (ctx.r11.u32 & 0xFFFu) > 0xFFCu) {
         uint32_t word;
-        if (!ReadSplitCommand(REX_RAW_ADDR(ctx.r11.u32), word)) {
+        if (!ReadCommandWord(REX_RAW_ADDR(ctx.r11.u32), word)) {
             static std::atomic<unsigned> count{0};
             if (count.fetch_add(1, std::memory_order_relaxed) < 4)
                 REXLOG_WARN("[macOS] Stopped unreadable command stream at 832351E8 (cursor {:08X})", ctx.r11.u32);
             goto loc_8323521C;
         }
+        readable_page = ctx.r11.u32 >> 12;
         ctx.r4.u64 = word;
     } else {
         ctx.r4.u64 = REX_LOAD_U32(ctx.r11.u32);
     }'''
     header = '''
-// A command can straddle the last readable byte of a guest page. Copy
-// only such words through the kernel so a failed read cannot deliver
-// SIGBUS. Leave the hot aligned path and other guest reads alone.
-static bool ReadSplitCommand(const void* source, uint32_t& word) {
+// A corrupt stream can advance onto an unreadable page, either at a
+// word boundary or mid-word. Copy the first word on each guest page and
+// every split word through the kernel. A failed copy cannot deliver SIGBUS.
+// Never reuse a page check across visitors or threads.
+static bool ReadCommandWord(const void* source, uint32_t& word) {
     mach_vm_size_t copied = 0;
     uint32_t raw = 0;
     if (mach_vm_read_overwrite(mach_task_self(), reinterpret_cast<mach_vm_address_t>(source),
@@ -67,7 +69,8 @@ static bool ReadSplitCommand(const void* source, uint32_t& word) {
     return true;
 }
 
-extern "C" REX_FUNC(sub_83235158) {'''
+extern "C" REX_FUNC(sub_83235158) {
+    uint32_t readable_page = UINT32_MAX;'''
     return "\n".join([header, *(line for _, group in groups for line in group), "}", ""])
 
 

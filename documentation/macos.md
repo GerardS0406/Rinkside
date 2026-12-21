@@ -592,13 +592,17 @@ simulation, replay recording and global invalid-call handler are unchanged.
 
 A separate offline crash occurred in `sub_83235158` at the 32-bit command
 read at `0x832351E8`. The cursor was `0x6FFFFFFF`, one byte before a protected
-page. For words spanning a 4 KiB boundary the same generator uses
-`mach_vm_read_overwrite` and requires all four bytes before decoding in
-guest byte order. If the read fails, the visitor returns through its own
-epilogue, so its caller still runs cleanup. The first four failures log
-`Stopped unreadable command stream` and the cursor. Other words still use
-the original load. This guard contains this particular fault. It does
-not explain why the cursor reached that location.
+page. A later test reached the same instruction at the start of a
+protected page (`0x7FC80000`). The generator uses `mach_vm_read_overwrite`
+for the first word when entering a 4 KiB guest page and for any word
+straddling a page boundary. All four bytes must be readable before decoding
+in guest byte order. Other words on that page still use the original load.
+Each visitor tracks only its own most recently checked page.
+
+If the read fails, the visitor returns through its own epilogue so the
+caller still runs cleanup. The first four failures log
+`Stopped unreadable command stream` and the cursor. This prevents a fault
+at the observed read. The cause of the invalid cursors is still unknown.
 
 ### Metal frame preparation and presentation
 
