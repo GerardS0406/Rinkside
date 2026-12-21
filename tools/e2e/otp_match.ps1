@@ -1755,6 +1755,8 @@ try {
         # A human whose skater the game left out of its lines (the penalty kill of run u3, a player's report).
         $benched = @(Select-String -Path (Join-Path $Out "nhllegacy_p1*.log") -Pattern "a human sat on the bench for 10 s of play: .*" -ErrorAction SilentlyContinue)
         Verdict "no human sat on the bench while a CPU played ([lines])" ($benched.Count -eq 0) $(if ($benched) { "$($benched.Count) times, first $($benched[0].Matches[0].Value)" })
+        $short = @(Select-String -Path (Join-Path $Out "nhllegacy_p1*.log") -Pattern "a team is a skater short: .*" -ErrorAction SilentlyContinue)
+        Verdict "both teams played with their strength ([lines])" ($short.Count -eq 0) $(if ($short) { "$($short.Count) times, first $($short[0].Matches[0].Value)" })
     }
     # A joiner replays the players' records: its sim must match theirs at every compared record, and
     # it must make each earlier joiner's hand-over on the record the players made it. The room of

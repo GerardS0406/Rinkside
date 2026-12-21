@@ -549,9 +549,25 @@ void HeldBySlot(uint8_t* base, int team, int (&held)[6]) {
 
 }  // namespace
 
+// How many skaters the lineup line gets: sub_8314D5B0 writes one of 5, 4 or 3. The game counts the first
+// stored line's players, which it overwrites itself, and a lobby roster's power-play units have no RW:
+// the team on the power play came out with 4 (a human RW sat, runs p2, s1, s2 2026-12-21), and a team
+// whose player was boxed as a period ended with 5. The team's strength is the number.
+REX_EXTERN(__imp__sub_833849E8);
+extern "C" REX_FUNC(sub_833849E8) {
+  const int team = ctx.r3.s32;
+  if (WholeGame() || (team != 0 && team != 1)) return __imp__sub_833849E8(ctx, base);
+  ctx.r3.u64 = uint64_t(std::clamp(Skaters(ctx, base, team), 3, 5));
+}
+
 REX_EXTERN(__imp__sub_833FAE30);
 extern "C" REX_FUNC(sub_833FAE30) {
   const int team = ctx.r3.s32;
+  if (Trace() && !WholeGame()) {
+    static std::string last[2];
+    const std::string text = fmt::format("LW {} C {} RW {} LD {} RD {}", ctx.r5.s32, ctx.r6.s32, ctx.r7.s32, ctx.r8.s32, ctx.r9.s32);
+    if (std::exchange(last[team & 1], text) != text) REXLOG_INFO("[lines] asked: team {} line {}: {}", team, ctx.r4.s32, text);
+  }
   if (WholeGame() && (team == 0 || team == 1)) {
     PPCContext scratch = ctx;
     SetBoxStrength(scratch, base, "lineup line");

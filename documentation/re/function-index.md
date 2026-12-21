@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**Count: 632 unique function addresses** (614 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
+**Count: 634 unique function addresses** (616 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -481,6 +481,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83148310` | Magnum receive buffer (r4 kind, r5 sender's game index): stock picks "the side other than mine"; the observer has no side of its own, so it takes the sender's. | hooked | online/observer.cpp | spectator copy only |
 | `83148680` | ... address 0x00000000" in this walk, called for free(NULL) from the netcode's message copy (sub_831459B0 -> sub_83148680 -> sub_83142DF0).... | named in comments only | heap_guard.cpp | all guest threads (sim included) |
 | `83149130` | facade state at the end-of-match switch (sub_83149130) | named in comments only | online/observer_feed.cpp | spectator copy only |
+| `8314D5B0` | Writes a team's lineup line (sub_833FAE30) with 5, 4 or 3 skaters, by sub_833849E8. | named in comments only | shared/gameplay/overtime.cpp | sim (lockstep-sensitive) |
 | `8314E1A0` | A front-end task's update on the game thread (several a frame, from the task tree sub_828ADFD8); the online roster check runs below it too, and between two of them nothing is in the middle of reading | hooked | online/client/match/roster_sync.cpp | net + session setup (UI thread and net pump |
 | `831596C8` | advance flag cleared (1) | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `83159710` | advance step 83159710 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
@@ -614,6 +615,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8337D6E0` | The milestone driver (AI0, 0x8340A8B0); on R it runs the restore. On X's A tick the clock stops when it returns, before the clock, the 0:00 whistle and the officials run (f5 8.1). | hooked | online/observer_join.cpp | spectator copy only |
 | `83381AE8` | ...c/dev_watch.cpp, on the skaters-on-ice counts): game state 0x83C87508: +444/+448 skaters on ice per team (sub_83381AE8 get, sub_83381B00 set); +432 an overtime phase the callers below test (2 as it starts, 3 ... | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
 | `83381B00` | ...n the skaters-on-ice counts): game state 0x83C87508: +444/+448 skaters on ice per team (sub_83381AE8 get, sub_83381B00 set); +432 an overtime phase the callers below test (2 as it starts, 3 once under way) ... | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
+| `833849E8` | Skaters the lineup line gets (r3 team): the game counts the first stored line's; here the team's strength. | hooked | shared/gameplay/overtime.cpp | sim (lockstep-sensitive) |
 | `83384D08` | "The team is down to 3" (sub_83384D08, asked only when a penalty goes in the box: then the game stacks it, or in its 4 on 4 overtime gives the other team a skater). | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `833B8D30` | ...alie, 1 and 2 the defence pair LD, RD, 3 to 5 the forwards LW, C, RW; sub_833B8EE0 reads a slot's player, sub_833B8D30 sets it, -1 none) and then trims a line to the strength (sub_833CC3E0): at 4 it drops a ... | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
 | `833B8EE0` | ...833D9E00: per line 7 slots, 0 the goalie, 1 and 2 the defence pair LD, RD, 3 to 5 the forwards LW, C, RW; sub_833B8EE0 reads a slot's player, sub_833B8D30 sets it, -1 none) and then trims a line to the strength ... | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |

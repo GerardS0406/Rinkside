@@ -216,7 +216,8 @@ static void TestLineChange(PPCContext& at, uint8_t* base) {
 
 }  // namespace
 
-// Rigs (tools/e2e/otp_match.ps1): a human out of the box whose player is off the ice for 10 s of play.
+// Rigs (tools/e2e/otp_match.ps1): 300 ticks of play with a human out of the box whose player is off the ice,
+// or with a team that has fewer skaters on than its strength (0x83C87508 +444).
 void WatchBench(uint8_t* base) {
   static int off[2][5] = {};
   if (!nhl::online::InOnlineGame() || !ReadPlayState(base).live()) return;
@@ -224,6 +225,12 @@ void WatchBench(uint8_t* base) {
   for (int team = 0; gd && team < 2; ++team) {
     const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team));
     const std::vector<int> on = SkatersOn(base, team);
+    static int few[2] = {};
+    const uint32_t strength = REX_LOAD_U32(0x83C87508 + 444 + 4 * uint32_t(team));
+    if (on.empty() || on.size() >= strength)
+      few[team] = 0;
+    else if (++few[team] == 300)
+      REXLOG_WARN("[lines] a team is a skater short: team {} has {} on the ice, strength {}", team, on.size(), strength);
     for (uint32_t entry = 0; lineup && entry < 5; ++entry) {
       int& ticks = off[team][entry];
       const int held = int32_t(REX_LOAD_U32(lineup + 48 * entry + 0x28));
