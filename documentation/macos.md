@@ -739,8 +739,14 @@ windowed, borderless and fullscreen play. For comparison, set
 
 The first bus effect on the guest mixer thread requests user-interactive
 priority to keep up with the Metal workers during a replay. The mixer still
-runs the game's original code and keeps the same audio queue depth. Every
-two seconds the app checks the cumulative underrun counter. A change adds
+runs the game's original code. The Mac game wrapper lets the mixer queue
+32 periods of 256 samples at 48 kHz, about 171 ms when full. This gives
+playback about 43 ms more protection against a stalled producer and adds
+the same amount of potential audio delay. To compare with the prior
+128 ms queue, launch with `RINKSIDE_AUDIO_QUEUE_FRAMES=24`. The SDL
+device buffer still requests one period per pull.
+
+Every two seconds the app checks the cumulative underrun counter. A change adds
 an `NHL audio:` entry to the normal session log with the most recent swap
 number. This marks the reporting interval, not the exact frame of the gap.
 

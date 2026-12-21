@@ -407,10 +407,13 @@ do {
                     // spinning a performance core through gaps in replay draws.
                     "XE_METAL_ENCODE_SPINS": "512", "XE_METAL_ENCODE_PUBLISH_BYTES": "4096",
                     "XE_METAL_ARCHIVE_SAVE_INTERVAL_S": "30"]
+    // One mix frame is 256 samples at 48 kHz. The deeper queue can
+    // bridge a replay stall at the cost of 43 ms of extra audio delay.
+    let mixFrames = env["RINKSIDE_AUDIO_QUEUE_FRAMES"] == "24" ? 24 : 32
     let args = [
         executable, "--app.root=\(profile.path)", "--app.cache_root=\(profile.path)/cache",
         "--app.user_root=\(profile.path)/user", "--title.game_root=\(game.path)",
-        "--gpu.driver=metal", "--gpu.vsync=\(!fastClock)", "--apu.max_queued_frames=24",
+        "--gpu.driver=metal", "--gpu.vsync=\(!fastClock)", "--apu.max_queued_frames=\(mixFrames)",
         "--runtime.title_memory_mb=0", "--runtime.protect_zero=false",
         "--gpu.xenos.allow_invalid_fetch_constants=true",
         "--gpu.xenos.execute_unclipped_draw_vs_on_cpu=true",
