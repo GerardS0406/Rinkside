@@ -20,7 +20,7 @@
 // once a second. Frames are decoded only as the merge needs them, so a long backlog costs
 // neither a stall nor memory. While the sim is more than 2 s behind LIVE the guest clock runs
 // x8 (rex::chrono::Clock, as shared/app/fast_boot.cpp on exp/launch-speed) and the render thread is
-// throttled; it is back at x1 within 1 s of LIVE. The OCUQ never holds more than kMaxAhead
+// slightly throttled; it is back at x1 within 1 s of LIVE. The OCUQ never holds more than kMaxAhead
 // records (plan 6.1 fallback; its own capacity is 400, r8 finding 9).
 //
 // End of match (r8 finding 25, open question 9): at the end-of-match switch (facade+0xCC == 9)
@@ -86,7 +86,10 @@ constexpr uint32_t kMaxAhead = 600;       // records queued in the OCUQ, at most
 constexpr size_t kDepth = 32;             // decoded records kept ready per slot
 constexpr uint32_t kIdleFrames = 4;       // end of match: keep this many frames queued
 constexpr double kFastScale = 8.0;
-constexpr auto kThrottle = std::chrono::milliseconds(50);  // per render frame while fast
+// Per render frame while fast. The sim steps a bounded number of records per rendered frame (one in a
+// stoppage), so the sleep must leave more than 30 frames a second even on a loaded PC: at 50 ms a
+// joiner's copy replayed a stoppage at 13 records a second and fell further behind live (2026-12-20).
+constexpr auto kThrottle = std::chrono::milliseconds(4);
 
 // Stream thread -> game thread.
 std::mutex g_mutex;
@@ -289,6 +292,11 @@ void CheckTail(uint8_t* base, uint8_t slot, uint32_t size) {
 
 // The longest slot queue before the current frame's inputs went in (ApplyFrame).
 size_t g_blanks = 0;
+// Live join: the pre-game record the sim is parked on (JoinAct::kPushAgain), and the game indices
+// whose human left in the records dropped on the way to the starting checkpoint (PushEarlyDrops).
+Record g_parked{};
+uint32_t g_early_drops = 0;
+uint32_t g_gone = 0;  // of those, all so far: the merge no longer waits for them
 int g_admit_logs = 0;  // midjoin: the first merges with a joined slot
 
 void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
@@ -306,7 +314,6 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
       for (size_t i = 0; i < g_blanks; ++i) g_queue[g].push_back(blank);
     }
   }
-  if (g < 0 && in.slot < 12 && in.drop) nhl::midjoin::FeedEarlyDrop(in.slot);
   if (g < 0 || g >= 12) {
     static bool logged = false;
     if (!logged) REXLOG_WARN("[observer] relay slot {} has no game index: its input is ignored", in.slot);
@@ -320,6 +327,7 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
     r[0xA] = uint8_t((1u << g) >> 8);
     r[0xB] = uint8_t(1u << g);
     REXLOG_INFO("[observer] relay slot {} (game index {}) dropped at tick {}", in.slot, g, n);
+    nhl::midjoin::FeedDropped(g);
   } else {
     if (in.bytes.size() > kMaxWire) {
       REXLOG_WARN("[observer] {}-byte input from slot {} skipped", in.bytes.size(), in.slot);
@@ -427,6 +435,28 @@ void PushLeave(PPCContext& ctx, uint8_t* base, uint32_t ocuq, const std::vector<
   REXLOG_INFO("[observer] leaving: every player dropped locally (mask {:#x})", mask);
 }
 
+// A human who left before this copy's starting checkpoint: their drop is among the records it
+// drops, but its sim must still make it (the queue marked gone, the lineup entry the CPU's), or the
+// merge waits for that slot for good. Pushed on the record the sim is parked on, now. False while the
+// OCUQ is full.
+bool PushEarlyDrops(PPCContext& ctx, uint8_t* base, uint32_t ocuq) {
+  const uint32_t r = g_mem + kMerge;
+  std::memcpy(REX_RAW_ADDR(r), g_parked.data(), kRecord);
+  REX_STORE_U8(r, 0xFC);
+  REX_STORE_U8(r + 3, 2);
+  for (uint32_t i = 0; i < 12; ++i)
+    if (g_early_drops & (1u << i)) std::memset(REX_RAW_ADDR(r + 0xC + 8 * i), 0, 8);
+  REX_STORE_U16(r + 0xA, uint16_t(g_early_drops));
+  PPCContext c = GuestCall(ctx, base);
+  c.r3.u64 = ocuq;
+  c.r4.u64 = r;
+  sub_8313DA90(c, base);
+  if (!(c.r3.u32 & 0xFF)) return false;
+  REXLOG_INFO("[observer] left before this copy's checkpoint: mask {:#x} dropped now", g_early_drops);
+  g_early_drops = 0;
+  return true;
+}
+
 }  // namespace
 
 namespace nhl::observer {
@@ -497,6 +527,7 @@ void ResetFeed() {
   g_records = g_frames_done = 0;
   g_pushed_n = 0;
   g_stuck_logged = g_over = false;
+  g_early_drops = g_gone = 0;
   g_started = true;
   JoinReset();
   {
@@ -520,7 +551,7 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   const uint32_t count = std::min<uint32_t>(nhl::midjoin::FeedCount(REX_LOAD_U32(qm + kQmCount)), 12);
   std::vector<uint32_t> slots;
   for (uint32_t i = 0; i < count; ++i)
-    if (int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * i)) != -1) slots.push_back(i);
+    if (!(g_gone & (1u << i)) && int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * i)) != -1) slots.push_back(i);
   if (slots.empty() || !ocuq) return;
   if (LeaveRequested()) return PushLeave(ctx, base, ocuq, slots);
   auto shortest = [&] {
@@ -530,6 +561,7 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   };
 
   for (;;) {
+    if (g_early_drops && !PushEarlyDrops(ctx, base, ocuq)) break;
     while (shortest() < kDepth && ApplyFrame(ctx, base)) {
     }
     // A slot joined in those frames (midjoin.cpp FeedAdmit): its queue was padded to the others'
@@ -562,7 +594,13 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
     const JoinAct act = JoinGate(base, g_queue[slots[0]].front().n, merged, QueuedRecords(base, ocuq));
     if (act == JoinAct::kHold) break;
     if (act == JoinAct::kDrop) {
-      for (uint32_t i : slots) g_queue[i].pop_front();
+      for (uint32_t i : slots) {
+        if (REX_LOAD_U16(merged + 0xA) & (1u << i)) g_early_drops |= 1u << i;
+        g_queue[i].pop_front();
+      }
+      g_gone |= g_early_drops;
+      std::erase_if(slots, [](uint32_t i) { return (g_gone >> i) & 1; });
+      if (slots.empty()) break;
       continue;
     }
     PPCContext c = GuestCall(ctx, base);
@@ -579,7 +617,10 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
         return s;
       }());
     }
-    if (act == JoinAct::kPushAgain) continue;
+    if (act == JoinAct::kPushAgain) {
+      std::memcpy(g_parked.data(), REX_RAW_ADDR(merged), kRecord);
+      continue;
+    }
     for (uint32_t i : slots) g_queue[i].pop_front();
     if (++g_records % kLogEvery == 0) {
       std::lock_guard lock(g_mutex);
@@ -637,8 +678,8 @@ void NoteOwnSync(uint8_t* base, uint32_t record) {
 
 }  // namespace nhl::observer
 
-// PlaybackUpdate (render task, once per render frame in a match): while the sim catches up,
-// the render thread draws a frame every 50 ms at most, leaving the CPU to the sim.
+// PlaybackUpdate (render task, once per render frame in a match): while the sim catches up, the
+// render thread gives the sim a little of the CPU each frame.
 extern "C" REX_FUNC(sub_83367988) {
   if (g_fast.load(std::memory_order_relaxed)) std::this_thread::sleep_for(kThrottle);
   __imp__sub_83367988(ctx, base);

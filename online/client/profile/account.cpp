@@ -265,6 +265,8 @@ class Client {
   Friends friends_;
   LiveGames live_;
   std::string error_, action_, join_status_;
+  std::string join_game_;  // the game join_status_ is about
+  std::chrono::steady_clock::time_point join_status_at_{};
   bool busy_ = false;
 
  private:
@@ -472,6 +474,8 @@ void JoinLiveGame(const std::string& game_id, const std::string& seat, const std
   {
     std::lock_guard lock(c.mutex_);
     c.join_status_ = "Joining...";
+    c.join_game_ = game_id;
+    c.join_status_at_ = std::chrono::steady_clock::now();
   }
   c.Post([&c, game_id, seat, password] {
     Json body{{"gameId", game_id}, {"seat", seat}};
@@ -483,12 +487,18 @@ void JoinLiveGame(const std::string& game_id, const std::string& seat, const std
     c.join_status_ = r.status == 200 ? (status == "no_client" ? "Your game isn't online yet: it joins once it is." : "Joining the game...")
                      : r.status == 0 ? "Can't reach the RinkSide server."
                                      : StringOr(r.body, "error", "The server said no.");
+    c.join_status_at_ = std::chrono::steady_clock::now();
   });
 }
 
 std::string JoinStatus() {
   Client& c = TheClient();
   std::lock_guard lock(c.mutex_);
+  // It is about one press: gone once its game is, or after half a minute (by then the match has
+  // loaded and its own card says how the join goes).
+  const auto age = std::chrono::steady_clock::now() - c.join_status_at_;
+  const bool listed = std::any_of(c.live_.games.begin(), c.live_.games.end(), [&](const LiveGame& g) { return g.id == c.join_game_; });
+  if (age > std::chrono::seconds(30) || (age > std::chrono::seconds(6) && !listed)) c.join_status_.clear();
   return c.join_status_;
 }
 

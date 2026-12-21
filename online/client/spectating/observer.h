@@ -43,7 +43,8 @@ bool SendJoinReady();
 // same stream. Blaze claims it (or refuses) and announces it in RSWAIT / RSJOIN. False when no
 // stream is open.
 bool SendSeatRequest(const std::string& seat);
-int SecondsBehindLive();
+// Real seconds until the replay reaches live play at its measured speed; -1: not known yet.
+int CatchUpSecondsLeft();
 int DelaySeconds();
 // Leaves the game by a stock path, then the role resets (observer_session.cpp).
 void RequestLeave();

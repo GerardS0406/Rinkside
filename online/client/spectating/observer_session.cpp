@@ -25,12 +25,14 @@
 // Blaze game (a RemovePlayer of itself, which C8 allows) and back to the menus. The native under
 // Apt's _LeaveSession would be the direct way; its address was not found statically.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <deque>
 #include <string>
 
 #include <rex/logging.h>
@@ -41,7 +43,6 @@
 
 namespace {
 
-constexpr int kTicksPerSecond = 30;  // relay ticks (records) per second
 
 const bool g_env = [] {
   const char* v = std::getenv("NHL_OBSERVER");
@@ -52,6 +53,7 @@ std::atomic<bool> g_active{g_env};
 std::atomic<bool> g_leave{false};
 std::atomic<int> g_delay{-1}, g_watchers{0};
 std::atomic<uint32_t> g_behind{0};
+std::atomic<int> g_left{-1};  // CatchUpSecondsLeft
 std::mutex g_mutex;
 nhl::observer::SpectateSession g_session{g_env};
 std::string g_mode = [] {  // under g_mutex
@@ -96,6 +98,7 @@ void TurnOff(const char* why) {
   nhl::observer::NormalSpeed();
   nhl::observer::ResetCamera();
   g_behind.store(0);
+  g_left.store(-1);
 }
 
 }  // namespace
@@ -172,11 +175,43 @@ std::string Mode() {
 
 bool LeaveRequested() { return g_leave.load(std::memory_order_relaxed); }
 
-void NoteBehind(uint32_t ticks) { g_behind.store(ticks, std::memory_order_relaxed); }
+// The wait a joiner sees: how fast the replay gained on live play over the last seconds says how
+// long the rest takes. The match time behind (until 2026-12-20) said neither, and rose while the
+// copy loaded.
+void NoteBehind(uint32_t ticks) {
+  struct Sample {
+    int64_t ms;
+    uint32_t ticks;
+  };
+  static std::deque<Sample> seen;  // the feeder's thread
+  static double left = -1;
+  const uint32_t was = g_behind.exchange(ticks, std::memory_order_relaxed);
+  const int64_t now = NowMs();
+  // A new match, or the jump to the starting checkpoint: no speed yet.
+  if (!ticks || ticks + 200 < was || ticks > was + 200) {
+    seen.clear();
+    left = -1;
+    g_left.store(-1);
+  }
+  if (!seen.empty() && now - seen.back().ms < 200) return;
+  const double step = seen.empty() ? 0 : double(now - seen.back().ms) / 1000;
+  seen.push_back({now, ticks});
+  while (now - seen.front().ms > 4000) seen.pop_front();
+  const double span = double(now - seen.front().ms) / 1000;
+  if (span < 1) return;
+  const double gained = (double(seen.front().ticks) - double(ticks)) / span;  // records a second
+  if (gained < 3) return;  // held or loading: the last estimate stands
+  const double estimate = double(ticks) / gained;
+  // It counts down with the clock and drifts to the newest estimate, so it neither jumps nor climbs
+  // for a slow second or two; far off, it takes the estimate as it is.
+  const double due = left - step;
+  left = left < 0 || estimate > 2 * due + 5 ? estimate : due + 0.2 * (estimate - due);
+  g_left.store(std::max(1, int(left + 0.5)));
+}
 
 // C9.
 bool Active() { return On(); }
-int SecondsBehindLive() { return On() ? int(g_behind.load(std::memory_order_relaxed) / kTicksPerSecond) : 0; }
+int CatchUpSecondsLeft() { return On() ? g_left.load(std::memory_order_relaxed) : -1; }
 int DelaySeconds() { return On() ? g_delay.load(std::memory_order_relaxed) : -1; }
 int WatchersOnThisGame() { return g_watchers.load(std::memory_order_relaxed); }
 const char* LiveGamesHint() { return nullptr; }

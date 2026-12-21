@@ -268,10 +268,10 @@ bool JoinCardNow(JoinCard* out) {
   }
   if (out->cover) {
     // The choice (if any) stays on the card; the heading says what the wait is.
-    const int behind = nhl::observer::SecondsBehindLive();
+    const int left = nhl::observer::CatchUpSecondsLeft();
     if (!out->title.empty()) out->lines.insert(out->lines.begin(), out->title);
     out->title = joining ? "Joining the match" : "Catching up to live play";
-    out->lines.push_back(behind > 0 ? fmt::format("Catching up: {} s to go", behind) : "Catching up...");
+    out->lines.push_back(left > 0 ? fmt::format("Catching up: about {} s to go", left) : "Loading the match...");
   }
   return true;
 }
