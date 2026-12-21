@@ -84,6 +84,7 @@ REX_EXTERN(__imp__sub_8340A670);
 REX_HOOK_RAW(sub_8340A670) {
   OnATick();
   __imp__sub_8340A670(ctx, base);
+  OvertimeAfterATick(ctx, base);
   if (nhl::mac::frame_trace::Enabled()) {
     nhl::mac::frame_trace::live_play.store(ReadPlayState(base).live(), std::memory_order_relaxed);
   }

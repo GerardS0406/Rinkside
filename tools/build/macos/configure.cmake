@@ -84,7 +84,11 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     shared/frontend/branding_assets.cpp
     shared/frontend/ice_partners.cpp
     online/client/gm-connected/gmc_ice.cpp
+    shared/frontend/apt_trace.cpp
+    online/client/lobby/lobby_positions.cpp
+    online/client/match/team_play_lines.cpp
     online/client/match/three_on_three.cpp
+    shared/gameplay/overtime.cpp
     shared/diagnostics/camera_probe.cpp
     shared/gameplay/shootout_camera.cpp
     shared/gameplay/pro_unlocks.cpp
@@ -101,6 +105,10 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/gm-connected/gmc32.cpp
     shared/app/macos/league.cpp)
 set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+# The Mac target does not build the offline PWHL expansion. The shared
+# strength hooks must call the original penalty routines on this target.
+set_source_files_properties(shared/gameplay/overtime.cpp PROPERTIES COMPILE_DEFINITIONS
+    "pwhl_sub_83322870=__imp__sub_83322870;pwhl_sub_83324440=__imp__sub_83324440")
 rexglue_setup_target(nhllegacy)
 target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_DIR}/thirdparty/xxHash")
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)

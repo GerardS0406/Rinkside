@@ -320,6 +320,28 @@ render frame numbers can differ between machines.
 The regular log is enough for these checks. Keep verbose network traces
 private, as they can include player and connection information.
 
+### Team Play lineups and strength
+
+The Mac target uses the shared [lobby code](../online/client/lobby/lobby_positions.cpp)
+for position picks, starting goalies and EASHL CPU players. The game ID,
+team and roster slot determine each CPU player's seed. A different player
+in a slot can change skating attributes at the opening faceoff. The Mac
+also runs the shared [line changes](../online/client/match/team_play_lines.cpp)
+after each simulation A tick for Team Play with Club Rules off.
+
+In a Club Rules lobby with `Skaters=3`, the [strength hooks](../shared/gameplay/overtime.cpp)
+select three skaters per side from the opening faceoff and apply the
+[3-on-3 penalty rules](online/eashl-3v3.md). Loading the outdoor rink alone
+does not establish that the on-ice lineups agree. The same code also handles
+NHL regular-season overtime. The Mac target calls the original game penalty
+routines where Windows uses its offline PWHL variants.
+
+For an offline check, launch the packaged game with `NHL_3V3=1` and
+`NHL_3V3_TRACE=1` and play a CPU vs CPU Play Now game. Check the first
+faceoff for three skaters and one goalie per side and inspect the
+`[3v3] ice` lines. Repeat without the overrides for normal five-on-five.
+Keep these flags out of online sessions.
+
 ### Testing a Team Play lobby with EASHL players
 
 Enable the dedicated game server provider and relay on the private Blaze
@@ -336,6 +358,14 @@ ten seconds because it waited for all socket events. The Mac target also
 includes the shared tunnel reset for a dedicated game after a peer game.
 To exercise that path, enter and leave a Versus session before joining
 Team Play without restarting the client.
+
+For cross-platform verification, test both three and five skaters per side
+with a Windows peer on the same build version and roster. Check the
+`[match-rules]` attributes, `[lineup]` and `[cpu-fill]` entries on both
+machines. Compare the game ID and input index at the first divergent
+`[sync-check]` on the checker. Verify continued live play through a
+stoppage and the next faceoff. The offline check cannot establish network
+synchronization.
 
 ### Testing a Windows opponent
 

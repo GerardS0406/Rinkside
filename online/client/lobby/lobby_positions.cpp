@@ -253,10 +253,23 @@ int64_t BoardTime() {
       std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// Mac uses the stock Xbox prompts and does not have the VP6 broadcast overlay.
+bool SonyPrompts() {
+#ifdef __APPLE__
+  return false;
+#else
+  return nhl::ps_buttons::PlayStationPad();
+#endif
+}
+
 void RoomTrace(std::string_view line) {
+#ifdef __APPLE__
+  if (line == "?wipe") { g_reply = 0; return; }
+#else
   if (line.starts_with("recap ")) { BroadcastRecap(line.substr(6)); return; }
   if (line == "?wipe") { g_reply = BroadcastWipeActive(); return; }
-  if (line == "?sony") { g_reply = nhl::ps_buttons::PlayStationPad(); return; }
+#endif
+  if (line == "?sony") { g_reply = SonyPrompts(); return; }
   if (line.starts_with("board ")) {
     line.remove_prefix(6);
     int count = 0;
@@ -272,7 +285,7 @@ void RoomTrace(std::string_view line) {
     std::string label;
     if (OnlineTeamPlay() && LobbySessionClubRules() == 1 && NativeFormatPlayers()) {
       label = ThreeOnThree() ? "3v3" : "5v5";
-      if (FormatHost()) label += nhl::ps_buttons::PlayStationPad()
+      if (FormatHost()) label += SonyPrompts()
           ? "     CREATE / SHARE / F6    LOBBY SETUP" : "     VIEW / F6    LOBBY SETUP";
     }
     g_text = std::move(label);
@@ -653,7 +666,7 @@ extern "C" REX_FUNC(sub_83403378) {
   const uint32_t seed = ctx.r3.u32, lr = uint32_t(ctx.lr);
   __imp__sub_83403378(ctx, base);
   REXLOG_INFO("[cpu-fill] game seed {} (Blaze game {}, local slot {}, from {:08X})", seed, nhl::chat::GameId(),
-              REX_LOAD_U8(kLocalSlotByte), lr);
+              uint32_t(REX_LOAD_U8(kLocalSlotByte)), lr);
   static const char* skew = std::getenv("NHL_TEST_CPU_FILL_SKEW");
   if (skew && *skew && lr == 0x83217638 && std::atoi(skew) == int(REX_LOAD_U8(kLocalSlotByte))) {
     PPCContext c = ctx;
