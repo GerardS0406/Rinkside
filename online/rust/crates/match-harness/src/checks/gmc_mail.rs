@@ -1,0 +1,228 @@
+//! The mailbox and what hangs on it: whose delete removes what, ids, offers, claims and who may do them (docs 1.14,
+//! 1.15). How it can go wrong:
+//! - one member's Decline or Delete takes a mail away from everyone who sees it;
+//! - a mail or member id is used again, and an old accept or offer lands on the new one;
+//! - a trade nobody holds any more is accepted; one that takes from a GM goes through without him;
+//! - an offer sheet, or a CPU team's offer, never reaches the GM it is for;
+//! - an approve sent twice makes the commissioner a GM; a league without its commissioner can never advance.
+
+use super::gmc::{arr, int, template, Gm};
+use super::gmc_trades::{league, offer, League};
+use crate::check::{Check, Ctx};
+use crate::eq;
+use crate::util::R;
+use serde_json::{json, Value};
+
+pub fn checks() -> Vec<Check> {
+    vec![
+        Check { name: "gmc.mail_deleted_by_one", run: deleted_by_one, covers: &[] },
+        Check { name: "gmc.mail_ids_once", run: ids_once, covers: &[] },
+        Check { name: "gmc.trade_must_be_held", run: must_be_held, covers: &[] },
+        Check { name: "gmc.trade_cpu_routes", run: cpu_routes, covers: &[] },
+        Check { name: "gmc.offer_sheet", run: offer_sheet, covers: &[] },
+        Check { name: "gmc.contract_offers", run: contract_offers, covers: &[] },
+        Check { name: "gmc.approve_twice", run: approve_twice, covers: &[] },
+        Check { name: "gmc.replace_commissioner", run: replace_commissioner, covers: &[] },
+        Check { name: "gmc.last_member_leaves", run: last_leaves, covers: &[] },
+    ]
+}
+
+pub const NOT_BLACK_BOX: &[(&str, &str)] = &[];
+
+fn swap(a: i64, pa: i64, b: i64, pb: i64) -> Value {
+    json!([{"teamid": a, "playerid": pa, "itemType": 1}, {"teamid": b, "playerid": pb, "itemType": 1}])
+}
+
+fn deleted_by_one(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (g, l) = (&s.g, s.l);
+    let waiver = json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_WAIVER", "senderId": -1, "recipientId": 1,
+        "status": "", "metaData": "[{\"teamid\":0,\"playerid\":1}]"});
+    let id = int(&g.lg(&s.u7, l, "waiver/add?endoftick=true", Some(waiver))?["mailBoxItemId"]);
+    g.lg(&s.u9, l, &format!("mailboxitem/{id}/delete"), None)?;
+    eq!((s.listed(&s.u9, "waiver_request")?, s.listed(&s.u8, "waiver_request")?), (vec![], vec![id]));
+    g.lg(&s.u8, l, &format!("waiver/{id}/accept"), None)?;
+    // The commissioner's Decline hides it from him, not from his advance, whose game deletes it.
+    g.lg(&s.u7, l, &format!("mailboxitem/{id}/delete"), None)?;
+    eq!(s.listed(&s.u7, "waiver_request")?, Vec::<i64>::new());
+    g.lg(&s.u7, l, "tickprocessing/start", None)?;
+    eq!(s.listed(&s.u7, "waiver_request")?, vec![id]);
+    g.lg(&s.u7, l, &format!("mailboxitem/{id}/delete"), None)?;
+    g.lg(&s.u7, l, "tickprocessing/end", None)?;
+    eq!(s.listed(&s.u8, "waiver_request")?, Vec::<i64>::new());
+
+    // Member mail: to one member it is his (and its sender's); to the league, each deletes his own.
+    let mail = |to: i64| json!({"mailBoxItem": [{"mailBoxItemId": -1, "mailBoxItemType": "member_mail", "senderId": s.m9 + 1,
+        "recipientId": to, "status": "unread", "metaData": "hi"}]});
+    g.lg(&s.u8, l, "mailboxitem/add", Some(mail(s.m9)))?;
+    let id = s.listed(&s.u9, "member_mail")?[0];
+    eq!(s.listed(&s.u7, "member_mail")?, Vec::<i64>::new(), "private");
+    eq!(s.status(&s.u7, &format!("mailboxitem/{id}/delete"))?, 403, "not his mail");
+    g.lg(&s.u8, l, "mailboxitem/add", Some(mail(-1)))?;
+    let all = s.listed(&s.u7, "member_mail")?[0];
+    for p in [&s.u7, &s.u8] {
+        g.lg(p, l, &format!("mailboxitem/{all}/delete"), None)?;
+    }
+    eq!(s.listed(&s.u9, "member_mail")?, vec![id, all]);
+    g.lg(&s.u9, l, &format!("mailboxitem/{all}/delete"), None)?;
+    eq!(g.count("SELECT COUNT(*) FROM gmc_mail_hidden WHERE league = ?", l)?, 0, "gone once everyone deleted it");
+    Ok(())
+}
+
+fn ids_once(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (g, l) = (&s.g, s.l);
+    let a = int(&g.lg(&s.u8, l, "trades/add", Some(offer(s.m9, swap(2, 20, 1, 10))))?["mailBoxItemId"]);
+    g.lg(&s.u8, l, &format!("mailboxitem/{a}/delete"), None)?;
+    g.db()?.execute("DELETE FROM gmc_counters WHERE league = ?", [l])?; // a league from before the counters
+    let x = int(&g.lg(&s.u8, l, "trades/add", Some(offer(s.m9, swap(2, 21, 1, 10))))?["mailBoxItemId"]);
+    g.db()?.execute("DELETE FROM gmc_counters WHERE league = ?", [l])?;
+    g.lg(&s.u8, l, &format!("mailboxitem/{x}/delete"), None)?;
+    let b = int(&g.lg(&s.u8, l, "trades/add", Some(offer(s.m9, swap(2, 21, 1, 11))))?["mailBoxItemId"]);
+    eq!(b, x + 1);
+    eq!(s.status(&s.u9, &format!("trades/{x}/accept"))?, 404);
+    eq!(s.listed(&s.u9, "trade_request")?, vec![b]);
+    // The GM of team 1 leaves; the next member is someone else, and gets none of his mail.
+    g.lg(&s.u9, l, &format!("member/{}/delete", s.m9), None)?;
+    eq!(g.docs(l, "mailBoxItem")?.values().filter(|m| m["mailBoxItemType"] == json!("trade_request")).count(), 0);
+    let u6 = g.user("user_6")?;
+    let m6 = int(&g.join(&s.u7, &u6, l, 1)?["id"]);
+    eq!(m6, s.m9 + 2);
+    eq!(int(&g.lg(&u6, l, "mailboxitem/list?count=true", None)?["number"]), 0);
+    Ok(())
+}
+
+fn must_be_held(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (g, l) = (&s.g, s.l);
+    let copy = |items: &Value| Some(json!({"mailBoxItem": [{"mailBoxItemId": -1, "mailBoxItemType": "trade_gm_accept", "senderId": s.m9,
+        "recipientId": -1, "status": "unread", "metaData": items.to_string()}]}));
+    let items = swap(2, 20, 1, 10);
+    let id = int(&g.lg(&s.u8, l, "trades/add", Some(offer(s.m9, items.clone())))?["mailBoxItemId"]);
+    g.lg(&s.u8, l, &format!("mailboxitem/{id}/delete"), None)?;
+    eq!(s.status(&s.u9, &format!("trades/{id}/accept"))?, 404, "withdrawn");
+    g.lg(&s.u9, l, "mailboxitem/add", copy(&items))?;
+    eq!(s.listed(&s.u7, "trade_gm_accept")?, Vec::<i64>::new(), "nor by his game's own copy");
+    // The copy alone accepts an offer he holds; not one another GM holds.
+    let items = swap(2, 21, 1, 11);
+    let id = int(&g.lg(&s.u8, l, "trades/add", Some(offer(s.m9, items.clone())))?["mailBoxItemId"]);
+    g.lg(&s.u8, l, "mailboxitem/add", copy(&items))?;
+    eq!(s.listed(&s.u7, "trade_gm_accept")?, Vec::<i64>::new());
+    g.lg(&s.u9, l, "mailboxitem/add", copy(&items))?;
+    eq!(s.listed(&s.u7, "trade_gm_accept")?, vec![id]);
+    // Turned down, it stays down.
+    g.lg(&s.u7, l, &format!("mailboxitem/{id}/delete"), None)?;
+    eq!(s.status(&s.u9, &format!("trades/{id}/accept"))?, 404);
+    Ok(())
+}
+
+fn cpu_routes(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (g, l) = (&s.g, s.l);
+    let to_cpu = |items: Value| Some(offer(-1, items));
+    // Another GM's player in a "CPU" trade: he is asked.
+    let v = g.lg(&s.u8, l, "trades/cpu/add", to_cpu(swap(2, 20, 1, 10)))?;
+    eq!((v["mailBoxItemType"].clone(), int(&v["recipientId"])), (json!("trade_request"), s.m9));
+    eq!(s.listed(&s.u9, "trade_request")?, vec![int(&v["mailBoxItemId"])]);
+    eq!(g.lg_status(&s.u8, l, "trades/cpu/add", to_cpu(swap(0, 1, 1, 10)))?.0, 403, "two other teams");
+    eq!(g.lg(&s.u8, l, "trades/cpu/add", to_cpu(swap(2, 20, 3, 30)))?["mailBoxItemType"], json!("trade_gm_accept"));
+    // The advance's own: sender and recipient are teams there.
+    g.lg(&s.u7, l, "tickprocessing/start", None)?;
+    let cpu = |to: i64, items: Value| Some(json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_TRADE",
+        "senderId": 3, "recipientId": to, "status": "", "metaData": items.to_string()}));
+    let first = g.lg(&s.u7, l, "trades/cpu/user/add", cpu(1, swap(3, 30, 1, 10)))?;
+    eq!((first["mailBoxItemType"].clone(), int(&first["senderId"]), int(&first["recipientId"])), (json!("trade_request"), -2, s.m9));
+    eq!(g.lg_status(&s.u8, l, "trades/cpu/cpu/add", cpu(5, swap(1, 10, 5, 50)))?.0, 403, "the advance's own route");
+    let second = int(&g.lg(&s.u7, l, "trades/cpu/user/add", cpu(1, swap(3, 31, 1, 11)))?["mailBoxItemId"]);
+    let between = g.lg(&s.u7, l, "trades/cpu/cpu/add", cpu(5, swap(3, 30, 5, 50)))?;
+    eq!((between["mailBoxItemType"].clone(), int(&between["senderId"])), (json!("trade_gm_accept"), -2));
+    g.lg(&s.u7, l, "tickprocessing/end", None)?;
+    eq!(s.listed(&s.u9, "trade_request")?, vec![int(&v["mailBoxItemId"]), second], "a CPU team's newer offer replaces its last");
+    eq!(s.listed(&s.u8, "trade_request")?, Vec::<i64>::new());
+    eq!(s.status(&s.u8, &format!("trades/{second}/accept"))?, 403);
+    eq!(s.status(&s.u9, &format!("trades/{second}/accept"))?, 200);
+    Ok(())
+}
+
+fn offer_sheet(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (g, l) = (&s.g, s.l);
+    let body = json!({"mailBoxItemId": 2, "mailBoxItemType": "", "locString": "TXT_BOGUS", "senderType": "", "senderId": s.m9 + 1,
+        "recipientType": "", "recipientId": s.m9, "status": "", "metaData": "[{\"offerteamid\":2,\"playerid\":10}]"});
+    let id = int(&g.lg(&s.u8, l, "rfaoffer/add", Some(body.clone()))?["mailBoxItemId"]);
+    eq!(int(&g.lg(&s.u8, l, "rfaoffer/add", Some(body))?["mailBoxItemId"]), id, "a retry is the same offer");
+    let kind = "rfa_offer_request";
+    eq!((s.listed(&s.u9, kind)?, s.listed(&s.u8, kind)?, s.listed(&s.u7, kind)?), (vec![id], vec![], vec![]));
+    eq!(s.unread(&s.u9)?, 1);
+    // The advance gets its own half, and what it settles is no longer the GM's.
+    g.lg(&s.u7, l, "tickprocessing/start", None)?;
+    let half = g.lg(&s.u7, l, &format!("mailboxitem/list?mailBoxItemType={kind}"), None)?["mailBoxItem"].clone();
+    eq!((arr(&half).len(), half[0]["recipientType"].clone()), (1, json!("commish")));
+    g.lg(&s.u7, l, &format!("mailboxitem/{}/delete", int(&half[0]["mailBoxItemId"])), None)?;
+    g.lg(&s.u7, l, "tickprocessing/end", None)?;
+    eq!(s.listed(&s.u9, kind)?, Vec::<i64>::new());
+    Ok(())
+}
+
+fn contract_offers(c: &Ctx) -> R {
+    let g = Gm::start(c, &template())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    let offers: Vec<Value> = [(100, 0, false, 0), (100, 1, true, 2), (101, 0, true, 4), (101, 1, false, 5)].iter()
+        .map(|(p, t, q, s)| json!({"playerId": p, "teamId": t, "isQualifying": q, "rejectAcceptStatus": s})).collect();
+    g.lg(&u, l, "contractoffers/addupdate", Some(json!({"contractoffers": offers})))?;
+    let n = |q: &str| -> R<usize> {
+        Ok(arr(&g.lg(&u, l, &format!("contractoffers/list?firstResult=0&maxRecords=150{q}"), None)?["contractoffers"]).len())
+    };
+    eq!((n("")?, n("&isQualifying=1")?, n("&playerId=100&isQualifying=0")?), (4, 2, 1));
+    eq!((n("&rejectAcceptStatusStart=0&rejectAcceptStatusEnd=4")?, n("&rejectAcceptStatusStart=2&rejectAcceptStatusEnd=4")?), (3, 2));
+    g.lg(&u, l, "contractoffers/delete?teamId=0&isQualifying=0", Some(json!({"contractoffers": [100]})))?;
+    eq!((n("")?, n("&playerId=100")?), (3, 1), "only that team's");
+    g.lg(&u, l, "contractoffers/delete", Some(json!({"contractoffers": [101]})))?;
+    eq!(n("")?, 1);
+    Ok(())
+}
+
+fn approve_twice(c: &Ctx) -> R {
+    let g = Gm::start(c, &template())?;
+    let (u7, u9) = (g.user("user_7")?, g.user("user_9")?);
+    let l = g.create(&u7, "L", 0)?;
+    g.lg(&u9, l, "member/1/join", None)?;
+    let id = int(&g.lg(&u7, l, "mailboxitem/list?mailBoxItemType=join", None)?["mailBoxItem"][0]["mailBoxItemId"]);
+    eq!(id, 1, "the commissioner's member id too");
+    for _ in 0..2 {
+        g.lg(&u7, l, &format!("member/{id}/approve"), None)?;
+    }
+    eq!(g.lg_status(&u7, l, "tickprocessing/start", None)?.0, 200, "still the commissioner");
+    Ok(())
+}
+
+fn replace_commissioner(c: &Ctx) -> R {
+    let League { mut g, l, u7, u8, u9, .. } = league(c)?;
+    g.lg(&u9, l, "voting/becomecommissioner", None)?;
+    eq!(g.lg_status(&u9, l, "tickprocessing/start", None)?.0, 403, "the commissioner played today");
+    g.s.stop();
+    g.db()?.execute("UPDATE gmc_seen SET at = at - 8 * 86400 WHERE league = ? AND persona = ?", rusqlite::params![l, u7.x as i64])?;
+    g.s.restart()?;
+    let outsider = g.user("user_5")?;
+    eq!(g.lg_status(&outsider, l, "voting/becomecommissioner", None)?.0, 403);
+    g.lg(&u9, l, "voting/becomecommissioner", None)?;
+    eq!(g.lg_status(&u9, l, "tickprocessing/start", None)?.0, 200, "away for a week: replaced");
+    eq!(g.lg_status(&u7, l, "tickprocessing/end", None)?.0, 403);
+    g.lg(&u8, l, "voting/becomecommissioner", None)?;
+    eq!(g.lg_status(&u8, l, "tickprocessing/end", None)?.0, 403);
+    Ok(())
+}
+
+fn last_leaves(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (g, l) = (&s.g, s.l);
+    eq!(s.status(&s.u8, "delete")?, 403);
+    eq!(s.status(&s.u7, "delete")?, 403, "others still play in it");
+    for (p, m) in [(&s.u8, s.m9 + 1), (&s.u9, s.m9)] {
+        g.lg(p, l, &format!("member/{m}/delete"), None)?;
+    }
+    eq!(s.status(&s.u7, "delete")?, 200);
+    eq!(s.status(&s.u7, "info")?, 404);
+    Ok(())
+}

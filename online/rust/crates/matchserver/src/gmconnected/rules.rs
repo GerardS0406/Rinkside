@@ -347,6 +347,7 @@ fn filter_keys(k: &str) -> Option<&'static [&'static str]> {
         "status" => &["status"],
         "league" => &["league"],
         "mailboxitemtype" => &["mailboxitemtype"],
+        "isqualifying" => &["isqualifying"],
         _ => return None,
     })
 }
@@ -363,9 +364,20 @@ pub fn matches(doc: &J, q: &HashMap<String, String>) -> bool {
         low.insert(crate::py::lower(k), v);
     }
     for (k, v) in q {
-        let Some(keys) = filter_keys(&crate::py::lower(k)) else { continue };
+        let k = crate::py::lower(k);
+        // contract offers: a range of the player's answer
+        if let (Some(end), Some(have), Ok(edge)) = (k.strip_prefix("rejectacceptstatus"),
+            low.get("rejectacceptstatus").and_then(|h| h.int_like()), v.parse::<i64>())
+        {
+            if end == "start" && have < edge || end == "end" && have > edge {
+                return false;
+            }
+            continue;
+        }
+        let Some(keys) = filter_keys(&k) else { continue };
         if let Some(have) = keys.iter().find_map(|x| low.get(*x)) {
-            if str_of(have) != *v {
+            // a flag is stored as true or 1 and asked for as 1
+            if have.int_like().map_or_else(|| str_of(have), |n| n.to_string()) != *v {
                 return false;
             }
         }
@@ -374,7 +386,7 @@ pub fn matches(doc: &J, q: &HashMap<String, String>) -> bool {
 }
 
 const WRITE_WORDS: &[&str] = &["add", "addupdate", "addorupdate", "update", "delete", "deleteall", "deleteolddata", "drop",
-    "approve", "accept", "join", "processtick", "promoterookies", "resetalltargets", "increasevisitnum", "gen", "tickprocessing"];
+    "approve", "accept", "join", "processtick", "promoterookies", "resetalltargets", "increasevisitnum", "gen", "tickprocessing", "becomecommissioner", "approvecommissioner"];
 
 /// `writes`: whether a league request changes the league
 pub fn writes(rest: &str, b: &J) -> bool {
@@ -594,11 +606,11 @@ pub fn free_agent_kind(b: &J) -> Obj {
     ])
 }
 
-/// `free_agent_record(p, league, rank)`
-pub fn free_agent_record(p: &J, league: i64, rank: usize) -> R<J> {
+/// `free_agent_record(p, league, rank, year)`: his age is that of the season beginning in `year`
+pub fn free_agent_record(p: &J, league: i64, rank: usize, year: i64) -> R<J> {
     let b = bio(p)?;
     let asking = max2(b.gd("contCurrVal", &J::Int(0)), &J::Int(MIN_CONTRACT_UNITS))?.clone();
-    let age = sub(&J::Int(SEASON_YEAR - GAME_YEAR_BASE), &record_year(b.gd("birthYear", &J::Int(SEASON_YEAR - GAME_YEAR_BASE - 25))))?;
+    let age = sub(&J::Int(year - GAME_YEAR_BASE), &record_year(b.gd("birthYear", &J::Int(year - GAME_YEAR_BASE - 25))))?;
     let ov = overall(p)?;
     let mut rec = jobj! {"playerId" => b.at("playerId")?.clone(), "competitionId" => league, "salary" => asking.clone(),
         "adjTradEval" => 0, "tradeQualityTier" => 0, "tradeAgeTier" => 0, "age" => age, "overallRtg" => ov.clone(),

@@ -223,7 +223,7 @@ pub fn league(db: &mut Inner, league: i64) -> R<()> {
     // before `cap`: a player sent down counts on the payroll as an AHL player
     if !done(db, league, "unlisted")? {
         let teams: Vec<J> = db.docs(league, "teams")?.iter().map(|t| (**t).clone()).collect();
-        let n = send_down_unlisted(db, league, &teams)?;
+        let n = send_down_unlisted(db, league, &teams)?.len();
         if n > 0 {
             info!("gmc: league {league}: {n} players off their NHL roster sent to the AHL");
         }
@@ -231,12 +231,40 @@ pub fn league(db: &mut Inner, league: i64) -> R<()> {
     }
     cap(db, league)?;
     rookies(db, league)?;
+    unsigned(db, league)?;
     join_mails(db, league)
 }
 
+/// A custom roster's players without a team were stored with contract status 0, which no free agent list shows and
+/// the game gives no team can sign: unsigned (-1), and in the pool, once.
+fn unsigned(db: &mut Inner, league: i64) -> R<()> {
+    const NAME: &str = "unsigned";
+    if done(db, league, NAME)? {
+        return Ok(());
+    }
+    let mut out = Vec::new();
+    for p in db.docs(league, "players")? {
+        let b = bio(&p)?;
+        let is = |k: &str, v: i64| eq_i(b.g(k), v);
+        if is("teamID", -1) && is("proTeamID", -1) && is("contStatus", 0) && is("contCurrVal", 0) && is("contCurrLen", 0)
+            && !b.g("isDraftable").truthy()
+        {
+            out.push(p.with("bio", b.with("contStatus", J::Int(super::rules::UNSIGNED))));
+        }
+    }
+    if !out.is_empty() {
+        info!("gmc: league {league}: {} players without a team or contract made free agents", out.len());
+        routes::add_free_agents(db, league, out.iter().collect())?;
+        db.put(league, "players", out)?;
+    }
+    db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, ?)", rusqlite::params![league, NAME])?;
+    Ok(())
+}
+
 /// Moves each player whose `teamID` is one of `teams`' NHL teams but who is not on that team's roster list to
-/// its AHL affiliate. A team with an empty list, or without an affiliate, is left alone. How many moved.
-pub fn send_down_unlisted(db: &mut Inner, league: i64, teams: &[J]) -> R<usize> {
+/// its AHL affiliate. A team with an empty list, or without an affiliate, is left alone. Who moved: (player, AHL
+/// team, jersey).
+pub fn send_down_unlisted(db: &mut Inner, league: i64, teams: &[J]) -> R<Vec<(i64, i64, J)>> {
     let mut listed: HashMap<i64, (HashSet<i64>, i64)> = HashMap::new();
     for t in teams.iter().filter(|t| eq_i(t.g("league"), 0)) {
         let aff = t.g("ahlAffiliate").as_id().unwrap_or(-1);
@@ -246,17 +274,17 @@ pub fn send_down_unlisted(db: &mut Inner, league: i64, teams: &[J]) -> R<usize> 
             listed.insert(team, (ids, aff));
         }
     }
-    let mut moved = Vec::new();
+    let (mut moved, mut who) = (Vec::new(), Vec::new());
     for p in db.docs(league, "players")? {
         let b = bio(&p)?;
         let Some((ids, aff)) = b.g("teamID").as_id().and_then(|t| listed.get(&t)) else { continue };
         if !b.g("playerId").as_id().is_some_and(|id| ids.contains(&id)) {
+            who.push((b.g("playerId").as_id().unwrap_or(-1), *aff, b.gd("jersey", &J::Int(0)).clone()));
             moved.push(p.with("bio", b.with("teamID", J::Int(*aff))));
         }
     }
-    let n = moved.len();
     db.put(league, "players", moved)?;
-    Ok(n)
+    Ok(who)
 }
 
 fn done(db: &mut Inner, league: i64, name: &str) -> R<bool> {

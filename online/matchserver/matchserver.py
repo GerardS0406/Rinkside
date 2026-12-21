@@ -5632,7 +5632,12 @@ class MatchServer:
                 user = accounts.user_for_ticket(headers.get("X-RinkSide-Ticket") or "")
                 return accounts.xuid(user[1]) if user else None  # a renamed account's stays its first name's
 
-            self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
+            def name_of(headers):
+                user = accounts.user_for_ticket(headers.get("X-RinkSide-Ticket") or "")
+                return user[1] if user else ""
+
+            self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify,
+                                   name_of)
             # Leagues of a 30-team template start again on a 32-team one (GmConnected.restart_for_template).
             self.gmc.restart_for_template()
             if role != "api":

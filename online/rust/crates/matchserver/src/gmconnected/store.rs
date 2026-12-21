@@ -22,6 +22,11 @@ pub struct Inner {
     cache: HashMap<(i64, String), Coll>,
     /// league -> (), the least recently used first
     recent: IndexMap<i64, ()>,
+    /// the persona whose request this is
+    pub who: i64,
+    pub moves: super::advance::Moves,
+    /// (league, persona) -> the last players he added: the request, when, their ids
+    pub added: HashMap<(i64, i64), (Vec<u8>, f64, Vec<J>)>,
 }
 
 pub struct Store {
@@ -52,6 +57,14 @@ const SCHEMA: &str = "
         sender INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (league, persona));
     CREATE TABLE IF NOT EXISTS gmc_custom_rosters (persona INTEGER PRIMARY KEY, name TEXT NOT NULL,
         uploaded REAL NOT NULL, summary TEXT NOT NULL, template BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS gmc_tick_run (league INTEGER PRIMARY KEY, persona INTEGER NOT NULL, session TEXT NOT NULL,
+        seen REAL NOT NULL, dead INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS gmc_tick_writes (id INTEGER PRIMARY KEY AUTOINCREMENT, league INTEGER NOT NULL,
+        persona INTEGER NOT NULL, rest TEXT NOT NULL, query TEXT NOT NULL, body TEXT NOT NULL, mail INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS gmc_counters (league INTEGER NOT NULL, name TEXT NOT NULL, value INTEGER NOT NULL,
+        PRIMARY KEY (league, name));
+    CREATE TABLE IF NOT EXISTS gmc_mail_hidden (league INTEGER NOT NULL, mail INTEGER NOT NULL,
+        persona INTEGER NOT NULL, PRIMARY KEY (league, mail, persona));
 ";
 
 fn connect(path: &std::path::Path) -> R<Connection> {
@@ -76,8 +89,15 @@ impl Store {
             conn.execute_batch("ALTER TABLE gmc_leagues ADD COLUMN advanced REAL")?;
             conn.execute("UPDATE gmc_leagues SET advanced = ?", [crate::py::now()])?;
         }
+        if !conn.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gmc_seen'")?.exists([])? {
+            // Nothing kept when a member last played before this: a commissioner's absence is counted from now.
+            conn.execute_batch("CREATE TABLE gmc_seen (league INTEGER NOT NULL, persona INTEGER NOT NULL, at REAL NOT NULL,
+                PRIMARY KEY (league, persona))")?;
+            conn.execute("INSERT INTO gmc_seen SELECT league, persona, ? FROM gmc_members", [crate::py::now()])?;
+        }
         let store = Store {
-            inner: Mutex::new(Inner { conn, cache: HashMap::new(), recent: IndexMap::new() }),
+            inner: Mutex::new(Inner { conn, cache: HashMap::new(), recent: IndexMap::new(), who: 0,
+                moves: Default::default(), added: HashMap::new() }),
             reader: Mutex::new(connect(path)?),
         };
         store.drop_stale_snapshots()?;
@@ -95,7 +115,7 @@ impl Store {
                 .query_map([now - TICK_SNAPSHOT_DAYS * 86400.0], |r| r.get(0))?
                 .collect::<Result<_, _>>()?;
             for league in &stale {
-                for t in ["docs", "states", "info"] {
+                for t in ["docs", "states", "info", "run", "writes"] {
                     db.conn.execute(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
                 }
             }
@@ -209,6 +229,14 @@ impl Inner {
         Ok(self.doc_map(league, coll)?.values().cloned().collect())
     }
 
+    /// A log's stored keys ("#0", "#1", ...), the oldest record first. The table gives them as text ("#10" before "#9").
+    pub fn log_keys(&mut self, league: i64, coll: &str) -> R<Vec<String>> {
+        let mut keys: Vec<(i64, String)> = self.doc_map(league, coll)?.keys()
+            .map(|k| (k.trim_start_matches('#').parse().unwrap_or(-1), k.to_string())).collect();
+        keys.sort();
+        Ok(keys.into_iter().map(|k| k.1).collect())
+    }
+
     pub fn doc(&mut self, league: i64, coll: &str, key: &str) -> R<Option<Arc<J>>> {
         Ok(self.doc_map(league, coll)?.get(key).cloned())
     }
@@ -233,6 +261,8 @@ impl Inner {
     /// A deleted league out of the most recently used (`recent.pop`).
     pub fn forget_recent(&mut self, league: i64) {
         self.recent.shift_remove(&league);
+        self.moves.forget(league);
+        self.added.retain(|k, _| k.0 != league);
     }
 
     pub fn forget_all(&mut self) {
@@ -287,6 +317,31 @@ impl Inner {
         self.write_docs("gmc_docs", league, coll, &rows)?;
         self.cached_put(league, coll, keyed);
         Ok(())
+    }
+
+    /// The next id of `name` ("mail", "member") in a league, above `floor` (the highest one held). Ids only grow: a
+    /// mail or a member that is gone never shares its id with a later one.
+    pub fn next_id(&self, league: i64, name: &str, floor: i64) -> R<i64> {
+        let id = self.note_id(league, name, floor)? + 1;
+        self.note_id(league, name, id)
+    }
+
+    /// Raises a counter to `id` when it is lower; its value.
+    pub fn note_id(&self, league: i64, name: &str, id: i64) -> R<i64> {
+        self.exec("INSERT INTO gmc_counters VALUES (?1, ?2, ?3) ON CONFLICT (league, name) DO UPDATE SET value = MAX(value, ?3)",
+            rusqlite::params![league, name, id])?;
+        Ok(self.conn.prepare_cached("SELECT value FROM gmc_counters WHERE league = ? AND name = ?")?
+            .query_row(rusqlite::params![league, name], |r| r.get(0))?)
+    }
+
+    /// An advance is running. (A copy without a `gmc_tick_run` row is an old server's leftover.)
+    pub fn advancing(&self, league: i64) -> R<bool> {
+        self.exists("SELECT 1 FROM gmc_tick_run WHERE league = ? AND dead = 0", [league])
+    }
+
+    /// The league as an advance found it is still held.
+    pub fn has_copy(&self, league: i64) -> R<bool> {
+        self.exists("SELECT 1 FROM gmc_tick_info WHERE league = ?", [league])
     }
 
     /// One row's text column parsed (`json.loads(row[0])`)

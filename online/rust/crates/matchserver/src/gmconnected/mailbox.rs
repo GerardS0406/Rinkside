@@ -16,6 +16,15 @@ pub(crate) const WAIVER_REQUEST: &str = "waiver_request";
 /// A GM's claim on a waiver (`waiver/<id>/accept`): the advance's waiver step lists these with the waivers and moves
 /// each claimed player to the team of the member in `senderId` (sub_83173BD0 matches it to `member/list?role=gm`).
 pub(crate) const WAIVER_CLAIM: &str = "waiver_accept";
+/// League Members > Send Mail: from one member to another, or to the whole league (recipient -1).
+pub(crate) const MEMBER_MAIL: &str = "member_mail";
+/// The offer sheet a GM (or, in an advance, a CPU team) signs with a restricted free agent (`rfaoffer/add`): one to
+/// the GM of the player's team, who matches it or not, and one for the advance (`recipientType` "commish"), whose
+/// game settles the offer and then deletes it (sub_83171778).
+pub(crate) const RFA_OFFER: &str = "rfa_offer_request";
+const RFA_ANSWERS: [&str; 3] = ["rfa_offer_accept", "rfa_offer_matched", "rfa_offer_not_matched"];
+/// The sender or recipient of a CPU team's mail, as the game itself writes it.
+pub(crate) const NO_MEMBER: i64 = -2;
 /// The advance's own mail (mailboxitem/add from the commissioner's game).
 const FA_ANSWERS: [&str; 2] = ["fa_offer_accept", "fa_offer_reject"];
 const TRADE_TURNED_DOWN: [&str; 2] = ["trade_league_reject", "trade_gm_reject"];
@@ -72,6 +81,39 @@ pub(crate) fn trade_recipients(members: &[J], item: &J) -> R<HashSet<i64>> {
         .collect())
 }
 
+/// The teams giving something in a trade (`metaData` lists each piece with the team it leaves).
+pub(crate) fn trade_teams(item: &J) -> HashSet<i64> {
+    let parts = meta(item);
+    parts.as_arr().map(|a| a.iter().filter_map(|p| p.g("teamid").as_id()).filter(|t| *t >= 0).collect()).unwrap_or_default()
+}
+
+/// The member ids of a team's GMs.
+pub(crate) fn gms_of(members: &[J], team: i64) -> Vec<i64> {
+    members.iter().filter(|x| !eq_s(x.g("role"), "pending") && x.g("teamid").as_id() == Some(team))
+        .filter_map(|x| x.g("id").as_id()).collect()
+}
+
+/// An offer for the GMs of `teams`: to the one there is, else (friends sharing a team) by the trade's own teams.
+pub(crate) fn offer_to(members: &[J], teams: impl IntoIterator<Item = i64>) -> Option<i64> {
+    let ids: Vec<i64> = teams.into_iter().flat_map(|t| gms_of(members, t)).collect();
+    match ids.len() {
+        0 => None,
+        1 => Some(ids[0]),
+        _ => Some(-1),
+    }
+}
+
+/// The offer sheet's half for the advance.
+pub(crate) fn for_advance(item: &J) -> bool {
+    eq_s(item.g("mailBoxItemType"), RFA_OFFER) && eq_s(item.g("recipientType"), "commish")
+}
+
+/// The team a member runs, -1 for none.
+pub(crate) fn team_of(members: &[J], me: i64) -> i64 {
+    members.iter().find(|x| x.g("personaid").as_id() == Some(me) && !eq_s(x.g("role"), "pending"))
+        .and_then(|x| x.g("teamid").as_id()).unwrap_or(-1)
+}
+
 fn meta(item: &J) -> J {
     item.g("metaData").as_str().and_then(|s| Inner::parse(s).ok()).unwrap_or(J::Null)
 }
@@ -114,6 +156,12 @@ pub(crate) fn sees(members: &[J], item: &J, me: i64, commish: bool) -> R<bool> {
     } else if FA_ANSWERS.iter().any(|k| eq_s(kind, k)) {
         let gms = offer_gms(members, item);
         gms.contains(&me) || (gms.is_empty() && commish)
+    } else if eq_s(kind, MEMBER_MAIL) {
+        // private when it names a member; one that names a member who left is nobody else's
+        item.g("recipientId").as_id().is_none_or(|t| t == -1) || sender(members, item) == Some(me)
+            || named(members, item).contains(&me)
+    } else if eq_s(kind, RFA_OFFER) || RFA_ANSWERS.iter().any(|k| eq_s(kind, k)) {
+        if for_advance(item) { commish } else { named(members, item).contains(&me) }
     } else if TRADE_TURNED_DOWN.iter().any(|k| eq_s(kind, k)) {
         trade_recipients(members, item)?.contains(&me)
     } else {
@@ -123,8 +171,14 @@ pub(crate) fn sees(members: &[J], item: &J, me: i64, commish: bool) -> R<bool> {
 
 pub(crate) fn own_mail(db: &Inner, league: i64, records: Vec<std::sync::Arc<J>>, me: i64, commish: bool) -> R<Vec<std::sync::Arc<J>>> {
     let members = members(db, league)?;
+    // The commissioner's game lists the waivers it carries out as it advances: one he declined counts there too.
+    let advance = commish && db.advancing(league)?;
+    let hidden = if advance { HashSet::new() } else { hidden_from(db, league, me)? };
     let mut out = Vec::with_capacity(records.len());
     for d in records {
+        if d.g("mailBoxItemId").as_id().is_some_and(|id| hidden.contains(&id)) || for_advance(&d) && !advance {
+            continue;
+        }
         if sees(&members, &d, me, commish)? {
             out.push(d);
         }
@@ -158,6 +212,64 @@ pub(crate) fn trade_delete(db: &Inner, league: i64, item: &J, me: i64, commish: 
     } else {
         return Ok(None);
     }))
+}
+
+fn hidden_from(db: &Inner, league: i64, me: i64) -> R<HashSet<i64>> {
+    let mut st = db.conn.prepare_cached("SELECT mail FROM gmc_mail_hidden WHERE league = ? AND persona = ?")?;
+    let out = st.query_map([league, me], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    Ok(out)
+}
+
+/// What a delete of any other mail does. A mail several members see is one record: it leaves the mailbox of the
+/// member who deletes it, and goes for good once nobody sees it (one GM's Decline took a waiver from every GM).
+/// A waiver stays for the advance, whose game deletes it itself.
+pub(crate) enum MailDelete {
+    Refuse,
+    Hide,
+    Delete,
+}
+
+pub(crate) fn mail_delete(db: &Inner, league: i64, item: &J, me: i64, commish: bool) -> R<MailDelete> {
+    let kind = item.g("mailBoxItemType");
+    if commish && db.advancing(league)? || eq_s(kind, JOIN_MAIL) || eq_s(kind, WAIVER_CLAIM) && commish {
+        return Ok(MailDelete::Delete);
+    }
+    let members = members(db, league)?;
+    if !sees(&members, item, me, commish)? {
+        return Ok(MailDelete::Refuse);
+    }
+    let Some(id) = item.g("mailBoxItemId").as_id() else { return Ok(MailDelete::Delete) };
+    if eq_s(kind, WAIVER_REQUEST) {
+        return Ok(MailDelete::Hide);
+    }
+    if eq_s(kind, WAIVER_CLAIM) {
+        return Ok(MailDelete::Delete);
+    }
+    for x in members.iter().filter(|x| !eq_s(x.g("role"), "pending")) {
+        let Some(who) = x.g("personaid").as_id().filter(|w| *w != me) else { continue };
+        if sees(&members, item, who, eq_s(x.g("role"), "commish"))?
+            && !db.exists("SELECT 1 FROM gmc_mail_hidden WHERE league = ? AND mail = ? AND persona = ?", [league, id, who])?
+        {
+            return Ok(MailDelete::Hide);
+        }
+    }
+    Ok(MailDelete::Delete)
+}
+
+/// The mail that goes with a member who leaves or is kicked: the open offers and claims he sent or got, and the
+/// private mail to him.
+pub(crate) fn member_gone(db: &mut Inner, league: i64, member: &J) -> R<()> {
+    let is_him = |v: &J| super::json::eq(v, member.g("id")) || super::json::eq(v, member.g("personaid"));
+    let gone: Vec<String> = db.doc_map(league, "mailBoxItem")?.iter()
+        .filter(|(_, d)| {
+            let kind = d.g("mailBoxItemType");
+            let (from, to) = (is_him(d.g("senderId")), is_him(d.g("recipientId")));
+            (is_offer(d) || eq_s(kind, WAIVER_CLAIM)) && (from || to) || eq_s(kind, MEMBER_MAIL) && to
+                || eq_s(kind, RFA_OFFER) && (from || to && !for_advance(d))
+        })
+        .map(|(k, _)| k.to_string())
+        .collect();
+    db.delete_keys(league, "mailBoxItem", &gone)
 }
 
 /// The accepting GM's game posts its own `trade_gm_accept` for a trade the service already holds as one (same

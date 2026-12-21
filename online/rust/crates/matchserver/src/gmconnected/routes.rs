@@ -11,8 +11,8 @@ use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
-type Q = HashMap<String, String>;
-type A = R<(u16, Out)>;
+pub(super) type Q = HashMap<String, String>;
+pub(super) type A = R<(u16, Out)>;
 
 macro_rules! re {
     ($p:literal) => {{
@@ -27,12 +27,15 @@ const MAX_LEAGUE_NAME: usize = 64;
 const SEASON_FIRST_MONTH: i64 = 7;
 const TEAM_STATS_KEY: i64 = 150;
 const TEAM_STATS_SEASON: i64 = 6;
+const TOP_FREE_AGENTS: usize = 20;
+/// What a game before the 2026-12 client fix reads of `player/<id>/info`.
+const PLAYER_BUFFER: usize = 5120;
 const NO_PLAYER: i64 = 65535;
 const ENTRY_LEVEL_SEASONS: i64 = 3;
 const DRAFT_GOALIES: i64 = 1;
 const ORG_GOALIES: i64 = 5;
 // The waiver the game posts at the end of a tick (waiver/add) is of the type the game's own processtick lists.
-use super::mailbox::{self, TradeDelete, TRADE_ACCEPTED, TRADE_COMMISH_REJECT, TRADE_DONE, TRADE_REQUEST, WAIVER_CLAIM, WAIVER_REQUEST};
+use super::mailbox::{self, MailDelete, TradeDelete, NO_MEMBER, RFA_OFFER, TRADE_ACCEPTED, TRADE_COMMISH_REJECT, TRADE_DONE, TRADE_REQUEST, WAIVER_CLAIM, WAIVER_REQUEST};
 const OVERALLS: [&str; 2] = ["p_overall", "g_overall"];
 const GAME_RESULT: &[(&str, &str)] = &[("gameid", "gameId"), ("engoalsaway", "engaway"), ("engoalshome", "enghome"),
     ("penaltycountaway", "penaway"), ("penaltycounthome", "penhome"), ("penaltyminuteaway", "penminaway"),
@@ -143,7 +146,7 @@ fn org_page<T: AsRef<J>>(players: &[T], org: i64, q: &Q, out: impl Fn(&T) -> R<O
 }
 
 impl GmConnected {
-    pub(super) fn route(&self, p: &str, q: Q, mut b: J, me: i64) -> A {
+    pub(super) fn route(&self, p: &str, q: Q, mut b: J, me: i64, session: &str) -> A {
         if p == "protected/global/yeartunable" {
             return ok(jobj! {"values" => J::arr(LEAGUE_LENGTHS.iter().map(|v| J::Int(*v)).collect()), "defaultvalue" => 0});
         }
@@ -151,6 +154,7 @@ impl GmConnected {
             return ok(Out::one("templateteammetadata", self.team_meta(me)?));
         }
         if p == "global/competition/list" {
+            self.back_in_menus(me)?;
             let member_only = q.get("memberOnly").map(String::as_str) == Some("true");
             return ok(Out::one("competition", J::arr(self.leagues(me, member_only)?)));
         }
@@ -166,7 +170,7 @@ impl GmConnected {
         if league == 0 {
             return self.template_route(&rest, &q, &b, me);
         }
-        self.store.tx(|db| self.league_route(db, league, &rest, &q, &mut b, me))
+        self.store.tx(|db| self.league_request(db, league, &rest, &q, &mut b, me, session))
     }
 
     fn template_route(&self, rest: &str, q: &Q, b: &J, me: i64) -> A {
@@ -352,7 +356,7 @@ impl GmConnected {
 
     // --- a league ------------------------------------------------------------------------------
 
-    fn league_route(&self, db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, me: i64) -> A {
+    pub(super) fn league_route(&self, db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, me: i64) -> A {
         let Some((info_s, settings_s)) = db
             .conn
             .prepare_cached("SELECT info, settings FROM gmc_leagues WHERE id = ?")?
@@ -372,6 +376,9 @@ impl GmConnected {
             return err(403, "not a member of this league");
         }
         let commish = eq_s(&role, "commish");
+        if !pending_or_none {
+            note_seen(db, league, me)?;
+        }
         if !commish && commish_only(db, league, rest, me)? {
             info!("gmc: league {league} {rest} from {me} refused: not its commissioner");
             return err(403, "commissioner only");
@@ -417,9 +424,6 @@ impl GmConnected {
         if rest == "creationcomplete" {
             return empty();
         }
-        if rest.starts_with("tickprocessing/") {
-            return tick_route(db, league, rest.split('/').nth(1).unwrap_or(""), &info);
-        }
         if rest == "team/roster/update" || rest == "team/roster/org/update" || (re!(r"^team/\d+/roster(/update)?$").is_match(rest) && b.truthy()) {
             return roster_update(db, league, b);
         }
@@ -429,6 +433,9 @@ impl GmConnected {
             let (hurt, where_) = (injured(db, league)?, positions(db, league)?);
             let mut out = Vec::new();
             for i in &ids {
+                if let Some(id) = i.as_id() {
+                    db.moves.read(league, id, me);
+                }
                 if let Some(t) = teams.get(&hk(i)?) {
                     if let Some(r) = t.get("roster") {
                         out.push(served_roster(r, &hurt, &where_)?);
@@ -440,6 +447,7 @@ impl GmConnected {
         if let Some(m) = re!(r"^team/(\d+)/roster$").captures(rest) {
             let want = pint(&m[1])?;
             let mut team = None;
+            db.moves.read(league, want, me);
             for t in db.docs(league, "teams")? {
                 if eq_i(t.at("teamId")?, want) {
                     team = Some(t);
@@ -602,11 +610,27 @@ impl GmConnected {
         if rest.starts_with("stats/") || rest.contains("/boxscore/") {
             return stats_route(db, league, rest, q, b);
         }
-        if rest.starts_with("trades/") || rest.starts_with("waiver/") || rest.ends_with("/processtick") {
+        if rest.starts_with("trades/") || rest.starts_with("waiver/") || rest == "rfaoffer/add" || rest.ends_with("/processtick") {
             return trade_route(db, league, rest, q, b, me);
         }
         if rest.starts_with("awards/") {
             return awards_route(db, league, rest, q, b);
+        }
+        // the hub's Top Free Agents: names and overalls only, read into 10 KB
+        if rest == "freeagent/topranked/list" {
+            let mut best = Vec::new();
+            for p in db.docs(league, "players")? {
+                let b = bio(&p)?;
+                if eq_i(b.g("contStatus"), rules::UNSIGNED) && lt(b.gd("teamID", &J::Int(-1)), &J::Int(0))? && rules::signable(b) {
+                    best.push(p);
+                }
+            }
+            let best = rules::by_overall(best)?.iter().take(TOP_FREE_AGENTS).map(|p| {
+                let b = bio(p)?;
+                Ok(jobj! {"firstname" => b.gd("firstname", &J::s("")).clone(), "lastname" => b.gd("lastname", &J::s("")).clone(),
+                    "overallRtg" => rules::overall(p)?})
+            }).collect::<R<_>>()?;
+            return ok(Out::one("freeagents", J::arr(best)));
         }
         if rest == "fa/list" {
             return ok(Out::Obj(vec![("players", free_agents(db, league, q)?)]));
@@ -629,7 +653,18 @@ impl GmConnected {
                         info!("gmc: league {league} trade {id} turned down by the commissioner {me}");
                         return empty();
                     }
-                    Some(TradeDelete::Delete) | None => {}
+                    Some(TradeDelete::Delete) => {}
+                    None => match mailbox::mail_delete(db, league, &item, me, commish)? {
+                        MailDelete::Refuse => {
+                            info!("gmc: league {league} mail {id} delete from {me} refused: not his mail");
+                            return err(403, "not your mail");
+                        }
+                        MailDelete::Hide => {
+                            db.exec("INSERT OR IGNORE INTO gmc_mail_hidden VALUES (?, ?, ?)", [league, id, me])?;
+                            return empty();
+                        }
+                        MailDelete::Delete => {}
+                    },
                 }
             }
             if let Some(mail) = join_request(db, league, id)? {
@@ -643,9 +678,26 @@ impl GmConnected {
                     info!("gmc: league {league}: {me} declined {who}");
                 }
             }
+            // an offer sheet the advance settled is no longer the GM's to match
+            let settled = db.docs(league, "mailBoxItem")?.into_iter().find(|d| eq_i(d.g("mailBoxItemId"), id) && mailbox::for_advance(d));
             let gone: Vec<String> =
-                db.doc_map(league, "mailBoxItem")?.iter().filter(|(_, d)| eq_i(d.g("mailBoxItemId"), id)).map(|(k, _)| k.to_string()).collect();
+                db.doc_map(league, "mailBoxItem")?.iter().filter(|(_, d)| eq_i(d.g("mailBoxItemId"), id)
+                    || settled.as_ref().is_some_and(|s| eq_s(d.g("mailBoxItemType"), RFA_OFFER) && eq(d.g("metaData"), s.g("metaData")))).map(|(k, _)| k.to_string()).collect();
             db.delete_keys(league, "mailBoxItem", &gone)?;
+            db.exec("DELETE FROM gmc_mail_hidden WHERE league = ? AND mail = ?", [league, id])?;
+            return empty();
+        }
+        if rest == "voting/becomecommissioner" {
+            return become_commissioner(db, league, me);
+        }
+        // Leave League by the only member: the game leaves to the menu, and the league goes with him.
+        if rest == "delete" {
+            if members(db, league)?.iter().any(|m| !eq_s(m.g("role"), "pending") && !eq_i(m.g("personaid"), me)) {
+                info!("gmc: league {league} delete from {me} refused: it has other members");
+                return err(403, "not the last member");
+            }
+            db.drop_league(league)?;
+            info!("gmc: league {league} deleted: {me} was its last member");
             return empty();
         }
         collection_route(db, league, rest, q, b, me, commish)
@@ -807,6 +859,9 @@ impl GmConnected {
                         }
                     }
                     let id = g.at("gameId")?.clone();
+                    if !lt(&id, &nxt)? {
+                        nxt = addi(&id, 1)?; // the first game onto an empty schedule keeps its id 0
+                    }
                     known.insert(hk(&id)?);
                     same.insert(rules::game_slot(&g)?, id);
                 }
@@ -884,7 +939,7 @@ fn set_today(db: &Inner, league: i64, info: &J) -> R<()> {
     Ok(())
 }
 
-fn today(db: &Inner, league: i64, info: &J) -> R<J> {
+pub(super) fn today(db: &Inner, league: i64, info: &J) -> R<J> {
     let v: Option<J> = {
         let mut st = db.conn.prepare_cached("SELECT value FROM gmc_states WHERE league = ? AND type = 0 AND tier = 0")?;
         let mut rows = st.query([league])?;
@@ -900,45 +955,6 @@ fn today(db: &Inner, league: i64, info: &J) -> R<J> {
         return Ok(J::Int(rules::game_day(info.at("tickStartYear")?, info.at("tickStartMonth")?, info.at("tickStartDay")?)?));
     }
     Ok(J::Null)
-}
-
-fn tick_route(db: &mut Inner, league: i64, step: &str, info: &J) -> A {
-    match step {
-        "start" => {
-            for t in ["docs", "states"] {
-                db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
-                db.exec(&format!("INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?"), [league])?;
-            }
-            db.exec("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?, ?)",
-                rusqlite::params![league, json::dumps(info, json::DEFAULT), crate::py::now()])?;
-            db.exec("UPDATE gmc_leagues SET advanced = ? WHERE id = ?", rusqlite::params![crate::py::now(), league])?; // drop_unused
-            info!("gmc: league {league} advance from day {}", json::repr(&today(db, league, info)?));
-        }
-        "end" => {
-            if let Some(day) = today(db, league, info)?.int_like() {
-                super::injuries::heal(db, league, day)?;
-            }
-            for t in ["docs", "states", "info"] {
-                db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
-            }
-            info!("gmc: league {league} advance done (day {})", json::repr(&today(db, league, info)?));
-        }
-        "restore" => {
-            if let Some(row) = db.one_text("SELECT info FROM gmc_tick_info WHERE league = ?", [league])? {
-                for t in ["docs", "states"] {
-                    db.exec(&format!("DELETE FROM gmc_{t} WHERE league = ?"), [league])?;
-                    db.exec(&format!("INSERT INTO gmc_{t} SELECT * FROM gmc_tick_{t} WHERE league = ?"), [league])?;
-                    db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
-                }
-                db.exec("UPDATE gmc_leagues SET info = ? WHERE id = ?", rusqlite::params![row, league])?;
-                db.exec("DELETE FROM gmc_tick_info WHERE league = ?", [league])?;
-                db.forget_all();
-            }
-            warn!("gmc: league {league} advance failed: restored");
-        }
-        _ => {}
-    }
-    empty()
 }
 
 /// the GM's (or the advance's) rosters: {"teamIds": [...], "rosters": [...]} or one roster
@@ -965,10 +981,33 @@ fn roster_update(db: &mut Inner, league: i64, b: &J) -> A {
         for (k, v) in ro.iter() {
             r.set(k, v.clone());
         }
+        if let Some(id) = team.as_id() {
+            let was = super::advance::listed(base);
+            super::advance::merge_unseen(db, league, id, &was, &mut r)?;
+            let (is, who) = (super::advance::listed(&r), db.who);
+            for p in is.iter().filter(|p| !was.contains(p)) {
+                db.moves.note(league, id, *p, true, who);
+            }
+            for p in was.iter().filter(|p| !is.contains(p)) {
+                db.moves.note(league, id, *p, false, who);
+            }
+            db.moves.read(league, id, who);
+        }
         changed.push(with(t, "roster", r)?);
     }
     db.put(league, "teams", changed.clone())?;
-    super::repair::send_down_unlisted(db, league, &changed)?;
+    // a player sent down shows on his AHL team when the game did not post that team's roster itself
+    let mut farms: HashMap<i64, J> = HashMap::new();
+    for (player, farm, jersey) in super::repair::send_down_unlisted(db, league, &changed)? {
+        if changed.iter().any(|t| eq_i(t.g("teamId"), farm)) {
+            continue;
+        }
+        let Some(t) = teams.get(&HK::I(farm)).filter(|t| t.g("roster").has("playerID")) else { continue };
+        let r = farms.entry(farm).or_insert_with(|| t.gd("roster", &J::Null).clone());
+        super::advance::put_on(r, player, &jersey);
+    }
+    let farms = farms.into_iter().filter_map(|(farm, r)| teams.get(&HK::I(farm)).map(|t| with(t, "roster", r))).collect::<R<_>>()?;
+    db.put(league, "teams", farms)?;
     empty()
 }
 
@@ -1077,17 +1116,32 @@ fn fix_free_agents(db: &mut Inner, league: i64) -> R<()> {
         }
         let pool = rules::by_overall(pool)?;
         let n = pool.len();
-        let recs = pool.iter().enumerate().map(|(i, p)| rules::free_agent_record(p, league, i)).collect::<R<_>>()?;
+        let year = season_year(db, league)?;
+        let recs = pool.iter().enumerate().map(|(i, p)| rules::free_agent_record(p, league, i, year)).collect::<R<_>>()?;
         db.put(league, "freeagent", recs)?;
         info!("gmc: league {league}: {n} free agents");
     }
     mark(db, league, "freeagents")
 }
 
+/// The year the league's season began in: the game keeps it in state 13, else by the league's day (state 0; the
+/// season turns over in July).
+fn season_year(db: &Inner, league: i64) -> R<i64> {
+    use chrono::Datelike;
+    let state = db.one_text("SELECT CAST(value AS TEXT) FROM gmc_states WHERE league = ? AND type = 13 AND tier = 0", [league])?;
+    if let Some(year) = state.and_then(|v| v.parse::<i64>().ok()).filter(|y| *y >= rules::SEASON_YEAR) {
+        return Ok(year);
+    }
+    let day = db.one_text("SELECT CAST(value AS TEXT) FROM gmc_states WHERE league = ? AND type = 0 AND tier = 0", [league])?
+        .and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0);
+    let date = day.and_then(|d| chrono::NaiveDate::from_ymd_opt(1900, 1, 1)?.checked_add_signed(chrono::Duration::try_days(d)?));
+    Ok(date.map_or(rules::SEASON_YEAR, |d| i64::from(d.year()) - i64::from(d.month() < 7)))
+}
+
 /// A pool record for each of `players` that is a free agent and has none. The pool is made once, and the game
 /// never adds to it: a player it releases as it advances (a team over the 50-contract limit lets AHL players go)
 /// or one a CPU team signed (his record deleted) and let go was missing from Free Agents. How many were made.
-fn add_free_agents<T: AsRef<J>>(db: &mut Inner, league: i64, players: Vec<T>) -> R<usize> {
+pub(super) fn add_free_agents<T: AsRef<J>>(db: &mut Inner, league: i64, players: Vec<T>) -> R<usize> {
     let have = rules::hks(db.docs(league, "freeagent")?.iter().map(|r| r.g("playerId")))?;
     let mut new = Vec::new();
     for p in players {
@@ -1097,8 +1151,12 @@ fn add_free_agents<T: AsRef<J>>(db: &mut Inner, league: i64, players: Vec<T>) ->
         }
     }
     let n = new.len();
+    if n == 0 {
+        return Ok(0);
+    }
+    let year = season_year(db, league)?;
     let recs = rules::by_overall(new)?.iter().enumerate()
-        .map(|(i, p)| rules::free_agent_record(p.as_ref(), league, have.len() + i)).collect::<R<_>>()?;
+        .map(|(i, p)| rules::free_agent_record(p.as_ref(), league, have.len() + i, year)).collect::<R<_>>()?;
     db.put(league, "freeagent", recs)?;
     Ok(n)
 }
@@ -1254,8 +1312,20 @@ fn as_seen(members: Vec<J>) -> R<Vec<J>> {
     Ok(out)
 }
 
+pub(super) fn exists(db: &Inner, league: i64) -> R<bool> {
+    db.exists("SELECT 1 FROM gmc_leagues WHERE id = ?", [league])
+}
+
+pub(super) fn is_commish(db: &Inner, league: i64, me: i64) -> R<bool> {
+    let row = db.one_text("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?", rusqlite::params![league, me])?;
+    Ok(match row {
+        Some(d) => eq_s(Inner::parse(&d)?.g("role"), "commish"),
+        None => false,
+    })
+}
+
 fn commish_only(db: &Inner, league: i64, rest: &str, me: i64) -> R<bool> {
-    const ONLY: &[&str] = &["update", "settings/update", "schedule/delete", "player/delete", "stats/game/delete",
+    const ONLY: &[&str] = &["update", "delete", "settings/update", "schedule/delete", "player/delete", "stats/game/delete",
         "stats/player/periodType/latest/delete"];
     if ONLY.contains(&rest) || rest.starts_with("tickprocessing/") || rest.starts_with("schedule/gen/") {
         return Ok(true);
@@ -1353,7 +1423,8 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
                 // only a member's invite lets a player straight in (a team can have several GMs); anyone else
                 // asks the commissioner
                 let open = db.exists("SELECT 1 FROM gmc_invites WHERE league = ? AND persona = ?", rusqlite::params![league, me])?;
-                let id = addi(&max_of(ids.iter(), J::Int(0))?, 1)?;
+                let top = max_of(ids.iter(), J::Int(0))?.as_id().unwrap_or(0);
+                let id = db.next_id(league, "member", top)?;
                 let mine = jobj! {"competitionid" => league, "id" => id, "teamid" => team, "personaid" => me,
                     "countcpugamestarted" => 0, "countcpugameended" => 0, "counthumangamestarted" => 0,
                     "counthumangameended" => 0, "role" => if open { "gm" } else { "pending" }};
@@ -1380,11 +1451,18 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
             }
             return empty();
         }
-        if let Some(t) = by(pint(&m[1])?) {
-            save_member(db, league, &t.with("role", J::s("gm")))?;
-            recount(db, league, info)?;
-            return empty();
+        // Only a waiting member without a mail is approved by his own id: a repeated approve names a mail that is
+        // gone, whose id can be another member's (it made the commissioner a GM, and the league had none).
+        if let Some(t) = by(pint(&m[1])?).filter(|t| eq_s(t.g("role"), "pending")) {
+            let who = t.g("personaid").as_id().unwrap_or(-1);
+            if !db.docs(league, "mailBoxItem")?.iter().any(|d| eq_s(d.g("mailBoxItemType"), JOIN_MAIL) && eq_i(d.g("senderId"), who)) {
+                save_member(db, league, &t.with("role", J::s("gm")))?;
+                recount(db, league, info)?;
+                return empty();
+            }
         }
+        info!("gmc: league {league} approve {} from {me}: no such join request", &m[1]);
+        return empty();
     }
     if let Some(m) = re!(r"^member/(-?\d+)/delete$").captures(rest) {
         if let Some(t) = by(pint(&m[1])?) {
@@ -1393,6 +1471,7 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
             // kicked or gone: an old invite must not let him straight back in
             db.exec("DELETE FROM gmc_invites WHERE league = ? AND persona = ?", rusqlite::params![league, P(who)])?;
             drop_join_mails(db, league, who.as_id().unwrap_or(-1))?;
+            mailbox::member_gone(db, league, t)?;
             recount(db, league, info)?;
             info!("gmc: league {league}: {} left (by {me})", str_of(who));
             return empty();
@@ -1418,6 +1497,57 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
         return empty();
     }
     info!("gmc: unhandled {rest} {q:?} {}", crate::py::cut(&json::repr(b), 200));
+    empty()
+}
+
+/// How long a commissioner may stay away before a GM's Replace Commissioner takes the league over.
+const COMMISH_AWAY_DAYS: f64 = 7.0;
+/// A member's last request is written down this often at most.
+const SEEN_EVERY: f64 = 3600.0;
+
+fn note_seen(db: &Inner, league: i64, me: i64) -> R<()> {
+    let now = crate::py::now();
+    if !db.exists("SELECT 1 FROM gmc_seen WHERE league = ? AND persona = ? AND at > ?", rusqlite::params![league, me, now - SEEN_EVERY])? {
+        db.exec("INSERT OR REPLACE INTO gmc_seen VALUES (?, ?, ?)", rusqlite::params![league, me, now])?;
+    }
+    Ok(())
+}
+
+/// Replace Commissioner (League Members, popup 122): only the commissioner advances, so a league he left alone was
+/// stuck. The game offers no way to show a vote's state, so there is none: a GM with a team takes over once the
+/// commissioner has been away for COMMISH_AWAY_DAYS, or at once when the league has no commissioner.
+fn become_commissioner(db: &mut Inner, league: i64, me: i64) -> A {
+    let all = members(db, league)?;
+    let Some(mine) = all.iter().find(|x| eq_i(x.g("personaid"), me) && eq_s(x.g("role"), "gm") && mailbox::team_of(&all, me) >= 0) else {
+        info!("gmc: league {league} Replace Commissioner from {me} refused: not a GM with a team");
+        return err(403, "not a GM");
+    };
+    let old: Vec<&J> = all.iter().filter(|x| eq_s(x.g("role"), "commish")).collect();
+    for x in &old {
+        let who = x.g("personaid").as_id().unwrap_or(-1);
+        let at: Option<f64> = {
+            let mut st = db.conn.prepare_cached("SELECT at FROM gmc_seen WHERE league = ? AND persona = ?")?;
+            let mut rows = st.query([league, who])?;
+            rows.next()?.map(|r| r.get(0)).transpose()?
+        };
+        let Some(at) = at else {
+            note_seen(db, league, who)?; // never written down: his absence counts from now
+            info!("gmc: league {league} Replace Commissioner from {me} refused: {who} away since now");
+            return empty();
+        };
+        let days = (crate::py::now() - at) / 86400.0;
+        if days < COMMISH_AWAY_DAYS {
+            info!("gmc: league {league} Replace Commissioner from {me} refused: {who} played {days:.1} days ago");
+            return empty();
+        }
+    }
+    for x in &old {
+        let role = if lt(x.gd("teamid", &J::Int(-1)), &J::Int(0))? { "member" } else { "gm" };
+        save_member(db, league, &x.with("role", J::s(role)))?;
+    }
+    save_member(db, league, &mine.with("role", J::s("commish")))?;
+    warn!("gmc: league {league}: {me} is its commissioner now, for {}",
+        old.iter().map(|x| str_of(x.g("personaid"))).collect::<Vec<_>>().join(", "));
     empty()
 }
 
@@ -1472,9 +1602,8 @@ fn free_agents(db: &mut Inner, league: i64, q: &Q) -> R<Out> {
     Ok(Out::Arr(mine[a..z].iter().map(served).collect::<R<_>>()?))
 }
 
-fn mail_top(db: &mut Inner, league: i64) -> R<J> {
-    let ids: Vec<J> = db.docs(league, "mailBoxItem")?.iter().map(|d| d.gd("mailBoxItemId", &J::Int(0)).clone()).collect();
-    max_of(ids.iter(), J::Int(0))
+pub(super) fn mail_top(db: &mut Inner, league: i64) -> R<i64> {
+    Ok(db.docs(league, "mailBoxItem")?.iter().filter_map(|d| d.g("mailBoxItemId").as_id()).max().unwrap_or(0).max(0))
 }
 
 fn replace_mail(db: &mut Inner, league: i64, item: J) -> R<()> {
@@ -1495,7 +1624,7 @@ fn mail_sender(db: &mut Inner, league: i64, me: i64) -> R<i64> {
 
 fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> {
     let top = mail_top(db, league)?;
-    let mut item = with(item, "mailBoxItemId", addi(&top, 1)?)?;
+    let mut item = with(item, "mailBoxItemId", J::Int(db.next_id(league, "mail", top)?))?;
     item.set("mailBoxItemType", J::s(kind));
     item.set("competitionId", J::Int(league));
     for (k, v) in rules::sent_now() {
@@ -1514,23 +1643,28 @@ fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> 
 
 /// The game retries a trades/add or waiver/add it read as failed (three tries, 170 ms apart): the same mail from the
 /// same sender within this many seconds is that retry.
-const MAIL_REPEAT_SECONDS: i64 = 30;
+/// The third try comes a little over 30 s after the first when each waits its full 15 s for an answer.
+const MAIL_REPEAT_SECONDS: i64 = 60;
 /// The game reads a trades/add or waiver/add answer into a buffer of about 1 KB: a longer one (a trade of 6 or more
 /// pieces) read as a failure (player reports 2026-12-15..17).
 const MAIL_ANSWER_BYTES: usize = 1000;
 
 /// The mail `base` would make, already held: the game's retry of an add it read as failed.
 fn repeated_mail(db: &mut Inner, league: i64, base: &J, me: i64, kind: &str) -> R<Option<J>> {
-    if me == 0 || !eq_i(base.gd("senderId", &J::Int(-1)), -1) {
+    if me == 0 {
         return Ok(None);
     }
-    let sender = mail_sender(db, league, me)?;
+    let sender = match base.gd("senderId", &J::Int(-1)).as_id() {
+        Some(-1) | None => mail_sender(db, league, me)?,
+        Some(named) => named,
+    };
     let now = chrono::Utc::now().timestamp();
     Ok(db.docs(league, "mailBoxItem")?.iter().rev().find(|d| {
         eq_s(d.g("mailBoxItemType"), kind)
             && eq_i(d.g("senderId"), sender)
             && eq(d.g("recipientId"), base.g("recipientId"))
             && eq(d.g("metaData"), base.g("metaData"))
+            && (kind != RFA_OFFER || eq(d.g("recipientType"), base.g("recipientType")))
             && rules::sent_at(d).is_some_and(|t| (now - t).abs() <= MAIL_REPEAT_SECONDS)
     }).map(|d| (**d).clone()))
 }
@@ -1585,9 +1719,50 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
         return empty();
     }
     if let Some(m) = re!(r"^trades(/cpu(?:/user|/cpu)?)?/add$").captures(rest) {
-        let cpu = m.get(1).is_some();
-        let base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
-        let kind = if cpu { TRADE_ACCEPTED } else { TRADE_REQUEST };
+        let mut base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
+        let all = members(db, league)?;
+        let kind = match m.get(1).map(|c| c.as_str()) {
+            None => TRADE_REQUEST,
+            // With a CPU team: agreed as it is made. One that takes from another GM is an offer to him.
+            Some("/cpu") => {
+                let (mine, teams) = (mailbox::team_of(&all, me), mailbox::trade_teams(&base));
+                let advance = db.advancing(league)? && is_commish(db, league, me)?;
+                if !advance && !teams.is_empty() && !teams.contains(&mine) {
+                    info!("gmc: league {league} trade from {me} refused: not his team's");
+                    return err(403, "not your trade");
+                }
+                match mailbox::offer_to(&all, teams.into_iter().filter(|t| *t != mine)) {
+                    Some(to) if !advance => {
+                        base.set("recipientId", J::Int(to));
+                        TRADE_REQUEST
+                    }
+                    _ => TRADE_ACCEPTED,
+                }
+            }
+            // The advance's own trades for CPU teams. These name teams, not members: `senderId` the CPU team,
+            // `recipientId` the other one, whose GM is asked. The newest offer of a CPU team replaces its last.
+            Some(_) => {
+                if !is_commish(db, league, me)? {
+                    info!("gmc: league {league} {rest} from {me} refused: not its commissioner");
+                    return err(403, "commissioner only");
+                }
+                let (from, to) = (base.g("senderId").as_id().unwrap_or(-1), base.g("recipientId").as_id().unwrap_or(-1));
+                let gm = if rest == "trades/cpu/user/add" { mailbox::offer_to(&all, [to]) } else { None };
+                base.set("senderId", J::Int(NO_MEMBER));
+                base.set("recipientId", J::Int(gm.unwrap_or(NO_MEMBER)));
+                if gm.is_some() {
+                    let old: Vec<String> = db.doc_map(league, "mailBoxItem")?.iter().filter(|(_, d)| {
+                        let teams = mailbox::trade_teams(d);
+                        mailbox::is_offer(d) && eq_i(d.g("senderId"), NO_MEMBER) && !eq(d.g("metaData"), base.g("metaData"))
+                            && teams.contains(&from) && teams.contains(&to)
+                    }).map(|(k, _)| k.to_string()).collect();
+                    db.delete_keys(league, "mailBoxItem", &old)?;
+                    TRADE_REQUEST
+                } else {
+                    TRADE_ACCEPTED
+                }
+            }
+        };
         if let Some(held) = repeated_mail(db, league, &base, me, kind)? {
             info!("gmc: league {league} trade {} from {me} posted again: the one held", str_of(held.g("mailBoxItemId")));
             return mail_answer(held);
@@ -1595,6 +1770,22 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
         let item = new_mail(db, league, &base, me, kind)?;
         info!("gmc: league {league} trade {} ({}) from {me}: {}", str_of(item.g("mailBoxItemId")), str_of(item.g("mailBoxItemType")),
             json::repr(item.g("metaData")));
+        return mail_answer(item);
+    }
+    // An offer sheet for a restricted free agent; its terms are the `rfas` records. It was unhandled, so the player's
+    // GM never heard of it and no advance settled it.
+    if rest == "rfaoffer/add" {
+        let mut base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
+        let gm = base.g("recipientId").as_id().filter(|t| *t >= 0);
+        base.set("recipientType", J::s(if gm.is_some() { "gm" } else { "commish" }));
+        if let Some(held) = repeated_mail(db, league, &base, me, RFA_OFFER)? {
+            return mail_answer(held);
+        }
+        let item = new_mail(db, league, &base, me, RFA_OFFER)?;
+        if gm.is_some() {
+            new_mail(db, league, &base.with("recipientType", J::s("commish")), me, RFA_OFFER)?;
+        }
+        info!("gmc: league {league} offer sheet {} from {me}: {}", str_of(item.g("mailBoxItemId")), json::repr(item.g("metaData")));
         return mail_answer(item);
     }
     // A waiver the game posts at the end of a tick: a mail item to the member the game named (the
@@ -1642,8 +1833,15 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
     }
     if let Some(m) = re!(r"^trades/(-?\d+)/(accept|approve)$").captures(rest) {
         let id = pint(&m[1])?;
-        let item = db.docs(league, "mailBoxItem")?.into_iter().find(|d| eq_i(d.g("mailBoxItemId"), id));
-        if let Some(item) = item {
+        // An offer, or a trade already accepted: one withdrawn, turned down or carried out is no trade to accept (the
+        // answer was 200, and the game then posted its own copy of it, which the next advance carried out).
+        let item = db.docs(league, "mailBoxItem")?.into_iter()
+            .find(|d| eq_i(d.g("mailBoxItemId"), id) && (mailbox::is_offer(d) || eq_s(d.g("mailBoxItemType"), TRADE_ACCEPTED)));
+        let Some(item) = item else {
+            info!("gmc: league {league} trade {id} {} from {me} refused: no such trade", &m[2]);
+            return err(404, "no such trade");
+        };
+        {
             if &m[2] == "accept" && !mailbox::may_accept(db, league, &item, me)? {
                 // only the GM the offer went to accepts it (its sender accepted his own offers for the other GM)
                 info!("gmc: league {league} trade {id} accept from {me} refused: not its recipient");
@@ -1702,6 +1900,9 @@ fn awards_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J) -> A {
                 out.push(d);
             }
         }
+        // when they no longer fit the game's buffer, the oldest seasons' go
+        let mut out = sort_by_key(out, |d| Ok(vec![d.gd("year", &J::Int(0)).clone()]), false)?;
+        let out = out.split_off(out.len() - newest_that_fit("awards", &out));
         let out = sort_by_key(out, |d| Ok(vec![d.gd("leagueAwardId", &J::Int(0)).clone()]), false)?;
         if q.get("count").map(String::as_str) == Some("true") {
             return ok(jobj! {"number" => out.len()});
@@ -1906,6 +2107,12 @@ fn put_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<()> {
             Some(J::Obj(b)) => b.set("juniorTeam", jt),
             _ => return fail("TypeError: bio is not a dict"),
         }
+        let team = |p: &J| p.g("bio").g("teamID").as_id().unwrap_or(-1);
+        let (was, is, who) = (db.doc(league, "players", &key)?.map_or(-1, |p| team(&p)), team(&m), db.who);
+        if let (true, Some(id)) = (was != is, m.g("bio").g("playerId").as_id()) {
+            db.moves.note(league, was, id, false, who);
+            db.moves.note(league, is, id, true, who);
+        }
         out.push(m);
     }
     let n = add_free_agents(db, league, out.iter().collect())?;
@@ -1927,6 +2134,15 @@ fn merge_into(old: &mut Obj, new: Obj) {
 }
 /// `add_players`: new players get the next free ids (below NO_PLAYER); the ids in order
 fn add_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<Vec<J>> {
+    // The game sends a request again when it read no answer: the same new players are the ones already added.
+    let body = crate::py::sha256(json::dumps(&J::arr(records.clone()), json::STORED).as_bytes()).to_vec();
+    let (who, now) = (db.who, crate::py::now());
+    if let Some((was, at, ids)) = db.added.get(&(league, who)) {
+        if *was == body && now - at < MAIL_REPEAT_SECONDS as f64 {
+            info!("gmc: league {league}: {} players from {who} are already added", ids.len());
+            return Ok(ids.clone());
+        }
+    }
     let mut top: i64 = 0;
     for k in db.doc_map(league, "players")?.keys() {
         if rules::all_digits(k) {
@@ -1951,6 +2167,7 @@ fn add_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<Vec<J>> {
         out.push(rec);
     }
     put_players(db, league, out)?;
+    db.added.insert((league, who), (body, now, ids.clone()));
     Ok(ids)
 }
 
@@ -1958,7 +2175,15 @@ fn player_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A 
     if let Some(m) = re!(r"^player/(\d+)/info$").captures(rest) {
         let key = pint(&m[1])?.to_string();
         return ok(match db.doc(league, "players", &key)? {
-            Some(rec) if rec.truthy() => served(&rec)?,
+            Some(rec) if rec.truthy() => {
+                let out = served(&rec)?;
+                let mut text = Vec::new();
+                out.write(&mut text, json::ANSWER);
+                if text.len() >= PLAYER_BUFFER {
+                    warn!("gmc: league {league} player {key} is {} bytes: a game before 0.33.16 cannot read him", text.len());
+                }
+                out
+            }
             _ => Out::empty(),
         });
     }
@@ -2028,8 +2253,13 @@ fn player_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A 
 fn standings_order(db: &mut Inner, league: i64, picks: Vec<Arc<J>>) -> R<Vec<Arc<J>>> {
     let zero = J::Int(0);
     let mut points: HashMap<HK, J> = HashMap::new();
-    for d in db.docs(league, "teamstats")? {
-        if eq_s(d.g("periodType"), "season") && eq_i(d.gd("league", &zero), 0) && eq_i(d.gd("year", &zero), 0) {
+    let stats: Vec<Arc<J>> = db.docs(league, "teamstats")?.into_iter()
+        .filter(|d| eq_s(d.g("periodType"), "season") && eq_i(d.gd("league", &zero), 0)).collect();
+    // Team stats count seasons from 0: the draft of 2016 (116) comes after season 0. The latest one held up to it.
+    let last = picks.first().and_then(|d| d.g("year").as_id()).unwrap_or(0) - (rules::SEASON_YEAR - rules::GAME_YEAR_BASE + 1);
+    let season = stats.iter().filter_map(|d| d.gd("year", &zero).as_id()).filter(|y| *y <= last).max().unwrap_or(0);
+    for d in stats {
+        if eq_i(d.gd("year", &zero), season) {
             let wins = add(d.gd("homewins", &zero), d.gd("awaywins", &zero))?;
             let mut extra = J::Int(0);
             for k in ["homeotlosses", "awayotlosses", "homesolosses", "awaysolosses"] {
@@ -2222,6 +2452,24 @@ fn stamped_news(db: &mut Inner, league: i64, items: Vec<J>, me: i64) -> R<Vec<J>
     Ok(out)
 }
 
+/// How many of a list's last records its game buffer holds: a longer answer reads as "error: connection", and these
+/// lists grow with every advance and are asked for whole.
+fn newest_that_fit(root: &str, records: &[Arc<J>]) -> usize {
+    let (bytes, most) = match root {
+        "newsItems" | "awards" => (102_400, usize::MAX),
+        "leaguetransaction" => (307_200, 500),
+        "mailBoxItem" => (122_880, usize::MAX),
+        _ => return records.len(),
+    };
+    let mut left = bytes - 256;
+    records.iter().rev().take(most).take_while(|d| {
+        let n = json::dumps(d, json::STORED).len() + 1;
+        let fits = n <= left;
+        left -= n.min(left);
+        fits
+    }).count()
+}
+
 // --- every other collection --------------------------------------------------------------------------
 
 fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, me: i64, commish: bool) -> A {
@@ -2283,7 +2531,14 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
         q.insert("player".into(), parts[2].to_string());
     }
     if verb == "list" {
-        let mut records: Vec<Arc<J>> = db.docs(league, root)?.into_iter().filter(|d| rules::matches(d, &q)).collect();
+        let mut records: Vec<Arc<J>> = if ids.is_none() {
+            let keys = db.log_keys(league, root)?;
+            let map = db.doc_map(league, root)?;
+            keys.iter().filter_map(|k| map.get(k.as_str()).cloned()).collect()
+        } else {
+            db.docs(league, root)?
+        };
+        records.retain(|d| rules::matches(d, &q));
         if root == "mailBoxItem" {
             records = mailbox::own_mail(db, league, records, me, commish)?;
         }
@@ -2313,7 +2568,10 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
             Some(c) => Some(first.saturating_add(qint_str(c)?)),
             None => None,
         };
-        let (a, z) = json::slice(records.len(), first, stop);
+        let (mut a, z) = json::slice(records.len(), first, stop);
+        if stop.is_none() {
+            a = z - newest_that_fit(root, &records[a..z]);
+        }
         let compact = rules::COMPACT.contains(&root);
         let out: Vec<Out> = records[a..z]
             .iter()
@@ -2396,15 +2654,33 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
         if root == "mailBoxItem" && verb == "add" {
             let held = db.docs(league, root)?;
             items.retain(|x| !mailbox::is_accept_copy(&held, x));
+            if !(commish && db.advancing(league)?) {
+                // The accepting GM's game posts its own copy of the trade next to `trades/<id>/accept`. The copy alone
+                // accepts an offer he holds, and is nothing without one (the offer was withdrawn or turned down).
+                let (copies, rest): (Vec<J>, Vec<J>) = items.into_iter().partition(|x| eq_s(x.g("mailBoxItemType"), TRADE_ACCEPTED));
+                items = rest;
+                for x in copies {
+                    let offer = held.iter().find(|d| mailbox::is_offer(d) && eq(d.g("metaData"), x.g("metaData")));
+                    match offer {
+                        Some(d) if mailbox::may_accept(db, league, d, me)? => {
+                            info!("gmc: league {league} trade {} accepted by {me}'s own copy", str_of(d.g("mailBoxItemId")));
+                            replace_mail(db, league, with(&with(d, "mailBoxItemType", J::s(TRADE_ACCEPTED))?, "status", J::s("unread"))?)?;
+                        }
+                        _ => info!("gmc: league {league} accepted trade posted by {me} dropped: no such offer to him"),
+                    }
+                }
+            }
         }
         if root == "mailBoxItem" {
-            let mut top = mail_top(db, league)?;
+            let top = mail_top(db, league)?;
             let now = rules::sent_now();
             for x in items.iter_mut() {
                 let id = x.gd("mailBoxItemId", &J::Int(-1));
                 if eq_i(id, -1) || id.is_null() {
-                    top = addi(&top, 1)?;
-                    x.set("mailBoxItemId", top.clone());
+                    let id = db.next_id(league, "mail", top)?;
+                    x.set("mailBoxItemId", J::Int(id));
+                } else if let Some(id) = id.as_id() {
+                    db.note_id(league, "mail", id)?;
                 }
                 if verb == "add" && !rules::sent_time_ok(x) {
                     for (k, v) in &now {
@@ -2439,6 +2715,12 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
             let bo = obj_of(b)?;
             let mut gone_players = HashSet::new();
             for (k, v) in bo.iter() {
+                // settled contract offers go as plain player ids: {"contractoffers": [100, 101]}
+                if let (true, J::Arr(a)) = (k.to_lowercase() == root.to_lowercase(), v) {
+                    for x in a.iter().filter(|x| x.as_id().is_some()) {
+                        gone_players.insert(hk(x)?);
+                    }
+                }
                 if k.to_lowercase().starts_with("listplayer") {
                     let (J::Arr(_) | J::Obj(_) | J::Str(_)) = v else { return fail("TypeError: not iterable") };
                     for x in iter_or_empty(v)? {
@@ -2455,6 +2737,9 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
                 }
             }
             for (k, d) in &stored {
+                if !rules::matches(d, &q) {
+                    continue;
+                }
                 if gone_players.contains(&hk(d.g("playerId"))?) || gone_keys.contains(&doc_key(root, d, 0)?) {
                     gone.push(k.clone());
                 }

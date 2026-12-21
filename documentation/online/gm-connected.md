@@ -27,7 +27,7 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 | 30 -> 32 team migration | `restart_for_template`, `STATES_32`, `X-RinkSide-Gmc` check in `handle` |
 | Record collections (players, picks, mail, ...) | `COLLECTIONS`, `ROOT_IDS`, `doc_key`, `collection_route` |
 | Rosters / lines served to the game | `served_roster`, roster branches in `league_route` |
-| Advance ("tick") snapshot / restore | `tick_route`, tables `gmc_tick_*`, `drop_stale_snapshots` |
+| Advance ("tick") snapshot / undo | `gmc_advance.py`, Rust `advance.rs`, tables `gmc_tick_*`, `drop_stale_snapshots` |
 | League date / period | `set_today`, `today`, `FIRST_PERIOD`, state (0,0) |
 | Schedule | `schedule_route`, `make_schedule`, template key `schedule` |
 | Stats / box scores | `stats_route`, `GAME_RESULT`, `TEAM_STATS_KEY` |
@@ -180,6 +180,10 @@ read while a league request writes, so an invite never waits on the lock). Table
 | `gmc_docs(league, coll, key, doc)` | every other record as a JSON document in a collection |
 | `gmc_tick_docs`, `gmc_tick_states`, `gmc_tick_info(league, info, at)` | snapshot taken at advance start |
 | `gmc_fixes(league, name)` | one-time fixes applied: `years`, `freeagents`, `freeagentkinds`, `releasedfreeagents` |
+| `gmc_tick_run(league, persona, session, seen, dead)`, `gmc_tick_writes(id, league, persona, rest, query, body, mail)` | the running advance and other members' saves during it (1.8) |
+| `gmc_counters(league, name, value)` | last mail and member id given |
+| `gmc_mail_hidden(league, mail, persona)` | mail a member deleted that others still see |
+| `gmc_seen(league, persona, at)` | when a member last played |
 | `gmc_invites(league, persona, sender, at)` | friend invites |
 
 `_Tx` (`store.tx()`): `BEGIN`/`COMMIT` under the lock; rollback on error, and the whole cache cleared only when the
@@ -386,15 +390,45 @@ posted by the game are merged
 into the team record's stored `roster` unchanged; the fix is applied on read. After a posted roster is stored, the
 team's players it leaves out go to the AHL affiliate (`send_down_unlisted`, 1.4).
 
+A roster is posted whole, and could be older than the league's (`merge_unseen`). The server remembers who moved a player onto
+or off a team, and when each member last read its roster (in memory). A post keeps the moves others made since its poster's
+read, and never lists a player of another organisation who is on that one's list. The advancing game's posts are taken as
+they are. A player sent down goes on his AHL team's list too, when that has room.
+
 ### 1.8 Advance (tick) handling (`tick_route`)
 
-An "advance" = the commissioner's game simulating the next schedule period. `tickprocessing/start`: copy the league's
-`gmc_docs` and `gmc_states` into `gmc_tick_*`, store `info` in `gmc_tick_info`. `end`: delete the snapshot. `restore`:
-replace live docs, states and info from the snapshot (clears the whole cache) and log `advance failed: restored`. The
-server does not move the period itself: the game posts the next period (`update` with `tickStart*`) and its date (state
+An "advance" = the commissioner's game simulating the next schedule period (Rust `advance.rs`, Python `gmc_advance.py`).
+`tickprocessing/start`: copy the league's `gmc_docs` and `gmc_states` into `gmc_tick_*`, store `info` in `gmc_tick_info`,
+and who advances it in `gmc_tick_run`. `end`: heal injuries, delete the snapshot, keep the newest 1000 news, transaction
+and tweet records. `restore`: undo (below). The server does not move the period itself: the game posts the next period (`update` with `tickStart*`) and its date (state
 0). An earlier version moved it too and every advance after the first skipped a period. `set_today` (on `update`):
 state (0,0) := start of the current period from `info.tickStart*` (a new game writes -1 there). `today()` reads state
 (0,0) when > 0, else the period start.
+
+#### An advance that does not end
+
+Only the commissioner's running game sends `end` or `restore`. When it crashed, the league stayed half advanced, and the
+next `start` copied that over the good snapshot. The server now undoes an unfinished advance (`undo`: docs, states and
+info from the snapshot) when:
+- its commissioner asks anything with another ticket (`gmc_tick_run.session`, a hash of the ticket: the launcher gets one
+  per game start), or lists the leagues (`global/competition/list`, a menu request; no direct call from the advance
+  `sub_831746E0` reaches it);
+- a new `start` comes: undone first, then copied. The game's own retry of `start` has written nothing in between. While
+  another commissioner's advance was heard from in the last 2 minutes, `start` is 409, and that game's `restore` does
+  nothing;
+- another member asks and the advancing game has been silent for 30 minutes. That game may only sleep, so its later
+  writes are 409 (`dead`) until it sends `start` or `restore` (what it does when an advance's request fails).
+
+Other members' saves during an advance are answered as usual and noted in `gmc_tick_writes` (not `member/`, which the
+snapshot does not hold). An undo does them again in order, each in a savepoint, with the mail ids they had the first
+time: a game may already name them. One that fails is logged and left out. Then the join mails are matched to the members
+waiting now. A snapshot without a `gmc_tick_run` row is from a server before 2026-12-21: how much was played since is not
+known, so it is never undone by itself, and the next `start` replaces it (logged).
+
+Log lines: `advance by <xuid> from day N`, `advance by <xuid> done`, `advance undone, <why>: restored to day N, a of b
+saves by other members done again`. `gmc: <name> is <xuid>` ties the numbers to names (once per connection).
+
+Checks: `gmc.advance_*` (harness `gmc_advance.rs`). The game's side of a 409 has not been run in the game.
 
 ### 1.9 Schedule (`schedule_route`)
 
@@ -404,7 +438,7 @@ state (0,0) := start of the current period from `info.tickStart*` (a new game wr
 `schedule/delete` clears; both (`clear_schedule`) also clear `gamestats`, which is keyed by game id alone: the new
 schedule's ids start at 0 again, and last season's results made its box scores "already in" (1.10); `schedule/update/game/<id>/status/<n>` sets a status; `schedule/add/game*` and
 `schedule/update/game` store games (the game sends a season's games with `gameId` 0 once a season starts: a game with
-the same `game_slot` keeps its id, new ids come after the highest). Sorted by (year, month, day, gameId).
+the same `game_slot` keeps its id, new ids come after the highest, those of the same request included). Sorted by (year, month, day, gameId).
 Both league services also accept an object containing a `schedule` array on the same add route.
 They assign IDs in input order and return the games in that order.
 
@@ -433,6 +467,7 @@ would empty the new season's tabs. The advance asks the same lists (`sub_82B7112
 - `player/<id>/info`: one `served_player`.
 - `player/<x>/add`: new players (playerId 0 / 65535 / -1) get the next free id below `NO_PLAYER` = 65535; reply
   `{"playerIds":[...]}` in the order sent (a new season's prospects; before this fix they were all stored as player 0).
+  The same body from the same player within `MAIL_REPEAT_SECONDS` gets the same ids: the game's retry made each twice.
 - `player/<id>/update`, `player/update/<x>`: `put_players` merges each section over the stored record. The game sends
   `p_overall`/`g_overall` as 0 (it computes them); the stored non-zero values are kept (`OVERALLS`).
 - `player/delete` (body `listPlayerId`), `player/contract/remaining/<years>/list` (`contract_remaining`, Upcoming Free
@@ -465,8 +500,8 @@ Service side:
   picks) is served when a team has none.
 - `player/rookies/<y>/promoterookies` (season end): `run_draft(db, league, y + 1 - 1900)`. It does nothing if no picks
   exist for the year or any has a player (`playerIndex >= 0`, i.e. already made). Without the game's order
-  (`draftOrder` has no year) `standings_order` numbers picks by season standings, worst first (points = 2 x wins +
-  OT/SO losses). Each pick (by `pickOverAll`) takes the first still-available player on its owner's draft list, else the
+  (`draftOrder` has no year) `standings_order` numbers picks by the standings of the season just played (`teamstats` years
+  count from 0: the 2016 draft follows season 0), worst first (points = 2 x wins + OT/SO losses). Each pick (by `pickOverAll`) takes the first still-available player on its owner's draft list, else the
   best left. Goalie limits: `DRAFT_GOALIES` = 1 per team per draft, `ORG_GOALIES` = 5 per organisation. A drafted player
   gets `proTeamID`/`draftTeam` = owner, `draftYear`, `draftRound`, `draftPosition`, `isDraftable` 0, `contStatus` 0, an
   entry deal of `ENTRY_LEVEL_SEASONS` = 3 at least `MIN_CONTRACT_UNITS`, `contCurr2Way` 1, `wiYearFirstSigned`; his
@@ -488,16 +523,20 @@ from Free Agents (player report 2026-12-18: 27 such players in one league). `fix
 `playerInterestRank/InTeam` for `NHL_TEAM_COUNT` = 30 teams, ...). `free_agent_kind`: `posType` 0 centre, 1 wing
 (`rightSideFlag` for RW), 2 defence, 3 goalie (`POS_TYPE`); `restrictedStatus` = the game's contract status (-1 UFA, 2-4
 RFA; `sub_82A8F938` labels -1 and 5 UFA). `fix_free_agent_kinds` corrects pools made before this (name
-`freeagentkinds`). Constants: `UNSIGNED` -1, `RESTRICTED` (2,3,4). Known gap: the ROLE column (section 6).
+`freeagentkinds`). Ages are those of the current season (`season_year`: state (13,0), else the league's day; they stayed
+at 2015). `freeagent/topranked/list` (the hub's Top Free Agents, read into 10 KB) is `{"freeagents": [{firstname,
+lastname, overallRtg}]}`, the best 20 signable. A custom roster's players without a team had contract status 0, which no
+list shows: they get -1 now, and existing leagues once (repair `unsigned`). Constants: `UNSIGNED` -1, `RESTRICTED` (2,3,4). Known gap: the ROLE column (section 6).
 
 ### 1.14 Trades and mail
 
 A trade is a `mailBoxItem` whose `metaData` lists traded items (player or pick). Types: `TRADE_REQUEST` `trade_request`,
-`TRADE_ACCEPTED` `trade_gm_accept`, `TRADE_DONE` `trade_accept`. `trades/add` (GM offer), `trades/cpu/add` (also
-`/cpu/user`, `/cpu/cpu`: accepted at once), `trades/<id>/accept|approve` (-> accepted). The advance posts
+`TRADE_ACCEPTED` `trade_gm_accept`, `TRADE_DONE` `trade_accept`. `trades/add` (GM offer), `trades/cpu/add` (accepted at once), `trades/<id>/accept|approve` (-> accepted). The advance posts
 `mailboxitem/processtick` with `trade_gm_accept` among `listString`; `process_mail` turns accepted trades into
-`trade_accept`, which the game lists and carries out itself. Contract offers need nothing server-side. `new_mail`
-assigns `mailBoxItemId` = highest + 1, the current time (`sent_now`, UTC, month/day zero-based), the asker's member
+`trade_accept`, which the game lists and carries out itself. Contract offers (`contractoffers`): `list` filters by `isQualifying` and the inclusive range `rejectAcceptStatusStart` /
+`End`; `delete` takes plain player ids, `{"contractoffers": [100, 101]}`, within the query's filters. `new_mail`
+assigns `mailBoxItemId` from a counter that only grows (`gmc_counters`, as for member ids: a deleted offer's id went to
+the next one, and an old accept or a new member got it), the current time (`sent_now`, UTC, month/day zero-based), the asker's member
 `id` as sender (the mailbox names a sender by member id, as in the game's own mail; a persona showed "Unknown User",
 rig 2026-12-12; older mail with a persona sender is still read as its sender) and `status` `unread`: the hub only fetches mail through `mailboxitem/list?status=unread&count=true`, and every
 trade mail the service stored had an empty status, so none ever showed (player report 2026-12-08: "Trades sent to
@@ -540,8 +579,31 @@ times, then said "This trade has failed" and "(error: connection)" (league servi
 `league request -> 200` lines). Every 6+ piece trade on production came three times; 5 pieces (~980 bytes) never
 did (player reports 2026-12-15..17). The answer now leaves out `metaData` when the whole would pass
 `MAIL_ANSWER_BYTES` (1000); the stored mail and the mailbox keep every piece. The same add from the same sender
-(type, recipient, `metaData`) within `MAIL_REPEAT_SECONDS` (30) answers the mail already held, so a retry is not a
+(type, recipient, `metaData`) within `MAIL_REPEAT_SECONDS` (60) answers the mail already held, so a retry is not a
 second offer.
+
+Trades with CPU teams (`metaData` pieces name the team they leave; body fields read from the game's code):
+- `trades/cpu/add` from a member: 403 unless his team is in it. When it takes from another GM's team it is an offer to
+  him (`trade_request`), not accepted.
+- `trades/cpu/user/add` (an advance; `senderId` the CPU team, `recipientId` the GM's team): an offer to that GM, stored
+  with sender -2, the game's own "no member" (`sub_83134D10` sends such a sender nothing), and his member id. A newer
+  offer of that CPU team to him replaces it. A team without a GM: accepted.
+- `trades/cpu/cpu/add`: accepted, sender and recipient -2. This one and `cpu/user` are the commissioner's only (403).
+
+`trades/<id>/accept|approve` needs an open offer or an accepted trade; one withdrawn, turned down or carried out is 404.
+A posted `trade_gm_accept` alone accepts an open offer to its poster with the same `metaData`; without one it is dropped.
+
+Offer sheets (`rfaoffer/add`, `metaData` `[{"offerteamid","playerid"}]`; the terms are the `rfas` records): two
+`rfa_offer_request` mails. One (`recipientType` `gm`) is the player's GM's, who matches it or not. The other (`commish`)
+is listed only to the commissioner's game during an advance, which settles it and deletes it (`sub_83171778` takes only
+`commish` ones); the GM's goes with it. Not yet run in the game: whether a Match is followed by a second "matched" mail.
+
+Deleting mail: one record serves everyone who sees it, so a delete hides it for that member (`gmc_mail_hidden`) and removes
+it once nobody is left who sees it. A waiver is removed only by the advance. A member may not delete mail he does not see
+(403). `member_mail` to one member is his and its sender's; to -1, everyone's.
+
+Lists the game reads whole into fixed buffers give the newest records that fit (`newest_that_fit`): news and awards
+102,400 bytes, transactions 307,200 (at most 500), mail 122,880.
 
 `replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id and creation time when missing or
 invalid.
@@ -588,7 +650,8 @@ and `role=player` returns one of those a team, its lowest member id: the League 
 `member/info` (own records, commissioner last), `member/<id>/info`, `member/<team>/join` (role `gm` if the persona was
 invited, else `pending` plus a join request mail to the commissioner,
 below), `member/<id>/approve`,
-`member/<id>/delete` (kick or leave; also drops the persona's invite, so a kicked player must ask again),
+`member/<id>/delete` (kick or leave; also drops the persona's invite, so a kicked player must ask again, and his open
+offers, claims and private mail),
 `member/<id>/team/<t>/update/role/<role>`,
 `member/<id>/team/<t>/isCpugame/<bool>/game(Started|Ended)/update` (id -1 = the asker). `recount` keeps `info.mbrs` =
 non-pending members. Approving, and removing or moving another member, is the commissioner's (1.1).
@@ -600,7 +663,7 @@ the asker, `recipientType` `commish`, `recipientId` the commissioner, `status` `
 fetches mail through `mailboxitem/list?status=unread&count=true`: an empty status never showed), `metaData` the team id as text (the mailbox reads
 it for "I would like to join and become the general manager of the %1s", popup 99). Only the commissioner lists it.
 Accept sends `member/<mailBoxItemId>/approve` (sub_8312C098): the asker becomes `gm` and the mail goes, whether or
-not someone already runs the team.
+not someone already runs the team. Sent again it does nothing (it was read as a member id and made the commissioner a GM).
 Decline deletes the mail (`mailboxitem/<id>/delete`), which also removes the waiting member. A pending member is not in My Leagues
 (`global/competition/list?memberOnly=true`) or `member/list`; he still counts as a league mate for invites.
 A request from before 0.32.9 was a pending member without a mail, so the commissioner never saw it (player report
@@ -615,6 +678,11 @@ and listed only the first member's `player` record, and then only he could be ki
 a row's member id from the member's `player` record and, without one, asks `member/-1/info` and offers nothing (3.3a).
 So the plain list keeps a `player` record for each member and only the `role=player` query returns one a team (rig
 2026-12-08: three players, two on Anaheim; Kick on both, and kicking the second went through).
+
+Replace Commissioner (`voting/becomecommissioner`): a GM with a team takes over when every commissioner has been away for
+`COMMISH_AWAY_DAYS` (7) or there is none; the old one becomes a GM. Otherwise nothing happens (200, logged with the
+reason). `gmc_seen` holds each member's last request (written at most hourly; counted from the update for older leagues).
+Leave League by the last member sends `delete`: the league is deleted; with other members left it is 403.
 
 Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_mates(a, b)` (same league; uses
 `reader`), `note_invite(sender, invitee, text)` (finds the sender's league named in the invite message, longest name,
@@ -1016,6 +1084,8 @@ game, in the decal's place.
 `ensure_ascii=False`) on the same `gmconnected.db`: either implementation opens a database the other wrote, with
 the `gmc_tick_info.at` migration and the stale-snapshot drop at startup. `mod.rs` holds the service (identity,
 bodies, the big-body lock, the template, the tunnel lookups), `routes.rs` the endpoints in Python's order,
+`advance.rs` the advance and stale rosters (Python `gmc_advance.py`), `mailbox.rs` whose mail is whose (Python
+`gmc_mailbox.py`),
 `rules.rs` the module-level functions (`served_roster`, `served_player`, `doc_key`, the draft class, Team
 Select), `store.rs` `Store` and `_Tx` (one lock, the parsed records of the 6 most recently used leagues, a
 reader connection for the tunnel).
@@ -1081,6 +1151,12 @@ other files, a commissioner's league vs another player's, and `/api/gmc/roster` 
 stranger refused, the place under `MAX_LEAGUES_EACH` freed, the commissioner's list, the 90-day cleanup (an advance
 counts, a new league stays), a database from before the column, the timer, and `/api/gmc/leagues` for a renamed
 account through the server.
+
+Harness checks on both servers (`rinkside-match-harness conformance --impl rust|python --only gmc`): `gmc_advance.rs`
+(an advance that crashes, is started over, goes silent, was left by an old server, two commissioners; stale rosters, long
+lists, repeated adds, later seasons) and `gmc_mail.rs` (deletes, ids, offers, CPU trades, offer sheets, contract offers,
+approve, Replace Commissioner, Leave League). Each file starts with the ways it could go wrong. Not covered by any rig:
+the same in the real game.
 
 ## 7. Gotchas and open problems
 

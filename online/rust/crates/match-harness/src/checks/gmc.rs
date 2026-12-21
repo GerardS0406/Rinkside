@@ -1734,7 +1734,7 @@ fn served(c: &Ctx) -> R {
     for (i, s) in slots.iter().enumerate() {
         r11[s.as_str()] = json!(ids11[i + 2]);
     }
-    let ids12: Vec<i64> = (0..23).collect();
+    let ids12: Vec<i64> = std::iter::once(0).chain(301..323).collect(); // no other team's players
     let mut r12 = json!({"numPlayers": 23, "teamId": 12, "pp1lw": 0, "pk4_2ld": 0});
     let mut pid = ids12.clone();
     pid.extend(std::iter::repeat_n(-1, 17));
@@ -1813,7 +1813,7 @@ fn served(c: &Ctx) -> R {
     ensure!(int(&s["pp1lw"]) != 0 && int(&s["pk4_2ld"]) != 0);
     let st: Vec<i64> = arr(&s["rosterStatus"]).iter().map(int).collect();
     eq!(st[0], 0);
-    eq!(sorted(ids12.iter().copied().filter(|p| st[*p as usize] == 1).collect()), sorted(lines));
+    eq!(sorted(ids12.iter().copied().enumerate().filter(|(n, _)| st[*n] == 1).map(|(_, p)| p).collect()), sorted(lines));
     // An injured player scratched is not put back.
     let s = roster(13)?;
     let lines: Vec<i64> = slots.iter().map(|k| int(&s[k.as_str()])).collect();

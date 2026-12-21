@@ -28,17 +28,17 @@ pub fn checks() -> Vec<Check> {
 
 pub const NOT_BLACK_BOX: &[(&str, &str)] = &[];
 
-struct League {
-    g: Gm,
-    l: i64,
-    u7: P,
-    u8: P,
-    u9: P,
-    m9: i64,
+pub(super) struct League {
+    pub(super) g: Gm,
+    pub(super) l: i64,
+    pub(super) u7: P,
+    pub(super) u8: P,
+    pub(super) u9: P,
+    pub(super) m9: i64,
 }
 
 /// Commissioner 7 runs team 0, GM 9 team 1, GM 8 team 2.
-fn league(c: &Ctx) -> R<League> {
+pub(super) fn league(c: &Ctx) -> R<League> {
     let g = Gm::start(c, &template())?;
     let u7 = g.user("user_7")?;
     let l = g.create(&u7, "L", 0)?;
@@ -48,20 +48,20 @@ fn league(c: &Ctx) -> R<League> {
     Ok(League { g, l, u7, u8, u9, m9 })
 }
 
-fn offer(to: i64, items: Value) -> Value {
+pub(super) fn offer(to: i64, items: Value) -> Value {
     json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_TRADE", "senderId": -1,
            "recipientType": "", "recipientId": to, "status": "", "metaData": items.to_string()})
 }
 
 impl League {
-    fn listed(&self, p: &P, kind: &str) -> R<Vec<i64>> {
+    pub(super) fn listed(&self, p: &P, kind: &str) -> R<Vec<i64>> {
         let v = self.g.lg(p, self.l, &format!("mailboxitem/list?mailBoxItemType={kind}"), None)?;
         Ok(arr(&v["mailBoxItem"]).iter().map(|m| int(&m["mailBoxItemId"])).collect())
     }
-    fn unread(&self, p: &P) -> R<i64> {
+    pub(super) fn unread(&self, p: &P) -> R<i64> {
         Ok(int(&self.g.lg(p, self.l, "mailboxitem/list?status=unread&count=true", None)?["number"]))
     }
-    fn status(&self, p: &P, rest: &str) -> R<u16> {
+    pub(super) fn status(&self, p: &P, rest: &str) -> R<u16> {
         Ok(self.g.lg_status(p, self.l, rest, None)?.0)
     }
 }
@@ -152,12 +152,12 @@ fn accept_copy(c: &Ctx) -> R {
     eq!(s.listed(u7, "trade_gm_accept")?, vec![tid]);
     s.g.lg(u7, s.l, "mailboxitem/processtick?endoftick=true", Some(json!({"listString": ["trade_gm_accept"]})))?;
     eq!(s.listed(u7, "trade_accept")?, vec![tid], "the advance carries the trade out once");
-    // a copy of no trade the service holds (a CPU trade, an old one) is kept
+    // a copy of no trade the service holds (one withdrawn or turned down) is nothing (gmc.trade_must_be_held)
     let other = json!([{"teamid": 2, "playerid": 21, "itemType": 1}, {"teamid": 1, "playerid": 11, "itemType": 1}]);
     let lone = json!({"mailBoxItemType": "trade_gm_accept", "locString": "trade_gm_accept", "senderType": "", "senderId": s.m9,
                       "recipientType": "", "recipientId": -1, "status": "unread", "metaData": other.to_string()});
     s.g.lg(u9, s.l, "mailboxitem/add", Some(json!({"mailBoxItem": [lone]})))?;
-    eq!(s.listed(u7, "trade_gm_accept")?.len(), 1, "kept");
+    eq!(s.listed(u7, "trade_gm_accept")?.len(), 0, "dropped");
     Ok(())
 }
 
