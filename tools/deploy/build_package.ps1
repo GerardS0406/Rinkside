@@ -23,16 +23,21 @@ foreach ($rid in "linux-arm64", "linux-x64") {
     if ($LASTEXITCODE) { throw "dotnet publish $rid failed" }
 }
 New-Item -ItemType Directory -Force (Join-Path $stage "matchserver") | Out-Null
-# Every module matchserver.py imports.
-Copy-Item online\matchserver\matchserver.py, online\matchserver\gmconnected.py, online\matchserver\telemetry.py,
-    online\matchserver\discordbot.py, online\matchserver\spectate.py, online\matchserver\ticklogs.py,
-    online\matchserver\namefilter.py, online\matchserver\tunnelsplit.py, online\matchserver\gmc_custom.py,
-    online\matchserver\gmc_roster.py, online\matchserver\gmc_overall.py (Join-Path $stage "matchserver")
+# Every module of the match server; its tests and rigs stay here.
+Get-ChildItem online\matchserver\*.py | Where-Object { $_.Name -notlike "test_*" -and $_.Name -notlike "*_rig.py" } |
+    Copy-Item -Destination (Join-Path $stage "matchserver")
 # GM Connected custom rosters (gmc_roster.py) build on the template tools and the roster tables' descriptions.
 Copy-Item tools\content\gmc_template.py, tools\content\gmc_template32.py, tools\content\roster_xbox.py, tools\content\data\nhlng-roster-meta.xml `
     (Join-Path $stage "matchserver")
+# A module left out would only show when the server starts (or at a roster upload): load them from the package alone.
+Push-Location (Join-Path $stage "matchserver")
+try {
+    python -B -c "import matchserver, gmconnected, gmc_custom, gmc_roster, discordbot, tunnelsplit, telemetry, ticklogs"
+    if ($LASTEXITCODE) { throw "the packaged match server does not load" }
+} finally { Pop-Location }
 if (Test-Path $GmcTemplate) { Copy-Item $GmcTemplate (Join-Path $stage "matchserver\gmc-template.json.gz") }
 else { Write-Warning "no GM Connected league template at $GmcTemplate - GM Connected will be off" }
+Copy-Item tools\deploy\backup_db.py $stage
 Copy-Item -Recurse online\matchserver\web (Join-Path $stage "matchserver\web")
 if (Test-Path $RosterPack) { Copy-Item $RosterPack (Join-Path $stage "latest.nhlpack") }
 else { Write-Warning "no roster pack at $RosterPack - the server will offer none" }
