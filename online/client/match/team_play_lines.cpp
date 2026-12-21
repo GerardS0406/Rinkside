@@ -233,8 +233,14 @@ void WatchBench(uint8_t* base) {
       } else if (++ticks == 300) {
         std::string ice;
         for (const int r : on) ice += fmt::format(" {}", r);
-        REXLOG_WARN("[lines] a human sat on the bench for 10 s of play: team {} entry {} roster {}, on the ice{}", team,
-                    entry, held, ice);
+        std::string box;  // team:roster, seconds left, counts toward the strength, place in the stack
+        for (int t = 0; t < 2; ++t)
+          for (int r = 0; r < 20; ++r)
+            if (const uint32_t p = Penalty(t, r); REX_LOAD_U8(p + 2))
+              box += fmt::format(" {}:{} {} s{}{}", t, r, REX_LOAD_U32(p + 4), REX_LOAD_U8(p + 1) ? "" : " (no strength)",
+                                 REX_LOAD_U8(p + 3) ? " (stacked)" : "");
+        REXLOG_WARN("[lines] a human sat on the bench for 10 s of play: team {} entry {} roster {}, on the ice{}; "
+                    "in the box:{}", team, entry, held, ice, box.empty() ? " nobody" : box);
       }
     }
   }
