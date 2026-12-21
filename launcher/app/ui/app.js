@@ -1178,9 +1178,10 @@
     hint("#selFps", "Limits offline rendering. Lower caps can reduce power use. Online play keeps its own timing.");
     hint("#vsyncSwitch", "Sync the picture to your display to reduce tearing. Turning this off may reduce input delay.");
     hint("#selDisplay", "Borderless fills the current desktop. Fullscreen opens the game in its own macOS Space.");
-    hint("#selSize", "On a 2× Retina display, 960 × 540 gives 1080p output and 1280 × 720 gives 1440p.");
+    setText($("#selSize").closest(".row").querySelector("b"), "Window size (points)");
+    hint("#selSize", "On a 2× Retina display, 640 × 360 gives a 720p window and 1280 × 720 gives a 1440p window. Render resolution stays the same.");
     hint("#selRender", "Choose how many pixels the game draws. 1440p draws four times as many as 720p and can lower frame rate.");
-    hint("#selUpscale", "MetalFX and Bilinear enlarge the picture to fit. Off centers it at native size with borders if needed.");
+    hint("#selUpscale", "System fit lets macOS enlarge the picture. Bilinear and MetalFX use the GPU at display resolution. MetalFX can lower FPS. 1:1 leaves borders in larger windows.");
     for (const id of ["#selAniso", "#selAa", "#shadowSwitch"]) {
       show($(id).closest(".row"), false);
     }

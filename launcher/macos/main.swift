@@ -394,6 +394,7 @@ do {
     // wake the guest mixer in bursts and can return silent intro blocks
     // even when the output queue is full.
     let defaults = ["SDL_AUDIO_DEVICE_SAMPLE_FRAMES": "256",
+                    "XE_METAL_UPSCALING": "system",
                     "RINKSIDE_METAL_SHADER_DIR": game.appendingPathComponent("_compiled/shaders").path,
                     "SDL_VIDEO_MAC_FULLSCREEN_SPACES": display == "1" ? "0" : "1",
                     // Two guest refresh ticks per replay frame at 60 fps.

@@ -147,11 +147,17 @@ app directly still uses its own defaults.
 | Frame rate | Mac default preserves the original Mac timing. Offline play also supports 30, 60, 90, 120, 144, 165 and 240 FPS caps, plus Uncapped. Online and Direct Play retain their own timing. |
 | V-Sync | Synchronizes Metal presentation with the display. Enabled by default, independent of the guest clock and frame cap. |
 | Display | Windowed is resizable. Borderless fills the current desktop. Fullscreen opens a macOS Space and is the default. |
-| Window size | Sets the initial size in points. A 2× Retina display gives 1920 × 1080 pixels at 960 × 540 points or 2560 × 1440 pixels at 1280 × 720 points. |
+| Window size | Sets the initial size in points. On a 2× Retina display, 640 × 360 points gives a 1280 × 720 window. At 1280 × 720 points the window has 2560 × 1440 pixels. Resizing leaves the render resolution unchanged. |
 | Render resolution | 720p by default or 1440p with a 2× draw scale on both axes. Higher resolution increases memory and GPU load. The PC 1.5× Vulkan path for rendering at exactly 1080p is unavailable on Metal. |
-| Upscaling | MetalFX Spatial (default) or Bilinear fills the available area while preserving aspect ratio. Off centers the picture at native size on larger displays. Smaller windows shrink it to fit. |
+| Upscaling | System fit (default) lets macOS scale the finished frame. Bilinear and MetalFX Spatial draw into a full display resolution buffer. MetalFX adds a sharpening and scaling pass that can lower FPS. 1:1 centers the original pixels in larger windows. All modes shrink the image to fit smaller windows. |
 
-For pixel-for-pixel 1440p, select **1440p** and **Off (native size)** on
+For higher frame rates, start with **720p** and **System fit**. Metal
+draws the picture and any letterboxing into a buffer sized for the render
+resolution. Core Animation scales that buffer to the window. A taller screen
+keeps narrow bars above and below the 16:9 picture. Previously saved choices
+stay in effect, including **Off (native size)**, now labeled **1:1 (borders)**.
+
+For pixel-for-pixel 1440p, select **1440p** and **1:1 (borders)** on
 a display with at least 2560 × 1440 available pixels. A 1080p window with
 the same settings downsamples the higher-resolution image. Source textures
 and UI artwork keep their original detail.
@@ -434,8 +440,9 @@ isolated profile. To check another installation or app, pass `--game` or `--app`
 The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.
 
 Run `python3 tools/e2e/macos_graphics.py` with the same optional paths for
-three isolated offline boots. It checks the render target, Metal presentation
-options and submitted frame caps, including 1440p with enlargement disabled.
+five isolated offline boots. It checks system fit in a window and fullscreen,
+the render target, Metal presentation options and submitted frame caps,
+including 1440p with enlargement disabled.
 The logs in `out/evidence/` record the draw scale and final output size.
 Check desktop and Space transitions visually and play through puck drop to
 measure gameplay separately from startup.

@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 // Window dimensions are in macOS points. Render size is independent.
 pub const FPS_CAPS: [i32; 9] = [0, 30, 60, 90, 120, 144, 165, 240, -1];
 pub const WINDOW_SIZES: [(i32, i32); 5] = [(640, 360), (800, 450), (960, 540), (1120, 630), (1280, 720)];
-pub const EFFECTS: [&str; 3] = ["metalfx", "bilinear", "off"];
+pub const EFFECTS: [&str; 4] = ["system", "bilinear", "metalfx", "off"];
 
 pub struct Graphics {
     pub display: i32,

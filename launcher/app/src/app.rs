@@ -50,7 +50,7 @@ const PAD_BUTTONS: [&str; 16] = [
 #[cfg(target_os = "macos")]
 use rinkside_core::macos::{Graphics, EFFECTS, FPS_CAPS, WINDOW_SIZES};
 #[cfg(target_os = "macos")]
-const EFFECT_NAMES: [&str; 3] = ["MetalFX Spatial", "Bilinear", "Off (native size)"];
+const EFFECT_NAMES: [&str; 4] = ["System fit (fast)", "Bilinear", "MetalFX Spatial", "1:1 (borders)"];
 
 // Frame rate (shared/performance/frame_pacing.cpp): 0 = the game's own 30/60, -1 = uncapped.
 #[cfg(not(target_os = "macos"))]

@@ -13,16 +13,20 @@ SWAP = re.compile(r"^\S+ (\d+):(\d+):(\d+\.\d+) .*IssueSwap #(\d+) ", re.MULTILI
 
 
 def run(app, game, work, mode, fps, sync, scaling, scale):
-    # Use enlarged windows to exercise both scalers on Retina displays.
+    # Reproduce a 1280 x 720 point window on a Retina display.
     (work / "user").mkdir(parents=True)
     (work / "user/language.txt").write_text("0\n")
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("NHL_", "RINKSIDE_", "REX_", "XE_METAL_"))}
     env.update(RINKSIDE_GAME=str(game), RINKSIDE_PROFILE=str(work), NHL_VPAD_STDIN="1",
-               RINKSIDE_DISPLAY_MODE=str(mode), RINKSIDE_WINDOW_WIDTH="960",
+               RINKSIDE_DISPLAY_MODE=str(mode), RINKSIDE_WINDOW_WIDTH="1280",
                RINKSIDE_FPS_CAP=str(fps), XE_METAL_DISPLAY_SYNC=str(int(sync)),
-               XE_METAL_UPSCALING=scaling, REX_GPU_RESOLUTION_SCALE_X=str(scale),
+               REX_GPU_RESOLUTION_SCALE_X=str(scale),
                REX_GPU_RESOLUTION_SCALE_Y=str(scale))
+    if scaling is None:
+        scaling = "system"  # Verify Finder launches use system fit by default.
+    else:
+        env["XE_METAL_UPSCALING"] = scaling
     log = work / "boot.log"
     with log.open("wb") as out, subprocess.Popen(
         [app / "Contents/MacOS/RinkSide"], cwd=work, env=env, stdin=subprocess.PIPE,
@@ -55,6 +59,18 @@ def run(app, game, work, mode, fps, sync, scaling, scale):
             raise RuntimeError(f"Missing {marker} in {log}")
     if "Metal GPU FAULT" in report or (scaling != "metalfx" and "MetalFX spatial scaling" in report):
         raise RuntimeError(f"Unexpected Metal output, see {log}")
+    if scaling == "system":
+        fits = re.findall(r"system fit drawable (\d+)x(\d+) for (\d+)x(\d+)", report)
+        if not fits:
+            raise RuntimeError(f"Missing system fit dimensions in {log}")
+        for fit in fits:
+            w, h, screen_w, screen_h = map(int, fit)
+            ratio = min(1, max(1280 * scale / screen_w, 720 * scale / screen_h))
+            if abs(w - screen_w * ratio) > 0.51 or abs(h - screen_h * ratio) > 0.51:
+                raise RuntimeError(f"Unexpected system fit {fit} in {log}")
+        if screen_w >= 1280 * scale and screen_h >= 720 * scale:
+            if f"guest output {size} painted with bilinear to {size}" not in report:
+                raise RuntimeError(f"Expected a native-size pass in {log}")
     if scaling == "off":
         for w, h in re.findall(r"guest output " + size + r" painted .* to (\d+)x(\d+)", report):
             if int(w) > 1280 * scale or int(h) > 720 * scale:
@@ -79,7 +95,9 @@ if __name__ == "__main__":
     work = Path(tempfile.mkdtemp(prefix="graphics-", dir=root))
     print("Disposable profiles and logs in", work, flush=True)
     for name, mode, fps, sync, scaling, scale in [
-        ("windowed", 0, 90, False, "bilinear", 1),
+        ("windowed", 0, 90, False, None, 1),
+        ("fullscreen-fit", 2, 90, True, "system", 1),
+        ("bilinear", 0, 60, True, "bilinear", 1),
         ("borderless", 1, 60, True, "metalfx", 1),
         ("fullscreen", 2, 30, False, "off", 2),
     ]:
