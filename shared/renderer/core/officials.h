@@ -1,5 +1,4 @@
-// Presentation only. The game's single official owns every whistle and puck
-// release.
+// Presentation only. The game owns every call and puck release.
 #pragma once
 
 #include <algorithm>
@@ -13,7 +12,8 @@ struct Point {
   Point operator+(Point p) const { return {x + p.x, z + p.z}; }
   Point operator-(Point p) const { return {x - p.x, z - p.z}; }
   Point operator*(float k) const { return {x * k, z * k}; }
-  float length() const { return std::sqrt(x * x + z * z); }
+  float dot(Point p) const { return x * p.x + z * p.z; }
+  float length() const { return std::sqrt(dot(*this)); }
   Point limit(float max) const {
     const float d = length();
     return d > max ? *this * (max / d) : *this;
@@ -22,8 +22,10 @@ struct Point {
 
 struct Traffic {
   Point pos, ahead;
-  int team;
-  bool goalie;
+};
+
+struct Zone {
+  bool entered = false, offside = false;
 };
 
 struct Scene {
@@ -31,56 +33,124 @@ struct Scene {
   Point puck, ahead, native;
   Traffic traffic[14];
   int count = 0;
+  Zone zones[2];
+  bool penalty = false;
 };
+
+// Clip to the boards, including their rounded corners.
+inline Point rink(Point p) {
+  p.z = std::clamp(p.z, -28.35f, 28.35f);
+  const float corner = std::max(0.f, std::abs(p.z) - 21.95f);
+  const float edge = 4.42f + std::sqrt(7.92f * 7.92f - corner * corner);
+  return {std::clamp(p.x, -edge, edge), p.z};
+}
 
 struct Skater {
   Point pos, velocity;
-  float heading = 0, wave = 0, raised = 0;
+  float heading = 0, look = 0, wave = 0, raised = 0, stride = 0;
 
-  void move(Point target, Point puck, float dt, bool reset, bool hurry = false) {
+  // Score swept paths in the moving player's frame. Try braking and the
+  // boards first, then a short inside detour. Never push players or the puck.
+  Point steer(const Scene& s, Point desired, float side, float dt) const {
+    constexpr float horizon = .46f;
+    auto risk = [&](Point v) {
+      const Point end = rink(pos + (velocity * .12f + v * (horizon - .12f)));
+      float cost = 0;
+      for (int j = 0; j < s.count; ++j) {
+        const auto& t = s.traffic[j];
+        const Point gap = pos - t.pos;
+        if (gap.dot(gap) > 121.f) continue;
+        const Point rel = end - pos - (t.ahead - t.pos) * (horizon * 30.f / 8.f);
+        const float time = std::clamp(-gap.dot(rel) / std::max(.0001f, rel.dot(rel)), dt / horizon, 1.f);
+        const float room = (gap + rel * time).length();
+        const float overlap = std::max(0.f, 1.55f - room);
+        cost += overlap * overlap * 120.f + std::max(0.f, 1.f - room) * 450.f;
+      }
+      return cost;
+    };
+    Point best = desired;
+    float score = risk(desired);
+    if (score == 0) return best;
+    auto try_path = [&](Point v) {
+      const Point change = desired - v, turn = velocity - v;
+      const float cost = risk(v) + .34f * change.dot(change) + .13f * turn.dot(turn);
+      if (cost < score) {
+        score = cost;
+        best = v;
+      }
+    };
+    try_path({});
+    for (float x : {4.f, 0.f, -3.5f}) {
+      for (float z : {desired.z, 0.f, 4.f, -4.f}) try_path(Point{x * side, z}.limit(7.f));
+    }
+    return best;
+  }
+
+  // A skater can cut into our lane after we started braking. Remove the
+  // closing component of the step and slide along the outside of the player.
+  Point slide(const Scene& s, Point next, float dt) const {
+    for (int j = 0; j < s.count; ++j) {
+      const auto& t = s.traffic[j];
+      const Point gap = pos - t.pos;
+      if (gap.dot(gap) > 9.f) continue;
+      const Point normal = gap * (1.f / std::max(.001f, gap.length()));
+      const Point future = t.pos + (t.ahead - t.pos) * (dt * 30.f / 8.f);
+      const float closing = .94f - (next - future).dot(normal);
+      if (closing > 0) next = rink(next + normal * std::min(4.f * dt, closing));
+    }
+    return pos + (next - pos).limit(8.5f * dt);
+  }
+
+  void move(const Scene& s, Point target, float side, float dt, bool reset, bool hustle, bool signal) {
     if (reset) {
       pos = target;
       velocity = {};
+      stride = 0;
     } else {
-      const Point desired = ((target - pos) * (hurry ? 5.f : 3.f)).limit(hurry ? 8.5f : 7.2f);
-      velocity = velocity + (desired - velocity).limit((hurry ? 23.f : 14.f) * dt);
-      pos = pos + velocity * dt;
+      Point desired = ((rink(target) - pos) * 2.6f).limit(hustle ? 8.f : 6.6f);
+      if (signal) desired = {};
+      const Point path = steer(s, desired, side, dt);
+      const bool evade = (path - desired).length() > .1f;
+      const Point step = velocity + (path - velocity).limit(dt * (evade ? 26.f : hustle ? 18.f : 13.f));
+      const Point next = slide(s, rink(pos + step * dt), dt);
+      velocity = (next - pos) * (1.f / dt);
+      pos = next;
+      const float speed = velocity.length();
+      stride += dt * std::min(7.2f, speed * 1.35f);
     }
-    const Point look = puck - pos;
-    const float turn = std::remainder(std::atan2(look.x, look.z) - heading, 6.2831853f);
-    heading += reset ? turn : std::clamp(turn, -4.f * dt, 4.f * dt);
+    Point gaze = s.puck - pos;
+    const float speed = velocity.length();
+    if (speed > 1.2f && !signal) {
+      // Follow the skating lane with the hips. Keep watching play when
+      // backing out, and hold the view across the line while signalling.
+      const Point travel = velocity * (velocity.dot({std::sin(heading), std::cos(heading)}) < 0 ? -1.f : 1.f);
+      const float w = std::min(.88f, (speed - 1.2f) * .45f);
+      gaze = gaze.limit(1.f) * (1.f - w) + travel.limit(1.f) * w;
+    } else if (signal) {
+      gaze = {-side, 0};
+    }
+    const float turn = std::remainder(std::atan2(gaze.x, gaze.z) - heading, 6.2831853f);
+    const float rate = signal ? 1.25f : 3.6f;
+    heading += reset ? turn : std::clamp(turn, -rate * dt, rate * dt);
+    const Point puck = s.puck - pos;
+    const float yaw = std::remainder(std::atan2(puck.x, puck.z) - heading, 6.2831853f);
+    look += std::clamp(std::clamp(yaw, -.95f, .95f) - look, -dt * 4.f, dt * 4.f);
   }
 };
 
-// Visual signals only. Infer the entry from skater and puck crossings, with
-// room for a trailing skate. A tag-up clears the raised arm into a washout.
 struct BlueLine {
   bool inside = false, delayed = false;
   float remaining = 0;
 
-  void update(const Scene& s, Skater& skater, int attacking, float end, float dt, bool reset) {
-    const float depth = end * s.puck.z;
-    if (reset || s.phase != 4) {
-      inside = depth > 7.62f;
-      delayed = false;
+  void update(Zone zone, Skater& skater, float dt, bool reset) {
+    // A warning before the puck crosses isn't yet a delayed offside.
+    const bool raise = zone.entered && zone.offside;
+    if (reset || raise)
       remaining = 0;
-    } else {
-      bool early = false;
-      for (int j = 0; j < s.count; ++j) {
-        const auto& t = s.traffic[j];
-        if (t.team == attacking && !t.goalie && t.pos.z * end > 8.25f) early = true;
-      }
-      if (depth < 7.35f) {
-        inside = delayed = false;
-      } else if (!inside && depth > 7.8f) {
-        inside = true;
-        delayed = early;
-        remaining = early ? 0.f : .95f;
-      } else if (delayed && !early) {
-        delayed = false;
-        remaining = .95f;
-      }
-    }
+    else if (delayed || (zone.entered && !inside))
+      remaining = 1.2f;
+    inside = zone.entered;
+    delayed = !reset && raise;
     remaining = std::max(0.f, remaining - dt);
     const float wave = std::min(1.f, remaining * 4.f);
     skater.wave += std::clamp(wave - skater.wave, -dt * 5.f, dt * 5.f);
@@ -91,14 +161,15 @@ struct BlueLine {
 struct Formation {
   Skater skaters[4];  // Referees, then linesmen. Index parity selects the end.
   int dropper = 0;
-  bool at_dot = false, rotate = false;
+  bool at_dot = false, centre = false, holding = false;
 };
 
 struct Crew : Formation {
   uint32_t last = 0, period = ~0u, release = 0;
   bool live = false, draw = false, opening = true;
   float wall = -1.f;  // Wall of the negative-end linesman. The other pair mirrors it.
-  int home_end = 1;
+  float stoppage = 0;
+  int exit[2]{};
   BlueLine lines[2];
 
   void update(const Scene& s) {
@@ -107,15 +178,14 @@ struct Crew : Formation {
     draw = s.phase == 3;
     if (start) opening = (period != ~0u && s.period != period) || s.seconds == 1200;
     if (setup) {
-      const bool centre = std::abs(s.puck.z) < 3.f;
+      centre = std::abs(s.puck.z) < 3.f;
       const bool opener = opening && s.period < 3 && centre;
-      dropper = opener ? 0 : (s.puck.z > 1.f || (centre && s.native.x < 0) ? 3 : 2);
+      dropper = opener ? 0 : (centre ? (wall > 0 ? 2 : 3) : (s.puck.z > 0 ? 3 : 2));
       // At centre the benches are at +X. Put the dropping referee on
       // that side, facing the other ref at the penalty box on -X.
-      rotate = opener && s.native.x < 0;
       if (opener)
         wall = -1.f;
-      else if (std::abs(s.puck.x) > 2.f)
+      else if (!centre && std::abs(s.puck.x) > 2.f)
         wall = (s.puck.x < 0 ? -1.f : 1.f) * (dropper == 2 ? 1.f : -1.f);
     }
     if (s.phase == 4 && !live) {
@@ -123,74 +193,70 @@ struct Crew : Formation {
       opening = false;
     }
     live = s.phase == 4;
+    holding = draw;
     at_dot = draw || (live && s.tick - release < 12);
-    const float dt = std::min(s.tick - last, 4u) / 30.f;
+    const float dt = std::clamp(s.tick - last, 1u, 4u) / 30.f;
     last = s.tick;
     period = s.period;
-    for (int j = 0; j < s.count; ++j) {
-      const auto& t = s.traffic[j];
-      if (t.goalie && std::abs(t.pos.z) > 17.f) home_end = (t.pos.z > 0 ? 1 : -1) * (t.team == 0 ? 1 : -1);
-    }
+    if (live || draw) stoppage = 0;
+    if (!draw && !live && !stoppage && std::abs(s.puck.z) > 8.f) stoppage = s.puck.z < 0 ? -1.f : 1.f;
     for (int i = 0; i < 4; ++i) {
       auto& skater = skaters[i];
       const float end = i % 2 ? 1.f : -1.f;
       const bool line = i >= 2;
       const float side = wall * (i % 2 ? -1.f : 1.f) * (line ? 1.f : -1.f);
-      if (line) lines[i - 2].update(s, skater, home_end == end ? 1 : 0, end, dt, setup);
+      if (line)
+        lines[i - 2].update(s.zones[i - 2], skater, dt, setup || !live);
+      else
+        skater.raised += std::clamp(float(live && s.penalty) - skater.raised, -dt * 5.f, dt * 5.f);
       if (i == dropper && at_dot) {
-        skater.move(rotate ? s.native * -1.f : s.native, s.puck, dt, true);
+        skater.move(s, centre && s.native.x < 0 ? s.native * -1.f : s.native, side, dt, true, false, false);
         continue;
       }
       const float depth = s.puck.z * end;
       Point target;
-      bool hurry = false;
-      const bool retreat = line && i == dropper && live && s.tick - release < 26 && skater.pos.z * end > 12;
-      if (line) {
-        // Stay on the neutral side once play has entered. After a draw
-        // back out to the nearest wall before tracking up to the line.
-        target = {side * 11.75f, end * (depth > 7.62f ? 6.85f : 7.35f)};
-        if (retreat) target.z = end * 15.f;
+      bool hustle = false, hold = false;
+      if (line && stoppage) {
+        // Approach along separate lanes, then stay to either side of the
+        // crease.
+        const float lane = skater.pos.z * stoppage < 15.f ? 7.f : 3.8f;
+        target = {side * lane, stoppage * (end == stoppage ? 25.5f : 23.8f)};
+        hustle = true;
+      } else if (line) {
+        const bool retreat = i == dropper && live && s.tick - release < 26 && skater.pos.z * end > 12;
+        target = {side * 11.85f, end * (retreat ? 15.f : 6.95f)};
+        const bool at_line = std::abs(skater.pos.z - target.z) < .65f && side * skater.pos.x > 10.5f;
+        hold = at_line && (skater.wave > .01f || skater.raised > .01f);
+        if (!hold && !draw && !retreat && (s.ahead - target).length() < 2.5f) {
+          target = {side * 12.25f, end * 5.25f};
+        }
       } else if (draw && dropper == 0) {
         target = {-11.65f, 0.f};
       } else {
+        // Keep a quiet lane along the wall. When a cycle comes down this
+        // side, commit to one exit until play clears instead of reversing
+        // every time the puck crosses the goal line.
         const float lead = std::clamp((depth - 9.f) / 12.f, 0.f, 1.f);
-        target = {side * (10.9f - 2.f * lead), end * std::clamp(11.f + .92f * depth, -2.f, 26.75f)};
-        // Leave the corner before the puck arrives. Escape up the boards
-        // if the puck is low, or tuck below the goal line on a high cycle.
-        if (depth > 12.f && (s.puck.x * side > 3.5f || s.ahead.x * side > 4.f)) {
-          if (std::max(depth, s.ahead.z * end) > 23.f) {
-            target = {side * 11.85f, end * std::clamp(depth - 7.f, 14.f, 20.f)};
-          } else {
-            target = {side * 7.3f, end * 28.15f};
-          }
-          hurry = true;
+        target = {side * (11.45f - 2.7f * lead), end * std::clamp(11.f + .92f * depth, -2.f, 26.75f)};
+        if (!live || depth < 10.f || (s.puck.x * side < 2.f && s.ahead.x * side < 2.f))
+          exit[i] = 0;
+        else if (!exit[i] && depth > 12.f && (s.puck.x * side > 4.f || s.ahead.x * side > 4.f))
+          exit[i] = skater.pos.z * end > std::max(depth, s.ahead.z * end) + 1.f ? 1 : -1;
+        if (exit[i] == 1)
+          target = {side * 7.4f, end * 28.1f};
+        else if (exit[i] == -1)
+          target = {side * 12.1f, end * std::clamp(depth - 6.f, 10.f, 20.f)};
+        if (live && ((s.ahead - skater.pos).length() < 4.f || (s.puck - target).length() < 3.f)) {
+          target.x = side * 12.25f;
+          const float away = skater.pos.z < s.ahead.z ? -1.f : 1.f;
+          target.z = skater.pos.z + away * 3.f;
         }
+        if (live && (target - skater.pos).length() < .6f) target = skater.pos;
+        if (stoppage) target = skater.pos;
+        const auto& linesman = skaters[i == 0 ? 3 : 2];
+        if (live && (target - linesman.pos).length() < 1.9f) target.x = side * 9.6f;
       }
-      auto avoid = [&](Point obstacle, float radius) {
-        const Point gap = target - obstacle;
-        if (std::abs(gap.x) > radius || std::abs(gap.z) > radius) return;
-        const float push = radius - gap.length();
-        if (push > 0) {
-          target.x += side * push * .4f;
-          target.z += (gap.z < 0 ? -1.f : 1.f) * push;
-          hurry = true;
-        }
-      };
-      if (!draw) {
-        avoid(s.puck, line ? 3.f : 4.2f);
-        avoid(s.ahead, line ? 3.f : 4.8f);
-        for (int j = 0; j < s.count; ++j) avoid(s.traffic[j].ahead, 2.7f);
-      }
-      if (line) {
-        avoid(skaters[i == 2 ? 1 : 0].pos, 2.4f);
-        target.z = end * std::clamp(end * target.z, 4.8f, retreat ? 15.f : depth > 7.62f ? 7.1f : 8.8f);
-      }
-      target.x = std::clamp(target.x, -12.25f, 12.25f);
-      target.z = std::clamp(target.z, -28.35f, 28.35f);
-      skater.move(target, s.puck, dt, setup, hurry);
-      const float corner = std::max(0.f, std::abs(skater.pos.z) - 21.95f);
-      const float edge = 4.42f + std::sqrt(std::max(0.f, 7.92f * 7.92f - corner * corner));
-      skater.pos.x = std::clamp(skater.pos.x, -edge, edge);
+      skater.move(s, target, side, dt, setup, hustle, hold);
     }
   }
 };

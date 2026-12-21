@@ -13,6 +13,7 @@
 //                           and so does every later period's: the match runs out within seconds (a tie
 //                           still goes to overtime and a shootout: score first).
 //   log                     the puck's and both goalies' positions (RE aid).
+//   reentry                 send the puck back across the home attacking blue line (try tick 165).
 // Everything happens on the sim thread at a fixed tick, so the copies of an online match, which must
 // all set the same NHL_TEST_EVENTS, stay in lockstep. Rigs only.
 //

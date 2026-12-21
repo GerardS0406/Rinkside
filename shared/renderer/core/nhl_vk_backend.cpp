@@ -34,6 +34,7 @@
 #include <array>
 #include <rex/graphics/pipeline/texture/util.h>
 #include "online/client/match/match_rules.h"
+#include "shared/gameplay/skater_state.h"
 #include "shared/renderer/core/officials.h"
 #include "shared/renderer/core/officials_vk.inl"
 

@@ -28,7 +28,7 @@ constexpr uint32_t kClockLeft = kGameState + 426;
 // The rink's length runs along z: the goalies stand at z = +-26.4, the goal lines are at +-27.1 m.
 constexpr float kGoalLine = 27.13f;
 
-enum class Op { kGoalHome, kGoalAway, kEnd, kLog };
+enum class Op { kGoalHome, kGoalAway, kEnd, kLog, kReentry };
 struct Event {
   uint32_t tick;
   Op op;
@@ -52,6 +52,7 @@ std::vector<Event> Parse() {
     else if (op == "goal:away") v.push_back({tick, Op::kGoalAway});
     else if (op == "end") v.push_back({tick, Op::kEnd});
     else if (op == "log") v.push_back({tick, Op::kLog});
+    else if (op == "reentry") v.push_back({tick, Op::kReentry});
     else REXLOG_WARN("[test-events] unknown op '{}'", op);
   }
   if (!v.empty()) REXLOG_INFO("[test-events] {} event(s) from NHL_TEST_EVENTS={}", v.size(), s);
@@ -94,14 +95,17 @@ void LogPositions(uint8_t* base, uint32_t tick) {
 // goalie stands at), 0.6 m off centre beside him and 0.4 m up, moving into the net at 20 m/s, so the
 // next physics step carries it over the line and the game's own goal check counts it (a puck put
 // already over the line is not a goal: the check looks for the crossing).
-bool PlaceGoal(uint8_t* base, int team) {
+bool PlaceShot(uint8_t* base, int team, bool reentry = false) {
   const uint32_t puck_body = Body(base, REX_LOAD_U32(kPuck));
   float g[3];
   if (!puck_body || !Pos(base, REX_LOAD_U32(kObjects + 4 * (team == 0 ? 38 : 18)), g)) return false;
   const float sign = g[2] < 0 ? -1.0f : 1.0f;
   const uint32_t pos = puck_body + nhl::trajectory::kPosition, prev = puck_body + 0x40,
                  vel = puck_body + nhl::trajectory::kVelocity;
-  const float x = g[0] > 0 ? -0.6f : 0.6f, z = sign * (kGoalLine - 0.25f);
+  // A re-entry starts just outside the blue line with attackers still deep.
+  // Let the rules engine decide the warning, whistle and tag-up normally.
+  const float x = reentry ? 9.f : (g[0] > 0 ? -0.6f : 0.6f);
+  const float z = sign * (reentry ? 6.f : kGoalLine - 0.25f);
   SetF(base, prev + 0, x);
   SetF(base, prev + 4, 0.4f);
   SetF(base, prev + 8, z - sign * 0.3f);
@@ -110,7 +114,7 @@ bool PlaceGoal(uint8_t* base, int team) {
   SetF(base, pos + 8, z);
   SetF(base, vel + 0, 0.0f);
   SetF(base, vel + 4, 0.0f);
-  SetF(base, vel + 8, sign * 20.0f);
+  SetF(base, vel + 8, sign * (reentry ? .8f : 20.f));
   return true;
 }
 
@@ -141,6 +145,12 @@ void AfterATick(PPCContext& ctx, uint8_t* base) {
   if (g_period_cap > 0 && int16_t(REX_LOAD_U16(kClockLeft)) > g_period_cap) REX_STORE_U16(kClockLeft, uint16_t(g_period_cap));
   while (next < events.size() && tick >= events[next].tick) {
     const Event& e = events[next];
+    if (e.op == Op::kReentry) {
+      if (!live) break;
+      if (PlaceShot(base, 0, true)) REXLOG_INFO("[test-events] tick {}: home zone re-entry", tick);
+      ++next;
+      continue;
+    }
     if (e.op == Op::kLog) {
       LogPositions(base, tick);
       ++next;
@@ -174,7 +184,7 @@ void AfterATick(PPCContext& ctx, uint8_t* base) {
     }
     // One shot every 20 ticks (the shot needs a few ticks to cross and be counted).
     if ((tries - 1) % 20 != 0) break;
-    if (!PlaceGoal(base, team)) REXLOG_WARN("[test-events] tick {}: no puck or goalie to place a goal", tick);
+    if (!PlaceShot(base, team)) REXLOG_WARN("[test-events] tick {}: no puck or goalie to place a goal", tick);
     break;
   }
 }
