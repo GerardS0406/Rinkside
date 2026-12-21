@@ -1537,6 +1537,8 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
         {"Coaches", "The coaches behind the benches.", nhl::perf::kHideCoaches, true},
         {"Camera flashes", "Photo flashes in the stands.", nhl::perf::kHideCrowdFlashes, false},
         {"Particles", "Ice spray from skates and other particle effects.", nhl::perf::kHideParticles, false},
+        {"Four officials", "Show two referees and two linesmen. Turn off for one referee. Only your view changes, even online.",
+         nhl::perf::kHideExtraOfficials, false},
     };
     for (const auto& item : kItems) {
       const uint32_t hidden = nhl::perf::GetHidden();

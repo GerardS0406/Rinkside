@@ -171,53 +171,167 @@ Bytes WithScoreMark(const Bytes &original, bool shootout) {
   return FinishScript(file, at, a);
 }
 
+// The two Classic movies use aligned absolute string pointers in the
+// inserted actions. Keep every edit inside the original instruction range.
+struct ScoreActions : Asm {
+  explicit ScoreActions(size_t at) : Asm(at), start(at) {}
+  size_t start;
+
+  void Push(uint32_t offset) {
+    (*this)({0xa1});
+    Align();
+    (*this)({uint8_t(offset >> 24), uint8_t(offset >> 16),
+             uint8_t(offset >> 8), uint8_t(offset)});
+  }
+  void Member(uint32_t key) {
+    Push(key);
+    (*this)({K::kGetMember});
+  }
+  void WriteTo(Bytes &data, size_t end) {
+    const auto resume = Label();
+    Branch(K::kJump, resume);
+    BindAt(resume, end - start);
+    const auto patch = Finish(end - start);
+    std::copy(patch.begin(), patch.end(), data.begin() + start);
+  }
+};
+
+// Both clocks already split MESSAGE on " - " and require at least three
+// fields. "ANA Goal - A. NAME - PP:  B. HELPER - 3:07" has four. Rejoin the
+// middle pair before splitting at ':' and put the time back in parts[2].
+// Keep the existing team checks, unassisted fallback, and text fitting.
+void GoalMessage(Bytes &data, size_t start, size_t end, uint32_t clip,
+                 uint32_t players) {
+  ScoreActions a(start);
+  a.Push(clip);
+  a({0x1c, K::kDup, K::kDup}); // clip for the two assignments and parts
+  a.Member(0x1d70c); // parts
+  a.Store(0); // scratch in both functions, before update's category switch
+  a.Push(0x1d728); // prefix
+  a({0xb9, 0, 0x59, K::kGetMember, K::kSetMember}); // parts[0]
+  a.Push(players);
+  a.Push(0x1d3b0); // ":"
+  a({0x5a, 0xb9, 0, 0x5a, K::kGetMember}); // one argument, parts[1]
+  const auto split = a.Label();
+  a({0xb9, 0});
+  a.Member(0x1d3bc); // length
+  a({0xb5, 4, K::kEquals, K::kNot});
+  a.Branch(K::kIf, split);
+  a.Push(0x1d714); // " - "
+  a({K::kAdd, 0xb9, 0, 0xb5, 2, K::kGetMember, K::kAdd});
+  a({0xb9, 0, 0xb5, 2, 0xb9, 0, 0xb5, 3, K::kGetMember, K::kSetMember});
+  a.Bind(split);
+  a.Push(0x1d3b4); // split
+  a({K::kCallMethod, K::kSetMember});
+  a.WriteTo(data, end);
+}
+
+// Check at the end of update, after the rundown animation starts and
+// before measuring the visible panels for the attack fade. This also clears
+// a line when switching views and preserves the schedule for faceoff stats.
+void StartingLines(Bytes &data) {
+  ScoreActions a(0x2d4b0);
+  auto score = [&] { a.Push(0x1bb50); a({0x1c}); }; // rs
+  auto rail = [&](uint32_t key) { a({0xb9, 0}); a.Member(key); };
+  constexpr uint32_t line = 0x181d4, visible = 0x1cf30;
+  score();
+  a.Member(0x1af94); // rail
+  a.Store(0);
+  const auto measure = a.Label();
+  rail(line);
+  a.Member(visible);
+  a({K::kNot});
+  a.Branch(K::kIf, measure);
+
+  // Reuse the movie's aligned Number(ION_Settings.GetCurrentSettingValue(
+  // VISUAL, CAMERA_SETTING)) expression. These are menu indices, not camera IDs.
+  a.Raw(std::span<const uint8_t>(data).subspan(0x2d668, 0x2d6ae - 0x2d668));
+  a.Store(3);
+  for (uint8_t camera : {4, 5}) { // Broadcast, True Broadcast
+    a({0xb9, 3, 0xb5, camera, K::kEquals});
+    a.Branch(K::kIf, measure);
+  }
+  rail(line);
+  a.Push(visible);
+  a({K::kFalse, K::kSetMember});
+
+  // The same five tests as the original rs.extended assignment, with
+  // the panel duplicated on the stack to make room for the camera check.
+  a.Bind(measure);
+  score();
+  a.Push(0x1d838); // extended
+  constexpr uint32_t stat = 0x1b89c;
+  for (uint32_t key : {line, 0x198d8u, 0x1a030u, 0x1a240u, stat}) {
+    if (key == stat) {
+      score();
+      a.Member(stat);
+    } else {
+      rail(key); // line, info, goal, record
+    }
+    a({K::kDup});
+    a.Member(visible);
+    a({0x4d}); // StackSwap
+    a.Member(0x1d1c8); // _alpha
+    a({K::kToNumber, 0xb5, 2, K::kGreater, 0x10}); // visible && alpha > 2
+    if (key != line)
+      a({0x11}); // Or
+  }
+  a({K::kSetMember});
+  a.WriteTo(data, 0x2d61a);
+}
+
+void Strength(Bytes &data) {
+  // 5On3PP and 4On3PP use hyphens. Fold case once, reusing the two
+  // lowercase literals for these spellings. The heading reads raw PP_TEXT.
+  std::memcpy(data.data() + 0x1d46c, "5-ON-3", 6);
+  std::memcpy(data.data() + 0x1d474, "4-ON-3", 6);
+  ScoreActions a(0x2272e);
+  a({0x59, 0xb9, 2}); // zero arguments, oData
+  a.Member(0x1d454); // PP_TEXT
+  a.Push(0x1d28c); // toUpperCase
+  a({K::kCallMethod});
+  a.Store(0);
+  for (unsigned key : {0x1d45c, 0x1d464, 0x1d46c, 0x1d474}) {
+    a({0xb9, 0});
+    a.Push(key);
+    a({K::kEquals});
+    if (key != 0x1d45c)
+      a({0x11}); // Or
+  }
+  const auto normal = a.Label();
+  a({K::kNot});
+  a.Branch(K::kIf, normal);
+  a.BindAt(normal, 0x229de - a.start);
+  a.WriteTo(data, 0x22780);
+}
+
 // Replace only the colour assignments inside the away/home branches. Keep
 // the game's PP_TEAM selection, strength overrides, timer and shot counters.
-// The strings below live in the Classic scorebug's Apt data, not its pool.
 void PowerPlayTeam(Bytes &data, size_t start, size_t end, uint32_t team) {
-  Asm a(start);
-  auto push = [&](uint32_t offset) {
-    a({0xa1}); // PushString, aligned absolute pointer
-    a.Align();
-    a({uint8_t(offset >> 24), uint8_t(offset >> 16), uint8_t(offset >> 8), uint8_t(offset)});
-  };
-  auto member = [&](uint32_t key) { push(key); a({K::kGetMember}); };
-  auto score = [&] { push(0x1bb50); a({0x1c}); }; // rs
+  ScoreActions a(start);
+  auto score = [&] { a.Push(0x1bb50); a({0x1c}); }; // rs
   auto heading = [&] {
     score();
-    member(0x18d68); // power
-    member(0x18ba4); // top
-    member(0x181d4); // line
-    push(0x1d17c);   // text
+    a.Member(0x18d68); // power
+    a.Member(0x18ba4); // top
+    a.Member(0x181d4); // line
+    a.Push(0x1d17c);   // text
   };
   // rs.power.top.line.text = rs.{aCode,hCode}.line.text + "   " + old heading
   heading();
   score();
-  member(team);
-  member(0x181d4);
-  member(0x1d17c);
-  push(0x116b4);
+  a.Member(team);
+  a.Member(0x181d4);
+  a.Member(0x1d17c);
+  a.Push(0x116b4);
   a({K::kAdd});
   heading();
   a({K::kGetMember, K::kAdd, K::kSetMember});
-  const auto resume = a.Label();
-  a.Branch(K::kJump, resume);
-  a.BindAt(resume, end - start);
-  const auto patch = a.Finish(end - start);
-  std::copy(patch.begin(), patch.end(), data.begin() + start);
+  a.WriteTo(data, end);
 }
 
 void PowerPlay(Movie &movie) {
   auto &data = movie.data;
-  // In-place Apt edits are specific to this movie revision. Leave a newer
-  // pack's power-play layout intact until its action blocks are mapped.
-  uint32_t revision = 2166136261u;
-  for (uint8_t byte : data)
-    revision = (revision ^ byte) * 16777619u;
-  if (data.size() != 213940 || revision != 0x243e8685) {
-    REXLOG_WARN("[broadcast] unfamiliar scorebug, retaining its power play layout");
-    return;
-  }
   constexpr int width = 144;
   // The two rail animation endpoints must match the panel, including on
   // exit. The collapsed position (246) is the end of the team scores.
@@ -311,6 +425,34 @@ Bytes WithCaptionGate(const Bytes &original, const char *clip) {
   return FinishScript(file, at, a);
 }
 
+// Patch only the known combined roster movies, before changing any artwork.
+bool Scorebug(Movie &movie, bool shootout, bool themed) {
+  auto &data = movie.data;
+  uint32_t revision = 2166136261u;
+  for (uint8_t byte : data)
+    revision = (revision ^ byte) * 16777619u;
+  if (shootout ? (data.size() != 102892 || revision != 0xb41773af)
+               : (data.size() != 213940 || revision != 0x243e8685)) {
+    REXLOG_WARN("[broadcast] unfamiliar scorebug, retaining its scripts");
+    return false;
+  }
+  if (shootout) {
+    // updateScore: use the full rsSO board for PWHL as well. Its existing
+    // AnimateIn, updateLineup and message handlers all follow this flag.
+    ScoreActions a(0x11d4c);
+    a({K::kTrue});
+    a.WriteTo(data, 0x11dc1); // rsSO.classic = true
+  } else {
+    GoalMessage(data, 0x275d0, 0x27656, 0x1bb50, 0x1d738); // rs.scoring
+    GoalMessage(data, 0x31054, 0x310da, 0x10030, 0x116e0); // pw.players
+    Strength(data);
+    StartingLines(data);
+    if (themed)
+      PowerPlay(movie);
+  }
+  return true;
+}
+
 struct Panel {
   unsigned id;
   const char *clip;
@@ -321,7 +463,7 @@ constexpr Panel panels[] = {
     {26, "rsCall"}, {27, "rsSO"}, {32, "rsCall"}, {33, "rsBreak", 79}, {34, "rsCall"},
     {2, "rsCard"}, {64, "rsPair"}};
 
-Bytes Style(const Bytes &original, const Panel &panel) {
+Bytes Style(const Bytes &original, const Panel &panel, bool themed) {
   auto entries = Parse(original);
   Movie movie(entries);
   const auto id = panel.id;
@@ -334,8 +476,13 @@ Bytes Style(const Bytes &original, const Panel &panel) {
   if (!parent)
     return {}; // Stock and older roster packs have no Classic clips.
   auto &d = movie.data;
-  if (id == 0)
-    PowerPlay(movie);
+  const bool patched = score && Scorebug(movie, id == 27, themed);
+  if (!themed) {
+    if (!patched)
+      return {};
+    native_menu::Find(entries, "0").bytes = std::move(d);
+    return Repack(original, entries);
+  }
   if (std::string_view(panel.clip) == "rsCall") {
     if (parent != 58)
       throw std::runtime_error("unknown call layout");
@@ -374,18 +521,21 @@ Bytes Style(const Bytes &original, const Panel &panel) {
 
 bool Prepare(const std::filesystem::path &root,
              const std::filesystem::path &cache) {
-  if (!native_menu::Enabled())
-    return true;
+  const bool themed = native_menu::Enabled();
   bool complete = true;
-  try {
-    Write(cache / "fe/ion/artassets/rinkside/broadcast.big",
-          LogoMovie(Source(root, "fe/ion/artassets/teamlogos/t0.big"),
-                    kWhiteEmblem));
-  } catch (const std::exception &e) {
-    REXLOG_WARN("[broadcast] badge unavailable: {}", e.what());
-    complete = false;
+  if (themed) {
+    try {
+      Write(cache / "fe/ion/artassets/rinkside/broadcast.big",
+            LogoMovie(Source(root, "fe/ion/artassets/teamlogos/t0.big"),
+                      kWhiteEmblem));
+    } catch (const std::exception &e) {
+      REXLOG_WARN("[broadcast] badge unavailable: {}", e.what());
+      complete = false;
+    }
   }
   for (const auto &panel : panels) {
+    if (!themed && panel.id != 0 && panel.id != 27)
+      continue;
     const auto path =
         "fe/ion/game/overlays/overlay_" + std::to_string(panel.id) + ".big";
     if (nhl::mods::Provides(path))
@@ -399,7 +549,7 @@ bool Prepare(const std::filesystem::path &root,
       auto result =
           Style(!standalone && std::filesystem::exists(output) ? Read(output)
                                                          : Source(root, path),
-                panel);
+                panel, themed);
       if (!result.empty())
         Write(output, result);
       else if (standalone)

@@ -24,7 +24,8 @@ enum : uint32_t {
   kHideCoaches = 1u << 4,
   kHideCrowdFlashes = 1u << 5,   // camera flashes in the stands
   kHideParticles = 1u << 6,      // skate spray and Lynx particles (snow, sparks)
-  kHideAll = (1u << 7) - 1,
+  kHideExtraOfficials = 1u << 7,  // keep the game's single referee
+  kHideAll = (1u << 8) - 1,
 };
 
 uint32_t GetHidden();         // current bits; reads nhl_enhancements.ini once

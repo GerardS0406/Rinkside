@@ -44,6 +44,9 @@ struct ScreenPoint {
 
 bool Enabled();
 
+// The sim's goal handler fires for offline CPU goals as well as human scorers.
+uint32_t GoalSequence();
+
 // `gamertag` scored in an EASHL game: the banner shows at once, with their line when it
 // was fetched already, else the line fills in when it comes.
 void OnGoal(const std::string& gamertag, int player = -1);

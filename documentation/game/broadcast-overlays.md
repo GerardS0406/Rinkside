@@ -48,6 +48,33 @@ Our startup patches still go on top at every launch, because `branding_assets.cp
 the RinkSide logo redraws (`kSlots`, `kScore*`) and the spectating tag on `overlay_0` / `overlay_27`
 ([../online/spectating.md](../online/spectating.md)).
 
+## Scorebug behavior
+
+[The startup pass](../../shared/frontend/broadcast_art.inc) updates the cached copies of the
+combined Classic and PWHL overlays, including when `NHL_NATIVE_MENU_THEME=0`.
+User overrides and unfamiliar movie revisions keep their own scripts.
+
+- The Classic and PWHL goal panels split the English clock message on ` - `.
+  Ordinary goals have three fields. A special-teams or empty-net goal adds a fourth,
+  as in `ANA Goal - B. SENNECKE - PP:  L. CARLSSON, M. GRANLUND - 0:47`.
+  Both panels join the two middle fields before splitting on the colon. The tag stays
+  with the scorer, the names follow it, and the last field supplies the time.
+- Classic accepts both `5-ON-3` and `5 ON 3`, with the same handling for 4 on 3,
+  regardless of case. The game supplies the displayed text and countdown.
+- Only Broadcast and True Broadcast show the opening lines and defensive pairs.
+  The clock reads the Visual camera setting (menu indices 4 and 5) while the panel
+  is visible. Switching away hides the current group on the next update. The
+  rundown keeps its timing so later faceoff stats still appear on schedule.
+- PWHL games use the same shootout board as Classic, including both clubs' crests,
+  scores, shooter lists, round number, goal and miss marks, and extra attempts.
+  The game supplies the number of regular attempts and reuses the last slot in sudden death.
+
+The in-place edits require the unpacked Apt movie in BIG entry 0 to match the known
+length and FNV-1a value. For `overlay_0.big` these are 213940 and `0x243e8685`.
+For `overlay_27.big` they are 102892 and `0xb41773af`. Before changing a guard,
+disassemble the new movie with `tools/re/apt_disasm.py --raw`. Remap the action
+ranges, jump targets, string pointers, camera expression, rail endpoints and text sizing.
+
 ## Native RinkSide artwork
 
 With the native theme enabled, [broadcast_art.inc](../../shared/frontend/broadcast_art.inc)
@@ -65,17 +92,11 @@ Classic clip and files supplied by user mods keep their own presentation.
 - The translucent offset copies of scoreboard and call text are hidden. The original
   fields still receive the clock, scores and localized messages.
 - In the Classic scorebug, a red header names the team on the power play.
-  The original strength logic can substitute 5 ON 3 or 4 ON 3 for POWER PLAY.
+  A special strength replaces POWER PLAY in the header.
   The countdown sits below the header, separate from shots on goal. Both
   directions of the shots column animation use the wider panel's edge.
   The two team branches replace only their color assignments. The game still
   computes the advantage, remaining time and shot totals.
-
-The in-place power-play edits depend on the unpacked Apt data in entry 0 of
-`overlay_0.big`. A different revision keeps its own layout. Before updating
-the revision guard, disassemble the new movie with `tools/re/apt_disasm.py --raw`
-and remap the team branches, string addresses, rail endpoints and text sizing.
-Check home, away, two-man advantages, equal strength and penalty expiry.
 
 Edit the SVGs under `shared/assets/branding` and run `node tools/content/export_menu_logos.cjs`
 with `@resvg/resvg-js` 2.6.2 available to refresh the embedded PNGs.
@@ -130,3 +151,21 @@ counted, each overlay the match opened came at the merged file's size (or its ge
 `overlay_0` / `overlay_27` hold the broadcast code and `rsSpecPatched`, no `[branding]` / `[spectate-ui]` patch left
 stock. `-Control` plays the same match on the root's own overlays (shots to compare; the broadcast-code check is
 reversed). Report: `out\broadcast\<tag>\report.txt`, shots `play_NN.png`.
+
+### Scorebug checks
+
+Check both teams on the installed combined pack and repeat with the native theme disabled.
+
+- Compare even-strength, power-play, shorthanded and empty-net goal messages with
+  `NHL_APT_TRACE=1`. Verify the scorer, time and both helpers against the logged
+  `MESSAGE` field. Follow an assisted goal with an unassisted one to check for stale names.
+- For two live minors on the same side, pass
+  `NHL_3V3_TEST_LIVE=1,NHL_3V3_TEST_DELAYED=1,NHL_3V3_TEST_PENALTIES=00,NHL_3V3_TEST_GAP=170`
+  to the offline Play Now rig's `-Env`. Whistle timing and goals determine whether
+  the minors overlap. When they do, check the change to 5-on-3, the countdown,
+  the return to a single advantage and expiry.
+- Watch the opening in a non-broadcast view, then switch between both TV cameras
+  and a non-broadcast view while a line is visible. Check that the normal goal,
+  penalty, power-play and stat panels still work in each view.
+- In a PWHL shootout, check pending, scored and missed attempts on both rows,
+  the lineup and next shooter, a regulation decision and a tie going to extra attempts.

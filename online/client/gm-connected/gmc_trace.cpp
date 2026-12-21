@@ -23,9 +23,11 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/gm-connected/gmc_perf.h"
 #include "shared/diagnostics/dev_watch.h"
 
 REX_EXTERN(__imp__sub_8312D960);
+REX_EXTERN(gmc32_sub_8312D960);
 
 namespace {
 bool Tracing() {
@@ -48,17 +50,19 @@ std::unordered_map<uint32_t, int32_t> g_asked_org;  // list loader -> organisati
 }  // namespace
 
 extern "C" REX_FUNC(sub_8312D960) {
-  if (!Tracing()) {
-    __imp__sub_8312D960(ctx, base);
-    return;
-  }
   const uint32_t text = ctx.r4.u32, length = ctx.r5.u32, descriptor = ctx.r6.u32;
   std::string head;
-  for (uint32_t i = 0; i < length && i < 160 && text; ++i) {
-    const char c = char(REX_LOAD_U8(text + i));
-    head += (c >= 32 && c < 127) ? c : '.';
+  if (Tracing()) {
+    for (uint32_t i = 0; i < length && i < 160 && text; ++i) {
+      const char c = char(REX_LOAD_U8(text + i));
+      head += (c >= 32 && c < 127) ? c : '.';
+    }
   }
-  __imp__sub_8312D960(ctx, base);
+  const auto start = std::chrono::steady_clock::now();
+  if (nhl::gmc::kFastAdvance) gmc32_sub_8312D960(ctx, base);
+  else __imp__sub_8312D960(ctx, base);
+  nhl::gmc::timings.reading += std::chrono::steady_clock::now() - start;
+  if (!Tracing()) return;
   REXLOG_INFO("[gmc] read {} bytes with descriptor {:08X} (vtable {:08X}) -> {}: {}", length, descriptor,
               descriptor ? REX_LOAD_U32(descriptor) : 0, int32_t(ctx.r3.u32), head);
 }
