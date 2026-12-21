@@ -95,7 +95,14 @@ std::atomic<int> g_dump_soon{0};  // ticks still to dump whatever their number (
 
 void DumpObjects(uint8_t* base, uint32_t stream_index, uint32_t sub) {
   const bool soon = g_dump_soon.load() > 0 && g_dump_soon.fetch_sub(1) > 0;
-  if (g_dump_objects.empty() || (stream_index % 32 != 0 && !soon) || sub != 0) return;
+  // NHL_PROBE_DUMP_RANGE=<from>:<to>: every record of that range too.
+  static const std::pair<uint32_t, uint32_t> range = [] {
+    std::pair<uint32_t, uint32_t> r{1, 0};
+    if (const char* v = std::getenv("NHL_PROBE_DUMP_RANGE")) std::sscanf(v, "%u:%u", &r.first, &r.second);
+    return r;
+  }();
+  const bool ranged = stream_index >= range.first && stream_index <= range.second;
+  if (g_dump_objects.empty() || (stream_index % 32 != 0 && !soon && !ranged) || sub != 0) return;
   if (!g_dump && !(g_dump = std::fopen(fmt::format("probe_dump_{}.bin", _getpid()).c_str(), "wb"))) return;
   auto block = [&](uint32_t tag, uint32_t va, uint32_t n) {
     if (!Guest(va, n)) return;
