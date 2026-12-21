@@ -34,6 +34,12 @@ add_custom_command(OUTPUT "${goalie_source}"
     DEPENDS tools/codegen/goalie_interference_gen.py tools/codegen/gmc32_gen.py ${recomp_units}
     VERBATIM)
 
+set(replay_source "${CMAKE_CURRENT_BINARY_DIR}/macos_replay.gen.cpp")
+add_custom_command(OUTPUT "${replay_source}"
+    COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/codegen/macos_replay_gen.py" --out "${replay_source}"
+    DEPENDS tools/codegen/macos_replay_gen.py tools/codegen/gmc32_gen.py ${recomp_units}
+    VERBATIM)
+
 set(CMAKE_OBJCXX_STANDARD 23)
 set_source_files_properties(shared/app/macos/social.mm shared/app/macos/chat_account.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 add_executable(nhllegacy shared/app/macos/main.cpp
@@ -84,6 +90,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     shared/gameplay/pro_unlocks.cpp
     shared/gameplay/goalie_interference.cpp
     "${goalie_source}"
+    "${replay_source}"
     shared/gameplay/hybrid_icing.cpp
     offline/franchise/list_guard.cpp
     offline/mods/mods.cpp

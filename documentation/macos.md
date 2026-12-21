@@ -572,6 +572,22 @@ active play. Compare equal stretches of consecutive live frames, excluding
 the first 100 after puck drop and the last 30 before a stoppage. Check
 the 99th percentile and gaps over 20 ms alongside the mean FPS.
 
+### Replay callback on Apple Silicon
+
+At the end of `sub_8361D068`, the renderer tests the current match flag
+and calls slot +28 of the replay service it captured earlier in the frame.
+The flag alone does not guarantee that the callback is still available.
+A crash with `InvalidFunctionTrap` and guest address zero at this call
+corresponds to the PowerPC instruction at `0x8361D510`.
+
+The Mac build runs `tools/codegen/macos_replay_gen.py` on the recompiled
+game sources. The generator checks the original instruction sequence before
+emitting the override. If the saved service is missing or has changed,
+its table is null, or the loaded target is zero, the renderer takes the
+existing exit at `0x8361D514`. The first four skips log the cause. Normal
+updates still use the original target and frame delta. The match flag,
+simulation, replay recording and global invalid-call handler are unchanged.
+
 ### Metal frame preparation and presentation
 
 The native Metal module runs in both offline and signed-in sessions.
@@ -587,6 +603,14 @@ Metal stages uploads up to 1 MiB in the existing 128 MiB ring, including
 The limit for unsubmitted data stays at one eighth of the ring. If a slice
 is unavailable, a dedicated buffer keeps the transfer ordered without
 waiting for free space.
+
+When a completion check retires multiple Metal submissions, the command
+processor compacts the shared memory range index once for the group. It
+still processes each submission’s resource releases in order. For a
+multi-page upload, each overlapping range is tested on the first page it
+shares with the upload. This avoids copying and sorting duplicate entries
+while preserving the distinction between open and submitted work. Neither
+path bypasses the fence that protects an in-flight upload.
 
 The Mac app publishes batches of 4096 bytes to the encoder and lets it
 poll up to 512 times before sleeping. Explicit drains still wake the
