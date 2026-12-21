@@ -495,6 +495,41 @@ conversion and pipeline creation. The encoder waits for the actual pipeline.
 Geometry emulation and memory exports keep their synchronous paths.
 Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 
+### Metal shader warmup
+
+Before the first frame, the Mac replays the profile’s stored pipelines and
+adds missing states from [the warmup list](../shared/gpu/macos/metal_warmup.inc).
+This covers the recorded menus, arena presentation, opening face-off and
+gameplay. First launch can take a few extra seconds. Later launches reuse
+the Metal libraries and archive. Unseen materials and effects can still
+compile during play.
+
+The app passes the selected installation’s `_compiled/shaders` folder to
+the Metal module. The list describes ranges in local FXO files, vertex
+layouts, unused outputs in depth passes and Metal pipeline settings. It
+contains no shader programs. The module checks reconstructed programs and
+pipeline descriptions against their SDK content IDs. A missing or modified
+file skips the affected entries. The warmup augments the in-memory replay
+without replacing the profile’s shader files. It requires title 454109EC and
+the pinned SDK’s Metal pipeline format 20261027.
+
+To refresh coverage, play the desired modes in disposable profiles with
+`RINKSIDE_METAL_WARMUP=0` and exit cleanly. Include the existing coverage
+when recording because the generator replaces the list. From the repo root
+run the following with the extracted game directory and one or more profile
+roots containing `cache/shaders/shareable`.
+
+```sh
+python3 tools/build/macos/shader_warmup.py "$GAME" "$FIRST_PROFILE" "$SECOND_PROFILE"
+```
+
+Only commit the generated metadata. Keep the game files, raw shader caches
+and device libraries local. Rebuild the Metal module and launch a fresh
+profile. Check `RinkSide Metal warmup` and `shader storage rebuilt` before
+`IssueSwap #0`. A subsequent launch should report library hits. To compare
+with ordinary startup replay, set `RINKSIDE_METAL_WARMUP=0` on a separate
+clean profile.
+
 To check a camera cut, compare the same Play Now matchup and presentation
 settings in a fresh offline profile and again in that profile after a clean
 exit. Let the intro play through the opening face-off. Check the timestamps of
@@ -502,6 +537,8 @@ exit. Let the intro play through the opening face-off. Check the timestamps of
 60 submissions take about one second. Compare `msc_dup`, `stall_build_ms`,
 `deferred_wait_ms` and `async_skips` in `MetalShaderCensus`. The build counters
 alone do not measure the time between displayed frames.
+
+### Audio buffering
 
 The Mac app requests 256 sample frames per SDL buffer, one guest mix period
 at 48 kHz. Pulling four periods together could leave isolated silent blocks

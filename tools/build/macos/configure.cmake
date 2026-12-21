@@ -8,6 +8,7 @@ set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "")
 # SDL has Objective-C sources. Enable both languages before the SDK configures SDL.
 enable_language(OBJC OBJCXX)
 add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+target_include_directories(rexgpu-xenos-metal PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shared/gpu/macos")
 
 rexglue_project(nhllegacy_macos OUTPUT_DIR generated/default)
 if(REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
