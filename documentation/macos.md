@@ -144,7 +144,7 @@ app directly still uses its own defaults.
 
 | Control | Mac behavior |
 |---|---|
-| Frame rate | Mac default preserves the original Mac timing. Offline play also supports 30, 60, 90, 120, 144, 165 and 240 FPS caps, plus Uncapped. Online and Direct Play retain their own timing. |
+| Frame rate | Mac default preserves the original Mac timing. Offline and RinkSide online games support 30, 60, 90, 120, 144, 165 and 240 FPS caps, plus Uncapped. Direct Play retains its own timing. |
 | V-Sync | Synchronizes Metal presentation with the display. Enabled by default, independent of the guest clock and frame cap. |
 | Display | Windowed is resizable. Borderless fills the current desktop. Fullscreen opens a macOS Space and is the default. |
 | Window size | Sets the initial size in points. On a 2× Retina display, 640 × 360 points gives a 1280 × 720 window. At 1280 × 720 points the window has 2560 × 1440 pixels. Resizing leaves the render resolution unchanged. |
@@ -504,12 +504,14 @@ Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 
 ### Gameplay frame pacing
 
-With an explicit offline FPS cap, the render thread requests macOS
+With an explicit FPS cap, the render thread requests macOS
 user-interactive scheduling priority at its first D3D swap. This helps it
 resume frame preparation on time. For waits longer than 2 ms the limiter
 sleeps for seven eighths of the wait, then sleeps until the original frame
-deadline. This reduces timer jitter without busy-waiting. Default, Uncapped,
-signed-in and Direct Play sessions skip both changes.
+deadline. This reduces timer jitter without busy-waiting. Mac default and
+Uncapped skip both changes. The launcher passes the same FPS setting to
+signed-in and offline games. Direct Play uses a separate lockstep clock
+that advances on each swap, so it bypasses the cap and fast guest clock.
 
 The Mac render thread calls the original D3D completion check. If the GPU
 is still busy after 50 microseconds of polling, the thread sleeps for

@@ -54,7 +54,7 @@ def run(app, game, work, mode, fps, sync, scaling, scale):
 
     expected = f"display sync {'on' if sync else 'off'}, upscaling {scaling}"
     size = f"{1280 * scale}x{720 * scale}"
-    for marker in (expected, f"Offline frame cap {fps} fps", f"guest output {size} painted", f"RT {size},"):
+    for marker in (expected, f"Render frame cap {fps} fps", f"guest output {size} painted", f"RT {size},"):
         if marker not in report:
             raise RuntimeError(f"Missing {marker} in {log}")
     if "Metal GPU FAULT" in report or (scaling != "metalfx" and "MetalFX spatial scaling" in report):

@@ -1175,7 +1175,7 @@
     if (!S.apple_silicon) return;
     const hint = (id, text) => setText($(id).closest(".row").querySelector("small"), text);
     setText($("#gfxSec .muted"), "Changes apply the next time you start the game from the launcher.");
-    hint("#selFps", "Limits offline rendering. Lower caps can reduce power use. Online play keeps its own timing.");
+    hint("#selFps", "Limits rendering in offline and RinkSide online games. Try 60 fps for smoother frame pacing. Direct Play uses its own timing.");
     hint("#vsyncSwitch", "Sync the picture to your display to reduce tearing. Turning this off may reduce input delay.");
     hint("#selDisplay", "Borderless fills the current desktop. Fullscreen opens the game in its own macOS Space.");
     setText($("#selSize").closest(".row").querySelector("b"), "Window size (points)");

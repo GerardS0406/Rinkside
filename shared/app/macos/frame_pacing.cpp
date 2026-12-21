@@ -7,14 +7,15 @@
 #include "generated/default/nhllegacy_init.h"
 #include <rex/hook.h>
 #include <rex/logging.h>
-#include "online/client/network/online.h"
 #include "shared/app/macos/frame_trace.h"
 
 namespace {
-int OfflineCap() {
+int RenderCap() {
   static const int cap = [] {
     const char* option = std::getenv("RINKSIDE_FPS_CAP");
-    if (!option || nhl::online::Enabled() || std::getenv("NHL_NETPLAY")) return 0;
+    // Only Direct Play runs the swap-driven lockstep clock.
+    const char* direct = std::getenv("NHL_NETPLAY");
+    if (!option || (direct && *direct)) return 0;
     const long fps = std::strtol(option, nullptr, 10);
     return fps == -1 || (fps >= 30 && fps <= 240) ? int(fps) : 0;
   }();
@@ -28,7 +29,7 @@ REX_EXTERN(__imp__sub_827F0D88);
 REX_HOOK_RAW(sub_827F0D88) {
   constexpr uint32_t kIntervalMask = 0xF00;
   const uint32_t descriptor = ctx.r3.u32;
-  if (OfflineCap() == -1 && ((descriptor & kIntervalMask) >> 8) > 1) {
+  if (RenderCap() == -1 && ((descriptor & kIntervalMask) >> 8) > 1) {
     ctx.r3.u64 = (descriptor & ~kIntervalMask) | (7u << 8);
   }
   __imp__sub_827F0D88(ctx, base);
@@ -40,10 +41,10 @@ REX_EXTERN(__imp__sub_827F0F38);
 REX_HOOK_RAW(sub_827F0F38) {
   using Clock = std::chrono::steady_clock;
   static const auto period = [] {
-    const int fps = OfflineCap();
+    const int fps = RenderCap();
     if (fps <= 0)
       return std::chrono::nanoseconds::zero();
-    REXLOG_INFO("[macOS] Offline frame cap {} fps", fps);
+    REXLOG_INFO("[macOS] Render frame cap {} fps", fps);
     return std::chrono::nanoseconds(1'000'000'000 / fps);
   }();
   const bool trace = nhl::mac::frame_trace::Enabled();

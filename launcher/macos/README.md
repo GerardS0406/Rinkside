@@ -29,7 +29,8 @@ Retry in an empty folder.
 
 Open **Settings → Graphics** after installing the game. Changes apply on
 the next launch through RinkSide Launcher. Choose windowed, borderless or
-native fullscreen display, set V-Sync and pick an offline frame cap.
+native fullscreen display, set V-Sync and pick a frame cap for offline and RinkSide online play.
+Direct Play keeps its own timing.
 
 **Render resolution** selects 720p or 1440p. **Upscaling** controls how
 the picture fits a larger display. For native 1440p select **1440p** and

@@ -40,16 +40,14 @@ impl Graphics {
         }
     }
 
-    fn apply(&self, cmd: &mut Command, online: bool) {
+    fn apply(&self, cmd: &mut Command) {
         cmd.env("RINKSIDE_DISPLAY_MODE", self.display.to_string())
             .env("RINKSIDE_WINDOW_WIDTH", self.size.0.to_string())
             .env("XE_METAL_DISPLAY_SYNC", if self.vsync { "1" } else { "0" })
             .env("REX_GPU_RESOLUTION_SCALE_X", self.scale.to_string())
             .env("REX_GPU_RESOLUTION_SCALE_Y", self.scale.to_string())
-            .env("XE_METAL_UPSCALING", self.effect);
-        if !online {
-            cmd.env("RINKSIDE_FPS_CAP", self.fps.to_string());
-        }
+            .env("XE_METAL_UPSCALING", self.effect)
+            .env("RINKSIDE_FPS_CAP", self.fps.to_string());
     }
 }
 
@@ -72,7 +70,7 @@ pub fn start(cfg: &Config, env: &BTreeMap<String, String>) -> Result<Child, Stri
     }
     cmd.env("RINKSIDE_GAME", game);
     let settings = GameSettings::load(std::path::Path::new(&cfg.install_dir));
-    Graphics::read(&settings).apply(&mut cmd, env.contains_key("NHL_ONLINE"));
+    Graphics::read(&settings).apply(&mut cmd);
     let mut data = Vec::new();
     if env.contains_key("NHL_ONLINE") {
         let ticket = env

@@ -386,10 +386,10 @@ do {
     let display = env["RINKSIDE_DISPLAY_MODE"] ?? "2"
     let width = min(1280, max(640, Int(env["RINKSIDE_WINDOW_WIDTH"] ?? "") ?? 640))
     let cap = Int(env["RINKSIDE_FPS_CAP"] ?? "") ?? 0
-    let offline = onlineSession == nil && env["NHL_ONLINE"] == nil && env["NHL_NETPLAY"] == nil
-    // gpu.vsync selects the guest vblank clock. Use the fast clock only with an
-    // explicit offline limit or Uncapped. CAMetalLayer handles display V-Sync.
-    let fastClock = offline && (cap == -1 || (30...240).contains(cap))
+    // Only Direct Play advances its lockstep clock on every swap. Normal
+    // RinkSide sessions can use the same render limiter as offline play.
+    // CAMetalLayer handles display V-Sync independently.
+    let fastClock = mode != "Direct Play" && (cap == -1 || (30...240).contains(cap))
     // Match one guest mix period per SDL pull at 48 kHz. Large pulls
     // wake the guest mixer in bursts and can return silent intro blocks
     // even when the output queue is full.
