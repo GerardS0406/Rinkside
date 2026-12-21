@@ -31,6 +31,11 @@
 #include <rex/graphics/registers.h>
 #include <rex/graphics/xenos.h>
 #include <rex/logging.h>
+#include <array>
+#include <rex/graphics/pipeline/texture/util.h>
+#include "shared/gameplay/skater_state.h"
+#include "shared/renderer/core/officials.h"
+#include "shared/renderer/core/officials_vk.inl"
 
 // Win32 keyboard poll for the F9 hotkey capture (declared directly to keep
 // <windows.h> out of this TU, mirroring the D3D12 path).
@@ -287,6 +292,16 @@ bool NhlVkCommandProcessor::IssueDraw(
       for (unsigned j=0; j<64; ++j) WriteRegister(vs+j, old[j]);
       return ok;
     }
+  }
+  if (show_crew_ && index_buffer_info && index_count >= 6 && active_vertex_shader() && active_pixel_shader() &&
+      (officials_ || nhl::frame_pacing::InGameplay() ||
+       (index_count > 1000 && register_file_->GetTextureFetch(16).size_2d.height == 159))) {
+    if (!officials_) {
+      officials_ = std::make_shared<Officials>();
+      officials_->memory = memory_;
+    }
+    if (officials_->handle(*this, primitive_type, index_count, index_buffer_info, major_mode_explicit))
+      return true;
   }
   // Resolve experiment env once.
   if (!exp_resolved_) {
@@ -546,6 +561,12 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   draws_this_frame_ = 0;
   ++window_frames_;
   ++frames_total_;
+  // Latch the local choice between frames so the native and replacement
+  // draws never disagree. Discard stale match bindings and replay samples
+  // on disable, keeping the GPU scratch allocation alive for pending draws.
+  const bool crew = !(nhl::perf::GetHidden() & nhl::perf::kHideExtraOfficials);
+  if (show_crew_ && !crew && officials_) officials_->clear();
+  show_crew_ = crew;
   if (nhl::menu_probe::g_on) {
     const uint32_t changed = ProbeChangedDraws();
     nhl::menu_probe::Log("swap {} {} {} {:016x} {:016x} {:016x}", swap, last_frame_draws_, changed,

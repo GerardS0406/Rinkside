@@ -57,6 +57,9 @@ class NhlVkCommandProcessor : public rex::graphics::vulkan::VulkanCommandProcess
                  bool major_mode_explicit) override;
 
  private:
+  struct Officials;
+  std::shared_ptr<Officials> officials_;
+  bool show_crew_ = false;
   // NHL_VK_DRAWLOG diagnostic: per-frame counts of draws that enable alpha-test,
   // alpha-to-mask, or non-opaque blend — to see whether the transparency paths
   // are driven during gameplay (net-transparency investigation).

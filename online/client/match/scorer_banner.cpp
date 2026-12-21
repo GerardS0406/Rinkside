@@ -30,6 +30,9 @@ REX_EXTERN(__imp__sub_83408820);
 REX_EXTERN(__imp__sub_833BC458);
 
 namespace nhl::scorer_banner {
+static std::atomic<uint32_t> goal_sequence{0};
+uint32_t GoalSequence() { return goal_sequence.load(std::memory_order_relaxed); }
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -490,6 +493,7 @@ extern "C" REX_FUNC(sub_83408820) {
   using namespace nhl::scorer_banner;
   t_in_goal = true;
   t_goal_seen = false;
+  goal_sequence.fetch_add(1, std::memory_order_relaxed);
   nhl::test_events::OnGoalHandler();
   __imp__sub_83408820(ctx, base);
   t_in_goal = false;
