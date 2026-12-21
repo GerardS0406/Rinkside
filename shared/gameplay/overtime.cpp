@@ -699,7 +699,7 @@ uint32_t g_box_ticks = 0;
 // NHL_3V3_TRACE=1 also logs, when it changes, each team's skaters on the ice (OnIce: G LD RD LW C RW,
 // roster index or "-", "*" in the box) and its box (roster index:time left, "q" stacked).
 void TraceIce(uint8_t* base, const PPCContext& at) {
-  if (!Trace() || !(WholeGame() || TeamPlayLines())) return;
+  if (!Trace()) return;
   static std::string last_key;
   std::string text, key;
   PPCContext ctx = at;
