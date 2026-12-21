@@ -230,6 +230,37 @@ chooser, the rewritten row labels).
 | s09-s10 | `-RoomReentry -RoomFormed` | the "no longer available" report reproduced (1 of 7), then fixed (4 of 4) |
 | s11 | the same with 1-minute periods, every faceoff photographed | PASS in step; the first two players' copies stood 0.25 s (1st period) to 4.7 s (overtime) at each faceoff, on a cut-in camera zoomed in on the ice: a diagnostic's memory queries (`c1_capture.cpp` `GuestReadable`), now cached |
 | r70 | 3 on 3 from the room (`-ThreeOnThree -ChooseSeat H:LD`) | PASS: "3v3  1/8" then 2/8, no RD offered, H:LD taken |
+| s12, t5, u1 | two joiners, one quits and comes back; a join late in the period | PASS, every copy in step |
+| t1 | second joiner's copy started one record early | X's place among records with one sequence byte (`RUN1`): fixed, t5 PASS |
+| t2 | two players ask for one seat from open choosers | PASS: one got it, the other's chooser changed and it chose again |
+| t3, t6 | the last human of a side quits | the game ends the match for everyone (stock): a join is then refused, rightly |
+| v1 | a Versus game (`-BlazeApi`, joins on) | PASS: no Join in the list, the API refuses |
+| u3 | friends-only game, penalty kill | PASS, but the joiner (RW) sat on the bench for the whole penalty: fixed below |
+| u4 | every position taken | PASS: refused |
+| w1 | late second joiner at H:LW | PASS, but his camera looked from the other team's end: fixed below |
+| x1-x2 | test penalties on the joiners' team (`NHL_3V3_TEST_PENALTIES=0:1;0:12;1:1`, `NHL_3V3_TEST_EVERY=2300`) | x1: a LW joining on a penalty kill waited for the whistle; x2: he goes straight on |
+
+### A joiner on the ice, and his view
+
+- **Penalty kill.** At a faceoff the game writes each team's line from the lobby's list of humans
+  (`sub_833FAE30`), and a joiner is not in it. With a skater in the box its four included CPU forwards
+  and no right wing, so a joining RW sat on the bench until the penalty ended. `HumansFirst`
+  (`shared/gameplay/overtime.cpp`) puts every human who is not in the box in a CPU's slot, in that line
+  and in the stored ones (`sub_833CCE18`, `sub_833CC3E0`).
+- **Joining during one.** At the hand-over the players already stand at the dots. If the position's skater
+  is on the bench or a human's, the joiner takes a CPU on the ice, one at his end of the rink first
+  (`midjoin.cpp` `Give`), and his own position's player again at the next whistle (`HoldFirstLine`,
+  `online/client/match/team_play_lines.cpp`).
+- **Camera end.** The camera director keeps the side this copy looks from (`+440`: 3 home, 4 away). A
+  spectator's is 4, and only a player number above 0 hid that, so a home LW (player 0) attacked down the
+  screen. The hand-over sets it (`observer_camera.cpp` `OwnEnd`).
+- **Coach Feedback.** An intermission screen left open while spectating is closed after the hand-over
+  (`CloseLeftoverScreen`): it kept the joiner's pad from the game.
+- **Countdown.** "Catching up" shows the replay left at the measured speed; it only ever goes down
+  (`observer_session.cpp` `NoteBehind`). It can be a few seconds off when the replay changes speed.
+
+The rig checks these on every run: "no human sat on the bench while a CPU played" (10 s of play off the
+ice, out of the box), "the joiners' cameras look from their own end", "countdown never went up".
 
 ## How it works for players
 
