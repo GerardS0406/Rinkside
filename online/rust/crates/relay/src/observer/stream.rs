@@ -18,7 +18,7 @@ use crate::protocol::packet::{Input, Out};
 use crate::protocol::reliable::{Clock, Reliable};
 use crate::ticklog::TickLog;
 use crate::json::Obj;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
@@ -45,6 +45,9 @@ pub const TICK: u8 = 1;
 pub const LIVE: u8 = 2;
 pub const LOBBY: u8 = 3;
 pub const SNAP: u8 = 4;
+/// A token's life, as Blaze mints it (observers.rs LIFETIME_S).
+const TOKEN_LIFE_S: i64 = 6 * 3600;
+
 /// u8 relay slot, then the join it is ("<team>:<lineup entry>:<gamertag>"): before the slot's first input.
 pub const OWNER: u8 = 5;
 /// u8 length, the same join text, then the joiner's own player (CreatedPlayer's 556 bytes): right before its OWNER.
@@ -140,6 +143,8 @@ struct Fan {
 pub struct Observer {
     pub address: IpAddr,
     pub name: String,
+    /// Its token's (unix seconds).
+    pub expiry: i64,
     pub game: Mutex<Game>,
     pub lobby_ready: AtomicBool,
     /// Its game plays live and may take a position (its one 'J' byte; a mid-match join).
@@ -229,7 +234,9 @@ pub struct ObserverStream {
     live: Mutex<Arc<Vec<Arc<Observer>>>>,
     gone: Mutex<VecDeque<Arc<Observer>>>,
     hellos: Mutex<HashMap<IpAddr, (i64, i32)>>,
-    revoked: Mutex<HashSet<String>>,
+    /// By name: tokens expiring before this are no good any more. The name itself comes back with a new
+    /// token when its player joins the match again.
+    revoked: Mutex<HashMap<String, i64>>,
     pre_match: Mutex<Vec<Vec<u8>>>,
     wake: (Mutex<bool>, Condvar),
     snaps: Mutex<VecDeque<(Vec<u8>, String)>>,
@@ -320,8 +327,13 @@ impl ObserverStream {
         self.set_wake();
     }
 
+    fn is_revoked(&self, name: &str, expiry: i64) -> bool {
+        self.revoked.lock().unwrap().get(name).is_some_and(|&from| expiry < from)
+    }
+
     pub fn revoke(&self, name: &str) {
-        self.revoked.lock().unwrap().insert(name.to_string());
+        let seen = self.live().iter().filter(|o| o.name == name).map(|o| o.expiry).max();
+        self.revoked.lock().unwrap().insert(name.to_string(), seen.map_or(chrono::Utc::now().timestamp() + TOKEN_LIFE_S, |e| e + 1));
         for o in self.live().iter() {
             if o.name == name {
                 self.drop_observer(o, "Blaze took it out of the game");
@@ -571,12 +583,12 @@ impl ObserverStream {
             let early = buf[end + 1..len].to_vec();
             return self.take_ack(&mut tcp, peer, early);
         }
-        let mut name = String::new();
+        let (mut name, mut expiry) = (String::new(), 0);
         let mut why = match hello.strip_prefix("RSOBS 1 ") {
             None => Some("bad-token"),
             Some(token) => match super::token::check(&self.key, token, self.game, chrono::Utc::now().timestamp()) {
-                Ok(n) => {
-                    name = n;
+                Ok(t) => {
+                    (name, expiry) = t;
                     None
                 }
                 Err(w) => Some(w),
@@ -584,7 +596,7 @@ impl ObserverStream {
         };
         {
             let obs = self.observers.lock().unwrap();
-            if why.is_none() && self.revoked.lock().unwrap().contains(&name) {
+            if why.is_none() && self.is_revoked(&name, expiry) {
                 why = Some("expired");
             }
             // ponytail: two hellos at once may both pass this by one; Blaze holds the real cap.
@@ -606,6 +618,7 @@ impl ObserverStream {
         let o = Arc::new(Observer {
             address: peer,
             name: name.clone(),
+            expiry,
             game: Mutex::new(Game { packet_second: -1, ..Default::default() }),
             lobby_ready: AtomicBool::new(false),
             join_ready: AtomicBool::new(false),
@@ -628,7 +641,7 @@ impl ObserverStream {
             self.drop_observer(&r, "its token opened a new stream");
         }
         // A revoke between the check above and the add found nothing to end (C# has this window too).
-        if self.revoked.lock().unwrap().contains(&name) {
+        if self.is_revoked(&name, expiry) {
             return self.drop_observer(&o, "Blaze took it out of the game");
         }
         crate::log!(Level::Info, "Observer {o} joined ({} bytes to catch up)", self.published.load(Ordering::SeqCst));

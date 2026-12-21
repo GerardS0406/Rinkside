@@ -22,6 +22,16 @@ const FACEOFF_TICKS: i64 = 60;
 /// A join a copy has not said it is ready for is logged as held up after this long.
 const READY_LATE: Duration = Duration::from_secs(20);
 
+/// A leaver's slot is given again this long after: every copy has made their leaving by then, and the
+/// observers' feed takes the slot for another's (online/client/spectating/observer.h SlotRules).
+const REUSE_AFTER_MS: i64 = 3000;
+
+/// NHL_DEDICATED_TEST_SLOTS=<n> (rigs, with the games' NHL_TEST_SLOTS): a match has n slots.
+fn test_slots() -> usize {
+    static V: OnceLock<usize> = OnceLock::new();
+    *V.get_or_init(|| std::env::var("NHL_DEDICATED_TEST_SLOTS").ok().and_then(|s| s.trim().parse().ok()).filter(|n| *n > 0).unwrap_or(usize::MAX))
+}
+
 #[derive(Default)]
 pub struct Promotions {
     /// Blaze's claim, and since when: this spectator takes the first free slot.
@@ -75,8 +85,13 @@ impl super::Handle {
 }
 
 impl Dedicated {
+    /// The lowest slot nobody had in this match (the copies expect that one), else a leaver's: without
+    /// those a lobby that began with 12 could never take anyone again.
     fn free_slot(&self) -> Option<u8> {
-        (0..self.players.len()).find(|&i| self.players[i].is_none() && !self.left_in_match[i]).map(|i| i as u8)
+        let free = || (0..self.players.len().min(test_slots())).filter(|&i| self.players[i].is_none());
+        let now = self.clock.ms();
+        free().find(|&i| self.left_in_match[i].is_none())
+            .or_else(|| free().find(|&i| self.left_in_match[i].is_some_and(|at| now - at >= REUSE_AFTER_MS))).map(|i| i as u8)
     }
 
     pub(super) fn check_promotion(&mut self) {

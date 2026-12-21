@@ -147,7 +147,8 @@ pub struct Dedicated {
     /// Slots a player left during this match: never handed to a joiner (promotion.rs free_slot).
     /// Every copy keeps a left slot's game index for the rest of the match, so a joiner in it
     /// would be taken for the one who left (run r24 2026-12-20).
-    left_in_match: Vec<bool>,
+    /// When each slot's player left the match in progress (ms).
+    left_in_match: Vec<Option<i64>>,
     roster: Roster,
     standalone: bool,
     max: usize,
@@ -208,7 +209,7 @@ impl Dedicated {
         let d = Dedicated {
             sock,
             players: (0..max).map(|_| None).collect(),
-            left_in_match: vec![false; max],
+            left_in_match: vec![None; max],
             roster: Roster::default(),
             standalone,
             max,
@@ -477,7 +478,7 @@ impl Dedicated {
         self.sync_vote.forget(slot);
         let p = self.players[i].take().unwrap();
         if self.match_started_ms >= 0 {
-            self.left_in_match[i] = true;
+            self.left_in_match[i] = Some(self.clock.ms());
         }
         self.sync_dir();
         // A head-to-head match that lost a player is over (the game left alone in it crashes):
@@ -560,7 +561,7 @@ impl Dedicated {
         }
         crate::log!(Level::Info, "All players are done loading, the game will start now");
         self.match_started_ms = self.clock.ms();
-        self.left_in_match.iter_mut().for_each(|l| *l = false);
+        self.left_in_match.fill(None);
         self.event("start", None, Some("loaded"), None);
         self.log_line(Obj::new().str("k", "start"));
         for p in self.players.iter_mut().flatten() {
