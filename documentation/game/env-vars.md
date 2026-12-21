@@ -270,6 +270,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_TEST_P<N>_ENV` | Rig only (`tools\e2e\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `tools/e2e/online_local.ps1` |
 | `NHL_GMC32` | `1`/`0` forces the 32-team GM Connected mode (30 or 32 NHL teams, 60 or 64 league teams follow it) | `online/client/gm-connected/gmc32.cpp` |
 | `NHL_GMC32_PROBE` | Any non-0: log first call of probed functions and notes | `online/client/gm-connected/gmc32.cpp` |
+| `NHL_GMC_FAST` | Default on. Set to `0` before launch to restore individual season schedule uploads, original serialization, blocking waits, reply lookup and player weight loop. Both settings log advance timings. | `online/client/gm-connected/gmc_perf.h`, `gmc_fixes.cpp` |
 | `NHL_GMC_TRACE` | Any non-0: GM Connected trace with guest call chains | `online/client/gm-connected/gmc_trace.cpp` |
 | `NHL_IMPORT_TRACE` | Any: import tracer, only in builds with `NHLLEGACY_IMPORT_TRACE=ON` (`import_trace.gen.cpp`) | `shared/diagnostics/import_trace.h` |
 | `NHL_IMPORT_TRACE_FIRST` | Number of first calls logged per import (default 4) | `shared/diagnostics/import_trace.h` |

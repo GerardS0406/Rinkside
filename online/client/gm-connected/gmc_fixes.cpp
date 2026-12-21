@@ -8,13 +8,17 @@
 // With no date, the advance starts on the period's start (what the server's state 0 says).
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
+#include <fmt/format.h>
 #include <rex/logging.h>
 #include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>
@@ -22,6 +26,186 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/gm-connected/gmc32.h"
+#include "online/client/gm-connected/gmc_perf.h"
+
+namespace {
+// Only the full season creation loop (32 teams x 84 games / 2). The guest ignores
+// individual returns here and reads the populated calendar after the loop.
+constexpr uint32_t kSeasonGames = 1344;
+constexpr uint32_t kPageSize = 32;
+constexpr uint32_t kPageBytes = 10240;
+using ScheduleRow = std::array<uint32_t, 10>;
+
+struct SeasonUpload {
+  uint32_t remaining = 0;
+  uint32_t count = 0;
+  uint32_t sent = 0;
+  uint32_t serializer = 0;
+  bool disabled = false;
+  bool posting = false;
+  bool serialized = false;
+  bool accepted = false;
+  std::array<ScheduleRow, kPageSize> rows{};
+  std::string body;
+
+  void Encode() {
+    body = R"({"schedule":[)";
+    for (uint32_t i = 0; i < count; ++i) {
+      const auto& g = rows[i];
+      if (i) body += ',';
+      fmt::format_to(std::back_inserter(body),
+                     R"({{"awayTeamId":{},"day":{},"month":{},"year":{},"homeTeamId":{},)"
+                     R"("league":{},"round":{},"status":{},"competitionId":{},"gameId":{}}})",
+                     g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9]);
+    }
+    body += "]}";
+  }
+
+  bool Matches(uint8_t* base, uint32_t vector) const {
+    const uint32_t start = REX_LOAD_U32(vector);
+    const uint32_t end = REX_LOAD_U32(vector + 4);
+    if (!start || end < start || end - start != count * sizeof(ScheduleRow)) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+      const uint32_t row = start + i * sizeof(ScheduleRow);
+      for (uint32_t j = 0; j < 9; ++j) {
+        if (REX_LOAD_U32(row + j * 4) != rows[i][j]) return false;
+      }
+      const uint32_t id = REX_LOAD_U32(row + 36);
+      if (id > INT32_MAX) return false;
+      for (uint32_t j = 0; j < i; ++j) {
+        if (id == REX_LOAD_U32(start + j * sizeof(ScheduleRow) + 36)) return false;
+      }
+    }
+    return true;
+  }
+};
+
+thread_local SeasonUpload* season = nullptr;
+}  // namespace
+
+REX_EXTERN(__imp__sub_82A0DB08);
+extern "C" REX_FUNC(sub_82A0DB08) {
+  if (!nhl::gmc::kFastAdvance) return __imp__sub_82A0DB08(ctx, base);
+  SeasonUpload upload;
+  auto* previous = season;
+  season = &upload;
+  const auto start = std::chrono::steady_clock::now();
+  __imp__sub_82A0DB08(ctx, base);
+  season = previous;
+  if (upload.sent || upload.disabled) {
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    REXLOG_INFO("[gmc] season schedule: {} batches, fallback={}, {} ms", upload.sent,
+                upload.disabled, std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+  }
+}
+
+// The game still constructs every online row from its original calendar entry.
+REX_EXTERN(__imp__sub_82BECC58);
+extern "C" REX_FUNC(sub_82BECC58) {
+  if (!season || season->disabled || season->remaining || uint32_t(ctx.lr) != 0x82A0E424 ||
+      ctx.r17.u32 != kSeasonGames)
+    return __imp__sub_82BECC58(ctx, base);
+  season->remaining = ctx.r29.u32;
+  __imp__sub_82BECC58(ctx, base);
+  season->remaining = 0;
+}
+
+REX_EXTERN(__imp__sub_831141F8);
+extern "C" REX_FUNC(sub_831141F8) {
+  auto* s = season;
+  if (!s || !s->remaining || s->disabled || s->posting || uint32_t(ctx.lr) != 0x82BECEE8 ||
+      ctx.r6.u32 != 1)
+    return __imp__sub_831141F8(ctx, base);
+
+  const uint32_t input = ctx.r5.u32;
+  auto& row = s->rows[s->count++];
+  for (uint32_t j = 0; j < row.size(); ++j) row[j] = REX_LOAD_U32(input + 4 * j);
+  // Restrict the wire format to fresh, regular-season adds for one competition.
+  // Unexpected input (including signed sentinel values) uses the game's encoder.
+  const bool regular = row[5] == 0 && row[6] == 0 && row[7] == 0 && row[9] == 0 &&
+                       row[8] == s->rows[0][8] && row[8] == ctx.r4.u32 && ctx.r4.s32 > 0 &&
+                       *std::max_element(row.begin(), row.end()) <= INT32_MAX;
+  if (regular && s->count < kPageSize && s->remaining > 1) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+
+  s->serialized = s->accepted = false;
+  PPCContext post = ctx;
+  if (regular) {
+    s->Encode();
+    s->posting = true;
+    __imp__sub_831141F8(post, base);
+    s->posting = false;
+  }
+  if (s->accepted) {
+    ++s->sent;
+    ctx.r3.u64 = post.r3.u64;
+  } else {
+    // Older services may only echo one row. Re-adding the same schedule slot
+    // preserves its ID. Replay just this page, then use stock calls for the rest.
+    s->disabled = true;
+    for (uint32_t i = 0; i < s->count; ++i) {
+      for (uint32_t j = 0; j < row.size(); ++j) REX_STORE_U32(input + 4 * j, s->rows[i][j]);
+      PPCContext single = ctx;
+      if (i + 1 != s->count) single.r4.u64 = s->rows[i][8];
+      __imp__sub_831141F8(single, base);
+      if (i + 1 == s->count) ctx.r3.u64 = single.r3.u64;
+    }
+  }
+  s->count = 0;
+}
+
+// Give the request and decoded response the same capacity as the transport
+// scratch buffer. Leave authentication, compression and parsing to the guest.
+REX_EXTERN(__imp__sub_83113030);
+extern "C" REX_FUNC(sub_83113030) {
+  if (!season || !season->posting || season->serializer || uint32_t(ctx.lr) != 0x83114314)
+    return __imp__sub_83113030(ctx, base);
+  const uint32_t sp = ctx.r1.u32;
+  if (!std::strstr(reinterpret_cast<const char*>(base + ctx.r3.u32), "/schedule/add/game") ||
+      REX_LOAD_U32(sp + 84) != 2048 || REX_LOAD_U32(sp + 92) != kPageBytes ||
+      REX_LOAD_U32(sp + 100) != 1024 || season->body.size() >= kPageBytes) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  season->serializer = ctx.r4.u32;
+  REX_STORE_U32(sp + 84, kPageBytes);
+  REX_STORE_U32(sp + 100, kPageBytes);
+  __imp__sub_83113030(ctx, base);
+  REX_STORE_U32(sp + 84, 2048);
+  REX_STORE_U32(sp + 100, 1024);
+  season->serializer = 0;
+}
+
+REX_EXTERN(__imp__sub_8316F630);
+extern "C" REX_FUNC(sub_8316F630) {
+  const uint32_t buffer = ctx.r4.u32;
+  const bool replace = season && season->posting && season->serializer == ctx.r3.u32 &&
+                       uint32_t(ctx.lr) == 0x831131F0 && ctx.r5.u32 == kPageBytes;
+  const auto previous = nhl::gmc::writer;
+  if (nhl::gmc::advancing) nhl::gmc::writer = {buffer, ctx.r5.u32, 0};
+  __imp__sub_8316F630(ctx, base);
+  nhl::gmc::writer = previous;
+  if (replace && ctx.r3.u8) {
+    std::memcpy(base + buffer, season->body.c_str(), season->body.size() + 1);
+    season->serialized = true;
+  }
+}
+
+// The original callback already iterates a vector. Publish only a complete,
+// ordered reply with the original fields and a distinct assigned ID per game.
+REX_EXTERN(__imp__sub_83179A68);
+extern "C" REX_FUNC(sub_83179A68) {
+  if (season && season->posting && !season->serializer && uint32_t(ctx.lr) == 0x83114358) {
+    if (!season->serialized || !season->Matches(base, ctx.r5.u32)) {
+      ctx.r3.u64 = 0;
+      return;
+    }
+    season->accepted = true;
+  }
+  __imp__sub_83179A68(ctx, base);
+}
 
 // gmc32_sub_831746E0: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
 REX_EXTERN(gmc32_sub_831746E0);
@@ -64,7 +248,18 @@ extern "C" REX_FUNC(sub_831746E0) {
     }
   }
   GmcTraceAdvance(base, info, false);
+  const auto before = nhl::gmc::timings;
+  const auto start = std::chrono::steady_clock::now();
+  const bool previous = nhl::gmc::advancing;
+  nhl::gmc::advancing = nhl::gmc::kFastAdvance;
   gmc32_sub_831746E0(ctx, base);
+  nhl::gmc::advancing = previous;
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  const auto& after = nhl::gmc::timings;
+  const auto ms = [](auto d) { return std::chrono::duration_cast<std::chrono::milliseconds>(d).count(); };
+  REXLOG_INFO("[gmc] advance timing: fast={} total={} ms, {} blocking requests={} ms, reply reader={} ms",
+              nhl::gmc::kFastAdvance, ms(elapsed), after.requests - before.requests,
+              ms(after.waiting - before.waiting), ms(after.reading - before.reading));
   GmcTraceAdvance(base, info, true);
 }
 
@@ -207,11 +402,16 @@ extern "C" REX_FUNC(sub_8316D6B8) {
 // caller (sub_82B08600) tries three times, then shows error 2. A failure, or a slow reply, is
 // logged with how long it took, so a player's log says which way it went.
 REX_EXTERN(__imp__sub_83193BA0);
+REX_EXTERN(gmc32_sub_83193BA0);
 extern "C" REX_FUNC(sub_83193BA0) {
   const auto started = std::chrono::steady_clock::now();
   const uint32_t lr = uint32_t(ctx.lr);
-  __imp__sub_83193BA0(ctx, base);
-  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+  if (nhl::gmc::kFastAdvance) gmc32_sub_83193BA0(ctx, base);
+  else __imp__sub_83193BA0(ctx, base);
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  ++nhl::gmc::timings.requests;
+  nhl::gmc::timings.waiting += elapsed;
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
   if (ctx.r3.u32 != 0 || ms >= 3000)
     REXLOG_WARN("[gmc] league request -> {} after {} ms (caller {:08X})", int32_t(ctx.r3.u32), ms, lr);
 }

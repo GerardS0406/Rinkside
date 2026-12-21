@@ -40,6 +40,7 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 | Game-side 32-team switch | `online/client/gm-connected/gmc32.h`, `online/client/gm-connected/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
 | Patched game functions (generated) | `online/client/gm-connected/gmc32_patched.gen.cpp`; generator `tools/codegen/gmc32_gen.py`, change list `tools/codegen/gmc32_sites.py` |
 | Game-side fixes for advance/draft/errors | `online/client/gm-connected/gmc_fixes.cpp` |
+| Advance speed, reply lookup and timing | `online/client/gm-connected/gmc_perf.h`, `tools/codegen/gmc32_sites.py` performance stage, `tools/tests/gmc_perf.py` |
 | GM Connected ice logo | `online/client/gm-connected/gmc_ice.cpp` (`GmcIce`, `IceAd`), `nhl::branding::GmcIceLogo`, `shared/assets/branding/gm-connected.png` (3.3b) |
 | Game-side tracing (dev) | `online/client/gm-connected/gmc_trace.cpp`, `NHL_GMC_TRACE=1` |
 | Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `online/client/gm-connected/league_transport.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
@@ -404,6 +405,8 @@ state (0,0) := start of the current period from `info.tickStart*` (a new game wr
 schedule's ids start at 0 again, and last season's results made its box scores "already in" (1.10); `schedule/update/game/<id>/status/<n>` sets a status; `schedule/add/game*` and
 `schedule/update/game` store games (the game sends a season's games with `gameId` 0 once a season starts: a game with
 the same `game_slot` keeps its id, new ids come after the highest). Sorted by (year, month, day, gameId).
+Both league services also accept an object containing a `schedule` array on the same add route.
+They assign IDs in input order and return the games in that order.
 
 ### 1.10 Stats (`stats_route`)
 
@@ -771,10 +774,104 @@ are unchanged.
 Exported/shared: `g_guessed_today` (global), `GmcTraceAdvance`, `GmcTracePositions`, `GmcLogFailureCallback` (the last
 three are defined in `gmc_trace.cpp`).
 
+#### Measuring an advance
+
+The commissioner's log includes one `[gmc] advance timing` line per call to `sub_831746E0`. It gives elapsed
+wall time, blocking request count and time, and reply reader time on that thread. The two subtotals can overlap
+when the network pump runs callbacks. Check the advance outcome separately. To compare runs, start from the
+same local league snapshot with tracing off. Restart with `NHL_GMC_FAST=0` for the original paths.
+
+The finishing stage can include the entire season calendar after the simulated period has committed.
+In `gmc_fixes.cpp`, `sub_82A0DB08` scopes the upload to one call on the commissioner thread.
+Only its 1,344-game loop through `sub_82BECC58` uses the batch path. The game builds each row as
+usual. For online adds, `sub_831141F8` groups up to 32 consecutive rows in each of 42 requests.
+`sub_83113030` and `sub_8316F630` handle the larger buffers and request body. Before the original
+`sub_83179A68` applies a response, the hook checks the count, order, fields and assigned IDs.
+On a failed request or incomplete echo the client resends that group individually and stays on
+single adds for the rest of the loop. Matching schedule slots keep their IDs. This never retries
+the period or its box scores. Single edits and other calendar sizes take the original path.
+
+The performance stage in `tools/codegen/gmc32_sites.py` changes four functions. Regenerate with
+`python tools/codegen/gmc32_gen.py` after game codegen.
+
+- Each blocking league request (`sub_83193BA0`) sleeps 1 ms before the first two network pumps, then
+  2, 4 and 8 ms in stages. After 128 ms of requested sleeps without progress it resumes 16 ms polling.
+  A successful non-peek league socket read of at least 1 KiB on the pumping thread restarts the short
+  waits. During an advance, a successful league send of at least 1 KiB counts too. After progress the
+  pump can yield for up to seven consecutive polls. It sleeps on the eighth and immediately on a
+  stall. Each request tracks its own backoff. The game's completion flag, timeouts, retries and
+  restore flow stay in place.
+- For the duration of one advance request's serializer (`sub_8316F630`), the append routine
+  (`sub_8265D440`) remembers the end of that output string. Without this change it scans the entire
+  growing JSON document for every field. Reuse requires the same buffer, capacity and a terminating
+  zero at the saved position. The original source scan, copy, truncation and return value remain.
+  A truncated append invalidates the saved position. No data is reused between requests.
+- The JSON reader (`sub_8312D960`) remembers field indices for one reply. It checks the parent and the full
+  case-sensitive name on every hit. A miss runs the original container and field scans, which preserve the
+  first match and error 10000. Serialization, value conversion and callbacks still run in the game.
+- The league simulator (`sub_82A5CBB0`, called by `sub_82983458`) batches long runs of identical weight
+  adjustments for positive intervals. It leaves the final subtraction, comparison and signed clamp in place.
+  The helper is shared with offline league simulation. It makes no random draws.
+
+Player updates, box scores and the reads between saves keep their original request boundaries.
+
+From a Windows developer shell with clang++ on PATH, run
+`python tools/tests/gmc_perf.py --sdk <ReXGlue-install>` after game codegen. Add `--template <json-or-json.gz>`
+to use the field names in a league template. The replay compiles both versions, checks guest writes and results,
+and saves `out/gmc-perf/results.log`. It supplies tokens and a simulated clock to isolate the loops.
+For a full advance, start an isolated local league with a complete template. Save a SQLite backup with
+the services stopped. As commissioner, choose Game Menu > Advance Schedule Period and confirm. Record
+the timing line, server's `advance done`, and first and last schedule POST times, if any. Check the hub
+shows the new dates, `gmc_docs` contains the expected game stats and `gmc_tick_info` has no pending
+snapshot. Repeat on a copy of the backup with the other value of `NHL_GMC_FAST`. A timing line alone can
+describe a rollback. Include the separate `[gmc] season schedule` time when estimating when the hub
+will be usable. Compare the flattened `schedule/add/game` requests and echoes against single adds
+from the same fixture, including game IDs and order. To exercise recovery on a disposable service,
+return just the first game of the first batch after storing it. Expect a single fallback, 1,344
+individual writes and the same final schedule without duplicate games.
+
+For a regular period, start from a test league with an existing schedule and earlier results.
+Verify the player uploads keep their original limit of 30 records. Check that the period advances
+once, prior results and game IDs survive, each scheduled game has one result and no snapshot remains.
+
+These Windows runs used the same starting league. Each played 98 games and retained the earlier
+184 results. The service delayed each league call by the amount shown. The runs used independent
+random draws. Times cover the client advance function and exclude hub loading.
+
+| Regular advance | Added delay | Blocking requests | Time |
+|---|---:|---:|---:|
+| Before writer and transfer changes | 30 ms | 662 | 58.99 s |
+| With writer and transfer changes | 30 ms | 647 | 38.57 s |
+| With writer and transfer changes | 90 ms | 653 | 82.39 s |
+
+Example first advances of a 32-team test league on Windows, with the polling, field lookup and
+weight optimizations enabled in both runs. Each simulated 86 games with 3,396 players. The local
+Python service delayed each league request by 30 ms. The schedule column measures the interval
+between the first and last schedule responses. The total runs from the server's advance start
+through the final schedule write. These are individual runs with no fixed random seed.
+
+| Season upload | Requests | Schedule | Total |
+|---|---:|---:|---:|
+| One game per request | 1,344 | 62.25 s | 112.74 s |
+| 32 games per request | 42 | 1.90 s | 51.52 s |
+
+Local Windows replay medians over seven runs with clang++ `-O2 -march=x86-64-v3` and 307 distinct
+parent/name pairs from a roster template. These measurements exclude tokenization and server latency.
+
+| Work per replay | Original | Optimized |
+|---|---:|---:|
+| 307,000 field lookups and integer writes | 238.54 ms | 19.57 ms |
+| 500,000 player weight calls, 128 intervals | 26.65 ms | 10.08 ms |
+| 500,000 player weight calls, 2 intervals | 9.25 ms | 9.69 ms |
+
+With two required network pumps and a simulated reply ready at 5 ms, requested sleeps totaled
+32 ms originally and 6 ms with backoff. At 300 ms both totaled 304 ms. The whole advance depends
+on server distance, message sizes, number of games and how often the simulator takes each path.
+
 ### 3.2 `online/client/gm-connected/gmc_trace.cpp`: dev tracing (env `NHL_GMC_TRACE=1`)
 
-Pass-through unless `NHL_GMC_TRACE` is set (non-empty, not `0`), except `GmcLogFailureCallback` (used by
-`gmc_fixes.cpp`), which always logs a `REXLOG_WARN`. Log prefix `[gmc]`. Uses `nhl::dev::GuestCallers(n)`
+Detailed logging requires `NHL_GMC_TRACE` (non-empty, not `0`). Reply optimizations, the player page guard
+and the warning from `GmcLogFailureCallback` run independently. Log prefix `[gmc]`. Uses `nhl::dev::GuestCallers(n)`
 (`shared/diagnostics/dev_watch.h`) for call chains. Hooked functions:
 
 | Function | Logged |

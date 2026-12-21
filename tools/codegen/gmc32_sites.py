@@ -38,6 +38,10 @@ def before(addr, asm, code, why=""):
     return Change(addr, asm, "before", None, code, why)
 
 
+def after(addr, asm, code, why=""):
+    return Change(addr, asm, "after", None, code, why)
+
+
 # --- Stage A: Be a GM's per-team objects ------------------------------------------------------------------
 # GmLogic (*0x83BD8330, 0x3e4c bytes, made at 0x82A622B8, constructor 0x82A5E938): 30 team flags at +0x3dc9.
 # With 32 the object is 0x20 bytes longer and the flags move to its old end (+0x3e4c).
@@ -859,3 +863,37 @@ STAGE_MODS = [
     imm(0x836A0A94, "cmpwi cr6,r31,30", 30, "nhl_crowd_cap(ctx.r31.s32)", "crowd props: their own when they have textures"),
 ]
 STAGES["MODS"] = STAGE_MODS
+
+# --- GM Connected advance performance ---------------------------------------------------------------
+# The blocking request and reply reader have wrappers in gmc_fixes.cpp and gmc_trace.cpp.
+STAGES["performance"] = [
+    # The JSON writer repeatedly appends to one zeroed buffer. Reuse the
+    # destination length only. Keep the source scan and bounded copy intact.
+    before(0x8265D45C, "bl 0x8265d4c0",
+           "if (const auto& w = nhl::gmc::writer; w.buffer == ctx.r30.u32 && w.capacity == ctx.r31.u32 &&\n"
+           "    w.used < w.capacity && !REX_LOAD_U8(w.buffer + w.used)) {\n"
+           "  ctx.r7.u64 = w.used;\n"
+           "  goto loc_8265D46C;\n"
+           "}", "reuse the last append position for this advance request"),
+    after(0x8265D4B4, "mr r3,r29",
+          "if (auto& w = nhl::gmc::writer; w.buffer == ctx.r30.u32 && w.capacity == ctx.r31.u32)\n"
+          "  w.used = ctx.r29.u32;", "invalidate on truncation via the capacity check above"),
+    before(0x83193BA0, "mflr r12", "nhl::gmc::RequestPoll poll;", "new backoff for each request"),
+    imm(0x83193BE0, "li r11,16", 16, "poll.Delay()", "delay before pumping the service"),
+    before(0x8312D960, "mflr r12", "nhl::gmc::ReplyFields fields;", "one descriptor per reply"),
+    before(0x8312DAB8, "li r28,0",
+           "if (const auto index = fields.Find(base, ctx.r21.u32, ctx.r27.u32, ctx.r26.u32); index >= 0) {\n"
+           "  ctx.r24.s64 = index;\n"
+           "  goto loc_8312DEA0;\n"
+           "}", "a known field under this parent: resume at the next token"),
+    before(0x8312DB90, "mr r24,r30", "fields.Remember(ctx.r30.u32);", "the original scan found a field"),
+    # sub_82983458 passes elapsed time in r6 and the starting percentage in r5. Only enter here
+    # after the game's strict elapsed > interval check. Leave one subtraction and the final
+    # compare to the game, including the 64-bit registers' wrap and the signed minimum clamp.
+    after(0x82A5CC38, "lhax r11,r11,r4",
+          "if (ctx.r6.s32 >= 8 * ctx.r8.s32 && ctx.r8.s32 > 0 && nhl::gmc::kFastAdvance) {\n"
+          "  const uint64_t skip = ctx.r6.u32 / ctx.r8.u32 - 1;\n"
+          "  ctx.r6.u64 -= skip * ctx.r8.u64;\n"
+          "  ctx.r5.u64 -= skip * ctx.r11.u64;\n"
+          "}", "batch long runs of identical player weight adjustments"),
+]

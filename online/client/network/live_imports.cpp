@@ -112,8 +112,10 @@ REX_HOOK_RAW(__imp__NetDll_recv) {
   CallSdk();
   ForwardWsaError(ctx, base, WSAGetLastError());
   // (xnet, socket, buffer, length, flags)
-  if (ctx.r3.s32 > 0 && uint32_t(ctx.r3.s32) <= a[3] && a[2])
+  if (ctx.r3.s32 > 0 && uint32_t(ctx.r3.s32) <= a[3] && a[2]) {
+    if (ctx.r3.u32 >= 1024 && !(a[4] & MSG_PEEK)) nhl::online::detail::NoteLeagueRead(a[1]);
     nhl::lobby_pictures::SawNetworkData(base + a[2], ctx.r3.u32);
+  }
   if (Cfg().trace >= 2) TraceCall("NetDll_recv", a, ctx.r3.u32);
 }
 REX_HOOK_RAW(__imp__NetDll_WSARecv) {
