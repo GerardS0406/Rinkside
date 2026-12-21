@@ -73,6 +73,24 @@ game's players on the right; **A > Join Game Session > OK** joins the lobby, or 
   the room script (`WithSessionGrid`, `online/client/lobby/lobby_menu_assets.inc`) rewrites each
   game row's name field to the name, "'s Lobby" and the label every 500 ms and hides the skill field.
 
+- Entering the room: the join answer's population is the members the newcomer is shown (`rooms.rs`
+  `join`), not everyone in the room. The game is in only once it has heard of that many: counting the
+  players folded into a lobby's row, it gave up after 20 s ("The room you attempted to enter is no
+  longer available") and refused every later try, whenever two players shared a lobby (rig
+  `-RoomReentry -RoomFormed`: 1 of 7 before, 4 of 4 after).
+- The room list's count has everyone in Team Play: players in a match and mid-match joiners, still
+  catching up or playing (`rooms.rs` `team_play`).
+
+**Which games.** Only Team Play and EASHL games with Club Rules on (`takes_joins`): never Versus, HUT
+or GM Connected. A match with no open position refuses every way in (`midmatch_flow.rs` `full`; Blaze
+answers `joinGame` with "game full"); a website Watch still watches.
+
+**Positions update live.** Blaze sends each change of the open and held positions to every copy in the
+match (`push_seats`), so an open chooser drops a taken position at once and moves the highlight to that
+team's next open one (`seat_request.cpp` `OnSeats`, log `[seat] H:C was taken; choosing H:LW`). The same
+change goes to the match server right away (`presence.rs` `SEATS_CHANGED`); the F1 page asks every 2 s
+and the launcher every 3 s, and a position picked there that is taken goes back to "Any position".
+
 **The chooser.** A joiner picks a position on a full-screen card (`online/client/ui/nhl_join_chooser.cpp`,
 data from `spectate_ui.cpp` `JoinCard::Chooser`): the score, period and clock on top; the away team's
 logo and open positions on the left, the home team's on the right, listed Center, Left Wing, Right
@@ -92,7 +110,10 @@ now takes both. `NHL_LIVE_SCORE_LOG=1` lists the scorebug-sized boxes when no bo
 agrees on, and the only one the game can load is the faceoff checkpoint: the joiner's copy loads
 the last one and replays every tick since at x8 until live. Saving the game's state in the middle
 of play is not something it does safely, so the replay stays; the joiner's screen is covered
-instead: "Joining the match / Catching up to live play" with the seconds left
+instead: "Joining the match / Catching up to live play" with the seconds left:
+the backlog over the rate it closed at in the last 4 s (`observer_session.cpp` `CatchUpSecondsLeft`), and
+no number while the match loads or before a rate is known. The replay draws a frame only every 4 ms
+(50 ms before 2026-12-20, which let a busy PC replay slower than the match ran, so the time went up)
 (`spectate_ui.cpp` `JoinCardNow`, drawn first in `nhl_chat_overlay.cpp`; logs `[join-card] catch-up
 cover on/off`). The players see nothing of it. In 4-copy rigs the players' frame rate drops to ~8
 during a joiner's catch-up: that is the one test PC running four copies plus an x8 replay (with
@@ -199,6 +220,9 @@ chooser, the rewritten row labels).
 | r65 | the posted boards | every 5 s, period and clock right; the 1st period's fast clock is the rigs' `NHL_TEST_PERIOD_SECONDS`, not players' |
 | r66 | whole match: two joiners race for H:RW, one quits | PASS: one got it, the other chose again, results "1 left, 1 came in" |
 | r67-r69 | a website watcher opens the chooser with BACK (`-JoinerMenu`) | the rig pressed BACK before the copy had the match: fixed; PASS |
+| s03 | four copies, Player4 joins 60 s after Player3 plays | in step; both hand-overs on the same records on every copy; 45 s from Join to playing |
+| s09-s10 | `-RoomReentry -RoomFormed` | the "no longer available" report reproduced (1 of 7), then fixed (4 of 4) |
+| s11 | the same with 1-minute periods, every faceoff photographed | PASS in step; the first two players' copies stood 0.25 s (1st period) to 4.7 s (overtime) at each faceoff, on a cut-in camera zoomed in on the ice: a diagnostic's memory queries (`c1_capture.cpp` `GuestReadable`), now cached |
 | r70 | 3 on 3 from the room (`-ThreeOnThree -ChooseSeat H:LD`) | PASS: "3v3  1/8" then 2/8, no RD offered, H:LD taken |
 
 ## How it works for players
@@ -249,7 +273,9 @@ not a loss; results are written once (idempotent).
   which was -1 on a copy that started as a spectator; other humans' colour indices were also unset
   (0xF8). For the draw, the joined copy's HUD team is the joiner's and unset indices are 6, as on a
   player's copy (`midjoin.cpp DrawArrows`). Run 75: own arrow red, as on the players' copies (own red,
-  opponents grey).
+  opponents grey). Since 2026-12-20 a hand-over sets the colours as every copy sees them (`Give`): a
+  teammate's by position (C red, LW blue, RW green, LD teal, RD yellow), an opponent's grey. The
+  game's colour numbers are C 0, LW 1, RW 2, RD 3, LD 4, other team 6, at lineup entry +0x1D.
 - **Lobby listing.** In-match games had no OpenToBrowsing, so the room listed none: the room's
   list keeps a match by its `OSDK_roomId` (`GameManager.FromRoomInProgress`), and live rows use
   the lobby settings (the client said "no longer available" otherwise).

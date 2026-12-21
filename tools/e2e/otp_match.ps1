@@ -1723,6 +1723,14 @@ try {
         # call out (run r47: a rejoiner out of step 37 times, the players' verdict passed).
         $relayDesync = @(Select-String -Path (Join-Path $Out "blaze.log") -Pattern "DESYNC .* out of step" -ErrorAction SilentlyContinue)
         Verdict "no player out of step at the relay (DESYNC)" ($relayDesync.Count -eq 0) "$($relayDesync.Count) line(s)"
+        # A copy whose sim thread is held at a faceoff keeps its last cut-in camera while the others play
+        # (run s11: 4745 ms, "zoomed in on the ice" at a period's start); [versus-pace] logs how long.
+        $held = 0
+        foreach ($n in 1, 2) {
+            $late = @(Select-String -Path (Join-Path $Out "nhllegacy_p$n*.log") -Pattern "\[versus-pace\] send clock (\d+) ms behind" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+            if ($late) { $held = [Math]::Max($held, ($late | Measure-Object -Maximum).Maximum) }
+        }
+        Verdict "no player's copy was held up in play ([versus-pace])" ($held -lt 2500) "longest $held ms"
     }
     # A joiner replays the players' records: its sim must match theirs at every compared record, and
     # it must make each earlier joiner's hand-over on the record the players made it. The room of

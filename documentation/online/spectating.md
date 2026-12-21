@@ -138,7 +138,7 @@ Rink batch (C6): see section 7.
 
 Declares the whole API used by the other files. Groups:
 
-- **Contract C9 (front-end/any thread):** `Active`, `CatchingUp`, `SecondsBehindLive`, `DelaySeconds`, `RequestLeave`, `CameraPreset`/`SetCameraPreset`/`NextFollowPlayer`, `WatchersOnThisGame`, `LiveGamesHint` (always nullptr), `RequestSpectate` (enum `SpectateRequest { Started, Busy, NotOnline, Failed }`), `RemoteSpectatePending`, `GoToMatch`.
+- **Contract C9 (front-end/any thread):** `Active`, `CatchingUp`, `CatchUpSecondsLeft`, `DelaySeconds`, `RequestLeave`, `CameraPreset`/`SetCameraPreset`/`NextFollowPlayer`, `WatchersOnThisGame`, `LiveGamesHint` (always nullptr), `RequestSpectate` (enum `SpectateRequest { Started, Busy, NotOnline, Failed }`), `RemoteSpectatePending`, `GoToMatch`.
 - **Role internals:** `On`, `Abort`, `OnGame`, `Mode`, `LeaveRequested`, `NoteBehind`, `ResetRole`, `ResetCamera`.
 - **Feeder:** `StartStream`, `StopStream`, `ResetFeed`, `SetSlotMap`, `FeedMerge`, `NormalSpeed`, `NewestSnap`, `RelayPort`, `FeedIdle`, `NoteOwnSync`, `InjectLobby`.
 - **Join:** `JoinAct { kPush, kDrop, kHold, kPushAgain }`, `JoinGate`, `JoinReset`, `JoinApplyXEntry`, `SpectatorATick`, `AutoConfirm`.
@@ -150,8 +150,6 @@ Declares the whole API used by the other files. Groups:
   - `FastForward(fast, live, sim)` with `kFastFrom = 60`, `kFastUntil = 30` relay ticks (x8 from more than 2 s behind, back to x1 within 1 s).
   - `SyncCheck`: matches sync records `{tag, state, time}` from players (carried in their inputs) with this copy's own by game time (4096 kept).
 
-Note: `kTicksPerSecond = 30` in `observer_session.cpp` (`SecondsBehindLive`) while the sim thread runs 60 Hz; a relay tick equals one record at 30 per second (comment in code).
-
 ### 3.2 `observer_session.cpp` (on/off switch, C8/C9)
 
 - `g_active` starts as `NHL_OBSERVER=1`; `g_session` is a `SpectateSession`.
@@ -162,7 +160,7 @@ Note: `kTicksPerSecond = 30` in `observer_session.cpp` (`SecondsBehindLive`) whi
 - `RequestSpectate(gameId)`: `NotOnline` if online is disabled or the pump has not run for 5 s (`kPumpFreshMs`); `Busy` if role on, a game in registry, `frame_pacing::InGameplay()`, or a request pending; `Failed` for id 0 or above 32 bits; otherwise sets pending (60 s limit `kPendingLimitMs`) and calls `online::AcceptGameInvite`; returns `Started`.
 - `RemoteSpectatePending()`: true until RSOBS seen, join fails, or 60 s.
 - `RequestLeave()`: sets `g_leave`, clock x1. The feeder (in a match) pushes a record dropping every slot; before the match the setup window closes so stock timeouts fail setup (state 9) and the game leaves by its stock path. HYPOTHESIS (in code comments): those stock flows take the copy out of the Blaze game back to the menus; the direct native under Apt `_LeaveSession` was not found.
-- `SecondsBehindLive()` = `g_behind / 30`; `NoteBehind` is fed by `FeedMerge`.
+- `CatchUpSecondsLeft()` = the backlog over the rate it closed at in the last 4 s, smoothed; -1 while unknown. `NoteBehind` is fed by `FeedMerge`.
 
 ### 3.3 `observer.cpp` (role hooks; each is a guest-function override, lockstep-relevant unless noted)
 
@@ -206,12 +204,12 @@ Gotcha: one guest function takes one hook (probe.h). `sub_83214580`, `sub_8320F2
 
 ### 3.4 `observer_feed.cpp` (stream client and feeder)
 
-Constants: OCUQ `0x83C17054` (+0x10 queued frames, 2 per record), facade `0x83C175CC` (+0x10 QueueManager, +0xCC state; 9 = match over `kMatchOver`), QM +0x40 merge stopped, +0x44 count, +0x4C slot list, record size 0xFC, `kMaxAhead = 600` records, `kDepth = 32` decoded records kept per slot, `kFastScale = 8.0`, render throttle 50 ms.
+Constants: OCUQ `0x83C17054` (+0x10 queued frames, 2 per record), facade `0x83C175CC` (+0x10 QueueManager, +0xCC state; 9 = match over `kMatchOver`), QM +0x40 merge stopped, +0x44 count, +0x4C slot list, record size 0xFC, `kMaxAhead = 600` records, `kDepth = 32` decoded records kept per slot, `kFastScale = 8.0`, render throttle 4 ms.
 
 - **`StreamThread(gen, target, token, wait)`**: connects (binds `NHL_ONLINE_IP` if set), sends `RSOBS 1 <token>\n`, reads answer up to 64 bytes with a 5 s timeout; on anything but `OK` retries every 2 s (logs `NO <why>`). After `OK` reads frames into `g_frames` (TICK), `g_lobby` (LOBBY), `g_live` (LIVE) and `g_snap` (SNAP, keeps the one with the highest X). On EOF it ends and does not reconnect (a reconnect replays the whole match). Never touches guest memory. A generation counter `g_gen` plus `g_socket` implement stop/replace (`StopStream`, `StartStream`).
 - **`FeedMerge(ctx, base, qm)`** (the replacement for `sub_8313EA38`): per call takes frames while any slot has fewer than 32 records (`ApplyFrame` -> `SlotRules::Apply`, or `ApplyPair` for Versus/HUT), then while every QueueManager slot (QM+0x4C[i] != -1) has a queued head: base = first slot's record, fold others with guest `sub_831456F0` (stops with an error if the position masks overlap), set byte3 = 2, run `JoinGate` (live-join decision), push via guest `sub_8313DA90` (OCUQ vfn 0x14); retry the same heads when the push says full. Records are never started from `sub_8313A500` / `sub_8313B1C8` (phantom own-slot entry, r8 finding 8).
 - **`Queue`**: maps relay slot to game index via `g_map`; a drop is a zeroed record with byte3 = 2 and mask at +0xA = 1<<g; wire bytes are decoded with guest `sub_831454F8` (through its tail guard in `versus_repeat.cpp`), sync-checked (`CheckTail`), then unpacked with `sub_83145230` against a feeder-owned previous-state record per game index (guest scratch `g_mem`, 12x0x100 prev + decode/out/merge/wire buffers).
-- **Catch-up**: sim tick = last pushed relay tick minus OCUQ backlog (`QueuedRecords`); `NoteBehind` feeds the UI; `SetFast` toggles `rex::chrono::Clock::set_guest_time_scalar(8.0)`; hook `sub_83367988` (PlaybackUpdate, render task) sleeps 50 ms per render frame while fast.
+- **Catch-up**: sim tick = last pushed relay tick minus OCUQ backlog (`QueuedRecords`); `NoteBehind` feeds the UI; `SetFast` toggles `rex::chrono::Clock::set_guest_time_scalar(8.0)`; hook `sub_83367988` (PlaybackUpdate, render task) sleeps 4 ms per render frame while fast.
 - **`ReleaseLobby(sim, all)`**: hands LOBBY frames to `InjectLobby` when the sim's tick reaches the frame's n (all once the match is over).
 - **`FeedIdle`** (called from the `sub_8313A930` hook): when facade state = 9 or QM+0x40 set, marks `g_over`, clock x1, sets QM+0x40, keeps at least 4 frames of empty 0xFC records queued so the sim ticks to the horn and stock post-game.
 - **`PushLeave`**: on `RequestLeave` in a match, pushes one record with the mask of all QueueManager slots dropped.
@@ -334,7 +332,6 @@ Game side of the poll: `online/client/spectating/spectate_remote.cpp` `Run`: aft
 - Only relay (dedicated game server) games are watchable; relayed H2H games and peer-hosted games answer 404/PERMISSION_DENIED.
 - A same-IP observer and player (NAT) share a join key on the relay; loopback is special-cased, other addresses prefer the pending player reservation.
 - Observer sessions appear as `@Name` and are hidden from player-visible lists by the server; a site that lists room members must filter `Observer != null`.
-- `kTicksPerSecond = 30` in `observer_session.cpp` is relay ticks per second; do not confuse with the 60 Hz sim thread.
 - Spectator delay is gone (0 everywhere); `RSDLY` and `delay` fields are kept for compatibility.
 
 ## 11. `online/client/spectating/spectate_ui.h` (public header of the spectator UI host)
