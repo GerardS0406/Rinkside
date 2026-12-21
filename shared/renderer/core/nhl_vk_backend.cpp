@@ -31,6 +31,11 @@
 #include <rex/graphics/registers.h>
 #include <rex/graphics/xenos.h>
 #include <rex/logging.h>
+#include <array>
+#include <rex/graphics/pipeline/texture/util.h>
+#include "online/client/match/match_rules.h"
+#include "shared/renderer/core/officials.h"
+#include "shared/renderer/core/officials_vk.inl"
 
 // Win32 keyboard poll for the F9 hotkey capture (declared directly to keep
 // <windows.h> out of this TU, mirroring the D3D12 path).
@@ -287,6 +292,19 @@ bool NhlVkCommandProcessor::IssueDraw(
       for (unsigned j=0; j<64; ++j) WriteRegister(vs+j, old[j]);
       return ok;
     }
+  }
+  static const bool officials = [] {
+    const char* setting = std::getenv("NHL_FOUR_OFFICIALS");
+    return !std::getenv("NHL_NETPLAY") && (!setting || *setting != '0');
+  }();
+  if (officials && index_buffer_info && active_vertex_shader() && active_pixel_shader() &&
+      index_count > 20 && nhl::frame_pacing::InGameplay() && !nhl::online::InOnlineGame()) {
+    if (!officials_) {
+      officials_ = std::make_shared<Officials>();
+      officials_->memory = memory_;
+    }
+    if (officials_->handle(*this, primitive_type, index_count, index_buffer_info, major_mode_explicit))
+      return true;
   }
   // Resolve experiment env once.
   if (!exp_resolved_) {

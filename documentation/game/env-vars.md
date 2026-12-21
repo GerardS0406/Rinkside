@@ -117,6 +117,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 
 | Env var | Effect | File |
 |---|---|---|
+| `NHL_OFFICIALS_TRACE` | Log crew positions and faceoff assignments every 30 frames when present. | `shared/renderer/core/officials_vk.inl` |
+| `NHL_FOUR_OFFICIALS` | Offline Vulkan four-official presentation. Set to `0` for the original single official. | `shared/renderer/core/nhl_vk_backend.cpp` |
 | `NHL_VK_BACKEND` | Selects the Vulkan graphics system (`NhlVkGraphicsSystem`); default on; also gates the enhancements overlay | `app.h` |
 | `NHL_VK_BACKEND_OFF` | `1` forces the legacy D3D12 path (GPUs without fragment shader interlock) | `app.h` |
 | `NHL_VK_RT_PATH` | `fbo` (default, host render targets) or `fsi` (EDRAM emulation via fragment shader interlock); `fsi` skips `execute_unclipped_draw_vs_on_cpu` | `app.h` |

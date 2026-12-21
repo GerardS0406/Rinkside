@@ -11,6 +11,15 @@ Related docs: [architecture.md](architecture.md), [build-and-sdk.md](build-and-s
 [re/hooking-guide.md](re/hooking-guide.md), [online/spectating.md](online/spectating.md),
 [servers/matchserver.md](servers/matchserver.md), [existing-docs-map.md](existing-docs-map.md).
 
+## Four on-ice officials
+
+Offline Vulkan games use two referees and two linesmen during faceoffs and live play. Set `NHL_FOUR_OFFICIALS=0` before launch for the original single official. Online games, direct netplay, replays and cutscenes keep their game presentation.
+
+- `shared/renderer/core/officials.h` assigns the opening regulation draws to a referee and the others to a linesman. The native actor keeps the puck through release. The linesmen cover opposite blue lines. Each referee follows play between a trailing position in neutral ice and a lead position below the dots. Steering predicts traffic eight ticks ahead and limits speed, acceleration and turn rate.
+- `shared/renderer/core/officials_vk.inl` reads the puck, skater and official trajectories on the Vulkan command thread. The game still controls all calls, collisions, signals and puck physics. The extra bodies have no collision or simulation slots. They reuse the match's referee model and number. The private linesman texture continues the stripes over the armbands.
+- Vertex texture 16 holds 384 by 160 texels. Constant 248 selects rows 120–122 for the official. The renderer retains match-local material and mesh bindings through camera cuts, builds a small pose history and draws only in-view crew members with a private palette. The mesh bindings and shader IDs are specific to this game. Unsupported assets or missing bindings leave the original official in place.
+- For verification, use `tools/e2e/bench_playnow.ps1 -CpuVsCpu -Seconds 39 -Shots 5 -Tag crew-test` with the usual game, build and profile paths. Compare the same run with `-Env NHL_FOUR_OFFICIALS=0`. With `NHL_OFFICIALS_TRACE=1`, the log gives the zero-based period, phase (3 draw, 4 play), dropper (0–1 referees, 2–3 linesmen), extra draw mask and longitudinal positions in metres. Verify a post-goal centre draw with `NHL_TEST_EVENTS=120:goal:home`.
+
 ## Where is ...
 
 | Concept / task | File and symbol |

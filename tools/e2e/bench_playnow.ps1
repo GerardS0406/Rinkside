@@ -25,6 +25,8 @@
 #   -Seed <n>         the match's seed on the fast path (default 1)
 #   -Classic          the old script: fixed waits, fresh cache, 15 s settle
 #   -PadSide Away|Home  (-Classic) the scripted pad controls a player on that team (it stays idle)
+#   -CpuVsCpu         explicitly centre the controller on the fast menu path and capture confirmation
+#   -LeaveRunning     return control and keep the match open after measurements
 #   -Shots <n>        n extra screenshots spread over the measured play
 #                     (play_01.png ...), for checking rendering changes
 #   -PadMoves <file>  dev pad commands played over the measured play in place of its wait (the run still
@@ -61,6 +63,8 @@ param(
     [ValidateSet("", "Away", "Home")][string]$PadSide = "",   # -Classic: the pad plays for that team instead of neither
     [switch]$FreshCache,
     [switch]$PauseMenu,
+    [switch]$CpuVsCpu,
+    [switch]$LeaveRunning,
     [uint32]$Seed = 1
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
@@ -204,6 +208,22 @@ if (-not $Classic) {
     PressUntil "" 0 120 { (LastDraws) -ge 55 } "title"
     PressUntil "START" 3 120 { (LastDraws) -ge 85 } "main menu"
     # Play, Play Now, teams, jerseys, Advance to Gameplay: each takes A when ready.
+    if ($CpuVsCpu) {
+        PressUntil "A" 1.5 80 { Seen "team-for-side native first called" } "team selection"
+        # The teams appear before their assets finish loading. Like the classic
+        # route, let that load finish so the game sees the final RIGHT press.
+        Send @("wait 8000", "LEFT", "wait 900", "LEFT", "wait 900", "RIGHT", "wait 1200",
+               "shot teams", "A", "wait 1800", "shot confirm", "mark check-sides")
+        PressUntil "" 0 30 { Seen "mark check-sides" } "side selection"
+        # Advancing directly to jerseys commits the teams immediately. With
+        # no side selected, the setter only runs after accepting the prompt.
+        if (Seen "team-for-side setter first called") {
+            if (-not $p.HasExited) { $p.Kill() }
+            throw "CPU vs CPU skipped the no-side prompt. Check teams.png and confirm.png in $run."
+        }
+        Send @("UP", "wait 500", "A")
+        PressUntil "" 0 15 { Seen "team-for-side setter first called" } "neutral controller"
+    }
     PressUntil "A" 1.5 120 { Seen "tick clock re-based" } "match loading"
     PressUntil "START" 1.5 120 { Seen "runs from the first A tick" } "past the lineups"
     # Skip the intro with A on fixed A ticks (dev_pad "tick"), so the game sees each press on
@@ -288,7 +308,7 @@ if (-not $p.HasExited) {
     $others = Get-Process | Where-Object { $others0.ContainsKey($_.Id) -and $_.Name -ne "Idle" -and $_.CPU } |
         ForEach-Object { [pscustomobject]@{ Name = $_.Name; Sec = $_.CPU - [double]$others0[$_.Id] } } | Sort-Object Sec -Descending
     Write-Host ("other processes' CPU: {0:N1} s (most: {1} {2:N1} s)" -f ($others | Measure-Object Sec -Sum).Sum, $others[0].Name, $others[0].Sec)
-    $p.Kill()
+    if ($LeaveRunning) { Send @("real on") } else { $p.Kill() }
 }
 Start-Sleep -Milliseconds 500
 Write-Host "[bench] log: $log"
