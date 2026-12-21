@@ -92,6 +92,13 @@ struct NhlVkCommandProcessor::Officials {
     s.phase = word(0x83C1D220);
     s.goals = scorer_banner::GoalSequence();
     s.seconds = word(0x83C876B0) & 65535;
+    // The online test rig can shorten the game clock itself (period_length.cpp).
+    // Keep the first regulation drop with a referee even in a shortened match.
+    static const int cap = [] {
+      const char* value = std::getenv("NHL_TEST_PERIOD_SECONDS");
+      return value ? std::atoi(value) : 0;
+    }();
+    if (cap > 0 && cap < 1200) s.regulation_seconds = cap;
     s.period = word(0x83C876B8);
     if ((s.phase < 3 || s.phase > 7) || s.period > 20 || !position(word(0x83C1D274), s.puck, true, &s.ahead))
       return false;

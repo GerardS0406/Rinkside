@@ -13,7 +13,9 @@ Related docs: [architecture.md](architecture.md), [build-and-sdk.md](build-and-s
 
 ## Four on-ice officials
 
-Offline Vulkan games use two referees and two linesmen. Set `NHL_FOUR_OFFICIALS=0` before launch for the original single official. Online games and direct netplay keep their original presentation.
+Vulkan games use two referees and two linesmen by default, including online games and direct netplay. Turn off **F1 → Graphics → Performance → Four officials** for the original referee. Each client saves its own choice in `nhl_enhancements.ini`. The game still runs its original officiating logic. No crew state or setting is sent to peers.
+
+The renderer applies changes between frames. Turning the crew off clears the cached meshes and local replay history. When enabled, the crew appears once the game draws the required referee meshes. A recording made entirely with the option off has no saved four-official poses.
 
 - `shared/renderer/core/officials.h` assigns the regulation openers to a referee facing the penalty boxes (−X), with the second referee in front of the boxes. Linesmen drop the rest. Every centre draw uses the rendered hip position to put the official on the bench side facing the penalty boxes, including after a goal and in overtime. The first broadcast angle rotates the native referee and held puck before gameplay uniforms are cached. An end-zone draw assigns the near wall to the dropping linesman and the opposite side to the low referee and high linesman. After an end-zone draw, the dropper backs to the near wall before heading up ice. Each linesman waits just inside his end and steps to the neutral side when the puck enters.
 - The crew is visual. Calls, collisions and puck physics stay with the game. The renderer reads the zone and team warning bytes written by `834877D8` at `83C952C8 + team` and `83C85EE0 + 112 + team`. Team +196 gives attack direction (`834020C8`). A warning with the puck over the line raises an arm. A clean entry gets a washout. Clearing a delay lowers the arm. A linesman must see the puck outside his zone again after a draw before signalling a new entry. The dropper must also return to his line. Disabled offsides suppress both signals. Both referees signal during live play while the game's pending penalty count (penalty box +2168) is nonzero.
@@ -27,6 +29,7 @@ Offline Vulkan games use two referees and two linesmen. Set `NHL_FOUR_OFFICIALS=
 - To check replay culling, pause the seed 1 CPU matchup after the first rush, rewind to the opening draw and pan Free Roam to a linesman at the boards. Zoom until the other skaters leave the frame, then scrub both ways and change the angle. For the seed 1 opener, frame the stationary linesman near (−11.9, −8.4) at replay key 285. In the scripted pad, repeat `LT 1150`, `wait 160`, `RT 1150`, `wait 160` four times, then stay paused for eight seconds. Expect an intact unbanded jersey throughout. The trace should stay near keys 180–285 with no one-frame excursion to the scoring end. For the goal test pause the celebration and scrub through the point from the side. The forearm should rise and straighten downward with the palm vertical. The upper arm and forearm rotate about the shoulder and elbow with fixed lengths.
 - For a PWHL uniform check, select Boston Fleet away and Minnesota Frost home, then move the controller to the middle. Compare the previews with live play and the opening faceoff in Instant Replay. Boston wears white with green trim and Minnesota wears purple with white shoulders. The referees have purple bands and the linesmen have uninterrupted stripes. Both keep the league crest.
 - To compare gameplay, run the same build twice with the same profile, game root and `-CpuVsCpu -Seed 1 -FpsCap 60 -Seconds 45 -Tag crew-test`. Use `-Env NHL_FOUR_OFFICIALS=0` then `-Env NHL_FOUR_OFFICIALS=1` with no scripted calls. Keep the first digest outside the run folder until the second run completes. Compare both with `python tools/analysis/bench_pair.py <off.csv> <on.csv> --ticks 1350`. Check the reported frame times, hitches and command thread CPU separately from simulation time.
+- For a mixed online match, set `NHL_TEST_P1_ENV=NHL_PERF_HIDE=0` and `NHL_TEST_P2_ENV=NHL_PERF_HIDE=128`. Leave `NHL_FOUR_OFFICIALS` unset. Run `tools/e2e/otp_match.ps1 -Versus -ToEnd -PeriodMinutes 1 -Seconds 470 -Budget 680 -Env 'NHL_PROBE=1,NHL_OFFICIALS_TRACE=1'` with the build, game root and a clean test output path. Check for `perf_hide=0x0` and live `[officials]` rows on P1, `perf_hide=0x80` and no crew rows on P2. Each regulation opener on P1 should show `drop=0`. Check `digest_p1_p2.txt` for identical ticks from kickoff and `summary.txt` for both match reports and zero differing or out-of-step sync records.
 
 ## Where is ...
 
@@ -290,8 +293,9 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
 ### 3.2 Performance mode: hidden cosmetic items (`src/perf_mode.{h,cpp}`)
 
 * Keys: `crowd` (0 full, 1 empty seats, 2 off) and `perf_hide` (bits `nhl::perf::kHide*`: 1 post FX, 2 ice reflections,
-  4 glass reflections, 8 shadows, 16 coaches, 32 camera flashes, 64 particles). Both live; F1 Graphics > Performance.
-  Env overrides for rigs: `NHL_CROWD=0|1|2`, `NHL_PERF_HIDE=<bits>` or names (`postfx,ice,glass,shadows,coaches,flashes,particles,all`).
+  4 glass reflections, 8 shadows, 16 coaches, 32 camera flashes, 64 particles, 128 extra officials). Both live in F1 Graphics > Performance.
+  Rigs can set `NHL_CROWD=0|1|2` and `NHL_PERF_HIDE=<bits>` or names (`postfx,ice,glass,shadows,coaches,flashes,particles,officials,all`).
+  The officials bit skips the extra Vulkan draws. `NHL_FOUR_OFFICIALS=0|1` overrides just that bit at launch.
 * How a draw is hidden: the D3D draws `sub_827EED20` (r7 index count) and `sub_827EE908` (r6 vertex count) are called
   with a count of 0, so the device's state flush and command-buffer bookkeeping are unchanged.
   `NhlVkCommandProcessor::IssueDraw` returns at once for a zero-count draw that is not a copy.
@@ -633,7 +637,7 @@ order, each row is a `RowBegin(label, help, control_width, restart)` / `RowEnd()
 | Image quality | Anti-aliasing (Restart) | Off / FXAA | key `fxaa` |
 | Image quality | Soft shadows | toggle | cvar `shadow_filter_linear` |
 | Performance | Crowd | Full / Empty seats / Off | `nhl::perf::SetCrowdMode`, key `crowd` (section 3.2) |
-| Performance | Post effects, Ice reflections, Glass reflections, Shadows, Coaches, Camera flashes, Particles | toggles (on = shown) | `nhl::perf::SetHidden`, key `perf_hide` (section 3.2) |
+| Performance | Post effects, Ice reflections, Glass reflections, Shadows, Coaches, Camera flashes, Particles, Four officials | toggles (on = shown) | `nhl::perf::SetHidden`, key `perf_hide` (section 3.2) |
 
 #### Friends page (`DrawFriendsTab`)
 

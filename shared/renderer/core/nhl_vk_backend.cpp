@@ -33,7 +33,6 @@
 #include <rex/logging.h>
 #include <array>
 #include <rex/graphics/pipeline/texture/util.h>
-#include "online/client/match/match_rules.h"
 #include "shared/gameplay/skater_state.h"
 #include "shared/renderer/core/officials.h"
 #include "shared/renderer/core/officials_vk.inl"
@@ -294,13 +293,9 @@ bool NhlVkCommandProcessor::IssueDraw(
       return ok;
     }
   }
-  static const bool officials = [] {
-    const char* setting = std::getenv("NHL_FOUR_OFFICIALS");
-    return !std::getenv("NHL_NETPLAY") && (!setting || *setting != '0');
-  }();
-  if (officials && index_buffer_info && index_count >= 6 && active_vertex_shader() && active_pixel_shader() &&
+  if (show_crew_ && index_buffer_info && index_count >= 6 && active_vertex_shader() && active_pixel_shader() &&
       (officials_ || nhl::frame_pacing::InGameplay() ||
-       (index_count > 1000 && register_file_->GetTextureFetch(16).size_2d.height == 159)) && !nhl::online::InOnlineGame()) {
+       (index_count > 1000 && register_file_->GetTextureFetch(16).size_2d.height == 159))) {
     if (!officials_) {
       officials_ = std::make_shared<Officials>();
       officials_->memory = memory_;
@@ -566,6 +561,12 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   draws_this_frame_ = 0;
   ++window_frames_;
   ++frames_total_;
+  // Latch the local choice between frames so the native and replacement
+  // draws never disagree. Discard stale match bindings and replay samples
+  // on disable, keeping the GPU scratch allocation alive for pending draws.
+  const bool crew = !(nhl::perf::GetHidden() & nhl::perf::kHideExtraOfficials);
+  if (show_crew_ && !crew && officials_) officials_->clear();
+  show_crew_ = crew;
   if (nhl::menu_probe::g_on) {
     const uint32_t changed = ProbeChangedDraws();
     nhl::menu_probe::Log("swap {} {} {} {:016x} {:016x} {:016x}", swap, last_frame_draws_, changed,

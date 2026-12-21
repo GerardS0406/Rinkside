@@ -32,6 +32,7 @@ struct Zone {
 
 struct Scene {
   uint32_t tick, period, phase, seconds, goals;
+  uint32_t regulation_seconds = 1200;
   Point puck, ahead, native;
   Traffic traffic[14];
   int count = 0;
@@ -363,7 +364,7 @@ struct Crew : Formation {
     const bool start = period != s.period || s.tick < last;
     const bool setup = start || (s.phase == 3 && !draw);
     draw = s.phase == 3;
-    if (start) opening = (period != ~0u && s.period != period) || s.seconds == 1200;
+    if (start) opening = (period != ~0u && s.period != period) || s.seconds == s.regulation_seconds;
     if (setup) {
       if (scoring_end && !start && std::abs(s.puck.z) < 3.f) wall = scoring_end;
       scoring_end = point_time = 0;
