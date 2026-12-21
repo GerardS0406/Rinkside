@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "online/client/spectating/c1.h"
@@ -40,6 +41,8 @@ bool AnyJoined();
 // The joiner's copy, just after the hand-over, still has a timed EASHL screen up (an intermission's
 // Coach Feedback, left open while it spectated): its pad gets A taps until it closes (input_block.cpp).
 bool CloseLeftoverScreen();
+// Every line the game's menu scripts trace: which screen is up.
+void OnAptTrace(std::string_view text);
 // A new match (StartMatch prep).
 void Reset();
 // The multi comm's receive is about to run (r3 the comm): a player's copy gives the relay slot

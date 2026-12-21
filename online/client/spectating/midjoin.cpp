@@ -112,6 +112,7 @@ std::atomic<int> g_team_humans[2] = {0, 0};  // TeamHumans, from the feed (sim t
 std::atomic<int64_t> g_given_ms{0};
 bool g_leftover_cleared = false;  // sim thread
 std::atomic<int64_t> g_leftover_ms{0};  // the joiner's copy had a leftover screen at its first staging
+std::atomic<bool> g_screen_up{false};   // an intermission or pause screen covers this copy (OnAptTrace)
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
       .count();
@@ -610,12 +611,19 @@ bool AnyJoined() { return g_any_joined; }
 bool CloseLeftoverScreen() {
   // A on its Coach Feedback page opens the menu, A on Resume Game closes it (run 66, by hand); the
   // screen takes a moment to come up and ignores presses meanwhile (run 70: two presses at 0.3 and
-  // 1.1 s left it open). So a tap every 0.4 s from 0.4 to 3.6 s, within the faceoff's setup (the
-  // hand-over's own faceoff), before the puck drops: A does nothing on the ice there.
+  // 1.1 s left it open). So a tap every 0.4 s until the game's screen stack is empty: with a fixed
+  // 3.6 s window, a joiner who came in during an intermission played a period behind it (run s12).
   const int64_t at = g_leftover_ms.load();
   if (!at || !g_playing.load(std::memory_order_relaxed)) return false;
   const int64_t t = NowMs() - at;
-  return t >= 400 && t < 3600 && t % 400 < 120;
+  return g_screen_up.load(std::memory_order_relaxed) && t >= 400 && t < 15000 && t % 400 < 120;
+}
+void OnAptTrace(std::string_view text) {
+  constexpr std::string_view kStack = "changeMainScreen() Screen Stack = ";
+  if (const size_t at = text.find(kStack); at != std::string_view::npos) {
+    const std::string_view stack = text.substr(at + kStack.size());
+    g_screen_up = stack.find("coachFeedback") != std::string_view::npos || stack.find("PauseMenuScreen") != std::string_view::npos;
+  }
 }
 uint32_t Comm() { return g_comm; }
 
@@ -857,9 +865,9 @@ extern "C" REX_FUNC(sub_8360E7D8) {
     const uint32_t local = REX_LOAD_U32(kNhlLocal), own = REX_LOAD_U8(kLocalSlot);
     const uint32_t at = local && own < 12 ? local + 448 + 8 * own : 0;
     const bool leftover = at && REX_LOAD_U8(at + 4) && (REX_LOAD_U32(at) & 0x4000);
-    if (g_after_give == 1 && leftover && !g_leftover_ms.load()) {
+    if (g_after_give == 1 && (leftover || g_screen_up.load()) && !g_leftover_ms.load()) {
       g_leftover_ms = NowMs();
-      REXLOG_INFO("[midjoin] a screen left open from spectating: closing it (A taps for 3.6 s)");
+      REXLOG_INFO("[midjoin] a screen left open from spectating: closing it (A taps)");
     }
     if (!g_leftover_cleared && g_leftover_ms.load() && NowMs() - g_leftover_ms.load() > 2500) {
       g_leftover_cleared = true;
