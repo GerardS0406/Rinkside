@@ -99,6 +99,7 @@ std::deque<nhl::observer::LobbyFrame> g_lobby;  // C3b, in stream order
 std::vector<uint8_t> g_snap;                    // the newest faceoff checkpoint (SNAP), by its X
 std::map<uint32_t, std::vector<uint8_t>> g_snaps;  // the last kSnapsKept, by X (the restore's agreement)
 constexpr size_t kSnapsKept = 16;
+std::vector<std::pair<uint8_t, std::string>> g_owners;  // OWNER frames since the last TICK
 std::atomic<uint32_t> g_live{0};
 
 // A checkpoint's X (online/client/spectating/c1.h: "RSC1", version, X, ...).
@@ -115,6 +116,7 @@ struct Queued {
 SlotRules g_rules;
 std::array<std::deque<Queued>, 12> g_queue;
 std::array<int32_t, 12> g_map;
+std::array<int32_t, 12> g_left;  // by relay slot: the game index of the player who left it, -1 none
 uint32_t g_pushed_n = 0;  // relay tick of the last record pushed
 bool g_over = false;
 bool g_started = false;  // a StartMatch has installed the OCUQ
@@ -210,6 +212,10 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&none), sizeof none);
     std::vector<uint8_t> buf;
     uint64_t frames = 0;
+    {
+      std::lock_guard lock(g_mutex);
+      g_owners.clear();
+    }
     nhl::midjoin::ClearOwners();
     for (;;) {
       uint8_t len_bytes[4];
@@ -230,6 +236,7 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
         g_lobby.push_back(std::move(lobby));
       } else if (nhl::observer::ParseTick(buf.data(), len, f)) {
         ++frames;
+        f.owners = std::exchange(g_owners, {});
         g_frames.push_back(std::move(f));
       } else if (buf[0] == 4 && len >= 13) {
         // The relay sends the newest first, then each again in the log: keep the newest.
@@ -243,7 +250,7 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
           g_snap = std::move(snap);
         }
       } else if (buf[0] == 5 && len > 2) {
-        nhl::midjoin::NoteOwner(buf[1], std::string(buf.begin() + 2, buf.end()));
+        g_owners.emplace_back(buf[1], std::string(buf.begin() + 2, buf.end()));
       } else if (buf[0] == 6 && len > 2 && len >= 2u + buf[1]) {
         nhl::midjoin::KeepPro(std::string(buf.begin() + 2, buf.begin() + 2 + buf[1]), {buf.begin() + 2 + buf[1], buf.end()});
       } else if (buf[0] <= 6) {
@@ -310,9 +317,13 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
   // A player who joined the match in progress (midjoin.cpp): live from this tick, behind one
   // blank record for each earlier tick the other queues still hold.
   if (g < 0 && in.slot < 12 && !in.drop) {
-    g = nhl::midjoin::FeedAdmit(ctx, base, in.slot);
+    g = nhl::midjoin::FeedAdmit(ctx, base, in.slot, g_left[in.slot]);
     if (g >= 0 && g < 12) {
       g_map[in.slot] = g;
+      g_left[in.slot] = -1;
+      g_gone &= ~(1u << g);
+      g_queue[g].clear();
+      std::memset(REX_RAW_ADDR(g_mem + kPrev + 0x100 * uint32_t(g)), 0, 0x100);
       Queued blank{{}, 0};  // n 0: a blank (only slot 0's n is read, and the log)
       blank.r[0] = 0xFC;
       blank.r[3] = 2;
@@ -334,6 +345,8 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
     r[0xB] = uint8_t(1u << g);
     REXLOG_INFO("[observer] relay slot {} (game index {}) dropped at tick {}", in.slot, g, n);
     nhl::midjoin::FeedDropped(g);
+    g_map[in.slot] = -1;
+    g_left[in.slot] = g;
   } else {
     if (in.bytes.size() > kMaxWire) {
       REXLOG_WARN("[observer] {}-byte input from slot {} skipped", in.bytes.size(), in.slot);
@@ -366,12 +379,19 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
   g_queue[g].push_back(q);
 }
 
-// Takes one frame from the stream; false when none is waiting.
-bool ApplyFrame(PPCContext& ctx, uint8_t* base) {
+// Takes one frame from the stream; false when none may be taken now.
+bool ApplyFrame(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   TickFrame f;
   {
     std::lock_guard lock(g_mutex);
     if (g_frames.empty()) return false;
+    // A leaver's slot with its next player: only once the sim has made the leaving, whose record it may
+    // still have ahead of it (up to kMaxAhead of them while it catches up). It would close the slot again.
+    for (const nhl::observer::TickEntry& e : g_frames.front().entries)
+      if (e.slot < 12 && g_map[e.slot] < 0 && g_left[e.slot] >= 0 &&
+          int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * uint32_t(g_left[e.slot]))) != -1 &&
+          !nhl::midjoin::FeedSkips(uint32_t(g_left[e.slot])))
+        return false;
     f = std::move(g_frames.front());
     g_frames.pop_front();
   }
@@ -380,9 +400,10 @@ bool ApplyFrame(PPCContext& ctx, uint8_t* base) {
   const bool pair = nhl::observer::PairComm(base);
   g_blanks = 0;
   for (const auto& q : g_queue) g_blanks = std::max(g_blanks, q.size());
+  for (const auto& [slot, join] : f.owners) nhl::midjoin::NoteOwner(slot, join);
   for (const nhl::observer::TickEntry& e : f.entries)
     if (e.slot < 12 && g_map[e.slot] < 0) {
-      nhl::midjoin::JoinerStart(ctx, base);  // the joiner's copy: the relay lists its slot
+      nhl::midjoin::JoinerStart(ctx, base, g_left[e.slot]);  // the joiner's copy: the relay lists its slot
       break;
     }
   for (const Contribution& c : pair ? nhl::observer::ApplyPair(f) : g_rules.Apply(f)) Queue(ctx, base, c, f.n);
@@ -493,7 +514,10 @@ void StartStream(const std::string& token, const std::string& relay, bool wait) 
   std::thread(StreamThread, g_gen.load(), relay, token, wait).detach();
 }
 
-void SetSlotMap(const std::array<int32_t, 12>& map) { g_map = map; }
+void SetSlotMap(const std::array<int32_t, 12>& map) {
+  g_map = map;
+  g_left.fill(-1);
+}
 
 std::vector<uint8_t> NewestSnap() {
   std::lock_guard lock(g_mutex);
@@ -572,10 +596,10 @@ void ResetFeed() {
 void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   if (!g_mem) return;
   const uint32_t ocuq = REX_LOAD_U32(kOcuq);
-  const uint32_t count = std::min<uint32_t>(nhl::midjoin::FeedCount(REX_LOAD_U32(qm + kQmCount)), 12);
+  const uint32_t count = std::min<uint32_t>(REX_LOAD_U32(qm + kQmCount), 12), epoch = nhl::midjoin::FeedEpoch();
   std::vector<uint32_t> slots;
   for (uint32_t i = 0; i < count; ++i)
-    if (!(g_gone & (1u << i)) && int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * i)) != -1) slots.push_back(i);
+    if (!(g_gone & (1u << i)) && !nhl::midjoin::FeedSkips(i) && int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * i)) != -1) slots.push_back(i);
   if (slots.empty() || !ocuq) return;
   if (LeaveRequested()) return PushLeave(ctx, base, ocuq, slots);
   auto shortest = [&] {
@@ -586,11 +610,11 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
 
   for (;;) {
     if (g_early_drops && !PushEarlyDrops(ctx, base, ocuq)) break;
-    while (shortest() < kDepth && ApplyFrame(ctx, base)) {
+    while (shortest() < kDepth && ApplyFrame(ctx, base, qm)) {
     }
     // A slot joined in those frames (midjoin.cpp FeedAdmit): its queue was padded to the others'
     // depth, so nothing may be merged without it. The next pass takes it in.
-    if (std::min<uint32_t>(nhl::midjoin::FeedCount(REX_LOAD_U32(qm + kQmCount)), 12) != count) break;
+    if (nhl::midjoin::FeedEpoch() != epoch) break;
     if (shortest() == 0 || QueuedRecords(base, ocuq) >= kMaxAhead) break;
 
     const uint32_t merged = g_mem + kMerge, a = g_mem + kFoldA, b = g_mem + kOut;

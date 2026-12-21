@@ -52,6 +52,9 @@ void Dropping(bool on);
 bool CloseLeftoverScreen();
 // Every line the game's menu scripts trace: which screen is up.
 void OnAptTrace(std::string_view text);
+// The menus take a join: no change of theirs (into a match, out of one) is under way, and the last one is
+// a moment ago. Any thread.
+bool MenusReady();
 // A new match (StartMatch prep).
 void Reset();
 // The multi comm's receive is about to run (r3 the comm): a player's copy gives the relay slot
@@ -64,11 +67,14 @@ void QmInput(PPCContext& ctx, uint8_t* base);
 
 // The spectator feeder (observer_feed.cpp).
 // The slots its merge waits for, from the QueueManager's count.
-uint32_t FeedCount(uint32_t qm_count);
+bool FeedSkips(uint32_t index);
+// Changes when a slot opens or the joiner's own starts to count: the merge starts over with it.
+uint32_t FeedEpoch();
 // A relay tick lists a relay slot the feeder has no game index for: on the joiner's copy, its own.
-void JoinerStart(PPCContext& ctx, uint8_t* base);
+// `reuse`: the game index a leaver had in that relay slot, -1 for a slot nobody had.
+void JoinerStart(PPCContext& ctx, uint8_t* base, int32_t reuse);
 // The first input from such a slot: its game index (the slot is live from this tick), or -1.
-int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot);
+int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot, int32_t reuse);
 // Whose a relay slot is ("<team>:<lineup entry>:<gamertag>"), from the relay's stream, ahead of the
 // slot's first input. Any thread. Cleared when a stream opens.
 void NoteOwner(uint8_t relay_slot, const std::string& join);

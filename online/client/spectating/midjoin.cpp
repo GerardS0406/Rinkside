@@ -50,6 +50,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/spectating/c1.h"
 #include "online/client/spectating/observer.h"
+#include "online/client/spectating/observer_modes.h"
 #include "online/client/diagnostics/probe.h"
 
 REX_EXTERN(__imp__sub_8313E540);
@@ -64,6 +65,14 @@ constexpr uint32_t kNhlLocal = 0x83D18BEC;     // u32: NhlLocal (+0x1C4 + 8 x sl
 constexpr uint32_t kLocalSlot = 0x83D18BF1;    // u8
 constexpr uint32_t kQmCount = 0x44, kQmQueues = 8, kQmSlots = 0x4C;
 constexpr uint32_t kCommRows = 0xC60, kCommStarted = 3264;
+constexpr uint32_t kCommSaved = 304, kCommSavedSize = 260;  // the comm: a relay slot's last input's length
+// NHL_TEST_SLOTS=<n> (rigs, with the relay's NHL_DEDICATED_TEST_SLOTS): a match has n slots, so a small
+// lobby is full and a leaver's slot is given again as in a lobby of 12.
+const uint32_t kSlots = [] {
+  const char* v = std::getenv("NHL_TEST_SLOTS");
+  const int n = v ? std::atoi(v) : 0;
+  return n > 0 && n < 12 ? uint32_t(n) : 12u;
+}();
 constexpr uint32_t kEntry = 48, kLineup = 292, kRecord = 0xFC;
 // Lineup entry +0x1D: its human's arrow colour (sub_8351C178 puts it in the arrow list each input
 // step). A teammate's names the position: C 0 red, LW 1 blue, RW 2 green, RD 3 yellow, LD 4 teal (the
@@ -127,9 +136,11 @@ int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
       .count();
 }  // a joiner entered this match (any copy; reset per match)
+std::atomic<int64_t> g_menu_change_ms{0};  // MenusReady: the last change's end, -1 while one is under way
 std::atomic<bool> g_playing{false};  // the joiner's copy: in (read by the render and input threads too)
 std::atomic<int> g_own_team{-1};     // the joiner's copy, once in: its team (the arrows, render thread)
-int32_t g_frozen = -1;    // the joiner's copy: the feeder's live count until its own input comes
+int32_t g_frozen = -1;    // the joiner's copy: its own slot until its own input comes (the merge does without it)
+uint32_t g_epoch = 0;     // FeedEpoch
 int32_t g_after_give = -1;  // stagings since the hand-over (the controller dump)
 int32_t g_repeat_roster = -1;  // RepeatHandOvers: the skater the players' copies gave (Give)
 bool g_repeat_quiet = false;   // a hand-over this copy makes after the players announced it: no notice
@@ -164,6 +175,26 @@ void AddSlot(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   PPCContext c = Frame(ctx, base);
   c.r3.u64 = qm;
   sub_8313AA50(c, base);
+}
+
+// The slot's human left: the drop handler (sub_831423E0) took its place in the merge away.
+bool Closed(uint8_t* base, uint32_t qm, uint32_t index) {
+  return index < REX_LOAD_U32(qm + kQmCount) && index < 12 && int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * index)) == -1;
+}
+
+// A leaver's slot becomes the next player's: as the QueueManager's constructor and AddSlot leave a new
+// one (sub_831438D0: its number, three flags, the state its inputs are decoded against, an empty queue).
+// The game itself only ever adds slots, twelve in all, so without this a full lobby stayed one short.
+void ReopenSlot(PPCContext& ctx, uint8_t* base, uint32_t qm, uint32_t index) {
+  for (const uint32_t flags : {124u, 136u, 148u}) REX_STORE_U8(qm + flags + index, 0);
+  std::memset(REX_RAW_ADDR(qm + 412 + kRecord * index), 0, kRecord);
+  if (const uint32_t queue = REX_LOAD_U32(qm + kQmQueues + 4 * index)) {
+    PPCContext c = Frame(ctx, base);
+    c.r3.u64 = queue;
+    sub_8360B290(c, base);
+  }
+  REX_STORE_U32(qm + kQmSlots + 4 * index, index);
+  REXLOG_INFO("[midjoin] game index {} is open again: its player left", index);
 }
 
 // A slot queue's records waiting (a ring: +8 -> the read index, +0x18 the write index, +0x10 its size).
@@ -481,7 +512,7 @@ void Adopt(uint8_t* base) {
   // RSJOIN on once the players made it), so it is kept until this copy is live. A join that was
   // called off instead is dropped then.
   if (g_join.set && !g_given && nhl::observer::CatchingUp()) return;
-  if (g_row_set && g_slot < 0 && g_comm) {
+  if (g_row_set && g_slot < 0 && g_comm && g_row < 12) {
     REX_STORE_U8(g_comm + kCommRows + 8 * g_row + 4, 0);
     REXLOG_INFO("[midjoin] {}'s join was called off: relay slot {} has no row again", g_join.name, g_row);
   }
@@ -680,11 +711,19 @@ bool CloseLeftoverScreen() {
   return g_screen_up.load(std::memory_order_relaxed) && t >= 400 && t < 15000 && t % 400 < 120;
 }
 void OnAptTrace(std::string_view text) {
+  if (text.find("[ion.manager.StateManager]") != std::string_view::npos) {
+    if (text.find("Adding state to queue") != std::string_view::npos) g_menu_change_ms = -1;
+    else if (text.find("OnStateTransitionCompleted") != std::string_view::npos) g_menu_change_ms = NowMs();
+  }
   constexpr std::string_view kStack = "changeMainScreen() Screen Stack = ";
   if (const size_t at = text.find(kStack); at != std::string_view::npos) {
     const std::string_view stack = text.substr(at + kStack.size());
     g_screen_up = stack.find("coachFeedback") != std::string_view::npos || stack.find("PauseMenuScreen") != std::string_view::npos;
   }
+}
+bool MenusReady() {
+  const int64_t at = g_menu_change_ms.load();
+  return at >= 0 && NowMs() - at > 2000;
 }
 uint32_t Comm() { return g_comm; }
 
@@ -697,7 +736,7 @@ void BeforeReceive(uint8_t* base, uint32_t comm) {
   // by roster versions). A joiner's index is past the count the match began with. Kept for the
   // whole match, not only while its join is the announced one (RSJOIN moves on once the copies
   // made the hand-over).
-  if (g_row_set) g_count_floor = std::max(g_count_floor, g_row + 1);
+  if (g_row_set && g_row < 12) g_count_floor = std::max(g_count_floor, g_row + 1);
   if (g_count_floor) {
     const uint32_t dist = REX_LOAD_U32(comm + 12);
     if (dist && REX_LOAD_U8(dist + 6799) && REX_LOAD_U32(dist + 1500) < g_count_floor) {
@@ -705,11 +744,15 @@ void BeforeReceive(uint8_t* base, uint32_t comm) {
       REX_STORE_U32(dist + 1500, g_count_floor);
     }
   }
-  if (!g_join.set || g_row_set) return;
   const uint32_t qm = Qm(base);
   if (!qm) return;
-  // The relay gives the joiner its lowest free slot, which is the comm's lowest unused row.
-  for (uint32_t i = 0; i < 12; ++i) {
+  // A leaver's last input is not the next player's: until theirs comes the comm would repeat it.
+  for (uint32_t i = 0; i < 12; ++i)
+    if (REX_LOAD_U8(comm + kCommRows + 8 * i + 4) && Closed(base, qm, REX_LOAD_U32(comm + kCommRows + 8 * i)))
+      REX_STORE_U32(comm + kCommSaved + kCommSavedSize * i, 0);
+  if (!g_join.set || g_row_set) return;
+  // The relay gives the joiner its lowest slot nobody had, which is the comm's lowest unused row.
+  for (uint32_t i = 0; i < kSlots; ++i) {
     if (REX_LOAD_U8(comm + kCommRows + 8 * i + 4)) continue;
     const uint32_t index = REX_LOAD_U32(qm + kQmCount);
     REX_STORE_U32(comm + kCommRows + 8 * i, index);
@@ -720,6 +763,11 @@ void BeforeReceive(uint8_t* base, uint32_t comm) {
     nhl::c1::SendJoinKnown(g_join.text);
     return;
   }
+  // None: the relay gives a leaver's (QmInput takes whichever the first input comes from).
+  g_row_set = true;
+  g_row = 12;
+  REXLOG_INFO("[midjoin] every relay slot was used: {} gets a leaver's", g_join.name);
+  nhl::c1::SendJoinKnown(g_join.text);
 }
 
 // A spectator's own game index (the local slot byte) is the player count when it began to
@@ -727,15 +775,37 @@ void BeforeReceive(uint8_t* base, uint32_t comm) {
 // index, or this joiner's own turn comes at a later one, it moves (its NhlLocal per-slot entry,
 // +0x1C0, with it; a spectator's +0x1C4 flag is already 0). Run r08 2026-12-20: Player3 kept 2
 // after Player4 entered as 2, refused its own hand-over at 3 and dropped out.
+//
+// Past the twelfth there is no free one: index 12 aliases player 12's (observer_alias.cpp), whose own
+// entry stays as it is, until this copy's turn comes with a leaver's index.
+// gd's local index (1-based) goes with it: the drop handler reads this copy's own entry by it, and one
+// left at the old index took another player's leaving there for this copy's own.
 void MoveOwnIndex(uint8_t* base, uint32_t to, const char* why) {
-  const uint32_t from = REX_LOAD_U8(kLocalSlot), local = REX_LOAD_U32(kNhlLocal);
-  if (from == to || to >= 12) return;
-  if (local && from < 12) {
-    std::memcpy(REX_RAW_ADDR(local + 0x1C0 + 8 * to), REX_RAW_ADDR(local + 0x1C0 + 8 * from), 8);
-    std::memset(REX_RAW_ADDR(local + 0x1C0 + 8 * from), 0, 8);
+  const uint32_t from = REX_LOAD_U8(kLocalSlot), local = REX_LOAD_U32(kNhlLocal), gd = REX_LOAD_U32(kGameData);
+  const bool aliased = nhl::observer::IsAliased(), alias = to >= 12;
+  if (aliased ? alias : from == to) return;
+  if (local) {
+    if (!alias && !aliased)
+      std::memcpy(REX_RAW_ADDR(local + 0x1C0 + 8 * to), REX_RAW_ADDR(local + 0x1C0 + 8 * from), 8);
+    if (!alias && aliased) std::memset(REX_RAW_ADDR(local + 0x1C0 + 8 * to), 0, 8);
+    if (!aliased) std::memset(REX_RAW_ADDR(local + 0x1C0 + 8 * from), 0, 8);
   }
-  REX_STORE_U8(kLocalSlot, uint8_t(to));
-  REXLOG_INFO("[midjoin] this copy's game index {} -> {} ({})", from, to, why);
+  nhl::observer::SetAliased(alias);
+  REX_STORE_U8(kLocalSlot, uint8_t(std::min(to, 11u)));
+  if (gd) REX_STORE_U32(gd + 0xA4, std::min(to, 11u) + 1);
+  REXLOG_INFO("[midjoin] this copy's game index {}{} -> {} ({})", from, aliased ? " (alias)" : "", to, why);
+}
+
+// The next player's slot in the merge: a leaver's (`reuse`), else a new one. A waiting spectator whose
+// own index it is gives it up first.
+uint32_t TakeSlot(PPCContext& ctx, uint8_t* base, uint32_t qm, int32_t reuse, const char* why) {
+  const uint32_t count = REX_LOAD_U32(qm + kQmCount), index = reuse >= 0 ? uint32_t(reuse) : count;
+  if (!g_playing && !nhl::observer::IsAliased() && REX_LOAD_U8(kLocalSlot) == index)
+    MoveOwnIndex(base, std::max(count, index + 1), why);
+  if (reuse >= 0) ReopenSlot(ctx, base, qm, index);
+  else AddSlot(ctx, base, qm);
+  ++g_epoch;
+  return index;
 }
 
 void NoteOwner(uint8_t relay_slot, const std::string& join) {
@@ -756,9 +826,11 @@ void FeedDropped(int32_t index) {
   if (g_unowned == index) g_unowned = -1;
 }
 
-uint32_t FeedCount(uint32_t qm_count) { return g_frozen >= 0 ? uint32_t(g_frozen) : qm_count; }
+bool FeedSkips(uint32_t index) { return g_frozen >= 0 && uint32_t(g_frozen) == index; }
 
-void JoinerStart(PPCContext& ctx, uint8_t* base) {
+uint32_t FeedEpoch() { return g_epoch; }
+
+void JoinerStart(PPCContext& ctx, uint8_t* base, int32_t reuse) {
   // The relay places a joiner only after its copy said it is live ('J', g_ready_sent): a slot
   // that appears before then is someone else's. Run r24 2026-12-20: Player4, announced for the
   // seat a quitter left, replayed from the faceoff where the quitter had entered, took that
@@ -766,15 +838,15 @@ void JoinerStart(PPCContext& ctx, uint8_t* base) {
   if (!g_join.self || g_playing || !g_ready_sent) return;
   const uint32_t qm = Qm(base), local = REX_LOAD_U32(kNhlLocal);
   if (!qm || !local) return;
-  const uint32_t count = REX_LOAD_U32(qm + kQmCount);
-  if (REX_LOAD_U8(kLocalSlot) < count) MoveOwnIndex(base, count, "its turn is the next index");
-  const uint32_t slot = REX_LOAD_U8(kLocalSlot);
-  if (slot != count) {
-    REXLOG_ERROR("[midjoin] this copy's slot {} is not the next slot {}: not joining", slot, count);
+  const uint32_t slot = reuse >= 0 ? uint32_t(reuse) : REX_LOAD_U32(qm + kQmCount);
+  if (slot >= 12) {
+    REXLOG_ERROR("[midjoin] no slot is left for this copy: not joining");
     return;
   }
-  g_frozen = int32_t(count);
-  AddSlot(ctx, base, qm);
+  MoveOwnIndex(base, slot, reuse >= 0 ? "its turn is a leaver's index" : "its turn is the next index");
+  g_frozen = int32_t(slot);
+  if (reuse >= 0) ReopenSlot(ctx, base, qm, slot);
+  else AddSlot(ctx, base, qm);
   REX_STORE_U8(local + 0x1C4 + 8 * slot, 1);
   g_own_team = int(g_join.team);
   g_playing = true;
@@ -792,7 +864,7 @@ void NoteOther(uint32_t index) {
   REXLOG_INFO("[midjoin] game index {} is {}'s, whose hand-over the players had still to make", index, g_other.join.name);
 }
 
-int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
+int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot, int32_t reuse) {
   const uint32_t qm = Qm(base);
   if (!qm) return -1;
   // On a spectator's copy an entry that is not its own join's is another joiner's, wherever in the
@@ -810,9 +882,7 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
     if (const auto it = g_owners.find(relay_slot); it != g_owners.end()) owner = it->second;
   }
   if (nhl::observer::On() && !own && owner.set) {
-    const uint32_t index = REX_LOAD_U32(qm + kQmCount);
-    if (!g_playing && REX_LOAD_U8(kLocalSlot) == index) MoveOwnIndex(base, index + 1, "an earlier joiner has it");
-    AddSlot(ctx, base, qm);
+    const uint32_t index = TakeSlot(ctx, base, qm, reuse, "an earlier joiner has it");
     REXLOG_INFO("[midjoin] relay slot {} is game index {} from this tick: {}'s", relay_slot, index, owner.name);
     if (g_join.set && !g_join.self && !g_given && g_slot < 0 && g_join.text == owner.text)
       g_slot = int32_t(index);
@@ -825,24 +895,21 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot) {
                       (!nhl::observer::JoinSettled() || !g_join.set || g_slot >= 0 ||
                        (g_other.join.set && g_other.slot < 0));
   if (others) {
-    const uint32_t index = REX_LOAD_U32(qm + kQmCount);
-    if (!g_playing && REX_LOAD_U8(kLocalSlot) == index) MoveOwnIndex(base, index + 1, "an earlier joiner has it");
-    AddSlot(ctx, base, qm);
+    const uint32_t index = TakeSlot(ctx, base, qm, reuse, "an earlier joiner has it");
     REXLOG_INFO("[midjoin] relay slot {} is game index {}: another joiner's", relay_slot, index);
     NoteOther(index);
     return int32_t(index);
   }
   if (!g_join.set || g_slot >= 0) return -1;
-  uint32_t index = REX_LOAD_U32(qm + kQmCount);
+  uint32_t index = 0;
   // The joiner's own copy already made its slot (JoinerStart); a copy that joined earlier admits
   // a later joiner's slot as any spectator does.
   if (g_join.self && g_frozen >= 0) {
     index = uint32_t(g_frozen);
     g_frozen = -1;
+    ++g_epoch;
   } else {
-    // A waiting spectator whose own index this is gives it up first (MoveOwnIndex).
-    if (!g_playing && REX_LOAD_U8(kLocalSlot) == index) MoveOwnIndex(base, index + 1, "another joiner takes it");
-    AddSlot(ctx, base, qm);
+    index = TakeSlot(ctx, base, qm, reuse, "another joiner takes it");
     // On the joiner's own copy before JoinerStart (it is still catching up) the entry is an
     // earlier joiner's, made after this copy's checkpoint: a slot like any, not the join's (runs
     // r24/r29: Player4 took a quitter's entry for its own).
@@ -891,14 +958,20 @@ void nhl::midjoin::QmInput(PPCContext& ctx, uint8_t* base) {
   if (g_playing) return;
   if (!g_join.set) return __imp__sub_8313E540(ctx, base);
   const uint32_t count = REX_LOAD_U32(qm + kQmCount);
-  if (slot < count || slot >= 12) return __imp__sub_8313E540(ctx, base);
+  // A slot whose player left, while a join is out: its next player's.
+  const bool reuse = slot < 12 && Closed(base, qm, slot);
+  if (!reuse && (slot < count || slot >= 12)) return __imp__sub_8313E540(ctx, base);
   if (nhl::observer::On()) return;  // a spectator admits a slot in its feeder (FeedAdmit)
   if (g_seen_type != type) {
     g_seen_type = type;
     REXLOG_INFO("[midjoin] slot {} (not live): message type {} ({} bytes)", slot, type, REX_LOAD_U32(msg + 4));
   }
   // Not live yet: nothing but its first real input, which makes it live.
-  if (type == 6 || slot != count || REX_LOAD_U32(msg + 4) <= 1 || REX_LOAD_U32(qm + 4) == 1 || !g_comm) return;
+  if (type == 6 || (!reuse && slot != count) || g_slot >= 0 || REX_LOAD_U32(msg + 4) <= 1 || REX_LOAD_U32(qm + 4) == 1 ||
+      !g_comm)
+    return;
+  // The row it was expected in stays free for the next one.
+  if (reuse && g_row_set && g_row < 12) REX_STORE_U8(g_comm + kCommRows + 8 * g_row + 4, 0);
 
   // The other queues' records from earlier ticks. This tick's are in already for the live slots
   // whose relay slot comes before the new one's (the receive walks the relay slots in order).
@@ -918,7 +991,8 @@ void nhl::midjoin::QmInput(PPCContext& ctx, uint8_t* base) {
   uint32_t blanks = ref_queue ? Depth(base, ref_queue) : 0;
   if (row_ref < row_new && blanks) --blanks;
 
-  AddSlot(ctx, base, qm);
+  if (reuse) ReopenSlot(ctx, base, qm, slot);
+  else AddSlot(ctx, base, qm);
   const uint32_t queue = REX_LOAD_U32(qm + kQmQueues + 4 * slot);
   if (!queue) {
     REXLOG_ERROR("[midjoin] no queue for slot {}", slot);
@@ -956,12 +1030,16 @@ extern "C" REX_FUNC(sub_8360E7D8) {
   // The joiner's copy: a timed EASHL screen left open while it spectated shows as 0x4000 (its timer
   // ran out) in its own flags at its first staging as a player. Its pad then gets A taps
   // (CloseLeftoverScreen), and 2.5 s later that 0x4000 is cleared, once, as the screen's own close
-  // would have (it goes out in this copy's input).
+  // would have (it goes out in this copy's input), and with it the front end's own mark that a timed
+  // screen is open (*0x83BCEB94 +160: the game clears it when everyone shows 0x4000, sub_829EE838). While
+  // it is set START opens no pause menu: a joiner could not leave the match (run ch4).
   if (g_own_after >= 0 && g_playing) {
     ++g_own_after;
     const uint32_t local = REX_LOAD_U32(kNhlLocal), own = REX_LOAD_U8(kLocalSlot);
     const uint32_t at = local && own < 12 ? local + 448 + 8 * own : 0;
+    const uint32_t front_end = REX_LOAD_U32(0x83BCEB94);
     const bool leftover = at && REX_LOAD_U8(at + 4) && (REX_LOAD_U32(at) & 0x4000);
+    const bool timed = front_end && REX_LOAD_U8(front_end + 160);
     static int64_t first = 0;
     static bool warned = false;
     if (g_own_after == 1) first = NowMs(), warned = false;
@@ -969,13 +1047,14 @@ extern "C" REX_FUNC(sub_8360E7D8) {
       if (NowMs() - first < 9000) REXLOG_WARN("[midjoin] a screen still covers this copy 8 s after the hand-over");
       warned = true;
     }
-    if (g_own_after == 1 && (leftover || g_screen_up.load()) && !g_leftover_ms.load()) {
+    if (g_own_after == 1 && (leftover || timed || g_screen_up.load()) && !g_leftover_ms.load()) {
       g_leftover_ms = NowMs();
       REXLOG_INFO("[midjoin] a screen left open from spectating: closing it (A taps)");
     }
     if (!g_leftover_cleared && g_leftover_ms.load() && NowMs() - g_leftover_ms.load() > 2500) {
       g_leftover_cleared = true;
       if (leftover) REX_STORE_U32(at, REX_LOAD_U32(at) & ~0x4000u);
+      if (timed) REX_STORE_U8(front_end + 160, 0);
       REXLOG_INFO("[midjoin] the leftover screen's 0x4000 {}", leftover ? "cleared from this copy's own flags" : "already gone");
     }
   }

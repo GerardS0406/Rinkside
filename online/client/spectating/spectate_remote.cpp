@@ -65,6 +65,9 @@ void Run() {
       continue;
     }
     backoff = 0;
+    // Pressed as this player's last match closed, the join was lost among the menus coming up: its game
+    // was joined and never loaded (run cx1).
+    for (int tries = 0; !nhl::midjoin::MenusReady() && tries < 60; ++tries) std::this_thread::sleep_for(std::chrono::milliseconds(250));
     auto started = nhl::observer::RequestSpectate(ask.game_id);
     // A join the launcher sent as it started the game comes before the game signs in online:
     // tried again until it has (the menus take a minute or so).

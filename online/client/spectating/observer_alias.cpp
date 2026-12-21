@@ -84,6 +84,8 @@ void SetAliased(bool on) {
     REXLOG_INFO("[observer] full lobby: index 12 aliases player 12's, who stays remote on this copy");
 }
 
+bool IsAliased() { return Aliased(); }
+
 }  // namespace nhl::observer
 
 // Type-2 receiver (r3 GameInterfaceOnline, whose +8 is gd; r4 message, r5 sender slot).

@@ -289,7 +289,7 @@ class SyncCheck {
   void Compare(Entry& e, uint8_t slot, const SyncRecord& theirs, std::vector<SyncMismatch>& out) {
     e.done |= 1u << slot;
     ++compared_;
-    if (theirs.tag != e.mine.tag || theirs.state != e.mine.state) out.push_back({slot, e.mine, theirs});
+    if (theirs.state != e.mine.state) out.push_back({slot, e.mine, theirs});
   }
   std::map<uint32_t, Entry> times_;
   uint64_t compared_ = 0;
@@ -305,6 +305,7 @@ struct TickFrame {
   uint32_t n = 0;
   uint8_t flags = 0, roster = 0;
   std::vector<TickEntry> entries;
+  std::vector<std::pair<uint8_t, std::string>> owners;  // relay slot, the join it is, from this frame on
 };
 
 // `p` holds the bytes after the frame's u32 length: u8 type, then the body (little-endian).
@@ -362,7 +363,12 @@ class SlotRules {
     for (const TickEntry& e : f.entries) {
       Slot& s = slots_[e.slot];
       seen[e.slot] = true;
-      if (s.gone) continue;
+      if (s.gone) {
+        // The relay gives a leaver's slot to another after leaving it out for seconds (promotion.rs).
+        if (s.away < kReuseAway || e.kind == kDisconnected) continue;
+        s = Slot{};
+        s.sent = true;
+      }
       if (e.kind == kDisconnected) {
         if (s.present) Drop(e.slot, out);
         continue;
@@ -374,14 +380,18 @@ class SlotRules {
       }
       if (open_ && s.delivered) out.push_back({e.slot, false, s.saved});
     }
-    for (size_t k = 0; k < slots_.size(); ++k)
-      if (slots_[k].present && !seen[k]) Drop(uint8_t(k), out);
+    for (size_t k = 0; k < slots_.size(); ++k) {
+      if (seen[k]) continue;
+      if (slots_[k].present) Drop(uint8_t(k), out);
+      else if (slots_[k].gone) ++slots_[k].away;
+    }
     return out;
   }
 
  private:
   struct Slot {
     bool present = false, sent = false, delivered = false, gone = false;
+    uint32_t away = 0;  // frames without it since it is gone
     std::vector<uint8_t> saved;
   };
   void Drop(uint8_t slot, std::vector<Contribution>& out) {
@@ -389,6 +399,7 @@ class SlotRules {
     slots_[slot].gone = true;
     out.push_back({slot, true, {}});
   }
+  static constexpr uint32_t kReuseAway = 30;
   std::array<Slot, 256> slots_{};
   bool open_ = false;  // the start gate
 };

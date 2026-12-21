@@ -63,6 +63,21 @@ int main() {
   assert(c.empty());
   c = rules.Apply(Frame(2, {{0, kEmpty, {}}, {1, kDisconnected, {}}}));
   assert(c.size() == 2 && c[0].slot == 0 && !c[0].drop && c[1].drop);
+  // A leaver's slot is given to another once the relay left it out for a while: from its first real
+  // input it counts, and nothing of the leaver's is repeated for it. Not before.
+  rules.Reset();
+  c = rules.Apply(Frame(1, {{0, kGuaranteed, {1}}, {1, kGuaranteed, {2}}}));
+  c = rules.Apply(Frame(2, {{0, kGuaranteed, {1}}}));
+  assert(c.size() == 2 && c[1].slot == 1 && c[1].drop);
+  c = rules.Apply(Frame(3, {{0, kEmpty, {}}, {1, kGuaranteed, {9}}}));
+  assert(c.size() == 1);
+  for (uint32_t n = 4; n < 40; ++n) c = rules.Apply(Frame(n, {{0, kEmpty, {}}}));
+  c = rules.Apply(Frame(40, {{0, kEmpty, {}}, {1, kEmpty, {}}}));
+  assert(c.size() == 1 && c[0].slot == 0);
+  c = rules.Apply(Frame(41, {{0, kEmpty, {}}, {1, kGuaranteed, {7}}}));
+  assert(c.size() == 2 && c[1].bytes[0] == 7);
+  c = rules.Apply(Frame(42, {{0, kEmpty, {}}}));
+  assert(c.size() == 2 && c[1].slot == 1 && c[1].drop);
   // A slot that never appeared does not drop.
   rules.Reset();
   c = rules.Apply(Frame(1, {{3, kDisconnected, {}}}));
@@ -97,8 +112,8 @@ int main() {
   assert(m.size() == 1 && m[0].slot == 1 && m[0].theirs.state == 0xBB && sync.Compared() == 2);
   assert(sync.Player(1, {1, 0xBB, 100}).empty() && sync.Compared() == 2);
   assert(sync.Own({2, 0xCC, 200}).empty());
-  m = sync.Player(0, {3, 0xCC, 200});  // the tag differs
-  assert(m.size() == 1 && m[0].mine.tag == 2 && sync.Compared() == 3);
+  m = sync.Player(0, {3, 0xCC, 200});  // the tag is each copy's own count: a leaver shifts it (run ch3)
+  assert(m.empty() && sync.Compared() == 3);
   assert(sync.Player(0, {2, 0xCC, 300}).empty() && sync.Compared() == 3);
 
   // Session (C8): a token starts it, leaving stops it, the same game never restarts it.
