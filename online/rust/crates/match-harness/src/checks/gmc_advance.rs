@@ -5,7 +5,10 @@
 //! - it is undone while it still runs, or its old game goes on writing after it was undone;
 //! - a copy made by an older server, days of play ago, comes back;
 //! - a member who joined meanwhile loses his request;
-//! - a GM's lines, saved from a roster he read before a trade, bring the traded player back and lose the new one.
+//! - a GM's lines, saved from a roster he read before a trade, bring the traded player back and lose the new one;
+//! - an older server ran in between: what it left of an advance undoes the days played on it;
+//! - a second commissioner starts while the first one's game is only slow, and both write into one advance;
+//! - a player who changes teams stays on the AHL list the server put him on, or ends up on no list at all.
 
 use super::gmc::{arr, int, template, Gm, P};
 use super::gmc_trades::{league, offer, League};
@@ -20,9 +23,11 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.advance_started_over", run: started_over, covers: &[] },
         Check { name: "gmc.advance_silent", run: silent, covers: &[] },
         Check { name: "gmc.advance_old_copy", run: old_copy, covers: &[] },
+        Check { name: "gmc.advance_older_server_between", run: older_between, covers: &[] },
         Check { name: "gmc.advance_two_commissioners", run: two_commissioners, covers: &[] },
         Check { name: "gmc.stale_roster", run: stale_roster, covers: &[] },
         Check { name: "gmc.sent_down_is_listed", run: sent_down, covers: &[] },
+        Check { name: "gmc.one_list_each", run: one_list_each, covers: &[] },
         Check { name: "gmc.long_lists_fit", run: long_lists, covers: &[] },
         Check { name: "gmc.players_added_once", run: added_once, covers: &[] },
         Check { name: "gmc.later_seasons", run: later_seasons, covers: &[] },
@@ -102,13 +107,20 @@ fn started_over(c: &Ctx) -> R {
     Ok(())
 }
 
+/// The running advance started, and was last heard from, this much longer ago.
+fn age(g: &Gm, l: i64, seconds: i64) -> R {
+    g.db()?.execute("UPDATE gmc_tick_run SET seen = seen - ? WHERE league = ?", [seconds, l])?;
+    g.db()?.execute("UPDATE gmc_tick_info SET at = at - ? WHERE league = ?", [seconds, l])?;
+    Ok(())
+}
+
 fn silent(c: &Ctx) -> R {
     let League { mut g, l, u7, u9, .. } = league(c)?;
     set_jersey(&g, &u7, l, 10, 5)?;
     g.lg(&u7, l, "tickprocessing/start", None)?;
     set_jersey(&g, &u7, l, 10, 77)?;
     g.s.stop();
-    g.db()?.execute("UPDATE gmc_tick_run SET seen = seen - 3600 WHERE league = ?", [l])?;
+    age(&g, l, 3600)?;
     g.s.restart()?;
     eq!(jersey(&g, &u9, l, 10)?, json!(5), "undone once its game was silent for long");
     eq!(g.lg_status(&u7, l, "player/10/update", Some(json!({"bio": {"playerId": 10, "jersey": 78}})))?.0, 409,
@@ -138,8 +150,34 @@ fn old_copy(c: &Ctx) -> R {
     Ok(())
 }
 
+/// An advance of this server, ended (or ended and followed by another) on an older one, which knows no `gmc_tick_run`.
+fn older_between(c: &Ctx) -> R {
+    for another in [false, true] {
+        let League { mut g, l, u7, u9, .. } = league(c)?;
+        set_jersey(&g, &u7, l, 10, 5)?;
+        g.lg(&u7, l, "tickprocessing/start", None)?;
+        set_jersey(&g, &u9, l, 10, 6)?;
+        g.s.stop();
+        if another {
+            g.db()?.execute("UPDATE gmc_tick_info SET at = at + 100 WHERE league = ?", [l])?;
+        } else {
+            g.db()?.execute("DELETE FROM gmc_tick_info WHERE league = ?", [l])?;
+        }
+        g.db()?.execute("UPDATE gmc_docs SET doc = json_set(doc, '$.bio.jersey', 12) WHERE league = ? AND coll = 'players' AND key = '10'", [l])?;
+        g.s.restart()?;
+        eq!(jersey(&g, &u9, l, 10)?, json!(12), "played on the older server");
+        let u7 = new_game(&g, &u7)?;
+        g.as_(&u7, "global/competition/list?memberOnly=true", None)?;
+        eq!(jersey(&g, &u7, l, 10)?, json!(12), "not undone");
+        g.lg(&u7, l, "tickprocessing/start", None)?;
+        g.lg(&u7, l, "tickprocessing/restore", None)?;
+        eq!(jersey(&g, &u7, l, 10)?, json!(12));
+    }
+    Ok(())
+}
+
 fn two_commissioners(c: &Ctx) -> R {
-    let League { g, l, u7, u9, m9, .. } = league(c)?;
+    let League { mut g, l, u7, u9, m9, .. } = league(c)?;
     g.lg(&u7, l, &format!("member/{m9}/team/1/update/role/commish"), None)?;
     g.lg(&u7, l, "tickprocessing/start", None)?;
     set_jersey(&g, &u7, l, 10, 77)?;
@@ -148,6 +186,10 @@ fn two_commissioners(c: &Ctx) -> R {
     g.lg(&u9, l, "tickprocessing/restore", None)?;
     eq!(g.lg_status(&u9, l, "tickprocessing/end", None)?.0, 409);
     eq!(jersey(&g, &u7, l, 10)?, json!(77));
+    g.s.stop();
+    age(&g, l, 600)?;
+    g.s.restart()?;
+    eq!(g.lg_status(&u9, l, "tickprocessing/start", None)?.0, 409, "slow, not gone");
     g.lg(&u7, l, "tickprocessing/end", None)?;
     eq!(jersey(&g, &u7, l, 10)?, json!(77));
     eq!(g.lg_status(&u9, l, "tickprocessing/start", None)?.0, 200);
@@ -210,6 +252,69 @@ fn sent_down(c: &Ctx) -> R {
     eq!(int(&g.lg(&u9, l, "player/11/info", None)?["bio"]["teamID"]), 3);
     let farm = g.lg(&u9, l, "team/3/roster", None)?;
     eq!((ids(&farm), int(&farm["numPlayers"])), (vec![30, 31, 11], 3), "on his AHL team's list too");
+    Ok(())
+}
+
+/// The teams (0 and 1, their AHL teams 2 and 3) that list a player.
+fn lists(g: &Gm, p: &P, l: i64, id: i64) -> R<Vec<i64>> {
+    let mut on = Vec::new();
+    for t in 0..4 {
+        if ids(&g.lg(p, l, &format!("team/{t}/roster"), None)?).contains(&id) {
+            on.push(t);
+        }
+    }
+    Ok(on)
+}
+/// `roster` posted for `team` without `off`, with `on`.
+fn post(g: &Gm, p: &P, l: i64, team: i64, roster: &Value, off: i64, on: i64) -> R<Value> {
+    let mut r = roster.clone();
+    for (is, to) in [(off, -1), (-1, on)] {
+        if let Some(at) = arr(&r["playerID"]).iter().position(|p| int(p) == is) {
+            r["playerID"][at] = json!(to);
+        }
+    }
+    g.lg(p, l, "team/roster/update", Some(json!({"teamIds": [team], "rosters": [r]})).map(strip))
+}
+fn moved(g: &Gm, p: &P, l: i64, id: i64, team: i64, pro: i64) -> R<Value> {
+    g.lg(p, l, "player/update/skaters", Some(json!({"players": [{"bio": {"playerId": id, "teamID": team, "proTeamID": pro}}]})))
+}
+
+/// The game posts a club's list first and the players it changed after it.
+fn one_list_each(c: &Ctx) -> R {
+    let League { g, l, u7, u9, .. } = league(c)?;
+    let roster = |p: &P, t: i64| g.lg(p, l, &format!("team/{t}/roster"), None);
+    // An advance trades 11 from team 1 to team 0; a GM releases 10.
+    g.lg(&u7, l, "tickprocessing/start", None)?;
+    post(&g, &u7, l, 1, &roster(&u7, 1)?, 11, -1)?;
+    post(&g, &u7, l, 0, &roster(&u7, 0)?, -1, 11)?;
+    moved(&g, &u7, l, 11, 0, 0)?;
+    g.lg(&u7, l, "tickprocessing/end", None)?;
+    eq!(lists(&g, &u9, l, 11)?, vec![0], "traded");
+    let League { g, l, u7, u9, .. } = league(c)?;
+    let roster = |p: &P, t: i64| g.lg(p, l, &format!("team/{t}/roster"), None);
+    post(&g, &u9, l, 1, &roster(&u9, 1)?, 11, -1)?;
+    moved(&g, &u9, l, 11, -1, -1)?;
+    eq!(lists(&g, &u9, l, 11)?, Vec::<i64>::new(), "released");
+    // Two people run team 1. One sends 10 down; the other saves the AHL list he opened before that.
+    let u6 = g.user("user_6")?;
+    g.join(&u7, &u6, l, 1)?;
+    post(&g, &u9, l, 1, &roster(&u9, 1)?, -1, 11)?;
+    moved(&g, &u9, l, 11, 1, 1)?;
+    let (old, farm) = (roster(&u6, 1)?, roster(&u6, 3)?);
+    post(&g, &u9, l, 1, &roster(&u9, 1)?, 10, -1)?;
+    post(&g, &u6, l, 3, &farm, -1, -1)?;
+    eq!(lists(&g, &u9, l, 10)?, vec![3], "sent down, and an older AHL list saved after it");
+    // An older NHL list alone leaves him there; a call-up made from it, his record after the list, brings him up.
+    post(&g, &u6, l, 1, &old, -1, -1)?;
+    eq!(lists(&g, &u9, l, 10)?, vec![3]);
+    post(&g, &u9, l, 1, &roster(&u9, 1)?, -1, 10)?;
+    moved(&g, &u9, l, 10, 1, 1)?;
+    eq!(lists(&g, &u9, l, 10)?, vec![1], "called up");
+    roster(&u6, 1)?;
+    post(&g, &u9, l, 1, &roster(&u9, 1)?, 10, -1)?;
+    post(&g, &u6, l, 1, &old, -1, -1)?;
+    moved(&g, &u6, l, 10, 1, 1)?;
+    eq!(lists(&g, &u9, l, 10)?, vec![1], "called up by one who had not read the list again");
     Ok(())
 }
 

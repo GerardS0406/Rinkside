@@ -87,6 +87,39 @@ pub(crate) fn trade_teams(item: &J) -> HashSet<i64> {
     parts.as_arr().map(|a| a.iter().filter_map(|p| p.g("teamid").as_id()).filter(|t| *t >= 0).collect()).unwrap_or_default()
 }
 
+/// The teams a trade's pieces (`teamid`) or an offer sheet (`offerteamid`) name; None when one cannot be read as a
+/// number, as the game might then read another than the service checked.
+pub(crate) fn giving(item: &J, key: &str) -> Option<HashSet<i64>> {
+    let all: Option<HashSet<i64>> = meta(item).as_arr()?.iter().map(|p| p.g(key).as_id()).collect();
+    all.map(|t| t.into_iter().filter(|t| *t >= 0).collect())
+}
+
+pub(crate) fn offered_players(item: &J) -> Vec<i64> {
+    meta(item).as_arr().into_iter().flatten().filter_map(|p| p.g("playerid").as_id()).collect()
+}
+
+/// The `recipientId` of `me`'s offer: a GM of the one other team in it, the member named if he is one. None when it is
+/// not his to make: he runs no team, or it takes from two others.
+pub(crate) fn asked(members: &[J], item: &J, me: i64) -> R<Option<i64>> {
+    let mine = team_of(members, me);
+    let Some(others) = giving(item, "teamid").filter(|_| mine >= 0) else { return Ok(None) };
+    let others: Vec<i64> = others.into_iter().filter(|t| *t != mine).collect();
+    let to = named(members, item);
+    let theirs = others.first().copied();
+    if others.len() > 1 {
+        return Ok(None);
+    }
+    if theirs.is_none() || !to.is_empty() && to.iter().all(|p| Some(team_of(members, *p)) == theirs) {
+        return Ok(Some(item.g("recipientId").as_id().unwrap_or(-1)));
+    }
+    Ok(offer_to(members, theirs))
+}
+
+/// Mail an advance acts on. A member makes it only through its own route, which checks whose it is.
+pub(crate) fn moves_players(item: &J) -> bool {
+    is_offer(item) || [TRADE_DONE, WAIVER_REQUEST, WAIVER_CLAIM, RFA_OFFER, JOIN_MAIL].iter().any(|k| eq_s(item.g("mailBoxItemType"), k))
+}
+
 /// The member ids of a team's GMs.
 pub(crate) fn gms_of(members: &[J], team: i64) -> Vec<i64> {
     members.iter().filter(|x| !eq_s(x.g("role"), "pending") && x.g("teamid").as_id() == Some(team))
@@ -283,7 +316,21 @@ pub(crate) fn is_accept_copy(held: &[std::sync::Arc<J>], x: &J) -> bool {
         })
 }
 
-/// Whether `me` may accept this trade: an offer only by a GM it went to.
+/// Whether `me` may accept this trade: an offer only by a GM it went to, for his own team, and not one his team made
+/// (either may have changed teams since).
 pub(crate) fn may_accept(db: &Inner, league: i64, item: &J, me: i64) -> R<bool> {
-    Ok(!is_offer(item) || trade_recipients(&members(db, league)?, item)?.contains(&me))
+    if !is_offer(item) {
+        return Ok(true);
+    }
+    let members = members(db, league)?;
+    if !trade_recipients(&members, item)?.contains(&me) {
+        return Ok(false);
+    }
+    let mine = team_of(&members, me);
+    let Some(others) = giving(item, "teamid") else { return Ok(false) };
+    if super::json::eq_i(item.g("senderId"), NO_MEMBER) {
+        return Ok(others.contains(&mine));
+    }
+    let theirs = sender(&members, item).map_or(-1, |p| team_of(&members, p));
+    Ok(theirs != mine && others.iter().all(|t| *t == mine || *t == theirs))
 }

@@ -1004,7 +1004,10 @@ fn roster_update(db: &mut Inner, league: i64, b: &J) -> A {
         }
         let Some(t) = teams.get(&HK::I(farm)).filter(|t| t.g("roster").has("playerID")) else { continue };
         let r = farms.entry(farm).or_insert_with(|| t.gd("roster", &J::Null).clone());
-        super::advance::put_on(r, player, &jersey);
+        if super::advance::put_on(r, player, &jersey) {
+            let who = db.who;
+            db.moves.note(league, farm, player, true, who);
+        }
     }
     let farms = farms.into_iter().filter_map(|(farm, r)| teams.get(&HK::I(farm)).map(|t| with(t, "roster", r))).collect::<R<_>>()?;
     db.put(league, "teams", farms)?;
@@ -1721,13 +1724,25 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
     if let Some(m) = re!(r"^trades(/cpu(?:/user|/cpu)?)?/add$").captures(rest) {
         let mut base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
         let all = members(db, league)?;
+        let advance = db.advancing(league)? && is_commish(db, league, me)?;
+        if !advance && m.get(1).is_none_or(|c| c.as_str() == "/cpu") {
+            base.set("senderId", J::Int(mail_sender(db, league, me)?));
+        }
         let kind = match m.get(1).map(|c| c.as_str()) {
-            None => TRADE_REQUEST,
+            // to the GM of the one other team in it: the member the game named, if that is who he is
+            None => {
+                let Some(to) = mailbox::asked(&all, &base, me)? else {
+                    info!("gmc: league {league} trade from {me} refused: not between his team and its recipient's");
+                    return err(403, "not your trade");
+                };
+                base.set("recipientId", J::Int(to));
+                TRADE_REQUEST
+            }
             // With a CPU team: agreed as it is made. One that takes from another GM is an offer to him.
             Some("/cpu") => {
                 let (mine, teams) = (mailbox::team_of(&all, me), mailbox::trade_teams(&base));
-                let advance = db.advancing(league)? && is_commish(db, league, me)?;
-                if !advance && !teams.is_empty() && !teams.contains(&mine) {
+                let his = mailbox::giving(&base, "teamid").is_some_and(|t| t.contains(&mine) && t.len() <= 2);
+                if !advance && !his {
                     info!("gmc: league {league} trade from {me} refused: not his team's");
                     return err(403, "not your trade");
                 }
@@ -1776,6 +1791,23 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
     // GM never heard of it and no advance settled it.
     if rest == "rfaoffer/add" {
         let mut base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
+        if !(db.advancing(league)? && is_commish(db, league, me)?) {
+            let all = members(db, league)?;
+            let mine = mailbox::team_of(&all, me);
+            if mine < 0 || mailbox::giving(&base, "offerteamid") != Some(HashSet::from([mine])) {
+                info!("gmc: league {league} offer sheet from {me} refused: not his team's");
+                return err(403, "not your offer");
+            }
+            base.set("senderId", J::Int(mail_sender(db, league, me)?));
+            // the GM who may match it is the one who runs the player's team
+            for player in mailbox::offered_players(&base) {
+                let Some(p) = db.doc(league, "players", &player.to_string())? else { continue };
+                let gms = mailbox::gms_of(&all, bio(&p)?.g("proTeamID").as_id().unwrap_or(-1));
+                if !gms.is_empty() && !base.g("recipientId").as_id().is_some_and(|to| gms.contains(&to)) {
+                    base.set("recipientId", J::Int(gms[0]));
+                }
+            }
+        }
         let gm = base.g("recipientId").as_id().filter(|t| *t >= 0);
         base.set("recipientType", J::s(if gm.is_some() { "gm" } else { "commish" }));
         if let Some(held) = repeated_mail(db, league, &base, me, RFA_OFFER)? {
@@ -1793,6 +1825,13 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
     // ever reached a mailbox.
     if re!(r"^waiver/add$").captures(rest).is_some() {
         let base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
+        if !is_commish(db, league, me)? {
+            let mine = mailbox::team_of(&members(db, league)?, me);
+            if mine < 0 || mailbox::giving(&base, "teamid") != Some(HashSet::from([mine])) {
+                info!("gmc: league {league} waiver from {me} refused: not his team's player");
+                return err(403, "not your player");
+            }
+        }
         if let Some(held) = repeated_mail(db, league, &base, me, WAIVER_REQUEST)? {
             return mail_answer(held);
         }
@@ -2062,7 +2101,7 @@ fn stats_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A {
 
 /// `put_players`: players added or updated (a record's sections replace the stored ones)
 fn put_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<()> {
-    let mut out = Vec::with_capacity(records.len());
+    let (mut out, mut moved) = (Vec::with_capacity(records.len()), Vec::new());
     for rec in records {
         let J::Obj(ro) = rec else { continue };
         match ro.get("bio") {
@@ -2112,9 +2151,11 @@ fn put_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<()> {
         if let (true, Some(id)) = (was != is, m.g("bio").g("playerId").as_id()) {
             db.moves.note(league, was, id, false, who);
             db.moves.note(league, is, id, true, who);
+            moved.push((id, was, is, m.g("bio").gd("jersey", &J::Int(0)).clone()));
         }
         out.push(m);
     }
+    super::advance::follow(db, league, &moved)?;
     let n = add_free_agents(db, league, out.iter().collect())?;
     if n > 0 {
         info!("gmc: league {league}: {n} released players added to the free agent pool");
@@ -2650,6 +2691,21 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
         }
         if root == "newsItems" && verb == "add" {
             items = stamped_news(db, league, items, me)?;
+        }
+        if root == "mailBoxItem" && !commish {
+            // A GM's game posts his own mail, and none that an advance carries out: those have routes of their own.
+            let from = mail_sender(db, league, me)?;
+            items.retain(|x| {
+                let ok = !mailbox::moves_players(x) && (verb == "add" || !eq_s(x.g("mailBoxItemType"), TRADE_ACCEPTED));
+                if !ok {
+                    info!("gmc: league {league} {} mail from {me} dropped: not his to post", json::repr(x.g("mailBoxItemType")));
+                }
+                ok
+            });
+            for x in items.iter_mut() {
+                x.set("senderId", J::Int(from));
+                x.set("mailBoxItemId", J::Int(-1));
+            }
         }
         if root == "mailBoxItem" && verb == "add" {
             let held = db.docs(league, root)?;

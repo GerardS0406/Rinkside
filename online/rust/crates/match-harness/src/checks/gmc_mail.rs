@@ -3,6 +3,7 @@
 //! - one member's Decline or Delete takes a mail away from everyone who sees it;
 //! - a mail or member id is used again, and an old accept or offer lands on the new one;
 //! - a trade nobody holds any more is accepted; one that takes from a GM goes through without him;
+//! - a GM trades, claims or signs in another's name, or accepts for a team that is not his;
 //! - an offer sheet, or a CPU team's offer, never reaches the GM it is for;
 //! - an approve sent twice makes the commissioner a GM; a league without its commissioner can never advance.
 
@@ -19,6 +20,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.mail_ids_once", run: ids_once, covers: &[] },
         Check { name: "gmc.trade_must_be_held", run: must_be_held, covers: &[] },
         Check { name: "gmc.trade_cpu_routes", run: cpu_routes, covers: &[] },
+        Check { name: "gmc.trade_own_team_only", run: own_team_only, covers: &[] },
         Check { name: "gmc.offer_sheet", run: offer_sheet, covers: &[] },
         Check { name: "gmc.contract_offers", run: contract_offers, covers: &[] },
         Check { name: "gmc.approve_twice", run: approve_twice, covers: &[] },
@@ -141,6 +143,59 @@ fn cpu_routes(c: &Ctx) -> R {
     eq!(s.listed(&s.u8, "trade_request")?, Vec::<i64>::new());
     eq!(s.status(&s.u8, &format!("trades/{second}/accept"))?, 403);
     eq!(s.status(&s.u9, &format!("trades/{second}/accept"))?, 200);
+    Ok(())
+}
+
+/// `u8` runs team 2, `u9` team 1, `u7` team 0.
+fn own_team_only(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (g, l, m8) = (&s.g, s.l, s.m9 + 1);
+    let add = |route: &str, from: i64, to: i64, items: Value| -> R<(u16, Value)> {
+        let mut o = offer(to, items);
+        o["senderId"] = json!(from);
+        g.lg_status(&s.u8, l, route, Some(o))
+    };
+    eq!(add("trades/add", -1, s.m9, swap(0, 1, 1, 10))?.0, 403, "between two other teams");
+    eq!(add("trades/add", -1, s.m9, json!([{"teamid": 2, "playerid": 20}, {"teamid": 1, "playerid": 10}, {"teamid": 0, "playerid": 1}]))?.0, 403);
+    eq!(add("trades/add", -1, s.m9, json!([{"teamid": 2, "playerid": 20}, {"teamid": "1", "playerid": 10}]))?.0, 403, "unreadable");
+    // Named to himself, or in another's name: it is his, and goes to the GM of the other team.
+    for (from, to) in [(-1, m8), (s.m9, m8), (s.m9, 1)] {
+        let v = add("trades/add", from, to, swap(2, 20, 1, 10))?.1;
+        eq!((int(&v["senderId"]), int(&v["recipientId"])), (m8, s.m9));
+        eq!(s.status(&s.u8, &format!("trades/{}/accept", int(&v["mailBoxItemId"])))?, 403, "not his own");
+    }
+    let v = add("trades/cpu/add", s.m9, -1, swap(2, 21, 3, 30))?.1;
+    eq!(int(&v["senderId"]), m8);
+    // One who changed teams since no longer answers for the team in it.
+    let id = int(&add("trades/add", -1, s.m9, swap(2, 21, 1, 11))?.1["mailBoxItemId"]);
+    g.lg(&s.u7, l, &format!("member/{}/team/3/update/role/gm", s.m9), None)?;
+    eq!(s.status(&s.u9, &format!("trades/{id}/accept"))?, 403);
+    g.lg(&s.u7, l, &format!("member/{}/team/1/update/role/gm", s.m9), None)?;
+    eq!(s.status(&s.u9, &format!("trades/{id}/accept"))?, 200);
+    // An offer sheet of another team; one that names someone else than the player's GM.
+    let sheet = |team: i64, to: i64| Some(json!({"mailBoxItemId": -1, "senderId": 1, "recipientId": to, "status": "",
+        "metaData": format!("[{{\"offerteamid\":{team},\"playerid\":10}}]")}));
+    eq!(g.lg_status(&s.u8, l, "rfaoffer/add", sheet(0, s.m9))?.0, 403);
+    let v = g.lg(&s.u8, l, "rfaoffer/add", sheet(2, 1))?;
+    eq!((int(&v["senderId"]), int(&v["recipientId"])), (m8, s.m9));
+    // Another team's player on waivers.
+    let waiver = |team: i64, p: i64| Some(json!({"mailBoxItemId": -1, "senderId": -1, "recipientId": 1, "status": "",
+        "metaData": json!([{"teamid": team, "playerid": p}]).to_string()}));
+    eq!(g.lg_status(&s.u8, l, "waiver/add", waiver(1, 10))?.0, 403);
+    eq!(g.lg_status(&s.u8, l, "waiver/add", waiver(2, 20))?.0, 200);
+    // None of it by posting the mail itself.
+    let before = g.docs(l, "mailBoxItem")?.len();
+    for kind in ["trade_request", "trade_request_mobile", "trade_accept", "waiver_request", "waiver_accept", "rfa_offer_request", "join"] {
+        let mail = json!({"mailBoxItem": [{"mailBoxItemId": -1, "mailBoxItemType": kind, "senderId": s.m9, "recipientId": m8, "status": "unread",
+            "metaData": swap(2, 20, 1, 10).to_string()}]});
+        g.lg(&s.u8, l, "mailboxitem/add", Some(mail.clone()))?;
+        g.lg(&s.u8, l, "mailboxitem/update", Some(mail))?;
+    }
+    eq!(g.docs(l, "mailBoxItem")?.len(), before);
+    g.lg(&s.u8, l, "mailboxitem/add", Some(json!({"mailBoxItem": [{"mailBoxItemId": -1, "mailBoxItemType": "member_mail", "senderId": s.m9,
+        "recipientId": 1, "status": "unread", "metaData": "hi"}]})))?;
+    let mail = arr(&g.lg(&s.u7, l, "mailboxitem/list?mailBoxItemType=member_mail", None)?["mailBoxItem"]);
+    eq!(mail.iter().map(|m| int(&m["senderId"])).collect::<Vec<_>>(), vec![m8], "signed by who sent it");
     Ok(())
 }
 

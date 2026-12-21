@@ -17,7 +17,6 @@ from gmc_mailbox import as_id
 log = logging.getLogger("gmconnected")
 
 SILENT_SECONDS = 30 * 60  # the game writes all through an advance: one silent this long has crashed, or its PC sleeps
-BUSY_SECONDS = 120        # another commissioner cannot start an advance over one heard from this recently
 SEEN_EVERY = 30           # the running advance is marked as heard from this often at most
 LOG_RECORDS = 1000        # a league's news, transactions and tweets kept (the game's own lists hold fewer)
 TICK_TABLES = ("docs", "states", "info", "run", "writes")
@@ -27,7 +26,18 @@ LOG_COLLS = ("newsItems", "leaguetransaction", "tweets")
 def running(db, league):
     """The running advance: (persona, session, seen, dead), None without one. Who started it, from which game (its
     ticket, hashed), when last heard from; dead: undone while that game was silent, it writes no more of it."""
-    return db.execute("SELECT persona, session, seen, dead FROM gmc_tick_run WHERE league = ?", (league,)).fetchone()
+    row = db.execute("SELECT persona, session, seen, dead, (SELECT at FROM gmc_tick_info i WHERE i.league = r.league) "
+                     "FROM gmc_tick_run r WHERE league = ?", (league,)).fetchone()
+    if row is None:
+        return None
+    persona, session, seen, dead, copied = row
+    # An older server in between ends an advance, or starts the next, without this row: it is about neither.
+    if copied is not None if dead else copied is None or copied > seen:
+        log.warning("gmc: league %d: an advance by %d an older server went on from is forgotten", league, persona)
+        for t in ("run", "writes"):
+            db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
+        return None
+    return persona, session, seen, dead
 
 
 def clear(db, league):
@@ -78,10 +88,13 @@ def league_request(server, db, league, rest, q, b, me, session):
 def back_in_menus(server, me):
     """The game lists the leagues only from its menus: an advance it had running is over, without its end."""
     with server.store.lock:
-        left = server.store.db.execute("SELECT league, dead FROM gmc_tick_run WHERE persona = ?", (me,)).fetchall()
-    for league, dead in left:
+        left = server.store.db.execute("SELECT league FROM gmc_tick_run WHERE persona = ?", (me,)).fetchall()
+    for league, in left:
         with server.store.tx() as db:
-            if dead:
+            run = running(db, league)
+            if run is None or run[0] != me:
+                continue
+            if run[3]:
                 db.execute("DELETE FROM gmc_tick_run WHERE league = ?", (league,))
             else:
                 undo(server, db, league, "its game left it")
@@ -92,7 +105,7 @@ def tick_route(server, db, league, step, me, session):
     run = running(db, league)
     live = run is not None and not run[3]
     if step == "start":
-        if live and run[0] != me and time.time() - run[2] < BUSY_SECONDS:
+        if live and run[0] != me:  # one silent for SILENT_SECONDS was undone before this
             log.info("gmc: league %d advance from %d refused: %d is advancing it", league, me, run[0])
             return conflict("an advance is running")
         if live:
@@ -215,6 +228,9 @@ class Moves:
         self.clock = 0
         self.reads = {}  # (league, team, persona) -> when
         self.moved = {}  # (league, team) -> {player: (on the team, by whom, when)}
+        # (league, player) -> (team, by whom): left off the list he posted for that team, as sent down since he read it.
+        # If his next save is the player himself on that team, it was a call-up.
+        self.left_off = {}
 
     def read(self, league, team, who):
         self.clock += 1
@@ -235,6 +251,7 @@ class Moves:
     def forget(self, league):
         self.reads = {k: v for k, v in self.reads.items() if k[0] != league}
         self.moved = {k: v for k, v in self.moved.items() if k[0] != league}
+        self.left_off = {k: v for k, v in self.left_off.items() if k[0] != league}
 
 
 def listed(roster):
@@ -272,6 +289,28 @@ def put_on(r, player, jersey):
     return True
 
 
+def follow(server, db, league, moved):
+    """The lists of players whose own records just moved them (player, from, to, jersey). The game posts a club's list
+    first and the player after it: one who leaves an AHL team, where team/roster/update may have put him, leaves its
+    list, and one called up from a list older than his send-down comes onto the club's."""
+    if not moved:
+        return
+    moves, teams = server.store.moves, {t["teamId"]: t for t in server.docs(db, league, "teams")}
+    farms = {as_id(t.get("ahlAffiliate")) for t in teams.values()} - {None, -1}
+    rosters = {}
+    for player, was, now, jersey in moved:
+        back = moves.left_off.pop((league, player), None) == (now, server.store.who)
+        for team, on, wanted in ((was, False, was in farms), (now, True, back)):
+            roster = teams.get(team, {}).get("roster")
+            if not wanted or not isinstance(roster, dict) or not isinstance(roster.get("playerID"), list):
+                continue
+            if (player in listed(roster)) == on:
+                continue
+            r = rosters.setdefault(team, dict(roster))
+            put_on(r, player, jersey) if on else take_off(r, player)
+    server.put(db, league, "teams", [dict(teams[t], roster=r) for t, r in rosters.items()])
+
+
 def count(r):
     if "numPlayers" in r:
         r["numPlayers"] = len(listed(r))
@@ -287,6 +326,8 @@ def merge_unseen(server, db, league, team, was, r):
         return
     players = server.doc_map(db, league, "players")
     posted = listed(r)
+    teams = server.docs(db, league, "teams")
+    org = next((t["teamId"] for t in teams if t.get("ahlAffiliate") == team), team)
     for player, on in server.store.moves.unseen(league, team, me):
         p = players.get(str(player))
         if on == (player in posted) or p is None:
@@ -300,9 +341,9 @@ def merge_unseen(server, db, league, team, was, r):
             continue
         else:
             take_off(r, player)
+            if b.get("proTeamID") == org:
+                server.store.moves.left_off[league, player] = (team, me)
         log.info("gmc: league %d team %d: roster from %d is older than player %d's move, kept", league, team, me, player)
-    teams = server.docs(db, league, "teams")
-    org = next((t["teamId"] for t in teams if t.get("ahlAffiliate") == team), team)
     for player in [p for p in listed(r) if p not in was]:
         p = players.get(str(player))
         owner = as_id(p["bio"].get("proTeamID")) if p is not None else None

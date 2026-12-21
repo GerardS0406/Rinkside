@@ -1467,7 +1467,8 @@ class GmConnected:
             if farm in posted or not isinstance(teams.get(farm, {}).get("roster"), dict):
                 continue
             r = farms.setdefault(farm, dict(teams[farm]["roster"]))
-            gmc_advance.put_on(r, player, jersey)
+            if gmc_advance.put_on(r, player, jersey):
+                self.store.moves.note(league, farm, player, True, who)
         self.put(db, league, "teams", [dict(teams[farm], roster=r) for farm, r in farms.items()])
         return 200, {}
 
@@ -1531,10 +1532,19 @@ class GmConnected:
             base = dict(b) if isinstance(b, dict) else {}
             everyone = self.members(db, league)
             kind = TRADE_REQUEST
-            if m.group(1) == "/cpu":  # with a CPU team: agreed as it is made. One that takes from another GM is an offer
+            advance = self.store.advancing(db, league) and self.is_commish(db, league, me)
+            if not advance and m.group(1) in (None, "/cpu"):
+                base["senderId"] = self.mail_sender(db, league, me)
+            if m.group(1) is None:  # to the GM of the one other team in it: the member the game named, if that is who he is
+                to = gmc_mailbox.asked(everyone, base, me)
+                if to is None:
+                    log.info("gmc: league %d trade from %d refused: not between his team and its recipient's", league, me)
+                    return 403, {"error": "not your trade"}
+                base["recipientId"] = to
+            elif m.group(1) == "/cpu":  # with a CPU team: agreed as it is made. One that takes from another GM is an offer
                 mine, teams = gmc_mailbox.team_of(everyone, me), gmc_mailbox.trade_teams(base)
-                advance = self.store.advancing(db, league) and self.is_commish(db, league, me)
-                if not advance and teams and mine not in teams:
+                his = gmc_mailbox.giving(base)
+                if not advance and (his is None or mine not in his or len(his) > 2):
                     log.info("gmc: league %d trade from %d refused: not his team's", league, me)
                     return 403, {"error": "not your trade"}
                 to = gmc_mailbox.offer_to(everyone, teams - {mine})
@@ -1571,6 +1581,21 @@ class GmConnected:
             # An offer sheet for a restricted free agent; its terms are the rfas records. It was unhandled, so the
             # player's GM never heard of it and no advance settled it.
             base = dict(b) if isinstance(b, dict) else {}
+            if not (self.store.advancing(db, league) and self.is_commish(db, league, me)):
+                everyone = self.members(db, league)
+                mine = gmc_mailbox.team_of(everyone, me)
+                if mine < 0 or gmc_mailbox.giving(base, "offerteamid") != {mine}:
+                    log.info("gmc: league %d offer sheet from %d refused: not his team's", league, me)
+                    return 403, {"error": "not your offer"}
+                base["senderId"] = self.mail_sender(db, league, me)
+                # the GM who may match it is the one who runs the player's team
+                for player in (as_id(p.get("playerid")) for p in gmc_mailbox.meta(base)):
+                    p = self.doc_map(db, league, "players").get(str(player))
+                    team = as_id(p["bio"].get("proTeamID", -1)) if p else None
+                    gms = [x["id"] for x in gmc_mailbox.active(everyone) if team is not None and team >= 0
+                           and as_id(x.get("teamid")) == team]
+                    if gms and as_id(base.get("recipientId")) not in gms:
+                        base["recipientId"] = gms[0]
             to = as_id(base.get("recipientId"))
             to_gm = to is not None and to >= 0
             base["recipientType"] = "gm" if to_gm else "commish"
@@ -1585,6 +1610,11 @@ class GmConnected:
         m = re.fullmatch(r"waiver/add", rest)
         if m:
             base = b if isinstance(b, dict) else {}
+            if not self.is_commish(db, league, me):
+                mine = gmc_mailbox.team_of(self.members(db, league), me)
+                if mine < 0 or gmc_mailbox.giving(base) != {mine}:
+                    log.info("gmc: league %d waiver from %d refused: not his team's player", league, me)
+                    return 403, {"error": "not your player"}
             held = self.repeated_mail(db, league, base, me, WAIVER_REQUEST)
             if held is not None:
                 return 200, mail_answer(held)
@@ -2159,7 +2189,7 @@ class GmConnected:
     def put_players(self, db, league, records):
         """Add or update players (a record's sections replace the stored ones)."""
         known = self.doc_map(db, league, "players")  # stored by str(playerId) (doc_key)
-        out = []
+        out, moved = [], []
         for rec in records:
             if not isinstance(rec, dict) or "playerId" not in rec.get("bio", {}):
                 continue
@@ -2181,9 +2211,12 @@ class GmConnected:
             pid = as_id(merged["bio"]["playerId"])
             was, now = (as_id(b.get("teamID", -1)) for b in (known.get(str(pid), {}).get("bio", {}), merged["bio"]))
             if was != now and pid is not None:
-                self.store.moves.note(league, -1 if was is None else was, pid, False, self.store.who)
-                self.store.moves.note(league, -1 if now is None else now, pid, True, self.store.who)
+                was, now = -1 if was is None else was, -1 if now is None else now
+                self.store.moves.note(league, was, pid, False, self.store.who)
+                self.store.moves.note(league, now, pid, True, self.store.who)
+                moved.append((pid, was, now, merged["bio"].get("jersey", 0)))
             out.append(merged)
+        gmc_advance.follow(self, db, league, moved)
         self.put(db, league, "players", out)
         n = self.add_free_agents(db, league, out)
         if n:
@@ -2423,6 +2456,15 @@ class GmConnected:
                 items = [dict(known.get(doc_key(root, x, 0), {}), **x) for x in items]
             if root == "newsItems" and verb == "add":
                 items = self.stamped_news(db, league, items, me)
+            if root == "mailBoxItem" and not commish:
+                # A GM's game posts his own mail, and none that an advance carries out: those have routes of their own.
+                from_, kept = self.mail_sender(db, league, me), []
+                for x in items:
+                    if gmc_mailbox.moves_players(x) or verb != "add" and x.get("mailBoxItemType") == TRADE_ACCEPTED:
+                        log.info("gmc: league %d %r mail from %d dropped: not his to post", league, x.get("mailBoxItemType"), me)
+                    else:
+                        kept.append(dict(x, senderId=from_, mailBoxItemId=-1))
+                items = kept
             if root == "mailBoxItem" and verb == "add":
                 held = self.docs(db, league, root)
                 items = [x for x in items if not gmc_mailbox.is_accept_copy(held, x)]

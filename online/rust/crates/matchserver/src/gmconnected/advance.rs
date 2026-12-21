@@ -11,8 +11,6 @@ use std::collections::HashSet;
 
 /// The game writes all through an advance. One silent this long has crashed, or its PC sleeps.
 const SILENT_SECONDS: f64 = 30.0 * 60.0;
-/// Another commissioner cannot start an advance over one heard from this recently.
-const BUSY_SECONDS: f64 = 120.0;
 /// The running advance is marked as heard from this often at most.
 const SEEN_EVERY: f64 = 30.0;
 /// A league's news, transactions and tweets: this many are kept (the game's own lists hold fewer).
@@ -28,12 +26,25 @@ struct Run {
 }
 
 fn run(db: &Inner, league: i64) -> R<Option<Run>> {
-    let mut st = db.conn.prepare_cached("SELECT persona, session, seen, dead FROM gmc_tick_run WHERE league = ?")?;
-    let mut rows = st.query([league])?;
-    Ok(match rows.next()? {
-        Some(r) => Some(Run { persona: r.get(0)?, session: r.get(1)?, seen: r.get(2)?, dead: r.get(3)? }),
-        None => None,
-    })
+    let found = {
+        let mut st = db.conn.prepare_cached("SELECT persona, session, seen, dead, (SELECT at FROM gmc_tick_info i WHERE i.league = r.league)
+            FROM gmc_tick_run r WHERE league = ?")?;
+        let mut rows = st.query([league])?;
+        match rows.next()? {
+            Some(r) => (Run { persona: r.get(0)?, session: r.get(1)?, seen: r.get(2)?, dead: r.get(3)? }, r.get::<_, Option<f64>>(4)?),
+            None => return Ok(None),
+        }
+    };
+    // An older server in between ends an advance, or starts the next, without this row: it is about neither.
+    let (r, copied) = found;
+    if if r.dead { copied.is_some() } else { copied.is_none_or(|at| at > r.seen) } {
+        warn!("gmc: league {league}: an advance by {} an older server went on from is forgotten", r.persona);
+        for t in ["run", "writes"] {
+            db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
+        }
+        return Ok(None);
+    }
+    Ok(Some(r))
 }
 
 fn clear(db: &Inner, league: i64) -> R<()> {
@@ -104,18 +115,18 @@ impl GmConnected {
 
     /// The game lists the leagues only from its menus: an advance it had running is over, without its end.
     pub(super) fn back_in_menus(&self, me: i64) -> R<()> {
-        let left: Vec<(i64, bool)> = {
+        let left: Vec<i64> = {
             let db = self.store.lock();
-            let mut st = db.conn.prepare_cached("SELECT league, dead FROM gmc_tick_run WHERE persona = ?")?;
-            let rows = st.query_map([me], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            let mut st = db.conn.prepare_cached("SELECT league FROM gmc_tick_run WHERE persona = ?")?;
+            let rows = st.query_map([me], |r| r.get(0))?.collect::<Result<_, _>>()?;
             rows
         };
-        for (league, dead) in left {
-            self.store.tx(|db| {
-                if dead {
-                    return db.exec("DELETE FROM gmc_tick_run WHERE league = ?", [league]).map(|_| ());
-                }
-                self.undo(db, league, "its game left it")
+        for league in left {
+            self.store.tx(|db| match run(db, league)? {
+                Some(r) if r.persona != me => Ok(()),
+                Some(r) if r.dead => db.exec("DELETE FROM gmc_tick_run WHERE league = ?", [league]).map(|_| ()),
+                Some(_) => self.undo(db, league, "its game left it"),
+                None => Ok(()),
             })?;
         }
         Ok(())
@@ -130,7 +141,8 @@ impl GmConnected {
         match step {
             "start" => {
                 match run(db, league)? {
-                    Some(r) if !r.dead && r.persona != me && crate::py::now() - r.seen < BUSY_SECONDS => {
+                    // one silent for SILENT_SECONDS was undone before this
+                    Some(r) if !r.dead && r.persona != me => {
                         info!("gmc: league {league} advance from {me} refused: {} is advancing it", r.persona);
                         return conflict("an advance is running");
                     }
@@ -270,6 +282,9 @@ pub struct Moves {
     read: std::collections::HashMap<(i64, i64, i64), u64>,
     /// (league, team) -> player -> (on the team, by whom, when)
     moved: std::collections::HashMap<(i64, i64), std::collections::HashMap<i64, (bool, i64, u64)>>,
+    /// (league, player) -> (team, by whom): left off the list he posted for that team, as sent down since he read it.
+    /// If his next save is the player himself on that team, it was a call-up.
+    left_off: std::collections::HashMap<(i64, i64), (i64, i64)>,
 }
 
 impl Moves {
@@ -297,6 +312,7 @@ impl Moves {
     pub fn forget(&mut self, league: i64) {
         self.read.retain(|k, _| k.0 != league);
         self.moved.retain(|k, _| k.0 != league);
+        self.left_off.retain(|k, _| k.0 != league);
     }
 }
 
@@ -345,6 +361,38 @@ pub(super) fn put_on(r: &mut J, player: i64, jersey: &J) -> bool {
     true
 }
 
+/// The lists of players whose own records just moved them (player, from, to). The game posts a club's list first and
+/// the player after it: one who leaves an AHL team, where `team/roster/update` may have put him, leaves its list, and one
+/// called up from a list older than his send-down comes onto the club's.
+pub(super) fn follow(db: &mut Inner, league: i64, moved: &[(i64, i64, i64, J)]) -> R<()> {
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let (who, teams) = (db.who, db.docs(league, "teams")?);
+    let farm = |team: i64| teams.iter().any(|t| team >= 0 && eq_i(t.g("ahlAffiliate"), team));
+    let mut rosters: std::collections::HashMap<i64, J> = Default::default();
+    for (player, from, to, jersey) in moved {
+        let back = db.moves.left_off.remove(&(league, *player)) == Some((*to, who));
+        for (team, on) in [(*from, false), (*to, true)] {
+            if !(if on { back } else { farm(team) }) {
+                continue;
+            }
+            let Some(t) = teams.iter().find(|t| eq_i(t.g("teamId"), team) && t.g("roster").has("playerID")) else { continue };
+            if listed(t.g("roster")).contains(player) == on {
+                continue;
+            }
+            let r = rosters.entry(team).or_insert_with(|| t.g("roster").clone());
+            if on {
+                put_on(r, *player, jersey);
+            } else {
+                take_off(r, *player);
+            }
+        }
+    }
+    let changed = teams.iter().filter_map(|t| Some(t.with("roster", rosters.remove(&t.g("teamId").as_id()?)?))).collect();
+    db.put(league, "teams", changed)
+}
+
 fn count(r: &mut J) {
     if r.has("numPlayers") {
         let n = listed(r).len();
@@ -360,6 +408,8 @@ pub(super) fn merge_unseen(db: &mut Inner, league: i64, team: i64, was: &[i64], 
         return Ok(());
     }
     let posted = listed(r);
+    let teams = db.docs(league, "teams")?;
+    let org = teams.iter().find(|t| eq_i(t.g("ahlAffiliate"), team)).and_then(|t| t.g("teamId").as_id()).unwrap_or(team);
     for (player, on) in db.moves.unseen(league, team, me) {
         if on == posted.contains(&player) {
             continue;
@@ -372,13 +422,14 @@ pub(super) fn merge_unseen(db: &mut Inner, league: i64, team: i64, was: &[i64], 
                 continue;
             }
             take_off(r, player);
+            if eq_i(b.g("proTeamID"), org) {
+                db.moves.left_off.insert((league, player), (team, me));
+            }
         } else if eq_i(b.g("teamID"), team) && !put_on(r, player, b.gd("jersey", &J::Int(0))) {
             continue;
         }
         info!("gmc: league {league} team {team}: roster from {me} is older than player {player}'s move, kept");
     }
-    let teams = db.docs(league, "teams")?;
-    let org = teams.iter().find(|t| eq_i(t.g("ahlAffiliate"), team)).and_then(|t| t.g("teamId").as_id()).unwrap_or(team);
     for player in listed(r).into_iter().filter(|p| !was.contains(p)) {
         let Some(p) = db.doc(league, "players", &player.to_string())? else { continue };
         let Some(owner) = rules::bio(&p)?.g("proTeamID").as_id().filter(|o| *o >= 0 && *o != org) else { continue };

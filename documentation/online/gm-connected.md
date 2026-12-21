@@ -395,6 +395,11 @@ or off a team, and when each member last read its roster (in memory). A post kee
 read, and never lists a player of another organisation who is on that one's list. The advancing game's posts are taken as
 they are. A player sent down goes on his AHL team's list too, when that has room.
 
+The game posts the club's list first and the player's own record after it. So (`follow`) a player whose record takes him
+off an AHL team leaves that team's list: he was put there when the list came without him, though he was traded or
+released. And one left off a list as sent down meanwhile comes back onto it when the same member's next record puts him
+on that club: a call-up, by a GM who had not read the list again.
+
 ### 1.8 Advance (tick) handling (`tick_route`)
 
 An "advance" = the commissioner's game simulating the next schedule period (Rust `advance.rs`, Python `gmc_advance.py`).
@@ -414,10 +419,17 @@ info from the snapshot) when:
   per game start), or lists the leagues (`global/competition/list`, a menu request; no direct call from the advance
   `sub_831746E0` reaches it);
 - a new `start` comes: undone first, then copied. The game's own retry of `start` has written nothing in between. While
-  another commissioner's advance was heard from in the last 2 minutes, `start` is 409, and that game's `restore` does
-  nothing;
+  another commissioner's advance runs, `start` is 409, and that game's `restore` does nothing;
 - another member asks and the advancing game has been silent for 30 minutes. That game may only sleep, so its later
-  writes are 409 (`dead`) until it sends `start` or `restore` (what it does when an advance's request fails).
+  writes are 409 (`dead`) until it sends `start` or `restore` (what it does when an advance's request fails). Not covered:
+  another commissioner starts an advance after those 30 minutes, and then the first PC wakes up in the middle of it.
+
+When `end` itself is lost, the game says the advance failed, and the server agrees: the next `start` undoes it, with what
+the commissioner changed after it.
+
+An older server ends an advance, or starts the next, without touching `gmc_tick_run`. After a rollback and a new upgrade
+`run` therefore drops a row whose copy is gone or was made after `seen`. It cannot tell when the older server played on
+without either: before such an upgrade, `DELETE FROM gmc_tick_run; DELETE FROM gmc_tick_writes;`.
 
 Other members' saves during an advance are answered as usual and noted in `gmc_tick_writes` (not `member/`, which the
 snapshot does not hold). An undo does them again in order, each in a savepoint, with the mail ids they had the first
@@ -589,6 +601,13 @@ Trades with CPU teams (`metaData` pieces name the team they leave; body fields r
   with sender -2, the game's own "no member" (`sub_83134D10` sends such a sender nothing), and his member id. A newer
   offer of that CPU team to him replaces it. A team without a GM: accepted.
 - `trades/cpu/cpu/add`: accepted, sender and recipient -2. This one and `cpu/user` are the commissioner's only (403).
+
+Whose trade it is (outside an advance): the server sets `senderId`. `trades/add` is between the member's team and one
+other, and goes to that team's GM whatever `recipientId` says; else 403. `trades/cpu/add` has his team and at most one
+other. A piece whose `teamid` is no number is refused. Only a GM who still runs the other team accepts. `rfaoffer/add`:
+`offerteamid` is his own team, and the mail goes to the GM of the player's `proTeamID`. `waiver/add` from a GM: his own
+team's player. `mailboxitem/add|update` from a GM drops the types an advance acts on (`moves_players`) and signs the rest
+with his id. Refusals are logged as `refused` or `dropped`.
 
 `trades/<id>/accept|approve` needs an open offer or an accepted trade; one withdrawn, turned down or carried out is 404.
 A posted `trade_gm_accept` alone accepts an open offer to its poster with the same `metaData`; without one it is dropped.
@@ -1153,8 +1172,8 @@ counts, a new league stays), a database from before the column, the timer, and `
 account through the server.
 
 Harness checks on both servers (`rinkside-match-harness conformance --impl rust|python --only gmc`): `gmc_advance.rs`
-(an advance that crashes, is started over, goes silent, was left by an old server, two commissioners; stale rosters, long
-lists, repeated adds, later seasons) and `gmc_mail.rs` (deletes, ids, offers, CPU trades, offer sheets, contract offers,
+(an advance that crashes, is started over, goes silent, was left by an old server or had one in between, two
+commissioners; stale rosters, one list for each player, long lists, repeated adds, later seasons) and `gmc_mail.rs` (deletes, ids, offers, CPU trades, own team only, offer sheets, contract offers,
 approve, Replace Commissioner, Leave League). Each file starts with the ways it could go wrong. Not covered by any rig:
 the same in the real game.
 

@@ -81,6 +81,38 @@ def trade_teams(item):
     return {t for t in (as_id(p.get("teamid")) for p in meta(item)) if t is not None and t >= 0}
 
 
+def giving(item, key="teamid"):
+    """The teams a trade's pieces (teamid) or an offer sheet (offerteamid) name; None when one cannot be read as a
+    number, as the game might then read another than the service checked."""
+    try:
+        parts = json.loads(item.get("metaData"))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parts, list):
+        return None
+    ids = [as_id(p.get(key)) if isinstance(p, dict) else None for p in parts]
+    return None if None in ids else {t for t in ids if t >= 0}
+
+
+def asked(members, item, me):
+    """The recipientId of `me`'s offer: a GM of the one other team in it, the member named if he is one. None when it is
+    not his to make: he runs no team, or it takes from two others."""
+    mine, teams = team_of(members, me), giving(item)
+    if mine < 0 or teams is None or len(teams - {mine}) > 1:
+        return None
+    theirs = next(iter(teams - {mine}), None)
+    to = named(members, item)
+    if theirs is None or to and all(team_of(members, p) == theirs for p in to):
+        to = as_id(item.get("recipientId"))
+        return -1 if to is None else to
+    return offer_to(members, [theirs])
+
+
+def moves_players(item):
+    """Mail an advance acts on. A member makes it only through its own route, which checks whose it is."""
+    return is_offer(item) or item.get("mailBoxItemType") in (TRADE_DONE, WAIVER_REQUEST, WAIVER_CLAIM, RFA_OFFER, JOIN_MAIL)
+
+
 def offer_to(members, teams):
     """The recipientId of an offer for the GMs of `teams`: the one there is, -1 for several (friends sharing a team:
     the trade's own teams say who), None without one."""
@@ -204,5 +236,14 @@ def is_accept_copy(held, x):
 
 
 def may_accept(members, item, me):
-    """Whether `me` may accept this trade: an offer only by a GM it went to."""
-    return not is_offer(item) or me in trade_recipients(members, item)
+    """Whether `me` may accept this trade: an offer only by a GM it went to, for his own team, and not one his team made
+    (either may have changed teams since)."""
+    if not is_offer(item):
+        return True
+    teams, mine = giving(item), team_of(members, me)
+    if teams is None or me not in trade_recipients(members, item):
+        return False
+    if item.get("senderId") == NO_MEMBER:
+        return mine in teams
+    theirs = team_of(members, sender(members, item))
+    return theirs != mine and teams <= {mine, theirs}
