@@ -1945,7 +1945,7 @@ try {
     }
     # The player each joiner brought: the same one, on the same record, in every copy that was there.
     $seated = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[pro\] record (\d+): (\d:\d:\S+) plays (team \d skater \d+ .+)$" -ErrorAction SilentlyContinue)
-    if ($JoinSeat) {
+    if ($JoinSeat -and -not $JoinRefused) {
         $by = $seated | Group-Object { $_.Matches[0].Groups[2].Value }
         $apart = @($by | Where-Object { @($_.Group | ForEach-Object { $_.Matches[0].Groups[3].Value.Trim() } | Select-Object -Unique).Count -ne 1 })
         $none = @($seated | Where-Object { $_.Line -match "as he was" })
