@@ -299,7 +299,8 @@ bool NhlVkCommandProcessor::IssueDraw(
     return !std::getenv("NHL_NETPLAY") && (!setting || *setting != '0');
   }();
   if (officials && index_buffer_info && index_count >= 6 && active_vertex_shader() && active_pixel_shader() &&
-      (officials_ || nhl::frame_pacing::InGameplay()) && !nhl::online::InOnlineGame()) {
+      (officials_ || nhl::frame_pacing::InGameplay() ||
+       (index_count > 1000 && register_file_->GetTextureFetch(16).size_2d.height == 159)) && !nhl::online::InOnlineGame()) {
     if (!officials_) {
       officials_ = std::make_shared<Officials>();
       officials_->memory = memory_;
