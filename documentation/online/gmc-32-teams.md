@@ -48,6 +48,33 @@ same layout in this Xbox 360 build.
   schedule showed CPU, nobody could challenge them, their own team checks said CPU (no invites), and they could
   only play each other. Stage `members` counts 32 at both (player reports 2026-12-07).
 
+Found by reading the code (2026-12-21; compiled, not yet run in the game):
+
+- Stage ADV: an advance's roster clean-up (0x831726F8) stopped at team 29, so Seattle's and Vegas's clubs got no
+  call-ups, signings, lines or roster posts. It counts 32 now, with the steps around it: the changed flags (0x831746E0,
+  0x8316EA08, 0x83170DA0, 0x83174098), the RFA offers (0x83171778) and the roster states it saves (0x83159B20). The
+  advance's object (80 bytes) has a flag per team at +48 and two bytes of padding after 30, so 32 fit.
+- Stage M: the league team table sorted 30 entries of each list, and the farm list where it was before it moved to
+  r1+800 (0x82B2DB88: two garbage entries, the last clubs unsorted, in 30-team offline leagues too); 0x82B698F0 looked
+  through keys 0-59.
+- Stage GMREC: a team's GM record (0x82BED038, table `*0x83BDEB00`: +4 rows of 104 bytes, +12 their count) gave rows
+  30 and 31 row 29. The limit is the table's own count: 32 with the widened `nhlng-meta.xml`, 30 in a save made before it.
+  A row past the count is not written (0x82BED0A0).
+- Stage FLAGS: per-team flags cleared for 30 teams (0x82B77488, 0x82B58AC0, 0x82B600C8); each has room for 32.
+- Stage TRACK: a career's per-team bytes (0x30000 + 9744, 11073, 11103, 11133 and 11329 of the block at tracker +4) are
+  30 long, packed and saved with the career. Teams 30 and 31 wrote into the field after them; their bytes are not
+  stored now. The user's own results still count, but a career keeps no interest or playoff record for those two clubs.
+- Stage `replies` (every league size): the buffers for `player/<id>/info` (0x82B2E998: 5,120 to 16,384 bytes; a goalie
+  is up to 5,136) and `stats/player` (0x82B317D0: 350 to 512 bytes a player; a record is about 360). A reply longer
+  than its buffer is an error after three tries. Both are heap blocks for the one request, and the same helper
+  (0x82B08B40) takes far larger ones for other lists. `retirement/list` asks for 100 records a page (about 17 KB of
+  30 KB) and `awards/player/list` holds about 550 records (102,400 bytes); both are as they were.
+- Stage LINES (#448): the clean-up kept a club's lines only when nothing in its roster changed and the lines state
+  (0x82B7D9E8) was 6; else the CPU made new ones, for a GM's club too. A GM's club with no roster problem now keeps
+  them in state 5 or 6, the states the check before a game (0x831A3360) accepts: every slot holds a dressed, healthy
+  player, 18 skaters and 2 goalies (5: letters other than one C and two As). A dressed player who left or got hurt
+  still means new lines. `NHL_GMC32_PROBE=1` logs the state (`note 83173750: <team> <state>`).
+
 ## Leagues made before (30 teams)
 
 At start the service restarts every league made on the 30-team template (`restart_for_template`): its name,

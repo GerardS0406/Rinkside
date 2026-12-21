@@ -452,6 +452,9 @@ STAGE_M = [
     imm(0x82B2DCC8, "addi r1,r1,1120", 1120, 1248, "league team table: give the bigger frame back"),
     imm(0x82B2DA88, "addi r30,r1,788", 788, 804, "league team table: the farm list at r1+800"),
     imm(0x82B2DC04, "addi r10,r1,784", 784, 800, "league team table: the farm list at r1+800"),
+    imm(0x82B2DB88, "addi r3,r1,784", 784, 800, "league team table: sort the farm list where it is now"),
+    count(0x82B2DB6C, "li r4,30", 30, 32, "league team table: sort 32 NHL teams"),
+    count(0x82B2DB84, "li r4,30", 30, 32, "league team table: sort 32 farm clubs"),
     imm(0x82B2D780, "li r3,240", 240, 256, "league team table: 64 keys"),
     imm(0x82B2D78C, "li r10,60", 60, 64, "league team table: clear 64 keys"),
     count(0x82B2D890, "cmpwi cr6,r31,30", 30, 32, "league team table: 32 NHL teams"),
@@ -470,6 +473,7 @@ STAGE_M = [
     count(0x82A4899C, "cmpwi cr6,r29,60", 60, 64, "a farm team: keys below 64"),
     count(0x82B07C74, "cmpwi cr6,r31,60", 60, 64, "look through league keys 0-63"),
     count(0x82B68818, "cmpwi cr6,r11,60", 60, 64, "league keys below 64"),
+    count(0x82B699BC, "cmpwi cr6,r31,60", 60, 64, "league keys below 64"),
     count(0x82B85930, "cmpwi cr6,r30,60", 60, 64, "the All-Star teams are keys 64 / 65"),
     count(0x82B85938, "cmpwi cr6,r30,61", 61, 65, "the All-Star teams are keys 64 / 65"),
 ]
@@ -508,6 +512,115 @@ STAGE_P2 = [
     imm(0x82B0C230, "addi r30,r29,516", 516, 22272, "list A, new place (stwu fills from +4)"),
 ]
 STAGES["P2"] = STAGE_P2
+
+
+# --- Stage ADV: a GM Connected advance's roster clean-up (sub_831726F8) and the steps around it stopped at team 29:
+# Seattle's and Vegas's CPU clubs got no signings, call-ups, lines or roster posts. The advance's own object is 80
+# bytes with a changed flag per team at +48; +78 / +79 were padding, so 32 flags fit where they are.
+STAGE_ADV = [
+    count(0x83172C08, "cmpwi cr6,r23,30", 30, 32, "advance clean-up: 32 teams"),
+    count(0x83172C44, "li r6,30", 30, 32, "advance clean-up: the progress text's total"),
+    count(0x8317485C, "li r11,30", 30, 32, "advance: clear 32 changed flags"),
+    count(0x8316EA08, "li r11,30", 30, 32, "advance: clear 32 changed flags"),
+    count(0x83170DF8, "cmpwi cr6,r11,30", 30, 32, "advance: a changed flag of teams 0-31"),
+    count(0x831741A4, "cmpwi cr6,r10,30", 30, 32, "advance: a changed flag of teams 0-31"),
+    count(0x83171BE0, "cmpwi cr6,r31,30", 30, 31, "advance, RFA offers: the last NHL key is 31 (bgt)"),
+    count(0x83171BF8, "cmpwi cr6,r28,30", 30, 31, "advance, RFA offers: the last NHL key is 31 (bgt)"),
+    count(0x83171FA4, "cmpwi cr6,r11,30", 30, 32, "advance, RFA offers: teams 0-31"),
+    count(0x83159C00, "cmpwi cr6,r28,30", 30, 32, "advance clean-up: save 32 teams' roster states"),
+]
+STAGES["ADV"] = STAGE_ADV
+
+
+# --- Stage LINES (#448): the advance's clean-up keeps a club's lines only when nothing in its roster changed and the
+# lines state (sub_82B7D9E8) is 6; anything else has the CPU build new ones (sub_82B9AAC0), a GM's club included.
+# State 5 is 6 with other letters than one C and two As, which the check before a GM's game (sub_831A3360) accepts too.
+# So a club with a human GM (the lines object's +452) and no roster problem keeps lines in state 5 or 6: every slot
+# holds a dressed, healthy player, with 18 skaters and 2 goalies dressed. The lines object reads the roster the
+# clean-up has just changed (one copy a team, sub_82B61C80), so a dressed player who left or got hurt still means new
+# lines. Not while a league is being set up (the calendar's +96), nor with rosters off (r1+84), when 6 means nothing.
+STAGES["LINES"] = [
+    before(0x83173750, "cmplwi cr6,r24,0",
+           "if (nhl_gmc32 && !nhl_gmc32_offline && !REX_LOAD_U8(ctx.r28.u32 + 96) && REX_LOAD_U8(ctx.r1.u32 + 84) &&\n"
+           "    REX_LOAD_U8(ctx.r1.u32 + 544 + 452)) {\n"
+           "  ctx.r3.u64 = ctx.r29.u64;\n"
+           "  ctx.r4.u64 = ctx.r23.u64;\n"
+           "  ctx.lr = 0x83173738;\n"
+           "  sub_82B5F9B0(ctx, base);\n"
+           "  if (!ctx.r3.u32) {\n"
+           "    ctx.r3.s64 = ctx.r1.s64 + 544;\n"
+           "    ctx.lr = 0x83173748;\n"
+           "    sub_82B7D9E8(ctx, base);\n"
+           "    nhl_gmc32_note(0x83173750, ctx.r23.u32, ctx.r3.u32);\n"
+           "    if (ctx.r3.s32 >= 5) goto loc_83173788;\n"
+           "  }\n"
+           "}", "a GM's valid lines are kept"),
+]
+
+
+# --- Stage GMREC: a team's GM record (the league's gmdata table, *0x83BDEB00: +4 rows of 104 bytes, +12 the count
+# loaded). Its getter gave rows from 30 up the last one's (29), so Seattle and Vegas had another team's GM. A save
+# made before the wider table holds 30 rows: the bound is the table's own count, and a row past it is not written.
+STAGE_GMREC = [
+    replace(0x82BED070, "blt cr6,0x82bed078",
+            "if (nhl_gmc32 ? ctx.r31.s32 < int32_t(REX_LOAD_U32(ctx.r29.u32 + 12)) : ctx.cr6.lt) goto loc_82BED078;",
+            "GM record: a row the table holds"),
+    replace(0x82BED074, "li r31,29",
+            "ctx.r31.s64 = nhl_gmc32 && REX_LOAD_U32(ctx.r29.u32 + 12) ? int32_t(REX_LOAD_U32(ctx.r29.u32 + 12)) - 1\n"
+            "    : nhl_gmc32 ? 0 : 29;", "GM record: else the last row the table holds"),
+    before(0x82BED0A0, "mflr r12",
+           "if (nhl_gmc32 && REX_LOAD_U32(ctx.r4.u32 + 0) >= REX_LOAD_U32(ctx.r3.u32 + 12)) {\n"
+           "  ctx.r3.s64 = 1;\n"
+           "  return;\n"
+           "}", "GM record: no write past the rows the table holds"),
+]
+STAGES["GMREC"] = STAGE_GMREC
+
+
+# --- Stage FLAGS: per-team flags cleared or counted for 30 teams. Both arrays of the object 0x82B58AC0 makes (+9952,
+# +9988) have 32 bytes before the next field, so its constructor clears 32 in every mode.
+STAGE_FLAGS = [
+    count(0x82B77540, "li r10,30", 30, 32, "per-team flags: clear 32"),
+    count(0x82B775C0, "li r10,30", 30, 32, "per-team flags: clear 32"),
+    imm(0x82B58C14, "li r10,30", 30, 32, "per-team flags at +9952: clear 32"),
+    imm(0x82B58C34, "li r10,30", 30, 32, "per-team flags at +9988: clear 32"),
+    count(0x82B6018C, "li r10,30", 30, 32, "per-team flags on the stack (32 bytes): clear 32"),
+]
+STAGES["FLAGS"] = STAGE_FLAGS
+
+
+# --- Stage TRACK: a career's per-team bytes (*(tracker + 4) + 0x30000 + 9744, 11073, 11103, 11133, 11329) are 30 long
+# and packed against other saved fields: Seattle (30) and Vegas (31) wrote into the next one. The block is saved with
+# the career and has no room, so their bytes are not stored (the user's own results still count).
+def _track(addr, asm, value, base, at, team):
+    return replace(addr, asm, f"if (!nhl_gmc32 || {team} < 30) REX_STORE_U8(ctx.{base}.u32 + ctx.{at}.u32, ctx.{value}.u8);",
+                   "career tracker: 30 teams' bytes")
+
+
+STAGE_TRACK = [
+    _track(0x82B9D968, "stbx r28,r11,r10", "r28", "r11", "r10", "ctx.r4.u32"),
+    replace(0x82B9DA84, "ble cr6,0x82b9daa4",
+            "if (!ctx.cr6.gt || (nhl_gmc32 && ctx.r26.u32 >= 30)) goto loc_82B9DAA4;", "career tracker: 30 teams' bytes"),
+    _track(0x82B82C9C, "stbx r9,r11,r10", "r9", "r11", "r10", "ctx.r4.u32"),
+    _track(0x82B97BD0, "stbx r3,r11,r29", "r3", "r11", "r29", "ctx.r30.u32"),
+    _track(0x82B97BDC, "stbx r26,r11,r28", "r26", "r11", "r28", "ctx.r30.u32"),
+    replace(0x82B97BE0, "beq cr6,0x82b97cc0",
+            "if (ctx.cr6.eq || (nhl_gmc32 && ctx.r30.u32 >= 30)) goto loc_82B97CC0;",
+            "career tracker: no byte to compare with, so no change of interest to report"),
+    _track(0x82B91B80, "stbx r3,r11,r9", "r3", "r11", "r9", "ctx.r30.u32"),
+    _track(0x82B91B90, "stbx r10,r11,r7", "r10", "r11", "r7", "ctx.r30.u32"),
+    _track(0x82B91BA0, "stbx r10,r11,r9", "r10", "r11", "r9", "ctx.r30.u32"),
+]
+STAGES["TRACK"] = STAGE_TRACK
+
+
+# --- League service replies: a reply longer than its buffer is an error (three tries, then "error: connection").
+# Both buffers come from the heap for the one request. A goalie's player/<id>/info is up to 5,136 bytes and a dressed
+# player's stats/player record about 360. GM Connected only (the league service's requests), every league size.
+STAGES["replies"] = [
+    imm(0x82B2EA80, "li r10,5120", 5120, 16384, "player info: room for a goalie's reply"),
+    imm(0x82B319A8, "mulli r11,r31,350", 350, 512, "player stats: room for each player's record"),
+]
 
 # Dev: GMC32_PROBES=<file of function addresses> logs which of them run (NHL_GMC32_PROBE=1).
 import os  # noqa: E402
