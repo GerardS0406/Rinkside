@@ -1444,6 +1444,15 @@ try {
         if ($clock.Elapsed.TotalSeconds - $script:skip -ge 2) { Both @("A"); $script:skip = $clock.Elapsed.TotalSeconds }
         Blaze "game \d+: play started"
     }
+    if ($Versus -and $BlazeApi) {
+        # A match in progress takes joins only in Team Play (mid-match-join.md): the list and /api/join say no.
+        Pause 12   # Blaze posts its games every 5 s
+        try {
+            $g = @((Invoke-RestMethod "http://127.0.0.1:8470/api/lobbies" -TimeoutSec 5).games) | Select-Object -First 1
+            $versusJoin = $g.join
+            $versusAnswer = JoinAs "Player3" "$($g.id)" "any"
+        } catch { Say "lobbies: $_" }
+    }
     }
     Shot "p_09_play"
     if ($Slots) {   # slot a's process, for its exit code
@@ -1770,6 +1779,10 @@ try {
         $want = if ($Direct -or $PeerTunnel) { "CLIENT_SERVER_PEER_HOSTED" } else { "CLIENT_SERVER_DEDICATED" }
         $got = GameTopology (Join-Path $Out "blaze.log")
         $asked = Select-String -Path (Join-Path $Out "blaze.log") -Pattern "topology asked .*" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($BlazeApi) {
+            Verdict "the lobby list offers no join into a Versus match" ($versusJoin -and -not $versusJoin.ok) "$($versusJoin.why)"
+            Verdict "Join into the Versus match is refused" ($versusAnswer -like "refused*") $versusAnswer
+        }
         Verdict "the game's topology is $want" ($got -eq $want) "$(if ($got) { $got } else { 'no topology line' }); $(if ($asked) { $asked.Matches[0].Value })"
     }
     if ($Direct) {
@@ -1819,6 +1832,8 @@ try {
     } elseif ($watch -and ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3")) {
         $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
         Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })
+        $listed = @(Select-String -Path (Join-Path $Out "blaze.log") -Pattern "room \d+: the list shows (\d+)" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+        if ($listed) { Verdict "the room list counted the joiner too" (($listed | Measure-Object -Maximum).Maximum -ge 3) "$($listed -join ', ')" }
         # "sent" too: the closed game's held poll counts as an open game for a while.
         if ($ColdJoin) { Verdict "Join pressed with Player3's game closed: the game started after took it" (($joinAnswer -like "ok *") -and [bool]$plays) $joinAnswer }
         if ($SecondJoiner) {

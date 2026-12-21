@@ -319,6 +319,11 @@ fn member_joined_later(to: Arc<Player>, who: Arc<Player>, member: RoomMemberData
 
 fn send_population(srv: &Server, r: &mut Rooms, tp: &HashSet<i64>) {
     let now: BTreeMap<u32, u32> = r.rooms.values().map(|x| (x.data.room_id, population(x, tp))).collect();
+    for (id, n) in &now {
+        if r.sent_population.get(id) != Some(n) {
+            log_info!("RoomsComponent", "room {id}: the list shows {n}");
+        }
+    }
     r.sent_population = now.clone();
     let mut to = watchers(srv, r);
     to.extend(r.rooms.values().flat_map(players));
