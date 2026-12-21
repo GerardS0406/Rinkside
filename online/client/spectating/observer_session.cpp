@@ -203,9 +203,10 @@ void NoteBehind(uint32_t ticks) {
   // The replay's first second is slow, and its speed alone gave 49 s for a wait of 11 (run t1b). So
   // the measured speed is averaged with 2 s of a usual one (100 records a second, runs t1b-t4).
   const double estimate = std::max(0.0, double(ticks) - 30) / ((gained + 100 * 2) / (span + 2));
-  // It counts down with the clock and drifts towards the newest estimate; it never climbs.
+  // It counts down with the clock and drifts towards the newest estimate: always down, slower when
+  // the wait turns out longer (at 0.4 of the clock) and faster when shorter (at most 3 times).
   const double due = left - step;
-  left = left < 0 ? estimate : std::min(left, due + 0.2 * (estimate - due));
+  left = left < 0 ? estimate : std::clamp(due + 0.2 * (estimate - due), left - 3 * step, left - 0.4 * step);
   g_left.store(std::max(1, int(left + 0.5)));
 }
 
