@@ -297,8 +297,8 @@ bool NhlVkCommandProcessor::IssueDraw(
     const char* setting = std::getenv("NHL_FOUR_OFFICIALS");
     return !std::getenv("NHL_NETPLAY") && (!setting || *setting != '0');
   }();
-  if (officials && index_buffer_info && active_vertex_shader() && active_pixel_shader() &&
-      index_count > 20 && nhl::frame_pacing::InGameplay() && !nhl::online::InOnlineGame()) {
+  if (officials && index_buffer_info && index_count >= 6 && active_vertex_shader() && active_pixel_shader() &&
+      (officials_ || nhl::frame_pacing::InGameplay()) && !nhl::online::InOnlineGame()) {
     if (!officials_) {
       officials_ = std::make_shared<Officials>();
       officials_->memory = memory_;
