@@ -56,6 +56,8 @@ Digests for debugging (NHL_PROBE builds): `online/client/diagnostics/probe_diges
 | Goalie interference called only if a goal follows | `shared/gameplay/goalie_interference.cpp`, `shared/gameplay/goalie_interference.gen.cpp` |
 | Lock-free atomics in the game allocator | `shared/runtime/freelist_lock.cpp` (`NHL_FREELIST_LOCK`) |
 | Crash guard for free() through a corrupt allocator | `shared/runtime/heap_guard.cpp` `sub_82714390` |
+| Crash guard for a damaged AI object at the match load | `shared/runtime/ai_tuning_guard.cpp` `sub_8332AF40` |
+| Closing a movie never waits for ever | `shared/media/movie_shutdown.cpp` `sub_8278AFD8`, `sub_827BEC68` |
 | Crash guard for the FE script value stack | `shared/runtime/script_stack_guard.cpp` `sub_8249F0C0`, `sub_8249F160` |
 | FPS cap / present interval / GPU wait poll | `shared/performance/frame_pacing.cpp`, `shared/performance/frame_pacing.h` |
 | Intel P-core pinning, 1 ms timer | `shared/performance/cpu_affinity.cpp` |

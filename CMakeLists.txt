@@ -371,6 +371,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/netplay/sim_rng.cpp)
     # Engine free: free(NULL) short-cut + corrupt allocator report (shared/runtime/heap_guard.cpp).
     target_sources(nhllegacy PRIVATE shared/runtime/heap_guard.cpp)
+    target_sources(nhllegacy PRIVATE shared/runtime/ai_tuning_guard.cpp)
+    target_sources(nhllegacy PRIVATE shared/media/movie_shutdown.cpp)
     # Job scheduler watchdog: no report (it crashed walking guest stacks), the wait goes on (shared/diagnostics/job_watchdog.cpp).
     target_sources(nhllegacy PRIVATE shared/diagnostics/job_watchdog.cpp)
     # Front-end script value stack: skip calls through freed objects (shared/runtime/script_stack_guard.cpp).
