@@ -540,6 +540,25 @@ active play. Compare equal stretches of consecutive live frames, excluding
 the first 100 after puck drop and the last 30 before a stoppage. Check
 the 99th percentile and gaps over 20 ms alongside the mean FPS.
 
+### Metal frame preparation and presentation
+
+The native Metal module runs in both offline and signed-in sessions.
+The GPU command worker requests user-interactive priority at its first swap
+so it can keep the encoder supplied with work, including at Uncapped.
+This is separate from the render thread priority described above.
+Updates entirely within the 32 texture fetch slots track changed slots once
+per packet. Mixed register packets still use the per-register path.
+
+For matching RGBA8 textures with the game's BGR swap and 256-entry gamma
+table, Metal applies both operations in one pass into the mailbox. This
+eliminates an intermediate render and copy. Other formats, different sizes,
+piecewise gamma and unavailable pipelines keep the existing path. To compare,
+set `RINKSIDE_LEGACY_PRESENT=1` before launching the game. Look for
+`Metal: combined RGBA8 swap and gamma correction` in a normal launch.
+These changes leave the simulation clock, netplay and Direct Play pacing
+unchanged. Re-run `prepare-sdk.sh` and rebuild the Metal module when updating
+an existing SDK.
+
 ### Metal shader warmup
 
 Before the first frame, the Mac replays the profile’s stored pipelines and

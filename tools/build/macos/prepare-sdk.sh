@@ -15,10 +15,16 @@ if [[ $(git -C "$sdk" rev-parse HEAD) != "$revision" ]]; then
     exit 1
 fi
 git -C "$sdk" submodule update --init --recursive --depth 1 --jobs 6
-for patch in rexglue-metal rexglue-readonly-overlays rexglue-metal-netplay rexglue-metal-xma rexglue-metal-profile rexglue-metal-display rexglue-metal-shader-reuse rexglue-metal-warmup; do
+for patch in rexglue-metal rexglue-readonly-overlays rexglue-metal-netplay rexglue-metal-xma rexglue-metal-profile rexglue-metal-display rexglue-metal-shader-reuse rexglue-metal-warmup rexglue-metal-frames; do
     file="$PWD/tools/sdk/$patch.patch"
     if git -C "$sdk" apply --check "$file" 2>/dev/null; then
         git -C "$sdk" apply "$file"
+    elif [[ $patch == rexglue-metal ]] &&
+         cat "$file" "$PWD/tools/sdk/rexglue-metal-frames.patch" |
+             git -C "$sdk" apply --reverse --check - 2>/dev/null; then
+        # The frames patch extends WriteRegistersFromMem in the base patch.
+        # Check both in reverse order without touching a prepared checkout.
+        continue
     else
         git -C "$sdk" apply --reverse --check "$file"
     fi
