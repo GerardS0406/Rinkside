@@ -200,6 +200,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     } session;
     using Clock = std::chrono::steady_clock;
     const bool report_audio = std::getenv("NHL_AUDIO_STATS") != nullptr;
+    uint64_t last_underruns = 0;
     auto next_report = Clock::now() + std::chrono::seconds(2);
     // Measure completed guest VdSwap calls, independent of UI polling and display Hz.
     const auto* mode = std::getenv("NHL_NETPLAY");
@@ -264,10 +265,16 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
         first = false;
         last_status = status;
       }
-      if (report_audio && now >= next_report) {
+      if (now >= next_report) {
+        // Keep ordinary session logs quiet unless playback actually ran dry.
+        // Poll on the app thread, never log from the audio callback.
         const auto stats = GetAudio().GetStats();
-        REXLOG_INFO("NHL audio: streams={}, queued={}, underruns={}, latency={} us",
-                    stats.open_streams, stats.queued_frames, stats.underruns, stats.latency_us);
+        if (report_audio || stats.underruns != last_underruns) {
+          REXLOG_INFO("NHL audio: streams={}, queued={}, underruns={}, latency={} us, swap={}",
+                      stats.open_streams, stats.queued_frames, stats.underruns, stats.latency_us,
+                      nhl::netplay::swaps.load(std::memory_order_relaxed));
+        }
+        last_underruns = stats.underruns;
         next_report = Clock::now() + std::chrono::seconds(2);
       }
       return true;

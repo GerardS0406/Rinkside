@@ -112,3 +112,13 @@ REX_HOOK_RAW(sub_827E2BC8) {
     std::this_thread::sleep_for(std::chrono::microseconds(100));
   }
 }
+
+// The guest bus effect runs on the mixer thread, upstream of the SDL
+// playback callback. Give it the same scheduling priority as Metal so
+// it can replenish the queue during replays without adding audio latency.
+REX_EXTERN(__imp__sub_825C1238);
+REX_HOOK_RAW(sub_825C1238) {
+  [[maybe_unused]] thread_local const int qos =
+      pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+  __imp__sub_825C1238(ctx, base);
+}

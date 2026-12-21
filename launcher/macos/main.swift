@@ -400,6 +400,9 @@ do {
                     // Two guest refresh ticks per replay frame at 60 fps.
                     "REX_UI_VIDEO_MODE_REFRESH_RATE": "120", "XE_METAL_RESOLVE_COMMIT_MIN_DRAWS": "96",
                     "XE_METAL_RESOLVE_WATCH_SCOPE": "range", "XE_METAL_DEFER_RESOLVE_READBACK": "1",
+                    // Publish larger batches and park between them instead of
+                    // spinning a performance core through gaps in replay draws.
+                    "XE_METAL_ENCODE_SPINS": "512", "XE_METAL_ENCODE_PUBLISH_BYTES": "4096",
                     "XE_METAL_ARCHIVE_SAVE_INTERVAL_S": "30"]
     let args = [
         executable, "--app.root=\(profile.path)", "--app.cache_root=\(profile.path)/cache",

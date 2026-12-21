@@ -549,6 +549,22 @@ This is separate from the render thread priority described above.
 Updates entirely within the 32 texture fetch slots track changed slots once
 per packet. Mixed register packets still use the per-register path.
 
+During replays the game frequently overwrites data still in use by the GPU.
+Metal stages uploads up to 1 MiB in the existing 128 MiB ring, including
+400, 528 and 816 KiB transfers that previously needed separate buffers.
+The limit for unsubmitted data stays at one eighth of the ring. If a slice
+is unavailable, a dedicated buffer keeps the transfer ordered without
+waiting for free space.
+
+The Mac app publishes batches of 4096 bytes to the encoder and lets it
+poll up to 512 times before sleeping. Explicit drains still wake the
+encoder immediately. To compare with the previous scheduling, set
+`XE_METAL_ENCODE_PUBLISH_BYTES=2048` and `XE_METAL_ENCODE_SPINS=4096`.
+For sustained tests, keep the game running through multiple stoppages
+and compare the 128-swap `MetalFrameStats` windows with
+`XE_METAL_GPU_BUSY=1`. After the first puck drop, `live=0` also includes
+cutscenes and faceoffs. It does not identify a goal on its own.
+
 For matching RGBA8 textures with the game's BGR swap and 256-entry gamma
 table, Metal applies both operations in one pass into the mailbox. This
 eliminates an intermediate render and copy. Other formats, different sizes,
@@ -610,7 +626,14 @@ in the intro music even with a full guest queue. This default applies to
 windowed, borderless and fullscreen play. For comparison, set
 `SDL_AUDIO_DEVICE_SAMPLE_FRAMES=1024` in the test process.
 
-For audio checks, set `NHL_AUDIO_STATS=1` in a local test process. Inspect
+The first bus effect on the guest mixer thread requests user-interactive
+priority to keep up with the Metal workers during a replay. The mixer still
+runs the game's original code and keeps the same audio queue depth. Every
+two seconds the app checks the cumulative underrun counter. A change adds
+an `NHL audio:` entry to the normal session log with the most recent swap
+number. This marks the reporting interval, not the exact frame of the gap.
+
+For continuous audio checks, set `NHL_AUDIO_STATS=1` in a local test process. Inspect
 `NHL audio:` during menus and gameplay, then `SDL playback pulls` after
 a clean exit. Those counters measure queue underruns and device timing.
 CoreAudio can request two short buffers together. An interval above the
