@@ -588,6 +588,18 @@ existing exit at `0x8361D514`. The first four skips log the cause. Normal
 updates still use the original target and frame delta. The match flag,
 simulation, replay recording and global invalid-call handler are unchanged.
 
+### Command reader on Apple Silicon
+
+A separate offline crash occurred in `sub_83235158` at the 32-bit command
+read at `0x832351E8`. The cursor was `0x6FFFFFFF`, one byte before a protected
+page. For words spanning a 4 KiB boundary the same generator uses
+`mach_vm_read_overwrite` and requires all four bytes before decoding in
+guest byte order. If the read fails, the visitor returns through its own
+epilogue, so its caller still runs cleanup. The first four failures log
+`Stopped unreadable command stream` and the cursor. Other words still use
+the original load. This guard contains this particular fault. It does
+not explain why the cursor reached that location.
+
 ### Metal frame preparation and presentation
 
 The native Metal module runs in both offline and signed-in sessions.
@@ -612,10 +624,25 @@ shares with the upload. This avoids copying and sorting duplicate entries
 while preserving the distinction between open and submitted work. Neither
 path bypasses the fence that protects an in-flight upload.
 
+For texture dependencies the command processor skips empty producer
+queues and visits only occupied bits in the existing 64 KiB page index.
+The precise overlap and producer type still decide whether a draw must
+wait. There is no change to texture data, shading or draw count.
+
 The Mac app publishes batches of 4096 bytes to the encoder and lets it
-poll up to 512 times before sleeping. Explicit drains still wake the
+poll up to 512 times before sleeping. Drains with outstanding published work wake the
 encoder immediately. To compare with the previous scheduling, set
 `XE_METAL_ENCODE_PUBLISH_BYTES=2048` and `XE_METAL_ENCODE_SPINS=4096`.
+At a drain, the command processor can encode up to 4096 bytes of its
+own unpublished commands if the Metal worker has finished all published
+work. This avoids waking the worker just to wait for it. The shared
+positions stay unchanged. The next publication transfers encoder state
+back to the worker. With work outstanding the original wait still applies.
+Set `RINKSIDE_METAL_INLINE_TAIL=0` to disable this optimization for comparison.
+The `waited` and `ms/frame` fields in `MetalEncodeStream` measure blocking
+on the worker. They exclude encoding on the command processor, so also
+compare total frame times and GPU busy time.
+
 For sustained tests, keep the game running through multiple stoppages
 and compare the 128-swap `MetalFrameStats` windows with
 `XE_METAL_GPU_BUSY=1`. After the first puck drop, `live=0` also includes

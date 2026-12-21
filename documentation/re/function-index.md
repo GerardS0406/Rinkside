@@ -547,6 +547,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83216E30` | CreatedPlayer build (club state 4): no record, no id-3 post. | hooked | online/observer.cpp | spectator copy only |
 | `832170E0` | CreatedPlayer apply (EASHL club setup): reads gd+0xA4 once, at 0x83217174; holds each human of a Club Rules on lineup to the player sub_83147D20 gives their position (lineup +0x28, player object +108). | hooked | online/observer_alias.cpp | spectator copy only (the hook also logs lineup changes on every copy) |
 | `83217878` | ... local index, 1-based). setup = the GameInterfaceOnline setup object (r3 of sub_83216400 / sub_832169B8 / sub_83217878: +0x48 local side, +0xA8 setup state, +0xAC inner state, +0xB0 inner-state-0 start time).... | hooked | online/observer.cpp | spectator copy only |
+| `83235158` | Command visitor. Reads a word at 832351E8 before dispatch to 83230540. An unreadable split command exits at 8323521C. | generated override on Mac | tools/codegen/macos_replay_gen.py | command reader |
 | `8326AAB0` | NHL_SESSION_TRACE: the matchmaking adaptor's CreateSession (sub_8326AAB0). | hooked | online/session_settings.cpp | session setup |
 | `8326E018` | NHL_SESSION_TRACE: the Apt settings adaptor's SetContext(group, view) and GetSettingsArray(). | hooked | online/session_settings.cpp | session setup |
 | `8326E078` | (unknown; no comment in code) | hooked | online/session_settings.cpp | session setup |

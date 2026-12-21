@@ -1,0 +1,108 @@
+diff --git a/src/gpu/xenos/metal/metal_encode_stream.mm b/src/gpu/xenos/metal/metal_encode_stream.mm
+--- a/src/gpu/xenos/metal/metal_encode_stream.mm
++++ b/src/gpu/xenos/metal/metal_encode_stream.mm
+@@ -363,8 +363,30 @@
+     Commit();
+     return;
+   }
++  ++stats_.drains;
++  // At a pass boundary the producer has to wait for every op anyway.
++  // If the worker has finished all published work, a small unpublished
++  // tail is private to this thread. Replay it here instead of waking
++  // the worker and immediately blocking on it.
++  static const bool inline_tail = [] {
++    const char* v = std::getenv("RINKSIDE_METAL_INLINE_TAIL");
++    return !(v && v[0] == '0' && !v[1]);
++  }();
++  if (inline_tail && write_pos_ != published_local_ &&
++      write_pos_ - published_local_ <= 4096 &&
++      consumed_.load(std::memory_order_acquire) == published_local_) {
++    // The acquire above takes ownership of replay state after ReplayRange.
++    // The worker cannot access it again until the next release publication.
++    // Neither shared cursor advances. Reclaim only the private tail, even
++    // if it includes a wrap marker. Keep deferred pipelines alive through it.
++    @autoreleasepool {
++      ReplayRange(published_local_, write_pos_);
++    }
++    write_pos_ = published_local_;
++    deferred_owners_.clear();
++    return;
++  }
+   Publish(true);
+-  ++stats_.drains;
+   if (consumed_.load(std::memory_order_acquire) == write_pos_) {
+     deferred_owners_.clear();
+     return;
+diff --git a/src/gpu/xenos/metal/metal_command_processor.mm b/src/gpu/xenos/metal/metal_command_processor.mm
+--- a/src/gpu/xenos/metal/metal_command_processor.mm
++++ b/src/gpu/xenos/metal/metal_command_processor.mm
+@@ -10974,7 +10974,7 @@
+     }();
+     auto overlaps_pending_gpu_current =
+         [&](const std::optional<metal::GuestRange>& r) {
+-          if (!r) {
++          if (!r || pending_writebacks_.empty()) {
+             return false;
+           }
+           if (s_overlap_index) {
+@@ -10996,7 +10996,7 @@
+         };
+     auto overlaps_pending_memexport =
+         [&](const std::optional<metal::GuestRange>& r) {
+-          if (!r) {
++          if (!r || pending_memexports_.empty()) {
+             return false;
+           }
+           if (s_overlap_index) {
+@@ -18312,26 +18312,32 @@
+     const char* v = std::getenv("XE_METAL_KIND_PAGE_BITMAPS");
+     return !(v && v[0] == '0' && !v[1]);
+   }();
+-  for (uint32_t page = first; page <= last && page < 8192u; ++page) {
+-    const uint64_t bit = uint64_t(1) << (page & 63u);
+-    uint64_t occupied;
++  // Visit only occupied pages. A texture can span many empty pages;
++  // keep the exact byte and producer-kind check on each candidate.
++  for (uint32_t word = first >> 6; word <= (last >> 6) && word < index.pages.size(); ++word) {
++    uint64_t occupied = index.pages[word];
+     if (s_kind_bitmaps) {
+-      occupied = (gpu_current_writebacks ? index.pages_gpu_current[page >> 6] : 0) |
+-                 (memexports ? index.pages_memexport[page >> 6] : 0);
+-    } else {
+-      occupied = index.pages[page >> 6];
+-    }
+-    if (!(occupied & bit)) {
+-      continue;
+-    }
+-    for (uint32_t k = index.page_begin[page]; k < index.page_end[page]; ++k) {
+-      const metal::PendingProducer& p = index.producers[index.page_entries[k]];
+-      const bool kind_ok =
+-          (gpu_current_writebacks &&
+-           p.state == metal::TransitState::kGpuCurrentShared) ||
+-          (memexports && p.state == metal::TransitState::kPendingMemexport);
+-      if (kind_ok && p.range.start() < end && p.range.end() > start) {
+-        return true;
++      occupied = (gpu_current_writebacks ? index.pages_gpu_current[word] : 0) |
++                 (memexports ? index.pages_memexport[word] : 0);
++    }
++    if (word == (first >> 6)) {
++      occupied &= UINT64_MAX << (first & 63u);
++    }
++    while (occupied) {
++      const uint32_t page = word * 64u + uint32_t(__builtin_ctzll(occupied));
++      if (page > last) {
++        return false;
++      }
++      occupied &= occupied - 1;
++      for (uint32_t k = index.page_begin[page]; k < index.page_end[page]; ++k) {
++        const metal::PendingProducer& p = index.producers[index.page_entries[k]];
++        const bool kind_ok =
++            (gpu_current_writebacks &&
++             p.state == metal::TransitState::kGpuCurrentShared) ||
++            (memexports && p.state == metal::TransitState::kPendingMemexport);
++        if (kind_ok && p.range.start() < end && p.range.end() > start) {
++          return true;
++        }
+       }
+     }
+   }
