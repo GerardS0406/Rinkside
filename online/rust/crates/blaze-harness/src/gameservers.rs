@@ -28,11 +28,11 @@ const LOOPBACK: i128 = 0x7F00_0001;
 const VOTE_KICK: u32 = 0x766B636B;
 const PORTS: u16 = 8;
 
-fn e<E: std::fmt::Display>(x: E) -> String {
+pub fn e<E: std::fmt::Display>(x: E) -> String {
     x.to_string()
 }
 
-fn sign(core: SocketAddr, name: &str, xuid: u64) -> Result<Client, String> {
+pub fn sign(core: SocketAddr, name: &str, xuid: u64) -> Result<Client, String> {
     let (c, steps) = client::sign_in(core, name, xuid).map_err(e)?;
     match steps.iter().find(|(_, r)| r.error != 0) {
         Some((step, r)) => Err(format!("{name}: {step} answered {}", error_name(r.error))),
@@ -59,7 +59,7 @@ fn udp_bound(port: u16) -> bool {
     [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST].into_iter().any(|ip| UdpSocket::bind((ip, port)).is_err())
 }
 
-fn until(timeout: Duration, f: impl Fn() -> bool) -> bool {
+pub fn until(timeout: Duration, f: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         if f() {
@@ -78,7 +78,7 @@ fn open_game() -> Struct {
     client::create_game("3", 12).with("GSET", 15u32)
 }
 
-fn game_id(n: &Struct) -> i128 {
+pub fn game_id(n: &Struct) -> i128 {
     n.strukt("GAME").and_then(|g| g.int("GID")).unwrap_or(-1)
 }
 
@@ -90,15 +90,15 @@ fn host_address(setup: &Struct) -> Option<(u8, i128, Option<i128>)> {
     Some((u.member, s.int("PORT")?, s.int("IP")))
 }
 
-fn roster(setup: &Struct) -> Vec<Struct> {
+pub fn roster(setup: &Struct) -> Vec<Struct> {
     setup.list("PROS").unwrap_or(&[]).iter().filter_map(|v| v.as_struct().cloned()).collect()
 }
 
-fn attrs(setup: &Struct) -> Vec<(String, String)> {
+pub fn attrs(setup: &Struct) -> Vec<(String, String)> {
     setup.strukt("GAME").map(|g| map_strings(g, "ATTR")).unwrap_or_default()
 }
 
-fn has(a: &[(String, String)], k: &str, v: &str) -> bool {
+pub fn has(a: &[(String, String)], k: &str, v: &str) -> bool {
     a.iter().any(|(x, y)| x == k && y == v)
 }
 
@@ -108,7 +108,7 @@ fn join(c: &mut Client, gid: i128) -> Result<u32, String> {
     Ok(r.error)
 }
 
-fn leave(c: &mut Client, gid: i128) -> Result<u32, String> {
+pub fn leave(c: &mut Client, gid: i128) -> Result<u32, String> {
     let id = c.id;
     let r = c.call("GameManager.removePlayer", &Struct::new().with("GID", gid).with("PID", id).with("REAS", REMOVED_PLAYER_LEFT)).map_err(e)?;
     Ok(r.error)

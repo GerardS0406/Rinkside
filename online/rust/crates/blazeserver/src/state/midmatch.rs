@@ -252,6 +252,11 @@ impl MidMatch {
         Claim::Queued
     }
 
+    /// In the match now: there from the start, or came in during it.
+    pub fn plays(&self, player: i64) -> bool {
+        self.parts.get(&player).is_some_and(|p| p.in_play)
+    }
+
     pub fn queued_seat(&self, player: i64) -> Option<SeatId> {
         self.queued.iter().find(|(_, p)| **p == player).map(|(s, _)| *s)
     }

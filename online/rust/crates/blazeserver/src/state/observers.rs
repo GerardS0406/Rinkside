@@ -180,9 +180,47 @@ pub fn relay(g: &Game) -> Option<&(String, u16)> {
     g.instance.as_ref().filter(|_| g.topology == Topology::Dedicated)
 }
 
-/// The game index an observer gets: the last slot, or with the alias (A2-12) 12.
-pub fn slot(g: &Game, alias: bool) -> u8 {
-    if alias { 12 } else { g.slots().saturating_sub(1) as u8 }
+/// The game index an observer gets: the last slot, or with the alias (A2-12) 12. A match that takes
+/// joins gives the alias when a player holds the last slot: a full lobby someone left has room again.
+pub fn slot(cfg: &Config, g: &Game) -> u8 {
+    let last = g.slots().saturating_sub(1) as u8;
+    let held = g.members.iter().any(|m| m.entry.slot_id == last);
+    if cfg.observer_alias_slot || (held && super::midmatch_flow::takes_joins_cfg(cfg, g)) { 12 } else { last }
+}
+
+/// A player who left the match and comes back is in its history too: its lobby and their leaving,
+/// replayed to a mid-match observer, name that earlier self by an id, name and XUID of its own. Theirs
+/// read "you left the game", and their copy did (the match loaded, "lost connection", a black screen).
+pub struct Earlier(i64);
+
+impl Earlier {
+    pub fn of(p: &Player) -> Earlier {
+        Earlier(p.user.blaze_id)
+    }
+
+    pub fn id(&self, id: i64) -> i64 {
+        if id == self.0 { id ^ 0x4000_0000 } else { id }
+    }
+
+    fn entry(&self, e: &ReplicatedGamePlayer) -> ReplicatedGamePlayer {
+        let mut e = e.clone();
+        if e.player_id == self.0 {
+            e.player_id = self.id(self.0);
+            e.player_session_id = e.player_id as u32 as u64;
+            e.external_id ^= 1 << 40;
+            e.player_name = e.player_name.map(|n| format!("-{}", n.chars().take(14).collect::<String>()));
+        }
+        e
+    }
+
+    fn events(&self, events: Vec<GameEvent>) -> Vec<GameEvent> {
+        events.into_iter().map(|e| match e {
+            GameEvent::StateChanged { from, to, roster } => GameEvent::StateChanged { from, to,
+                roster: roster.map(|r| r.iter().map(|p| self.entry(p)).collect()) },
+            GameEvent::PlayerJoined(p) => GameEvent::PlayerJoined(self.entry(&p)),
+            GameEvent::PlayerLeft(id, reason) => GameEvent::PlayerLeft(self.id(id), reason),
+        }).collect()
+    }
 }
 
 /// Observers in the game plus tickets for it minted lately and not yet signed in.
@@ -208,7 +246,7 @@ pub fn refusal_for(cfg: &Config, g: &Game, admitted: bool) -> Option<u16> {
         return Some(403);
     }
     // Without the alias index the observer needs the last slot, which a full lobby's player holds.
-    let s = slot(g, false);
+    let s = slot(cfg, g);
     if !cfg.observer_alias_slot && g.observers.is_empty() && g.members.iter().any(|m| m.entry.slot_id == s) {
         return Some(403);
     }
@@ -238,12 +276,11 @@ pub fn settings(s: GameSettings) -> GameSettings {
 /// then itself. Joining a match in progress, it is set up as the lobby was; the events since follow
 /// once its own join completes. `connection`: a spectator's relay stream, in its setup only.
 pub fn add(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, t: &Ticket, connection: &[(&str, String)]) -> Result<(), u32> {
-    let alias = srv.cfg.observer_alias_slot;
     let g = gm.games.get_mut(&game_id).ok_or(games::GM_ERR_INVALID_GAME_ID)?;
     if relay(g).is_none() {
         return Err(games::GM_ERR_PERMISSION_DENIED);
     }
-    let s = slot(g, alias);
+    let s = slot(&srv.cfg, g);
     // A player there would share the observer's game index.
     if g.members.iter().any(|m| m.entry.slot_id == s) {
         return Err(games::GM_ERR_GAME_FULL);
@@ -261,7 +298,7 @@ pub fn add(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, t: &Ti
     if data.game_state == GameState::IN_GAME {
         set_attr(a, "RSGO", "1".into());
     }
-    let replay = g.since_lobby();
+    let replay = Earlier::of(p).events(g.since_lobby());
     let mut roster = g.roster();
     if let Some(GameEvent::StateChanged { from, roster: Some(at_start), .. }) = replay.first() {
         data.game_state = *from;

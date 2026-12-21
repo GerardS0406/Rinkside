@@ -30,6 +30,12 @@ pub struct Flow {
     slots: HashMap<u8, i64>,
 }
 
+impl Flow {
+    pub fn slot_of(&self, player: i64) -> Option<u8> {
+        self.slots.iter().find(|(_, p)| **p == player).map(|(s, _)| *s)
+    }
+}
+
 /// RINKSIDE_TEST_SEAT=<gamertag>:<position> (rigs, e.g. "Player3:H:RW"): mid-match joins on in
 /// any mode, and that player's Watch asks for the position (game_manager::join_game).
 pub fn test_seat() -> Option<&'static (String, String)> {
@@ -163,6 +169,8 @@ pub fn joined(srv: &Arc<Server>, gm: &mut Gm, id: u64, name: &str, slot: Option<
     match slot.and_then(|_| g.mid.enter(pid)) {
         Some(seat) => {
             g.flow.entered = Some((pid, seat));
+            // Their game's report counts as any player's.
+            super::results::note_participant(id, pid);
             log_info!("MidMatch", "midmatch-join game={id} player={name} seat={seat} slot={}: in play", slot.unwrap());
         }
         None => {
@@ -294,15 +302,23 @@ pub fn slot_left(srv: &Arc<Server>, gm: &mut Gm, id: u64, slot: u8) -> bool {
     if was_entered {
         next(srv, gm, id);
     }
-    srv.lobby_changed();
+    joiner_gone(srv, gm, id, player);
     true
+}
+
+/// A joiner is out of play: the votes go on without them, and the match ends if nobody is left in it.
+fn joiner_gone(srv: &Arc<Server>, gm: &mut Gm, id: u64, player: i64) {
+    crate::components::vote_kick::left(srv, gm, id, player);
+    crate::components::forfeit_vote::left(srv, gm, id, player);
+    games::end_if_deserted(srv, gm, id);
+    srv.lobby_changed();
 }
 
 /// A spectator left the game (or dropped): a waiting join is cancelled, a joiner in play left.
 pub fn spectator_left(srv: &Arc<Server>, gm: &mut Gm, id: u64, player: i64) {
     let Some(g) = gm.games.get_mut(&id) else { return };
     let left = g.mid.leave(player);
-    if let Some(slot) = g.flow.slots.iter().find(|(_, p)| **p == player).map(|(s, _)| *s) {
+    if let Some(slot) = g.flow.slot_of(player) {
         g.flow.slots.remove(&slot);
     }
     if g.flow.entered.is_some_and(|e| e.0 == player) {
@@ -317,7 +333,7 @@ pub fn spectator_left(srv: &Arc<Server>, gm: &mut Gm, id: u64, player: i64) {
         Leave::LeftPlay => log_info!("MidMatch", "game {id}: joiner {player} left the match in progress"),
         Leave::None => {}
     }
-    srv.lobby_changed();
+    joiner_gone(srv, gm, id, player);
 }
 
 /// What the lobby lists (the website's, the launcher's, the in-game list) say about joining this

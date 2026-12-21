@@ -58,6 +58,20 @@ fn from_participant(srv: &Server, game: u64, game_type: &str, reporter: i64) -> 
     }
 }
 
+/// A player who left and came back reports their earlier self as another player (observers::Earlier).
+fn not_the_earlier_self(r: &mut GameReportingGameReport, p: &crate::state::Player) {
+    let Some(var) = r.report.as_deref_mut().filter(|v| info().by_tdf_id(v.tdf_id) == Some(REPORT)) else { return };
+    let earlier = crate::state::observers::Earlier::of(p).id(p.user.blaze_id);
+    if let Value::Struct(report) = &mut var.value {
+        for (t, v) in report.fields.iter_mut().filter(|(t, _)| *t == blaze_proto::tag("PLYR")) {
+            let _ = t;
+            if let Value::Map(m) = v {
+                m.items.retain(|(k, _)| k.as_int() != Some(earlier as i128));
+            }
+        }
+    }
+}
+
 /// Enforce: only the reporter's own line (every game reports every player's line).
 fn own_line_only(r: &mut GameReportingGameReport, reporter: i64) {
     let Some(var) = r.report.as_deref_mut() else { return };
@@ -80,10 +94,13 @@ pub async fn submit_game_report(srv: &Arc<Server>, conn: &Conn, req: &Struct) ->
     let reporter = p.user.account_id;
     let game = req.game_report.game_reporting_id;
     let game_type = req.game_report.game_type_name.clone().unwrap_or_default();
-    // An observer gets a player's answer; its report is neither stored, forwarded nor counted.
-    if p.observer().is_none() && from_participant(srv, game, &game_type, reporter) {
+    // An observer gets a player's answer; its report is neither stored, forwarded nor counted. One who
+    // came in during the match is its participant (midmatch_flow::joined).
+    let watched = p.observer().is_some() && participant(srv, game, reporter) != Some(true);
+    if !watched && from_participant(srv, game, &game_type, reporter) {
         // Noted before the report goes in: the EASHL stats count only these games.
         crate::state::club_games::note_report(srv, game, &req.game_report, reporter).await;
+        not_the_earlier_self(&mut req.game_report, &p);
         if let Some(db) = &srv.db {
             if srv.cfg.game_report_trust.eq_ignore_ascii_case("Enforce") {
                 own_line_only(&mut req.game_report, reporter);
