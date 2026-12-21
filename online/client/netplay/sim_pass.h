@@ -31,6 +31,8 @@ void OnATick();
 struct PPCContext;
 // After AI0's update: NHL_3V3_TRACE's on-ice snapshots (shared/gameplay/overtime.cpp).
 void OvertimeAfterATick(PPCContext& ctx, uint8_t* base);
+// shared/gameplay/overtime.cpp: a team short a skater takes a human who joined mid-match into its lines.
+void LinesForNewHuman(PPCContext& ctx, uint8_t* base, int team);
 
 // Online matches: the main RNG re-seeded at every A tick from shared values (online/client/netplay/sim_rng.cpp).
 namespace nhl::det {

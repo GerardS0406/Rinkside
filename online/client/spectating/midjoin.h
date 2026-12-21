@@ -36,6 +36,8 @@ std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::
 // The joiner's copy, once the relay made it a player: the observer role lets its input driver
 // and comm receive run (observer.cpp), and its own flag tests are a player's.
 bool Playing();
+// On such a copy, its team (0 home, 1 away), else -1.
+int OwnTeam();
 // A joiner entered this match (on any copy: the players' too). Reset with the match.
 bool AnyJoined();
 // The joiner's copy, just after the hand-over, still has a timed EASHL screen up (an intermission's

@@ -23,8 +23,10 @@
 // Who joins where reaches every copy ahead of time. Today only the rig's way exists:
 //   NHL_TEST_JOIN=<team>:<lineup entry>:<gamertag>   on every copy; the copy whose
 //   NHL_PROFILE_NAME is the gamertag is the joiner
+#include "online/client/netplay/sim_pass.h"
 #include "online/client/social/chat.h"
 #include "online/client/spectating/midjoin.h"
+#include "shared/gameplay/skater_state.h"
 
 #include <algorithm>
 #include <array>
@@ -274,20 +276,42 @@ void Give(PPCContext& ctx, uint8_t* base) {
     // on the bench: the joiner's record then got no slot and the joiner watched from the bench
     // (run 86: LD given skater 12 while 15 played LD). So the skater in the position's slot now
     // (team object +424 + 4 slot: G, LD, RD, LW, C, RW; the same on every copy at this record),
-    // unless a human's record holds it (+2, SkaterWatch) or it is not this team's.
+    // unless a human's record holds it (+2, SkaterWatch) or it is not this team's. A team killing a
+    // penalty may have a human there or nobody (no RW slot): then, when the first-line player is off the
+    // ice, a CPU at the joiner's end of the rink, else any on the ice (run x1: a LW sat until the next
+    // whistle behind two CPU defenders). HoldFirstLine (team_play_lines.cpp) gives him back his own
+    // position's player at the next whistle.
     {
       static constexpr uint32_t kEntrySlot[6] = {4, 5, 3, 2, 1, 0};
       const uint32_t team_object = g_join.team < 2 ? REX_LOAD_U32(0x83C1D26C + 4 * g_join.team) : 0;
-      const uint32_t skater = team_object && g_join.entry < 6 ? REX_LOAD_U32(team_object + 424 + 4 * kEntrySlot[g_join.entry]) : 0;
-      int object = -1;
-      for (int i = 0; i < 40 && skater; ++i)
-        if (REX_LOAD_U32(0x83C1D318 + 4 * i) == skater) object = i;
-      bool held = false;
-      for (uint32_t k = 0; k < 12; ++k) {
-        const uint32_t x = 0x83C86230 + 0xA0 * k;
-        if (int8_t(REX_LOAD_U8(x)) == int8_t(g_join.team) && int8_t(REX_LOAD_U8(x + 2)) == object) held = true;  // +2: its skater object
+      auto in_slot = [&](uint32_t slot) {
+        const uint32_t skater = team_object ? REX_LOAD_U32(team_object + 424 + 4 * slot) : 0;
+        int object = -1;
+        for (int i = 0; i < 40 && skater; ++i)
+          if (REX_LOAD_U32(0x83C1D318 + 4 * i) == skater) object = i;
+        return object >= 0 && uint32_t(object / 20) == g_join.team ? object : -1;
+      };
+      auto is_held = [&](int object) {
+        for (uint32_t k = 0; k < 12; ++k) {
+          const uint32_t x = 0x83C86230 + 0xA0 * k;
+          if (int8_t(REX_LOAD_U8(x)) == int8_t(g_join.team) && int8_t(REX_LOAD_U8(x + 2)) == object) return true;  // +2: its skater object
+        }
+        return false;
+      };
+      int object = g_join.entry < 6 ? in_slot(kEntrySlot[g_join.entry]) : -1;
+      bool held = object >= 0 && is_held(object);
+      if (g_join.entry < 5 && (object < 0 || held)) {
+        bool on = false;
+        for (uint32_t s = 1; s <= 5; ++s) on |= in_slot(s) == int(g_join.team * 20 + roster);
+        static constexpr uint32_t kForward[5] = {3, 5, 4, 1, 2}, kDefence[5] = {1, 2, 3, 5, 4};
+        for (const uint32_t s : g_join.entry <= 2 ? kForward : kDefence) {
+          if (on) break;
+          const int other = in_slot(s);
+          if (other < 0 || is_held(other) || REX_LOAD_U8(nhl::skaters::Penalty(int(g_join.team), other % 20) + 2)) continue;
+          object = other, held = false, on = true;
+        }
       }
-      if (object >= 0 && uint32_t(object / 20) == g_join.team && !held) {
+      if (object >= 0 && !held) {
         if (uint32_t(object % 20) != roster)
           REXLOG_INFO("[midjoin] the position's slot holds roster skater {} now (first line: {})", object % 20, roster);
         roster = uint32_t(object % 20);
@@ -321,6 +345,11 @@ void Give(PPCContext& ctx, uint8_t* base) {
   c = Frame(ctx, base, 0x400);
   sub_8313D6F0(c, base);
   SkaterWatch(base, "after sub_8313D6F0");
+  // A team killing a penalty: its lines take the new human in now (a repeat's come with the restore).
+  if (!g_repeat_quiet && g_repeat_roster < 0) {
+    c = Frame(ctx, base, 0x400);
+    LinesForNewHuman(c, base, int(g_join.team));
+  }
   // The joiner's own controller is the one its copy has had since its spectator setup: it holds
   // that time's pads, heading (+0x58) and +0x61, where the other copies make a fresh one for the
   // position (run 18: those fields differed, and the copies drifted 160 records later). Start it
@@ -605,6 +634,8 @@ std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::
 }
 
 bool Playing() { return g_playing; }
+
+int OwnTeam() { return g_playing ? g_own_team.load() : -1; }
 
 std::array<int, 2> TeamHumans() { return {g_team_humans[0].load(), g_team_humans[1].load()}; }
 bool AnyJoined() { return g_any_joined; }

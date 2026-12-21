@@ -42,6 +42,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "shared/diagnostics/dev_pad.h"
+#include "online/client/netplay/sim_pass.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 
@@ -117,6 +118,30 @@ void InputThread() {
   }
 }
 
+// Which end a mid-match joiner's camera looks at. The director (NHLCameras) works its end byte +458 out
+// at a few events (sub_83434428) from this copy's player (+8), or without one from its side (+440: 3
+// home, 4 away): home looks from the 0 end when the teams have swapped ends, away the other way round.
+// A spectator's side is 4 and stayed 4 for a home joiner. His player number hid that, but the refresh
+// there takes one only above 0 and the home LW is player 0: his camera stood behind the other team
+// (run w1, seen by a player: he attacked down the screen). In the box nobody has a number either.
+void OwnEnd(uint8_t* base) {
+  static int wrong = 0;  // rigs: refreshes in play with the end wrong
+  const int team = nhl::midjoin::OwnTeam();
+  const uint32_t cams = REX_LOAD_U32(kCameras);
+  if (team < 0 || !cams) return;
+  const uint8_t swapped = REX_LOAD_U8(0x83C87508 + 424) != 0;
+  const uint8_t end = team == 0 ? !swapped : swapped;
+  if (const uint32_t side = team == 0 ? 3 : 4; REX_LOAD_U32(cams + 440) != side) {
+    REXLOG_INFO("[observer] camera: side {} -> {}, end {} -> {}", REX_LOAD_U32(cams + 440), side,
+                REX_LOAD_U8(cams + 458), end);
+    REX_STORE_U32(cams + 440, side);
+    REX_STORE_U8(cams + 458, end);
+  }
+  const bool play = ReadPlayState(base).live() && !REX_LOAD_U8(cams + 461);  // +461: a cut-in's own end
+  wrong = play && REX_LOAD_U8(cams + 458) != end ? wrong + 1 : 0;
+  if (wrong == 300) REXLOG_WARN("[observer] camera: the wrong end in play (team {}, ends swapped {})", team, swapped);
+}
+
 }  // namespace
 
 namespace nhl::observer {
@@ -151,6 +176,7 @@ void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
   CameraRefreshBody(ctx, base);  // the game's, with the replay collection check (shared/runtime/guard_patches.cpp)
   // A spectator who took a position (midjoin) gets the profile's camera back, as a player has.
   if (!nhl::observer::On() || nhl::midjoin::Playing()) {
+    if (nhl::midjoin::Playing()) OwnEnd(base);
     if (const int64_t saved = g_saved.exchange(-1); saved >= 0)
       if (const uint32_t cams = REX_LOAD_U32(kCameras)) {
         REX_STORE_U32(cams + kRequested, uint32_t(saved));
