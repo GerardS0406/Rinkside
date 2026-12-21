@@ -12,4 +12,8 @@ public struct StickerBookStats2Response
 
     [TdfMember("TTLS")] 
     public List<StickerBookStatTotals> mTotals;
+
+    // The Auction Assistant's prices when AHSD asks (HutTradeManager.AuctionHistory), else empty.
+    [TdfMember("AHST")]
+    public List<AHCardData> mAuctionHistory;
 }
