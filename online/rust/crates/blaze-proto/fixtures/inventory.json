@@ -3755,6 +3755,15 @@
           "handler": "CardHouseComponent.PlayGameAsync"
         },
         {
+          "id": 306,
+          "name": "playedGameReward",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.PlayedGameRewardRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.PlayedGameRewardRequest",
+          "response": "ZamboniUltimateTeam.Responses.PlayedGameRewardResponse",
+          "handler": "CardHouseComponent.PlayedGameRewardAsync"
+        },
+        {
           "id": 307,
           "name": "assignCards",
           "answered": true,
@@ -3874,11 +3883,11 @@
         {
           "id": 410,
           "name": "setSpecialReward",
-          "answered": false,
+          "answered": true,
           "request": "ZamboniUltimateTeam.Requests.SetSpecialRewardRequest",
           "decode_as": "ZamboniUltimateTeam.Requests.SetSpecialRewardRequest",
           "response": "ZamboniUltimateTeam.Responses.SetSpecialRewardResponse",
-          "handler": "Server.SetSpecialRewardAsync"
+          "handler": "CardHouseComponent.SetSpecialRewardAsync"
         },
         {
           "id": 701,
@@ -4070,6 +4079,15 @@
           "handler": "CardHouseComponent.StorePackQuantitiesAsync"
         },
         {
+          "id": 817,
+          "name": "getDailyRewardsInfo",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.GetDailyRewardsInfoRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.GetDailyRewardsInfoRequest",
+          "response": "ZamboniUltimateTeam.Responses.GetDailyRewardsInfoResponse",
+          "handler": "CardHouseComponent.GetDailyRewardsInfoAsync"
+        },
+        {
           "id": 901,
           "name": "tournamentList",
           "answered": true,
@@ -4095,6 +4113,42 @@
           "decode_as": "ZamboniUltimateTeam.Requests.TournamentLoadDataRequest",
           "response": "ZamboniUltimateTeam.Responses.TournamentLoadDataResponse",
           "handler": "CardHouseComponent.TournamentLoadDataRequestAsync"
+        },
+        {
+          "id": 906,
+          "name": "trnmntsList",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.TrnmntsListRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.TrnmntsListRequest",
+          "response": "ZamboniUltimateTeam.Responses.TrnmntsListResponse",
+          "handler": "CardHouseComponent.TrnmntsListAsync"
+        },
+        {
+          "id": 908,
+          "name": "trnmntEligibility",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.TrnmntEligibilityRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.TrnmntEligibilityRequest",
+          "response": "ZamboniUltimateTeam.Responses.TrnmntEligibilityResponse",
+          "handler": "CardHouseComponent.TrnmntEligibilityAsync"
+        },
+        {
+          "id": 913,
+          "name": "trnmntCategories",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.TrnmntCategoriesRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.TrnmntCategoriesRequest",
+          "response": "ZamboniUltimateTeam.Responses.TrnmntCategoriesResponse",
+          "handler": "CardHouseComponent.TrnmntCategoriesAsync"
+        },
+        {
+          "id": 914,
+          "name": "trnmntEnter",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.TrnmntEnterRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.TrnmntEnterRequest",
+          "response": "ZamboniUltimateTeam.Responses.TrnmntEnterResponse",
+          "handler": "CardHouseComponent.TrnmntEnterAsync"
         },
         {
           "id": 916,
@@ -4146,13 +4200,13 @@
     }
   ],
   "summary": {
-    "commands_declared": 378,
-    "commands_answered": 207,
-    "request_types": 163,
-    "response_types": 124,
+    "commands_declared": 384,
+    "commands_answered": 214,
+    "request_types": 170,
+    "response_types": 131,
     "notifications_sent": 46,
-    "tdf_types_needed": 479,
-    "enums_needed": 116,
+    "tdf_types_needed": 499,
+    "enums_needed": 117,
     "variable_targets": 11,
     "by_assembly": {
       "Blaze3SDK": {
@@ -4174,10 +4228,10 @@
         "fields": 267
       },
       "ZamboniUltimateTeam": {
-        "structs": 110,
+        "structs": 130,
         "unions": 0,
-        "enums": 29,
-        "fields": 508
+        "enums": 30,
+        "fields": 605
       },
       "blazeserver": {
         "structs": 24,

@@ -15,6 +15,11 @@ public struct LoginResponse
     [TdfMember("CVER")]
     public List<int> mCVER;
 
+    // The daily reward's day (1-7) when this login paid it: the hub shows its HUT REWARDS popup
+    // (HutDailyReward). 0: none today.
+    [TdfMember("DLRW")]
+    public ushort mDailyRewardDay;
+
     [TdfMember("DRRC")] 
     public short mDRRC;
     
