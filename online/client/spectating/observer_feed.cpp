@@ -674,6 +674,14 @@ void NoteOwnSync(uint8_t* base, uint32_t record) {
   std::lock_guard lock(g_sync_mutex);
   const auto found = g_sync.Own(LoadSync(base, record));
   LogMismatches(found, g_sync.Compared());
+  // Records come every 10 ticks counted from the last restore: a copy a tick off makes them at other
+  // game times, and none is ever compared (run t1 2026-12-20 passed as in step that way).
+  static uint32_t own = 0;
+  static uint64_t compared = 0;
+  if (g_sync.Compared() != compared) own = 0, compared = g_sync.Compared();
+  if (++own == 60)
+    REXLOG_WARN("[observer] sync mismatch: 60 records in a row at game times no player has one for ({} compared before)",
+                compared);
 }
 
 }  // namespace nhl::observer

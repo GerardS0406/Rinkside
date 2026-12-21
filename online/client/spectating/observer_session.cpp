@@ -196,16 +196,16 @@ void NoteBehind(uint32_t ticks) {
   if (!seen.empty() && now - seen.back().ms < 200) return;
   const double step = seen.empty() ? 0 : double(now - seen.back().ms) / 1000;
   seen.push_back({now, ticks});
-  while (now - seen.front().ms > 4000) seen.pop_front();
+  while (now - seen.front().ms > 3000) seen.pop_front();
   const double span = double(now - seen.front().ms) / 1000;
-  if (span < 1) return;
-  const double gained = (double(seen.front().ticks) - double(ticks)) / span;  // records a second
-  if (gained < 3) return;  // held or loading: the last estimate stands
-  const double estimate = double(ticks) / gained;
-  // It counts down with the clock and drifts to the newest estimate, so it neither jumps nor climbs
-  // for a slow second or two; far off, it takes the estimate as it is.
+  const double gained = double(seen.front().ticks) - double(ticks);
+  if (span < 0.5 || gained < 2) return;  // held or loading: the last number stands
+  // The replay's first second is slow, and its speed alone gave 49 s for a wait of 11 (run t1b). So
+  // the measured speed is averaged with 2 s of a usual one (100 records a second, runs t1b-t4).
+  const double estimate = std::max(0.0, double(ticks) - 30) / ((gained + 100 * 2) / (span + 2));
+  // It counts down with the clock and drifts towards the newest estimate; it never climbs.
   const double due = left - step;
-  left = left < 0 || estimate > 2 * due + 5 ? estimate : due + 0.2 * (estimate - due);
+  left = left < 0 ? estimate : std::min(left, due + 0.2 * (estimate - due));
   g_left.store(std::max(1, int(left + 0.5)));
 }
 

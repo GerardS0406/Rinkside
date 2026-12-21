@@ -48,6 +48,10 @@ struct Checkpoint {
   // hold the lineups: a spectator that starts after a mid-match hand-over repeats it from these
   // (midjoin.h RepeatHandOvers).
   std::vector<HumanEntry> humans;
+  // X's place among the records in a row that carry seq_x (1: the first), behind the tag "RUN1" after
+  // the lineups; 0 when not given. While the players wait at a faceoff several records in a row can
+  // carry one sequence byte and the same flags (run t1b: 4).
+  uint32_t run_x = 0;
 };
 
 std::vector<uint8_t> Serialize(const Checkpoint& c);

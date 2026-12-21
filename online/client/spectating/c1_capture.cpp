@@ -109,7 +109,7 @@ struct Entry {
   std::array<uint8_t, 96> staged{};
 };
 Entry g_last, g_at_x;
-uint32_t g_x = 0, g_seq_x = 0;
+uint32_t g_x = 0, g_seq_x = 0, g_run_x = 0;
 uint32_t g_spec_x = 0;  // a spectator's copy (a mid-match joiner's too): X at FACEOFF enter
 
 // A spectator's copy loads the stream's checkpoint for X at the restore, as players load the
@@ -455,6 +455,7 @@ struct Reader {
 
 constexpr char kScalesTag[4] = {'H', 'G', 'T', '1'};
 constexpr char kHumansTag[4] = {'L', 'U', 'P', '1'};
+constexpr char kRunTag[4] = {'R', 'U', 'N', '1'};
 
 // Rig only (NHL_TEST_FACEOFF_HEIGHT=<object>:<scale>[@<profile name>]): this copy (the one signed in
 // as that NHL_PROFILE_NAME, or every copy) takes that object's height as giving that scale, as the
@@ -541,6 +542,8 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     Put32(out, uint32_t(h.name.size()));
     out.insert(out.end(), h.name.begin(), h.name.end());
   }
+  out.insert(out.end(), kRunTag, kRunTag + 4);
+  Put32(out, c.run_x);
   return out;
 }
 
@@ -592,6 +595,10 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
       r.at += size;
     }
     if (!r.ok) c.humans.clear();
+  }
+  if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kRunTag, 4) == 0) {
+    r.at += 4;
+    c.run_x = r.U32();
   }
   return c;
 }
@@ -681,6 +688,7 @@ extern "C" REX_FUNC(sub_8331E8A8) {
     g_x = nhl::probe::StreamIndex();
     g_at_x = g_last;
     g_seq_x = 0;
+    g_run_x = nhl::probe::LastPopped().run;
     const uint32_t ocuq = REX_LOAD_U32(kOcuq);
     const uint32_t inner = ocuq ? REX_LOAD_U32(ocuq + 0xC) : 0;
     if (inner) {
@@ -739,6 +747,10 @@ void SpectatorAgree(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t archi
         if (k.code == REX_LOAD_U32(node + 0x54) && k.code == (uint32_t(slot) + 1) << 8)
           std::memcpy(REX_RAW_ADDR(node + 0x10), k.bytes.data(), k.bytes.size());
   }
+  // The sync counter restarts with the players' (it is not in the archive): a joiner's ran on by 100
+  // from its second faceoff (run t1), so its sync records' tags differed from everyone's.
+  if (const uint32_t counter = REX_LOAD_U32(kSyncCounterBase))
+    std::memcpy(REX_RAW_ADDR(counter + 0x3C0C), first->sync_counter.data(), 2);
   const uint32_t take_tick = REX_LOAD_U32(mgr + 0xC);
   if (first->archive.size() == used && first->take_tick == take_tick &&
       std::memcmp(REX_RAW_ADDR(buffer), first->archive.data(), used) == 0) {
@@ -799,6 +811,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
   c.take_tick = REX_LOAD_U32(mgr + 0xC);
   c.ordinal = REX_LOAD_U32(kSitcom + 0x44);
   c.seq_x = g_seq_x;
+  c.run_x = g_run_x;
   c.skip_counter = g_at_x.counter;
   c.staged = g_at_x.staged;
   c.archive.assign(REX_RAW_ADDR(buffer), REX_RAW_ADDR(buffer) + used);
@@ -828,9 +841,9 @@ extern "C" REX_FUNC(sub_8341C8C8) {
   c.humans = nhl::midjoin::HumanEntries(base);
 
   const uint32_t slot = REX_LOAD_U8(kLocalSlot);
-  REXLOG_INFO("[c1] captured: X {} (seq {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
+  REXLOG_INFO("[c1] captured: X {} (seq {} run {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
               "hash {:016x}, {} controllers",
-              c.x, c.seq_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
+              c.x, c.seq_x, c.run_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
               c.controllers.size());
   std::vector<uint8_t> out = nhl::c1::Serialize(c);
   const uint16_t relay_port = nhl::observer::RelayPort();

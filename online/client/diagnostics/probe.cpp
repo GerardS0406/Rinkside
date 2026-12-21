@@ -395,6 +395,9 @@ extern "C" REX_FUNC(sub_8313A8B8) {
     std::lock_guard lock(g_pop_mutex);
     if (trace)
       for (uint32_t i = 0; i < 0xFC; ++i) g_last_pop.bytes[i] = REX_LOAD_U8(head + i);
+    static bool fresh = true;  // the record's first pop
+    if (fresh) g_last_pop.run = g_last_pop.seq == REX_LOAD_U8(head + 2) ? g_last_pop.run + 1 : 1;
+    fresh = removes;
     g_last_pop.seq = REX_LOAD_U8(head + 2);
     g_last_pop.left = REX_LOAD_U8(head + 3);
     g_last_pop.hash = h;

@@ -75,6 +75,7 @@ enum class Step { kPreGame, kHold, kAtX, kLive };
 Step g_step = Step::kPreGame;  // the feeder's thread
 bool g_join_restore = false;   // sim thread: inside the restore that loads the join's checkpoint
 uint32_t g_n_first = 0;        // relay tick of the match's first record
+uint32_t g_run = 0, g_run_n = 0, g_run_seq = ~0u;  // the place among the records in a row with one sequence byte
 uint32_t g_hold_logged = 0;
 std::optional<nhl::c1::Checkpoint> g_c1;
 std::atomic<bool> g_entry_pending{false}, g_force_pending{false}, g_restore_pending{false};
@@ -231,6 +232,8 @@ void JoinReset() {
   if (!g_on) return;
   g_step = Step::kPreGame;
   g_n_first = g_hold_logged = 0;
+  g_run = g_run_n = 0;
+  g_run_seq = ~0u;
   g_c1.reset();
   g_entry_pending = g_force_pending = g_restore_pending = false;
 }
@@ -238,6 +241,13 @@ void JoinReset() {
 JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
   if (!g_on || g_step == Step::kAtX || g_step == Step::kLive) return JoinAct::kPush;
   if (!g_n_first) g_n_first = n;
+  // Asked again for a record it held: counted once.
+  if (n != g_run_n) {
+    const uint32_t sequence = REX_LOAD_U8(merged + 2);
+    g_run = sequence == g_run_seq ? g_run + 1 : 1;
+    g_run_seq = sequence;
+    g_run_n = n;
+  }
   if (g_step == Step::kPreGame) {
     // The pre-game runs until this copy's own front end is ready (1583 records in run live-j1),
     // whatever the input: the first record goes in again and again, one at a time, so the
@@ -275,10 +285,14 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
   bool slots = true;
   for (uint32_t i = 0; i < 12; ++i)
     slots &= (REX_LOAD_U8(merged + 0xC + 8 * i + 4) != 0) == (g_c1->staged[8 * i + 4] != 0);
-  if (seq != g_c1->seq_x || !barrier || !slots) {
+  // While the players wait at a faceoff, several records in a row can carry one sequence byte and the
+  // same flags: X is the one at the checkpoint's place among them. (Until 2026-12-21 the first was
+  // taken: in run t1 X was the second, and the joiner played a record off until its next faceoff.)
+  const bool place = !g_c1->run_x || g_run == g_c1->run_x;
+  if (seq != g_c1->seq_x || !barrier || !slots || !place) {
     // What the window held, for the error below: record:sequence, '*' on all-valid 0x10, '~' on
-    // other valid slots than X's.
-    g_window += fmt::format(" {}:{}{}{}", at, seq, barrier ? "*" : "", slots ? "" : "~");
+    // other valid slots than X's, '-' at another place in a run of one sequence byte.
+    g_window += fmt::format(" {}:{}{}{}{}", at, seq, barrier ? "*" : "", slots ? "" : "~", place ? "" : "-");
     if (at <= g_c1->x + kXWindow) return JoinAct::kDrop;
     REXLOG_ERROR("[join] no X for checkpoint {} (sequence {}) by record {}: waiting for the next one; window{}",
                  g_c1->x, g_c1->seq_x, at, g_window);
@@ -286,10 +300,10 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
     g_c1.reset();
     return JoinAct::kHold;
   }
-  g_window.clear();
   if (queued) return JoinAct::kHold;  // X must be the next record the sim takes
-  REXLOG_INFO("[join] X at relay tick {} (record {} by the tick, the players' {}): sequence {}", n, at, g_c1->x,
-              g_c1->seq_x);
+  g_window.clear();
+  REXLOG_INFO("[join] X at relay tick {} (record {} by the tick, the players' {}): sequence {}, place {} (the players' {})", n, at, g_c1->x,
+              g_c1->seq_x, g_run, g_c1->run_x);
   g_step = Step::kAtX;
   g_entry_pending = true;
   return JoinAct::kPush;

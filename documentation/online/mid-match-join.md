@@ -185,6 +185,12 @@ copy starting from it makes that hand-over on the same record as the players (`g
 valid slot's 0x10 and the checkpoint's valid slots (`observer_join.cpp`): the sequence byte is the
 first present slot's, so a neighbour record could carry it too (run r37: one record early, out of
 step all match).
+While the players wait at a faceoff, several records in a row can carry one sequence byte and the
+same flags (run t1b: 4). The checkpoint therefore also says which of them X was (tag `RUN1`,
+`c1.h` `run_x`), and the copy counts them the same way. Run t1: X was the second, the copy took the
+first and played a record off until its next faceoff. Its own check could not see it: sync records
+come every 10 ticks from the last restore, so none of its records fell on a player's game time.
+A copy whose records nobody matches now logs `sync mismatch: 60 records in a row`, which the rig fails.
 
 **Join with the game closed.** The launcher sends the join and then starts the game; the request
 waits 60 s (`SPECTATE_TTL`). A game polls again only after it acked what it took, so a taken

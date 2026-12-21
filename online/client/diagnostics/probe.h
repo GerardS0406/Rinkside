@@ -43,6 +43,7 @@ void SetStreamIndex(uint32_t index);
 struct LastPop {
   int seq = -1;
   uint32_t left = 0, pops = 0;
+  uint32_t run = 0;  // this record's place among the records in a row with its sequence byte (1: the first)
   uint64_t hash = 0;
   uint8_t bytes[0xFC] = {};  // the record, with NHL_PROBE_INPUT_TRACE only
 };
