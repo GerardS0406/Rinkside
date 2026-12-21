@@ -20,7 +20,7 @@ EXPECT = {
     "fe/ion/game/overlays/overlay_27.big": ["rsSpecHud", "RS_SPECTATING", "rsstate.swf"],
     "fe/ion/game/menus/onlinepauselimited.big": ["rsCb0", "RS_CAMERA", "RS_STOP_SPECTATING", "RS_N_WATCHING", "RS_FORFEIT", "gMenuLoadedCb"],
     "fe/ion/game/menus/offlinepause.big": ["rsCb0", "RS_CAMERA", "RS_STOP_SPECTATING", "RS_N_WATCHING", "RS_FORFEIT", "gMenuLoadedCb"],
-    "fe/ion/external/ion_online/main/zoneonlinemain.big": ["rsZoneTimer", "RS_JOINING_SPECTATE"],
+    "fe/ion/external/ion_online/main/zoneonlinemain.big": ["rsZoneTimer", "Joining game session..."],
     "fe/ion/game/rinkside/rsstate.big": ["rsSpec", "watchers"],
 }
 

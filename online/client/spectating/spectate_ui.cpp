@@ -245,12 +245,11 @@ bool JoinCardNow(JoinCard* out) {
         out->title = "Asking for " + seat(seats.asked) + "...";
         out->lines = {"BACK  Cancel"};
         break;
+      // The same words for both: which joiner Blaze has announced is nothing to a player.
       case V::kHeld:
-        out->title = seat(seats.asked) + " is yours";
-        out->lines = {"You play from the next faceoff", "BACK  Cancel"};
-        break;
       case V::kJoining:
-        out->title = "Joining as " + seat(seats.asked) + "...";
+        out->title = "Joining as " + seat(seats.asked);
+        out->lines = {"You play from the next faceoff"};
         break;
       case V::kRefused:
         out->title = "That position is no longer open";

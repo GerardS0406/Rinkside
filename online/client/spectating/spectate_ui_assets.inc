@@ -1111,19 +1111,21 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
 //       } else _global.rsGoDone = false;
 //       if (st.pending) {
 //         if (!_global.rsWaitShown) {
-//           pop.showByObj({strID: "RS_SPECTATE_WAIT", message: "RS_JOINING_SPECTATE",
-//                          isMessageLocalize: true, nButtons: 0});
+//           pop.showByObj({strID: "RS_SPECTATE_WAIT", message: "Joining game session...",
+//                          isMessageLocalize: false, nButtons: 0});
 //           _global.rsWaitShown = true;
 //         }
 //       } else if (_global.rsWaitShown) {
 //         pop.deletePopup("RS_SPECTATE_WAIT"); _global.rsWaitShown = false;
 //       }
 //       if (st.failed)
-//         pop.showByObj({strID: "RS_SPECTATE_FAILED", message: "RS_SPECTATE_FAILED",
-//                        isMessageLocalize: true, nButtons: 1, defaultBtn: 0,
+//         pop.showByObj({strID: "RS_SPECTATE_FAILED", message: "The game session could not be joined. It may have ended.",
+//                        isMessageLocalize: false, nButtons: 1, defaultBtn: 0,
 //                        btnLabel0: "OSDK_OK", callbackFunction0: undefined});
 //     }, 1000);
 //   })(this);
+// The two messages are plain text, not keys: a game folder without the current text pack showed
+// the key itself (RS_JOINING_SPECTATE) to a joiner.
 Bytes WithWatchRequests(const Bytes &original) {
   AptFile file(original);
   Require(file, {"EA_ZONE", "gStdPopup", "showByObj", "deletePopup"}, "online zone");
@@ -1162,8 +1164,8 @@ Bytes WithWatchRequests(const Bytes &original) {
       a.Branch(K::kIf, idle);
       a.Reg(2).Mem("rsWaitShown");
       a.Branch(K::kIf, check);
-      a.S("strID").S("RS_SPECTATE_WAIT").S("message").S("RS_JOINING_SPECTATE");
-      a.S("isMessageLocalize").Op({K::kTrue}).S("nButtons").Int(0).Int(4).Op({K::kInitObject});
+      a.S("strID").S("RS_SPECTATE_WAIT").S("message").S("Joining game session...");
+      a.S("isMessageLocalize").Op({K::kFalse}).S("nButtons").Int(0).Int(4).Op({K::kInitObject});
       a.Int(1).Reg(4).CallPop("showByObj");
       a.Reg(2).S("rsWaitShown").Op({K::kTrue, K::kSetMember});
       a.Branch(K::kJump, check);
@@ -1175,8 +1177,8 @@ Bytes WithWatchRequests(const Bytes &original) {
       a.Bind(check);
       a.Reg(3).Mem("failed").Op({K::kNot});
       a.Branch(K::kIf, out);
-      a.S("strID").S("RS_SPECTATE_FAILED").S("message").S("RS_SPECTATE_FAILED");
-      a.S("isMessageLocalize").Op({K::kTrue}).S("nButtons").Int(1).S("defaultBtn").Int(0);
+      a.S("strID").S("RS_SPECTATE_FAILED").S("message").S("The game session could not be joined. It may have ended.");
+      a.S("isMessageLocalize").Op({K::kFalse}).S("nButtons").Int(1).S("defaultBtn").Int(0);
       a.S("btnLabel0").S("OSDK_OK").S("callbackFunction0").Op({K::kUndefined});
       a.Int(7).Op({K::kInitObject}).Int(1).Reg(4).CallPop("showByObj");
       a.Bind(out);
