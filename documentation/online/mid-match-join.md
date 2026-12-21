@@ -262,6 +262,14 @@ chooser, the rewritten row labels).
 | w4f | the quit again, per-tick digests | PASS: 7685 ticks identical |
 | w6 | Join pressed with the game closed | PASS |
 | r1 | one rating changed on one copy | PASS: put right at the faceoff, 0 ticks differ |
+| e1 | two joiners, first inputs a tick apart | FAIL: four faceoffs missed, then a split: fixed (the start gate) |
+| f1, f2 | the same forced (`-LateFirstInput`), at once and one after the other | in step; each joiner in at the first faceoff |
+| p1, p2 | the joiners bring their own players | the same on four copies; name and number redrawn (p2) |
+| s1 | goalie joiner, late second joiner, the first one quits | PASS |
+| t3 | two joiners ask for the same position | PASS: the list updates on the other screen at once, both play |
+| z1 | two joiners, forced penalties, 14 minutes | in step; 5 on 4, 5 on 3 and 4 on 3 with the right skaters (0-0, ran out of time) |
+| v1, v2, v3 | packaged 0.34.0: whole match with two joiners; full lobby; join from the room | PASS; refused ("every position is taken"); PASS |
+| w1, w2 | packaged 0.34.0 with master of 2026-12-21: late first input with a late second joiner; whole match, quit and rejoin | PASS, PASS |
 
 ### A joiner on the ice, and his view
 
