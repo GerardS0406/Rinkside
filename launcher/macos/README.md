@@ -25,6 +25,19 @@ the parent of the `game` directory in **Install location** and click
 An interrupted installation has a `.nhl-legacy-install.incomplete` marker.
 Retry in an empty folder.
 
+## Graphics
+
+Open **Settings → Graphics** after installing the game. Changes apply on
+the next launch through RinkSide Launcher. Choose windowed, borderless or
+native fullscreen display, set V-Sync and pick an offline frame cap.
+
+**Render resolution** selects 720p or 1440p. **Upscaling** controls how
+the picture fits a larger display. For native 1440p select **1440p** and
+**Off (native size)** on a screen large enough to fit it. A smaller window
+shrinks the image. For smoother play start with 720p and MetalFX Spatial.
+See [Mac graphics settings](../../documentation/macos.md#graphics) for
+Retina window sizes and the difference between rendering and output.
+
 ## In-game friends and chat
 
 Add each other under **Friends** in the launcher and both choose **Play Online**.

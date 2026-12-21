@@ -47,11 +47,20 @@ const PAD_BUTTONS: [&str; 16] = [
     "DPAD_RIGHT",
 ];
 
+#[cfg(target_os = "macos")]
+use rinkside_core::macos::{Graphics, EFFECTS, FPS_CAPS, WINDOW_SIZES};
+#[cfg(target_os = "macos")]
+const EFFECT_NAMES: [&str; 3] = ["MetalFX Spatial", "Bilinear", "Off (native size)"];
+
 // Frame rate (shared/performance/frame_pacing.cpp): 0 = the game's own 30/60, -1 = uncapped.
+#[cfg(not(target_os = "macos"))]
 const FPS_CAPS: [i32; 7] = [0, 60, 120, 144, 165, 240, -1];
+#[cfg(not(target_os = "macos"))]
 const WINDOW_SIZES: [(i32, i32); 5] = [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3840, 2160)];
 // Upscaling (ffx_effect, shared/app/nhllegacy_app.h).
+#[cfg(not(target_os = "macos"))]
 const EFFECTS: [&str; 3] = ["bilinear", "fsr", "cas"];
+#[cfg(not(target_os = "macos"))]
 const EFFECT_NAMES: [&str; 3] = ["Off (plain scaling)", "AMD FSR 1 (sharper upscale)", "AMD CAS (sharpen only)"];
 
 struct LaunchPrep {
@@ -299,7 +308,7 @@ impl App {
             iso_path: cfg.last_iso.clone(),
             install_to,
             window_sizes: WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect(),
-            upscale_names: App::upscale_names("bilinear"),
+            upscale_names: App::upscale_names(EFFECTS[0]),
             has_password: true,
             ..View::default()
         };
@@ -1949,6 +1958,10 @@ impl App {
     }
 
     fn set_graphic(&mut self, key: &str, index: i32) {
+        #[cfg(target_os = "macos")]
+        if !self.cfg.installed() || !matches!(key, "fps" | "display" | "size" | "render" | "upscale" | "vsync") {
+            return;
+        }
         let i = index.max(0) as usize;
         let s = self.game_settings();
         match key {
@@ -1963,6 +1976,10 @@ impl App {
                 let (w, h) = WINDOW_SIZES[i.min(WINDOW_SIZES.len() - 1)];
                 s.set_int("window_width", w);
                 s.set_int("window_height", h);
+            }
+            // Metal supports integer draw scales only.
+            "render" if cfg!(target_os = "macos") => {
+                s.set_int("supersampling", if i == 1 { 2 } else { 1 });
             }
             // 0 = 720p, 1 = 1080p (1.5x, render_1080p), 2 = 1440p (2x
             // supersampling); same keys as nhl_settings.h SaveRenderResolutionIndex.
@@ -2806,13 +2823,22 @@ impl App {
     /// The graphics choices, as the game's settings file has them now.
     fn refresh_graphics(&mut self) {
         let gs = self.game_settings().clone();
-        let fps = gs.int("fps_cap", -1); // uncapped unless chosen (nhl_settings.h)
-        let effect = gs.str("ffx_effect", "bilinear");
-        let (w, h) = (gs.int("window_width", 1920), gs.int("window_height", 1080));
-        // As the game reads it (nhl_settings.h LoadDisplayMode): display_mode, else the old switch.
-        let display = match gs.int("display_mode", -1) {
-            m @ 0..=2 => m,
-            _ => gs.bool("fullscreen", false) as i32,
+        #[cfg(target_os = "macos")]
+        let (fps, effect, (w, h), display) = {
+            let g = Graphics::read(&gs);
+            (g.fps, g.effect.to_owned(), g.size, g.display)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (fps, effect, (w, h), display) = {
+            let fps = gs.int("fps_cap", -1); // uncapped unless chosen (nhl_settings.h)
+            let effect = gs.str("ffx_effect", "bilinear");
+            let (w, h) = (gs.int("window_width", 1920), gs.int("window_height", 1080));
+            // As the game reads it (nhl_settings.h LoadDisplayMode): display_mode, else the old switch.
+            let display = match gs.int("display_mode", -1) {
+                m @ 0..=2 => m,
+                _ => gs.bool("fullscreen", false) as i32,
+            };
+            (fps, effect, (w, h), display)
         };
         let mic = gs.str("voice_input_device", "");
         let pad: BTreeMap<String, i32> = PAD_INTS
@@ -2860,7 +2886,9 @@ impl App {
         };
         v.window_sizes = sizes;
         v.window_size_index = size_index as i32;
-        v.render_index = if gs.bool("render_1080p", false) {
+        v.render_index = if cfg!(target_os = "macos") {
+            (gs.int("supersampling", 1) == 2) as i32
+        } else if gs.bool("render_1080p", false) {
             1
         } else if gs.int("supersampling", 1) >= 2 {
             2

@@ -1170,13 +1170,37 @@
   let renames = null;
   let wasReset = false;
 
+  let graphicsReady = false;
+  function setupGraphics() {
+    if (!S.apple_silicon) return;
+    const hint = (id, text) => setText($(id).closest(".row").querySelector("small"), text);
+    setText($("#gfxSec .muted"), "Changes apply the next time you start the game from the launcher.");
+    hint("#selFps", "Limits offline rendering. Lower caps can reduce power use. Online play keeps its own timing.");
+    hint("#vsyncSwitch", "Sync the picture to your display to reduce tearing. Turning this off may reduce input delay.");
+    hint("#selDisplay", "Borderless fills the current desktop. Fullscreen opens the game in its own macOS Space.");
+    hint("#selSize", "On a 2× Retina display, 960 × 540 gives 1080p output and 1280 × 720 gives 1440p.");
+    hint("#selRender", "Choose how many pixels the game draws. 1440p draws four times as many as 720p and can lower frame rate.");
+    hint("#selUpscale", "MetalFX and Bilinear enlarge the picture to fit. Off centers it at native size with borders if needed.");
+    for (const id of ["#selAniso", "#selAa", "#shadowSwitch"]) {
+      show($(id).closest(".row"), false);
+    }
+  }
+
   function renderSettings() {
-    show($("#gfxSec"), S.installed && !S.apple_silicon);
+    if (!graphicsReady && S.installed) {
+      setupGraphics();
+      graphicsReady = true;
+    }
+    show($("#gfxSec"), S.installed);
     if (S.installed) {
-      sel.fps.set(["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
+      sel.fps.set(S.apple_silicon
+        ? ["Mac default", "30 fps", "60 fps", "90 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"]
+        : ["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
       sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
       sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
-      sel.render.set(["720p (console)", "1080p (sharper)", "1440p (sharpest)"], S.render_index);
+      sel.render.set(S.apple_silicon
+        ? ["720p (1280 × 720)", "1440p (2560 × 1440)"]
+        : ["720p (console)", "1080p (sharper)", "1440p (sharpest)"], S.render_index);
       sel.upscale.set(S.upscale_names, S.upscale_index);
       sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);
       sel.aa.set(["Off", "FXAA"], S.aa_index);

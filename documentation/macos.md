@@ -135,6 +135,32 @@ or select a completed installation. **Play** starts the bundled Mac game.
 The launcher and native installer are built from the same checkout as the
 game. Use `RINKSIDE_GAME_ONLY=1` for a standalone development build.
 
+### Graphics
+
+After installation, open **Settings → Graphics** in RinkSide Launcher.
+Choices are stored in `nhl_enhancements.ini` in the install directory and
+apply to the next game started from that launcher. Starting the standalone
+app directly still uses its own defaults.
+
+| Control | Mac behavior |
+|---|---|
+| Frame rate | Mac default preserves the original Mac timing. Offline play also supports 30, 60, 90, 120, 144, 165 and 240 FPS caps, plus Uncapped. Online and Direct Play retain their own timing. |
+| V-Sync | Synchronizes Metal presentation with the display. Enabled by default, independent of the guest clock and frame cap. |
+| Display | Windowed is resizable. Borderless fills the current desktop. Fullscreen opens a macOS Space and is the default. |
+| Window size | Sets the initial size in points. A 2× Retina display gives 1920 × 1080 pixels at 960 × 540 points or 2560 × 1440 pixels at 1280 × 720 points. |
+| Render resolution | 720p by default or 1440p with a 2× draw scale on both axes. Higher resolution increases memory and GPU load. The PC 1.5× Vulkan path for rendering at exactly 1080p is unavailable on Metal. |
+| Upscaling | MetalFX Spatial (default) or Bilinear fills the available area while preserving aspect ratio. Off centers the picture at native size on larger displays. Smaller windows shrink it to fit. |
+
+For pixel-for-pixel 1440p, select **1440p** and **Off (native size)** on
+a display with at least 2560 × 1440 available pixels. A 1080p window with
+the same settings downsamples the higher-resolution image. Source textures
+and UI artwork keep their original detail.
+
+The Mac limiter waits on the game thread at D3D Swap. With Uncapped,
+menu frames that request the longer presentation interval wait seven
+ticks of the fast 1000 Hz guest clock, about 143 FPS as on PC. A cap is a
+ceiling. The display refresh rate and rendering cost can lower visible FPS.
+
 ### Player profiles
 
 The launcher and standalone app share the same saves. The game stores your
@@ -407,6 +433,13 @@ The script prints the directory under `out/` containing the log, PPM frames and
 isolated profile. To check another installation or app, pass `--game` or `--app`.
 The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.
 
+Run `python3 tools/e2e/macos_graphics.py` with the same optional paths for
+three isolated offline boots. It checks the render target, Metal presentation
+options and submitted frame caps, including 1440p with enlargement disabled.
+The logs in `out/evidence/` record the draw scale and final output size.
+Check desktop and Space transitions visually and play through puck drop to
+measure gameplay separately from startup.
+
 Run `python3 tools/e2e/macos_profile.py` with the same optional paths to
 test two offline launches using a disposable named player. It changes the
 display name while keeping the account ID, checks for a single profile and
@@ -452,7 +485,9 @@ The profile patch exposes a typed XAM setter. After title load and before
 guest startup, `BindContentUser` assigns the same XUID used by the game's
 sign-in hooks to the storage profile. This lets enumeration and load find
 packages written under that account. Unnamed offline play keeps the SDK
-default. Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
+default. The display patch configures CAMetalLayer display sync and
+the final presentation rectangle independently of guest rendering.
+Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 
 For audio checks, set `NHL_AUDIO_STATS=1` in a local test process. Inspect
 `NHL audio:` during menus and gameplay, then `SDL playback pulls` after

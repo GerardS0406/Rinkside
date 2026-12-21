@@ -381,19 +381,32 @@ do {
     guard files.changeCurrentDirectoryPath(profile.path) else {
         throw CocoaError(.fileWriteNoPermission)
     }
+    // SDL uses points for the window and physical pixels for its Metal layer.
+    // Borderless fills the current desktop. Native fullscreen gets its own Space.
+    let display = env["RINKSIDE_DISPLAY_MODE"] ?? "2"
+    let width = min(1280, max(640, Int(env["RINKSIDE_WINDOW_WIDTH"] ?? "") ?? 640))
+    let cap = Int(env["RINKSIDE_FPS_CAP"] ?? "") ?? 0
+    let offline = onlineSession == nil && env["NHL_ONLINE"] == nil && env["NHL_NETPLAY"] == nil
+    // gpu.vsync selects the guest vblank clock. Use the fast clock only with an
+    // explicit offline limit or Uncapped. CAMetalLayer handles display V-Sync.
+    let fastClock = offline && (cap == -1 || (30...240).contains(cap))
     // Two guest refresh ticks per replay frame, as in the 60 fps game setting.
-    let graphics = ["REX_UI_VIDEO_MODE_REFRESH_RATE": "120", "XE_METAL_RESOLVE_COMMIT_MIN_DRAWS": "96",
+    let graphics = ["SDL_VIDEO_MAC_FULLSCREEN_SPACES": display == "1" ? "0" : "1",
+                    "REX_UI_VIDEO_MODE_REFRESH_RATE": "120", "XE_METAL_RESOLVE_COMMIT_MIN_DRAWS": "96",
                     "XE_METAL_RESOLVE_WATCH_SCOPE": "range", "XE_METAL_DEFER_RESOLVE_READBACK": "1",
                     "XE_METAL_ARCHIVE_SAVE_INTERVAL_S": "30"]
     let args = [
         executable, "--app.root=\(profile.path)", "--app.cache_root=\(profile.path)/cache",
         "--app.user_root=\(profile.path)/user", "--title.game_root=\(game.path)",
-        "--gpu.driver=metal", "--gpu.vsync=true", "--apu.max_queued_frames=24",
+        "--gpu.driver=metal", "--gpu.vsync=\(!fastClock)", "--apu.max_queued_frames=24",
         "--runtime.title_memory_mb=0", "--runtime.protect_zero=false",
         "--gpu.xenos.allow_invalid_fetch_constants=true",
         "--gpu.xenos.execute_unclipped_draw_vs_on_cpu=true",
         "--gpu.metal.gpu_allow_invalid_fetch_constants=true",
-        "--ui.title=RinkSide", "--ui.window_width=640", "--ui.window_height=360"
+        "--ui.title=RinkSide", "--ui.fullscreen=\(display != "0")", "--ui.fullscreen_exclusive=false",
+        "--ui.window_width=\(width)", "--ui.window_height=\(width * 9 / 16)",
+        // Keep the old 640x360 window's guest mode (clamped to 640x480) in all sizes.
+        "--ui.video_mode_width=640", "--ui.video_mode_height=480"
     ]
     if let session = onlineSession {
         var environment = env.merging(graphics) { existing, _ in existing }

@@ -1,11 +1,57 @@
 //! Launch the matching signed local game bundle. Let its Finder entry point
 //! own Metal options, account isolation, chat and online roster validation.
-use crate::{config::Config, paths, updater};
+use crate::{config::Config, game_settings::GameSettings, paths, updater};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
+
+// The same choices drive the launcher controls and the native game process.
+// Window dimensions are in macOS points. Render size is independent.
+pub const FPS_CAPS: [i32; 9] = [0, 30, 60, 90, 120, 144, 165, 240, -1];
+pub const WINDOW_SIZES: [(i32, i32); 5] = [(640, 360), (800, 450), (960, 540), (1120, 630), (1280, 720)];
+pub const EFFECTS: [&str; 3] = ["metalfx", "bilinear", "off"];
+
+pub struct Graphics {
+    pub display: i32,
+    pub size: (i32, i32),
+    pub fps: i32,
+    pub scale: i32,
+    pub effect: &'static str,
+    pub vsync: bool,
+}
+
+impl Graphics {
+    pub fn read(settings: &GameSettings) -> Self {
+        let size = (settings.int("window_width", 0), settings.int("window_height", 0));
+        let fps = settings.int("fps_cap", 0);
+        let effect = settings.str("ffx_effect", EFFECTS[0]);
+        Self {
+            display: match settings.int("display_mode", 2) {
+                mode @ 0..=2 => mode,
+                _ => 2,
+            },
+            size: if WINDOW_SIZES.contains(&size) { size } else { WINDOW_SIZES[0] },
+            fps: if FPS_CAPS.contains(&fps) { fps } else { 0 },
+            scale: if settings.int("supersampling", 1) == 2 { 2 } else { 1 },
+            effect: EFFECTS.iter().copied().find(|&e| e == effect).unwrap_or(EFFECTS[0]),
+            vsync: settings.bool("vsync", true),
+        }
+    }
+
+    fn apply(&self, cmd: &mut Command, online: bool) {
+        cmd.env("RINKSIDE_DISPLAY_MODE", self.display.to_string())
+            .env("RINKSIDE_WINDOW_WIDTH", self.size.0.to_string())
+            .env("XE_METAL_DISPLAY_SYNC", if self.vsync { "1" } else { "0" })
+            .env("REX_GPU_RESOLUTION_SCALE_X", self.scale.to_string())
+            .env("REX_GPU_RESOLUTION_SCALE_Y", self.scale.to_string())
+            .env("XE_METAL_UPSCALING", self.effect);
+        if !online {
+            cmd.env("RINKSIDE_FPS_CAP", self.fps.to_string());
+        }
+    }
+}
 
 fn entry() -> PathBuf {
     paths::exe_dir().join("../Helpers/RinkSide.app/Contents/MacOS/RinkSide")
@@ -25,6 +71,8 @@ pub fn start(cfg: &Config, env: &BTreeMap<String, String>) -> Result<Child, Stri
         }
     }
     cmd.env("RINKSIDE_GAME", game);
+    let settings = GameSettings::load(std::path::Path::new(&cfg.install_dir));
+    Graphics::read(&settings).apply(&mut cmd, env.contains_key("NHL_ONLINE"));
     let mut data = Vec::new();
     if env.contains_key("NHL_ONLINE") {
         let ticket = env
