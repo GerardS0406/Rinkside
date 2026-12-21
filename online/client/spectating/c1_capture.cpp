@@ -456,6 +456,32 @@ struct Reader {
 constexpr char kScalesTag[4] = {'H', 'G', 'T', '1'};
 constexpr char kHumansTag[4] = {'L', 'U', 'P', '1'};
 constexpr char kRunTag[4] = {'R', 'U', 'N', '1'};
+constexpr char kRatingsTag[4] = {'A', 'T', 'R', '1'};
+
+// A player object's ratings: 29 words at +0x4D8 and 3 at +0x79C, all that sub_83325438 loads.
+constexpr size_t kRatingWords = std::tuple_size_v<decltype(nhl::c1::Checkpoint::ratings)::value_type::second_type>;
+uint32_t RatingAt(uint32_t player, size_t word) {
+  return word < 29 ? player + 0x4D8 + 4 * uint32_t(word) : player + 0x79C + 4 * uint32_t(word - 29);
+}
+
+// The first checkpoint's ratings win over this copy's own.
+void AgreeRatings(uint8_t* base, const nhl::c1::Checkpoint& first) {
+  std::string differ;
+  for (const auto& [object, values] : first.ratings) {
+    uint32_t player = 0;
+    if (object >= 40 || !ReadU32(base, kObjects + 4 * object, player) || !GuestReadable(base, player, 0x7A8)) continue;
+    int words = 0;
+    for (size_t i = 0; i < kRatingWords; ++i) {
+      if (REX_LOAD_U32(RatingAt(player, i)) == values[i]) continue;
+      REX_STORE_U32(RatingAt(player, i), values[i]);
+      ++words;
+    }
+    if (words) differ += fmt::format(" {}:{}", object, words);
+  }
+  if (!differ.empty())
+    REXLOG_WARN("[c1] checkpoint X {}: our skater ratings differed from the first copy's, using its (skater:words){}",
+                first.x, differ);
+}
 
 // Rig only (NHL_TEST_FACEOFF_HEIGHT=<object>:<scale>[@<profile name>]): this copy (the one signed in
 // as that NHL_PROFILE_NAME, or every copy) takes that object's height as giving that scale, as the
@@ -544,6 +570,12 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
   }
   out.insert(out.end(), kRunTag, kRunTag + 4);
   Put32(out, c.run_x);
+  out.insert(out.end(), kRatingsTag, kRatingsTag + 4);
+  Put32(out, uint32_t(c.ratings.size()));
+  for (const auto& [object, values] : c.ratings) {
+    Put32(out, object);
+    for (const uint16_t v : values) out.insert(out.end(), {uint8_t(v), uint8_t(v >> 8)});
+  }
   return out;
 }
 
@@ -599,6 +631,19 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
   if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kRunTag, 4) == 0) {
     r.at += 4;
     c.run_x = r.U32();
+  }
+  if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kRatingsTag, 4) == 0) {
+    r.at += 4;
+    const uint32_t count = r.U32();
+    for (uint32_t i = 0; r.ok && i < count && i < 40; ++i) {
+      const uint32_t object = r.U32();
+      std::array<uint8_t, 2 * kRatingWords> raw{};
+      r.Bytes(raw);
+      std::array<uint16_t, kRatingWords> values{};
+      for (size_t w = 0; w < kRatingWords; ++w) values[w] = uint16_t(raw[2 * w] | raw[2 * w + 1] << 8);
+      c.ratings.emplace_back(object, values);
+    }
+    if (!r.ok) c.ratings.clear();
   }
   return c;
 }
@@ -738,6 +783,7 @@ void SpectatorAgree(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t archi
   g_agreed_scales = {};
   for (const auto& [object, bits] : first->scales)
     if (object < 40) g_agreed_scales[object] = bits;
+  AgreeRatings(base, *first);
   // A joiner seated while this copy caught up (its entry replayed with this copy's own join
   // announced) has no lineup entry here: it gets it now, with the players' controller for it.
   for (const uint8_t slot : nhl::midjoin::RepeatHandOvers(ctx, base, first->humans)) {
@@ -805,6 +851,21 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
   }
 
+  // Rig only (NHL_C1_TEST_RATING=<object>@<profile name>): that copy changes one rating of that
+  // skater at its first faceoff and sends 400 ms late, so its ratings differ from the first copy's.
+  static bool rating_skewed = false;
+  if (const char* v = std::getenv("NHL_C1_TEST_RATING"); v && !rating_skewed) {
+    rating_skewed = true;
+    const char* at = std::strchr(v, '@');
+    const char* me = std::getenv("NHL_PROFILE_NAME");
+    uint32_t player = 0;
+    if (at && me && std::strcmp(at + 1, me) == 0 && ReadU32(base, kObjects + 4 * uint32_t(std::atoi(v) % 40), player)) {
+      REX_STORE_U32(RatingAt(player, 0), REX_LOAD_U32(RatingAt(player, 0)) ^ 0x1F);
+      REXLOG_WARN("[c1] test skew: skater {}'s first rating changed", std::atoi(v));
+      std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    }
+  }
+
   nhl::c1::Checkpoint c;
   c.x = g_x;
   c.r = nhl::probe::StreamIndex();
@@ -839,6 +900,18 @@ extern "C" REX_FUNC(sub_8341C8C8) {
   }
   REXLOG_INFO("[faceoff-state] kind=height X={} scales from height:{}", c.x, heights);
   c.humans = nhl::midjoin::HumanEntries(base);
+  for (uint32_t i = 0; i < 40; ++i) {
+    uint32_t player = 0;
+    if (!ReadU32(base, kObjects + 4 * i, player) || !GuestReadable(base, player, 0x7A8)) continue;
+    std::array<uint16_t, kRatingWords> values{};
+    bool fits = true;
+    for (size_t w = 0; w < kRatingWords; ++w) {
+      const uint32_t v = REX_LOAD_U32(RatingAt(player, w));
+      fits = fits && v <= 0xFFFF;
+      values[w] = uint16_t(v);
+    }
+    if (fits) c.ratings.emplace_back(i, values);
+  }
 
   const uint32_t slot = REX_LOAD_U8(kLocalSlot);
   REXLOG_INFO("[c1] captured: X {} (seq {} run {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
@@ -881,6 +954,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
                     Fnv(first->archive.data(), first->archive.size()));
       }
       if (same_faceoff) {
+        AgreeRatings(base, *first);
         std::string differ;
         for (const auto& [object, bits] : first->scales) {
           g_agreed_scales[object] = bits;

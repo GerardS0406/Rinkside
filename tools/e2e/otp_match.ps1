@@ -1887,9 +1887,26 @@ try {
         $covered = @(Select-String -Path (Join-Path $Out "nhllegacy_p[34]*.log") -Pattern "a screen still covers this copy 8 s after" -ErrorAction SilentlyContinue).Count
         Verdict "no screen left open over a joiner's game" ($covered -eq 0) $(if ($covered) { "$covered time(s)" })
         Verdict "the joiners' cameras look from their own end" ($end -eq 0) $(if ($end) { "$end time(s)" })
+        # Each copy counts an intermission's 30 s itself: a joiner still catching up must show what Player1 shows.
+        $counts = foreach ($p in 1, 3, 4) {
+            , @(Select-String -Path (Join-Path $Out "nhllegacy_p$p*.log") -Pattern "^\[(\S+ \S+?)\] .*Handle_UpdateCountdown :: sCnt = (\d+)" -ErrorAction SilentlyContinue |
+                ForEach-Object { , @([datetime]$_.Matches[0].Groups[1].Value, [int]$_.Matches[0].Groups[2].Value) })
+        }
+        $apart = 0; $compared = 0
+        foreach ($joiner in $counts[1], $counts[2]) {
+            foreach ($c in $joiner) {
+                $first = $counts[0] | Where-Object { $_[0] -le $c[0] -and ($c[0] - $_[0]).TotalSeconds -lt 1.5 } | Select-Object -Last 1
+                if ($first) { $compared++; $apart = [Math]::Max($apart, [Math]::Abs($first[1] - $c[1])) }
+            }
+        }
+        if ($compared) { Verdict "the joiners' pause countdown is the players'" ($apart -le 3) "within $apart s over $compared readings" }
         if ($JoinSeat -and $JoinSeat -ne "any" -and $SecondJoiner -ne $JoinSeat) {
             Verdict "Player3 got $JoinSeat" (Blaze "player=@?Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")
         }
+    }
+    if ("$Env" -notmatch "NHL_C1_TEST_RATING") {
+        $ratings = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "our skater ratings differed" -ErrorAction SilentlyContinue)
+        Verdict "every copy had the same skater ratings at each faceoff" ($ratings.Count -eq 0) $(if ($ratings) { $ratings[0].Line })
     }
     Verdict "run completed" $ok
     Say "stopped; results in $Out"

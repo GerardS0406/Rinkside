@@ -52,6 +52,11 @@ struct Checkpoint {
   // the lineups; 0 when not given. While the players wait at a faceoff several records in a row can
   // carry one sequence byte and the same flags (run t1b: 4).
   uint32_t run_x = 0;
+  // Each skater's ratings (speed, shooting, ...: kRatingWords words of his object), as {object
+  // index, values}, behind the tag "ATR1" at the end. The archive does not hold them, the game
+  // rewrites them mid-match from each copy's own tables (a player leaving), and one that differs
+  // splits the copies a few ticks into the next play (run w4 2026-12-21).
+  std::vector<std::pair<uint32_t, std::array<uint16_t, 32>>> ratings;
 };
 
 std::vector<uint8_t> Serialize(const Checkpoint& c);

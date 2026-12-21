@@ -239,6 +239,12 @@ chooser, the rewritten row labels).
 | u4 | every position taken | PASS: refused |
 | w1 | late second joiner at H:LW | PASS, but his camera looked from the other team's end: fixed below |
 | x1-x2 | test penalties on the joiners' team (`NHL_3V3_TEST_PENALTIES=0:1;0:12;1:1`, `NHL_3V3_TEST_EVERY=2300`) | x1: a LW joining on a penalty kill waited for the whistle; x2: he goes straight on |
+| w2, y2 | private lobby, password typed | PASS; Coach Feedback stayed over the joiner's game (w2): fixed (y2) |
+| w3 | 3 vs 3, two joiners | PASS |
+| w4 | a starter quits after Player3 joined, then Player4 joins | out of step after the quit: fixed below |
+| w4f | the quit again, per-tick digests | PASS: 7685 ticks identical |
+| w6 | Join pressed with the game closed | PASS |
+| r1 | one rating changed on one copy | PASS: put right at the faceoff, 0 ticks differ |
 
 ### A joiner on the ice, and his view
 
@@ -259,6 +265,25 @@ chooser, the rewritten row labels).
   own state, since Blaze can clear `RSJOIN` in the same instant as the hand-over (run w2: never closed).
 - **Countdown.** "Catching up" shows the replay left at the measured speed; it only ever goes down
   (`observer_session.cpp` `NoteBehind`). It can be a few seconds off when the replay changes speed.
+
+- **Pause countdown.** Each copy counts an intermission's 30 s from the moment its own sim opens the
+  overlay, so a joiner still catching up showed 30 beside the others' 21 (run w4p). An overlay that opens
+  late counts from the relay's clock (`overlay_clock.cpp`, `sub_829EC9B8`).
+
+### A player leaves after someone joined
+
+The drop handler (`sub_831423E0`) gives the leaver's skater his roster ratings back (`sub_83325438`: speed,
+shooting, ... at object `+0x4D8`) and finds him by the leaver's record in the copy's own user table
+(`0x83C172E0`, lookup `sub_8313DFB8` by team and lineup slot). A join never reaches that table. A joiner's
+own record there says team 0, slot 0, so when the home centre left, the joiner's copy changed skater 0
+instead of the centre: 1 ulp apart 9 ticks into the next play, again after every rewind, until the match
+ended (run w4). When a joiner left, no copy had a record and all of them gave the team's skater 0 a
+non-existent created player's ratings. `midjoin_leave.cpp` answers the lookup from the lineup, the same on
+every copy, once anyone has joined.
+
+As a net for anything alike, the faceoff checkpoint also carries every skater's ratings (tag `ATR1`): a copy
+whose own differ takes the first copy's and warns "our skater ratings differed". Rig fault:
+`NHL_C1_TEST_RATING=<object>@<profile name>` (run r1).
 
 The rig checks these on every run: "no human sat on the bench while a CPU played" (10 s of play off the
 ice, out of the box), "the joiners' cameras look from their own end", "countdown never went up".
