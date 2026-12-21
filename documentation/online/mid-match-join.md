@@ -321,6 +321,34 @@ the earlier joiners in its lineup. With the starter of a side gone and a joiner 
 empty and ended the match for itself (run a4). Until its checkpoint is loaded the count no longer ends the match
 (`midjoin_leave.cpp`, `sub_8313ABE8`).
 
+**The leaver's skater, for those who join later** (runs cx1, k4). The drop handler also writes default ratings
+over the leaver's roster entry in both team tables (`sub_83149270`) before it reads them again. A copy that
+joined later rebuilt the leaver's own player and never took that step, so the two moved apart at that skater's
+next collision. The checkpoint names those skaters (tag `LFT1`) and the joining copy repeats the game's step for
+each (`midjoin_pro.cpp` `Leave`). A joiner's first restore also used its own height scales instead of the
+checkpoint's, which put a changed skater 0.2 off his faceoff spot; `TakeRatings` now takes both.
+
+### Leaving and coming back
+
+A player may leave (or crash) and join the same match again, any number of times, in any position.
+
+- **His earlier self.** Blaze replays a match's past to a newcomer's copy: who was in the lobby and who left. A
+  returning player's copy was told that he himself had left, and closed the connection ("lost connection", then a
+  black screen). In that replay his earlier self now has another id and name (`state/observers.rs`, `Earlier`).
+- **Slots.** The game only ever adds player slots, 12 in all. The relay gives a joiner a slot nobody has had while
+  there is one, else a leaver's, three seconds or more after he left (`promotion.rs` `free_slot`). Every copy
+  reopens it on the same record (`midjoin.cpp` `ReopenSlot`), and `SlotRules` lets a slot in again after 30 frames
+  without it. A newcomer to a match whose last slot is taken watches as index 12 (`observer_alias.cpp`).
+- **Tokens.** The relay used to refuse a joiner who had left by name for the rest of the match. It now refuses only
+  the tokens issued before he left.
+- **Joiners are players** for chat, votes to kick and forfeit, reports and XP, and a match goes on while any of
+  them plays, also when everyone who started it has left (`state/games.rs`).
+- **Too early.** A join pressed while the menus are still coming up after the last match waits for them
+  (`midjoin::MenusReady`): the game queued it behind its own change of screen and never ran it (run cx1).
+
+The Blaze side has its own harness, which plays a 12-player lobby through this in seconds:
+`rinkside-blaze-harness midmatch --blaze <rinkside-blaze.exe>`. On the rig: `otp_match.ps1 -Churn`.
+
 ### Random numbers
 
 Every A tick of an online match starts the main RNG from the match's port and the A ticks counted since

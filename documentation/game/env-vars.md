@@ -283,6 +283,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_ROSTER_UPGRADE_DUMP` | `<folder>`: the boot roster upgrade writes `current.db`, `<save>.old.db`, `<save>.upgraded.db`, and each Load Roster `loaded.db` (tools/content/verify_roster_upgrade.py reads them) | `offline/rosters/save_migration.cpp` |
 | `NHL_SESSION_TRACE` | `1`: log Team Play's session view rows and the settings adaptor | `online/client/lobby/session_settings.cpp` |
 | `NHL_SESSION_SETTINGS` | `0` turns off the session-settings changes (Ejections row, Club Rules default) | `online/client/lobby/session_settings.cpp` |
+| `NHL_TEST_WHISTLE` | Rig only: `<n>` blows the whistle in live play each time the clock reaches a multiple of n seconds, the same tick on every copy (`otp_match.ps1 -Churn` sets 45), so joiners get a faceoff soon | `shared/diagnostics/test_events.cpp` |
+| `NHL_TEST_SLOTS`, `NHL_DEDICATED_TEST_SLOTS` | Rig only, set both (the games', the relay's): a match has this many player slots instead of 12, so a few joins reach the reuse of a leaver's slot | `online/client/spectating/midjoin.cpp`, `online/rust/crates/relay/src/dedicated/promotion.rs` |
 | `NHL_TEST_SKATERS` | `3` (rigs): a session this copy creates is 3 on 3 | `online/client/lobby/session_settings.cpp` |
 
 ## Audio and voice
