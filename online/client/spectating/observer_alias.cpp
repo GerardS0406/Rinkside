@@ -119,7 +119,10 @@ extern "C" REX_FUNC(sub_831423E0) {
 
 // Flag test (r3 flag block, r4 slot, r5 mask): true if the slot's flags carry the mask.
 extern "C" REX_FUNC(sub_8360C910) {
-  if (nhl::observer::On() && ctx.r4.u32 == REX_LOAD_U8(kLocalSlot) && ctx.r3.u32 == REX_LOAD_U32(kNis) + 0x14 &&
+  // Not for one who took a position: his Resume is his own (run rp1: the page waited for everyone's, so it
+  // never closed and START opened no menu again).
+  if (nhl::observer::On() && !nhl::midjoin::Playing() && ctx.r4.u32 == REX_LOAD_U8(kLocalSlot) &&
+      ctx.r3.u32 == REX_LOAD_U32(kNis) + 0x14 &&
       std::binary_search(kOwnFlagTests.begin(), kOwnFlagTests.end(), uint32_t(ctx.lr))) {
     // The FE leaves an intermission or a pause (sub-state 3) only once its own entry shows 0x4
     // and then every valid one does (sub_829EF0F8: 0x829EF1CC, 0x829EF1FC, then game+0x30 = the
