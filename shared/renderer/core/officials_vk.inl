@@ -55,7 +55,7 @@ struct NhlVkCommandProcessor::Officials {
     std::fill(history.begin(), history.end(), Sample{});
     crew = {};
     boxed = 0;
-    sampled = play_key = 0;
+    sampled = play_key = pending_seek = 0;
     playback = false;
     for (auto& row : recorded) row.key = 0;
     run.clear();
@@ -539,24 +539,41 @@ struct NhlVkCommandProcessor::Officials {
   uint32_t newest = 0;
   bool playback = false;
 
-  uint32_t decoded(uint32_t cursor) const {
-    const uint32_t bucket = word(cursor), index = word(cursor + 4);
-    return bucket && index < 8 ? word(bucket + index * 228 + 240) : 0;
-  }
+  uint32_t pending_seek = 0;
 
   bool timeline(Scene& s) {
     const uint32_t module = word(0x83C31E9C);
     if (!module) return false;
     const uint32_t key = word(module + 0x43D8);
-    const bool was_replaying = playback;
-    playback = (word(module + 0x43DC) >> 24) == 1;
     if (!key) return false;
-    const uint32_t shown = decoded(0x83BE37A4);
-    // The pause menu can scrub without setting the broadcast replay flag.
-    playback |= (shown && shown + 6 < key) || (was_replaying && key == newest);
-    // During a seek the guest can replace both cursors between reads.
-    // Keep the last decoded formation until the cursor is valid again.
-    if (playback && !shown && play_key) return true;
+    // Read t and the two bucket/index pairs together. ReplayHeap walks
+    // intermediate buckets even on a paused frame. During that walk A
+    // can point to a different play and B to the end of the recording.
+    uint32_t cursor[16]{};
+    if (!read(0x83BE3778, cursor, sizeof(cursor))) return playback && play_key;
+    auto decoded = [&](int slot) {
+      const uint32_t bucket = _byteswap_ulong(cursor[slot]);
+      const uint32_t index = _byteswap_ulong(cursor[slot + 1]);
+      return bucket && index < 8 ? word(bucket + index * 228 + 240) : 0u;
+    };
+    const uint32_t a = decoded(11), b = decoded(14);
+    const float fraction = number(cursor[0]);
+    const bool pair = a && b == a + 1 && fraction >= 0 && fraction <= 1;
+    const bool replay_flag = (word(module + 0x43DC) >> 24) == 1;
+    // Paused Instant Replay can leave the broadcast replay flag clear.
+    playback = replay_flag || (pair && a + 6 < key) || (playback && key == newest);
+    if (playback) {
+      if (!pair) return play_key != 0;
+      // Fast scrubbing advances about 1.5 keys per frame at 60 Hz.
+      // Confirm a large seek on the next coherent pair. A single stray
+      // read must not teleport a linesman to another point in the clip.
+      auto close = [](uint32_t x, uint32_t y) { return std::max(x, y) - std::min(x, y) <= 8; };
+      if (play_key && !close(a, play_key) && !(pending_seek && close(a, pending_seek))) {
+        pending_seek = a;
+        return true;
+      }
+    }
+    pending_seek = 0;
     if (!playback) {
       s.tick = key;
       if (!scene(s)) return false;
@@ -567,11 +584,9 @@ struct NhlVkCommandProcessor::Officials {
       }
     }
     if (!newest) return false;
-    const uint32_t a = shown, b = decoded(0x83BE37B0);
-    const float fraction = std::bit_cast<float>(word(0x83BE3778));
     const auto& first = history[a % kHistory];
     const auto& next = history[b % kHistory];
-    const bool known = a && first.key == a;
+    const bool known = pair && first.key == a;
     play_fraction = 0;
     if (playback && !known) {
       // Cuts sometimes skip a few recorded keys. Hold the closest pose
@@ -595,8 +610,8 @@ struct NhlVkCommandProcessor::Officials {
     }
     play_key = known ? a : newest;
     display = known ? first.formation : static_cast<const officials::Formation&>(crew);
-    if (known && b == a + 1 && next.key == b && fraction >= 0 && fraction <= 1 &&
-        display.at_dot == next.formation.at_dot && display.dropper == next.formation.dropper) {
+    if (known && next.key == b && display.at_dot == next.formation.at_dot &&
+        display.dropper == next.formation.dropper) {
       play_fraction = fraction;
       for (int i = 0; i < 4; ++i) {
         auto& p = display.skaters[i];
