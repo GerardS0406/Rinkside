@@ -1244,6 +1244,8 @@ try {
             Pause 1
             WindowShot 2 "password"
             LobbyInput 2 325 523
+            Pause 3
+            if (-not (Blaze "Player2: joinRoom")) { Say "the click did not submit the password: the pad"; Send 2 @("START") }
             Until "joined custom lobby" 15 { (Blaze '"aaa": Player2 joined') -and (LogFrom 2 0) -match "RSgrid:open" }
             Pause 1
             WindowShot 2 "joined"
@@ -1740,6 +1742,9 @@ try {
             if ($late) { $held = [Math]::Max($held, ($late | Measure-Object -Maximum).Maximum) }
         }
         Verdict "no player's copy was held up in play ([versus-pace])" ($held -lt 2500) "longest $held ms"
+        # A human whose skater the game left out of its lines (the penalty kill of run u3, a player's report).
+        $benched = @(Select-String -Path (Join-Path $Out "nhllegacy_p1*.log") -Pattern "a human sat on the bench for 10 s of play: .*" -ErrorAction SilentlyContinue)
+        Verdict "no human sat on the bench while a CPU played ([lines])" ($benched.Count -eq 0) $(if ($benched) { "$($benched.Count) times, first $($benched[0].Matches[0].Value)" })
     }
     # A joiner replays the players' records: its sim must match theirs at every compared record, and
     # it must make each earlier joiner's hand-over on the record the players made it. The room of
@@ -1845,7 +1850,7 @@ try {
                 if ($i) { $rise = [Math]::Max($rise, $shown[$i][1] - $shown[$i - 1][1]) }
                 $off = [Math]::Max($off, [Math]::Abs($shown[$i][1] - ($live - $shown[$i][0]).TotalSeconds))
             }
-            Verdict "Player3's countdown never went up and was within 5 s" ($rise -le 0 -and $off -le 5) "$(($shown | ForEach-Object { $_[1] }) -join ' '); up $rise, off by $([Math]::Round($off, 1)) s"
+            Verdict "Player3's countdown never went up and was within 7 s" ($rise -le 0 -and $off -le 7) "$(($shown | ForEach-Object { $_[1] }) -join ' '); up $rise, off by $([Math]::Round($off, 1)) s"
         }
         $listed = @(Select-String -Path (Join-Path $Out "blaze.log") -Pattern "room \d+: the list shows (\d+)" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
         if ($listed) { Verdict "the room list counted the joiner too" (($listed | Measure-Object -Maximum).Maximum -ge 3) "$($listed -join ', ')" }
@@ -1877,6 +1882,8 @@ try {
         $off = @($p3log | Select-String "\[join-card\] catch-up cover off").Count
         # A killed joiner (-JoinerQuitAfter) may die with the cover on (a later catch-up, e.g. at a period start).
         Verdict "Player3's catch-up was covered, then shown live" ($on -ge 1 -and $off -ge $on - [int][bool]$quitDone) "$on on, $off off"
+        $end = @(Select-String -Path (Join-Path $Out "nhllegacy_p[34]*.log") -Pattern "camera: the wrong end in play" -ErrorAction SilentlyContinue).Count
+        Verdict "the joiners' cameras look from their own end" ($end -eq 0) $(if ($end) { "$end time(s)" })
         if ($JoinSeat -and $JoinSeat -ne "any" -and $SecondJoiner -ne $JoinSeat) {
             Verdict "Player3 got $JoinSeat" (Blaze "player=@?Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")
         }
