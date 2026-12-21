@@ -516,8 +516,11 @@ that advances on each swap, so it bypasses the cap and fast guest clock.
 The Mac render thread calls the original D3D completion check. If the GPU
 is still busy after 50 microseconds of polling, the thread sleeps for
 100 microseconds between checks. This follows the PC wait policy and saves
-CPU time in long waits. A successful check returns immediately. This does
-not change the simulation clock, controller input or frame cap.
+CPU time in long waits. A successful check returns immediately.
+When a fence is still pending, the render thread checks for an SDK
+stop request. This lets it exit during shutdown even if the GPU has
+already stopped advancing the fence. The simulation clock, controller
+input and frame cap remain unchanged.
 
 To compare against continuous polling, run the same offline Play Now
 matchup with `NHL_GPU_POLL_SLEEP=0` and again with the variable unset.

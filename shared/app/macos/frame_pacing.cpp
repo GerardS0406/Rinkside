@@ -6,6 +6,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include <rex/hook.h>
+#include <rex/kernel/object/kernel_thread.h>
 #include <rex/logging.h>
 #include "shared/app/macos/frame_trace.h"
 
@@ -100,6 +101,10 @@ REX_HOOK_RAW(sub_827E2BC8) {
     waiting_since = {};
     return;
   }
+  // During shutdown the GPU may stop advancing the fence. Let the SDK
+  // unwind this guest thread here instead of forcing an asynchronous
+  // stop inside the recompiled swap loop after the shutdown timeout.
+  rex::kernel::KernelThread::CheckStop();
   static const bool sleep_on = [] {
     const char* value = std::getenv("NHL_GPU_POLL_SLEEP");
     return !value || *value != '0';
