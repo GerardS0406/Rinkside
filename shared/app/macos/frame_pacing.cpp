@@ -127,3 +127,13 @@ REX_HOOK_RAW(sub_825C1238) {
       pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
   __imp__sub_825C1238(ctx, base);
 }
+
+// The render thread can also poll a guest job whose producer has exited.
+// Check at the loop boundary, without changing the guest clock or result.
+REX_EXTERN(__imp__sub_826FE828);
+REX_HOOK_RAW(sub_826FE828) {
+  if (rex::kernel::KernelThread::IsStopPending()) {
+    rex::kernel::KernelThread::CheckStop();
+  }
+  __imp__sub_826FE828(ctx, base);
+}

@@ -519,8 +519,9 @@ is still busy after 50 microseconds of polling, the thread sleeps for
 CPU time in long waits. A successful check returns immediately.
 When a fence is still pending, the render thread checks for an SDK
 stop request. This lets it exit during shutdown even if the GPU has
-already stopped advancing the fence. The simulation clock, controller
-input and frame cap remain unchanged.
+already stopped advancing the fence. The guest job poll also checks for a
+stop request in case the worker producing a render job has already exited.
+The simulation clock, controller input and frame cap remain unchanged.
 
 To compare against continuous polling, run the same offline Play Now
 matchup with `NHL_GPU_POLL_SLEEP=0` and again with the variable unset.
