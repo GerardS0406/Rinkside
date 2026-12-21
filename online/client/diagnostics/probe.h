@@ -3,6 +3,7 @@
 // confirmed tick, and a stats upload at match end. Off: every hook only calls through.
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 struct PPCContext;
@@ -46,6 +47,7 @@ struct LastPop {
   int seq = -1;
   uint32_t left = 0, pops = 0;
   uint32_t run = 0;  // this record's place among the records in a row with its sequence byte (1: the first)
+  std::array<uint8_t, 8> trail{};  // the sequence bytes of the last records popped, this one's last
   uint64_t hash = 0;
   uint8_t bytes[0xFC] = {};  // the record, with NHL_PROBE_INPUT_TRACE only
 };

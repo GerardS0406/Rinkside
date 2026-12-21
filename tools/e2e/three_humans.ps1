@@ -861,7 +861,7 @@ try {
             $file = Join-Path $Out "digest_p1_p$n.txt"
             # Queue removals can differ during SYNCHING. Align only when the
             # opening checkpoints identify the same faceoff and wire record.
-            $pattern = '\[c1\] captured: X (\d+) \(seq (\d+)\).* ordinal (\d+) '
+            $pattern = '\[c1\] captured: X (\d+) \(seq (\d+)[^)]*\).* ordinal (\d+) '
             $a = Get-Content (Join-Path $Out 'nhllegacy_p1.log') | Select-String $pattern | Select-Object -First 1
             $b = Get-Content (Join-Path $Out "nhllegacy_p$n.log") | Select-String $pattern | Select-Object -First 1
             $offset = 0

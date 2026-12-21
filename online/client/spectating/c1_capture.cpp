@@ -752,12 +752,24 @@ extern "C" REX_FUNC(sub_8331E8A8) {
     g_x = nhl::probe::StreamIndex();
     g_at_x = g_last;
     g_seq_x = 0;
-    g_run_x = nhl::probe::LastPopped().run;
+    g_run_x = 0;
     const uint32_t ocuq = REX_LOAD_U32(kOcuq);
     const uint32_t inner = ocuq ? REX_LOAD_U32(ocuq + 0xC) : 0;
     if (inner) {
       const uint32_t read = REX_LOAD_U32(REX_LOAD_U32(inner + 8));
-      if (read != REX_LOAD_U32(inner + 0x18)) g_seq_x = REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 2);
+      if (read != REX_LOAD_U32(inner + 0x18)) {
+        g_seq_x = REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 2);
+        // X is the queue's head. The last pop was X's own only when it left frames in the record;
+        // otherwise it was the record before, whose place is not X's (runs w4h, q1 and h3
+        // 2026-12-21: the joiner started a record off and his copy parted from the players').
+        const auto pop = nhl::probe::LastPopped();
+        g_run_x = pop.seq != g_seq_x ? 1 : pop.left == 1 ? pop.run + 1 : pop.run;
+        // The rig compares this with the joiner's own trail (tools/e2e/otp_match.ps1).
+        std::string trail;
+        for (size_t i = pop.left == 1 ? 1 : 0; i < pop.trail.size(); ++i) trail += fmt::format(" {}", pop.trail[i]);
+        if (pop.left == 1) trail += fmt::format(" {}", g_seq_x);
+        REXLOG_INFO("[c1] X {} is place {}, records up to it:{}", g_x, g_run_x, trail);
+      }
     }
     if (const uint16_t port = nhl::observer::RelayPort(); port && g_agree) StartPreConnect(port);
   }

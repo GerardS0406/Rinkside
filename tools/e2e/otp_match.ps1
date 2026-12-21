@@ -1908,6 +1908,13 @@ try {
         $ratings = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "our skater ratings differed" -ErrorAction SilentlyContinue)
         Verdict "every copy had the same skater ratings at each faceoff" ($ratings.Count -eq 0) $(if ($ratings) { $ratings[0].Line })
     }
+    # A joiner a record off plays on until a CPU skater reacts to an input a tick late: caught here at once.
+    $players = @{}
+    Select-String -Path (Join-Path $Out "nhllegacy_p[12]*.log") -Pattern "\[c1\] X (\d+) is place \d+, records up to it:(.*)" -ErrorAction SilentlyContinue |
+        ForEach-Object { $players[$_.Matches[0].Groups[1].Value] = $_.Matches[0].Groups[2].Value.Trim() }
+    $starts = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[join\] X (\d+), records up to it:(.*)" -ErrorAction SilentlyContinue)
+    $off = @($starts | Where-Object { $players[$_.Matches[0].Groups[1].Value] -ne $_.Matches[0].Groups[2].Value.Trim() })
+    if ($starts) { Verdict "every joiner started on the players' record X" ($off.Count -eq 0) $(if ($off) { "$($off[0].Line) / players:$($players[$off[0].Matches[0].Groups[1].Value])" } else { "$($starts.Count) join(s)" }) }
     # Two players' copies may still differ by a few ticks when they first agree, at the opening faceoff.
     $opening = Select-String -Path (Join-Path $Out "nhllegacy_p1.log") -Pattern "captured: X (\d+) " -ErrorAction SilentlyContinue | Select-Object -First 1
     $random = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "our random tick count" -ErrorAction SilentlyContinue |

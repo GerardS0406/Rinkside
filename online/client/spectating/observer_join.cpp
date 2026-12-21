@@ -76,6 +76,7 @@ Step g_step = Step::kPreGame;  // the feeder's thread
 bool g_join_restore = false;   // sim thread: inside the restore that loads the join's checkpoint
 uint32_t g_n_first = 0;        // relay tick of the match's first record
 uint32_t g_run = 0, g_run_n = 0, g_run_seq = ~0u;  // the place among the records in a row with one sequence byte
+std::array<uint8_t, 8> g_trail{};  // the last records' sequence bytes, this one's last
 uint32_t g_hold_logged = 0;
 std::optional<nhl::c1::Checkpoint> g_c1;
 std::atomic<bool> g_entry_pending{false}, g_force_pending{false}, g_restore_pending{false};
@@ -248,6 +249,8 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
     g_run = sequence == g_run_seq ? g_run + 1 : 1;
     g_run_seq = sequence;
     g_run_n = n;
+    std::copy(g_trail.begin() + 1, g_trail.end(), g_trail.begin());
+    g_trail.back() = uint8_t(sequence);
   }
   if (g_step == Step::kPreGame) {
     // The pre-game runs until this copy's own front end is ready (1583 records in run live-j1),
@@ -305,6 +308,9 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
   g_window.clear();
   REXLOG_INFO("[join] X at relay tick {} (record {} by the tick, the players' {}): sequence {}, place {} (the players' {})", n, at, g_c1->x,
               g_c1->seq_x, g_run, g_c1->run_x);
+  std::string trail;
+  for (const uint8_t s : g_trail) trail += fmt::format(" {}", s);
+  REXLOG_INFO("[join] X {}, records up to it:{}", g_c1->x, trail);
   g_step = Step::kAtX;
   g_entry_pending = true;
   return JoinAct::kPush;

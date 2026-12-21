@@ -17,9 +17,7 @@
 // has to run it (a game release; mixed versions part). NHL_DET_SIMRNG=0 turns it off.
 //
 // A copy that joins mid-match counts its own loading and none of the match it skipped, so the
-// faceoff checkpoint carries the count (SimRngNow / SimRngTake). Until 2026-12-21 it did not: a
-// joiner's seeds were never the players', and the first goalie or CPU skater who drew from this
-// generator put his copy out of step (rig runs w4h and q1, 2 joins in about 35).
+// faceoff checkpoint carries the count (SimRngNow / SimRngTake).
 
 #include <atomic>
 #include <cstdint>
