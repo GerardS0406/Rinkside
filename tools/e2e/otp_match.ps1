@@ -1908,6 +1908,11 @@ try {
         $ratings = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "our skater ratings differed" -ErrorAction SilentlyContinue)
         Verdict "every copy had the same skater ratings at each faceoff" ($ratings.Count -eq 0) $(if ($ratings) { $ratings[0].Line })
     }
+    # Two players' copies may still differ by a few ticks when they first agree, at the opening faceoff.
+    $opening = Select-String -Path (Join-Path $Out "nhllegacy_p1.log") -Pattern "captured: X (\d+) " -ErrorAction SilentlyContinue | Select-Object -First 1
+    $random = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "our random tick count" -ErrorAction SilentlyContinue |
+        Where-Object { -not $opening -or $_.Line -notmatch "checkpoint X $($opening.Matches[0].Groups[1].Value):" })
+    Verdict "every copy drew the same random numbers at each faceoff" ($random.Count -eq 0) $(if ($random) { $random[0].Line })
     Verdict "run completed" $ok
     Say "stopped; results in $Out"
     $pass = @($verdicts | Where-Object { $_ -like "FAIL*" }).Count -eq 0

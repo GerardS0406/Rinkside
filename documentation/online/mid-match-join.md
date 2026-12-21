@@ -291,6 +291,25 @@ longer in its game ("ParallelSync 0 timed out"). Blaze (Rust) now keeps such a l
 the newcomer's game has loaded (`observer_loaded`, from the relay through the node; `Ticket::player_left` and
 `observers::loaded` in `state/observers.rs`).
 
+### Random numbers
+
+Every A tick of an online match starts the main RNG from the match's port and the A ticks counted since
+StartMatch (`online/client/netplay/sim_rng.cpp`). A joiner counted its own loading and none of the match it had
+skipped (3 where the players had 103), so its seeds were never theirs. Little of the sim draws from that
+generator, so most joins stayed in step; when a goalie or a CPU skater did, the joiner's copy parted (runs w4h
+and q1: 230 and 305 ticks after the faceoff, first a goalie, then an away winger). The checkpoint now carries the
+count and the generator's words (tag `RNG1`), taken by joiners, spectators and players alike. Two players'
+copies differed too (100 and 103) until the opening faceoff.
+
+### Freezes and crashes while a joiner loads
+
+- The loading movie closes as the joined match starts. Its decode thread could be asleep on a picture buffer a
+  lost decode job never gave back; the render thread waited for it for ever, the sim crawled at 7 ticks a second
+  and the joiner lost the server (run n3). `shared/media/movie_shutdown.cpp` ends both waits after a second.
+  Rig: `NHL_TEST_MOVIE_STUCK=1` treats every closing movie that way (runs q1, e1, e2).
+- One AI object held floats in place of its pointers at a match load (run m1, twice in production):
+  `shared/runtime/ai_tuning_guard.cpp` logs its words and skips it. What overwrites it is not known.
+
 The rig checks these on every run: "no human sat on the bench while a CPU played" (10 s of play off the
 ice, out of the box), "the joiners' cameras look from their own end", "countdown never went up".
 

@@ -457,6 +457,7 @@ constexpr char kScalesTag[4] = {'H', 'G', 'T', '1'};
 constexpr char kHumansTag[4] = {'L', 'U', 'P', '1'};
 constexpr char kRunTag[4] = {'R', 'U', 'N', '1'};
 constexpr char kRatingsTag[4] = {'A', 'T', 'R', '1'};
+constexpr char kRngTag[4] = {'R', 'N', 'G', '1'};
 
 // A player object's ratings: 29 words at +0x4D8 and 3 at +0x79C, all that sub_83325438 loads.
 constexpr size_t kRatingWords = std::tuple_size_v<decltype(nhl::c1::Checkpoint::ratings)::value_type::second_type>;
@@ -576,6 +577,9 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     Put32(out, object);
     for (const uint16_t v : values) out.insert(out.end(), {uint8_t(v), uint8_t(v >> 8)});
   }
+  out.insert(out.end(), kRngTag, kRngTag + 4);
+  Put32(out, c.rng.ticks);
+  for (const uint32_t word : c.rng.words) Put32(out, word);
   return out;
 }
 
@@ -645,7 +649,22 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
     }
     if (!r.ok) c.ratings.clear();
   }
+  if (r.ok && r.at + 32 <= bytes.size() && std::memcmp(bytes.data() + r.at, kRngTag, 4) == 0) {
+    r.at += 4;
+    c.rng.ticks = r.U32();
+    for (uint32_t& word : c.rng.words) word = r.U32();
+  }
   return c;
+}
+
+void AgreeRng(uint8_t* base, const Checkpoint& first, bool joining) {
+  const uint32_t own = nhl::det::SimRngNow(base).ticks;
+  nhl::det::SimRngTake(base, first.rng);
+  if (joining)
+    REXLOG_INFO("[join] random numbers go on from the players' tick {} (ours was {})", first.rng.ticks, own);
+  else if (first.rng.ticks && own != first.rng.ticks)
+    REXLOG_WARN("[c1] checkpoint X {}: our random tick count {} differed from the first copy's {}, using its", first.x,
+                own, first.rng.ticks);
 }
 
 void OnSkipCheck(PPCContext& ctx, uint8_t* base) {
@@ -784,6 +803,7 @@ void SpectatorAgree(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t archi
   for (const auto& [object, bits] : first->scales)
     if (object < 40) g_agreed_scales[object] = bits;
   AgreeRatings(base, *first);
+  nhl::c1::AgreeRng(base, *first, false);
   // A joiner seated while this copy caught up (its entry replayed with this copy's own join
   // announced) has no lineup entry here: it gets it now, with the players' controller for it.
   for (const uint8_t slot : nhl::midjoin::RepeatHandOvers(ctx, base, first->humans)) {
@@ -912,6 +932,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     }
     if (fits) c.ratings.emplace_back(i, values);
   }
+  c.rng = nhl::det::SimRngNow(base);
 
   const uint32_t slot = REX_LOAD_U8(kLocalSlot);
   REXLOG_INFO("[c1] captured: X {} (seq {} run {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
@@ -955,6 +976,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
       }
       if (same_faceoff) {
         AgreeRatings(base, *first);
+        nhl::c1::AgreeRng(base, *first, false);
         std::string differ;
         for (const auto& [object, bits] : first->scales) {
           g_agreed_scales[object] = bits;

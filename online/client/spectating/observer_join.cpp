@@ -215,6 +215,7 @@ void Load(uint8_t* base, uint32_t mgr) {
         break;
       }
   }
+  nhl::c1::AgreeRng(base, c, true);
   const uint32_t own_r = nhl::probe::StreamIndex();
   REXLOG_INFO("[join] R: checkpoint X {} R {} loaded ({} archive bytes, {} of {} controllers); here X {} R {} "
               "({} records apart, the players' {})",

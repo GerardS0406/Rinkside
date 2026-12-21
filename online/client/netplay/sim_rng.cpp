@@ -15,15 +15,23 @@
 // Here the seed is the match's relay port mixed with the number of A ticks since the netcode's
 // StartMatch (sub_8313E798), which every copy reaches at the same record. Every copy of a match
 // has to run it (a game release; mixed versions part). NHL_DET_SIMRNG=0 turns it off.
+//
+// A copy that joins mid-match counts its own loading and none of the match it skipped, so the
+// faceoff checkpoint carries the count (SimRngNow / SimRngTake). Until 2026-12-21 it did not: a
+// joiner's seeds were never the players', and the first goalie or CPU skater who drew from this
+// generator put his copy out of step (rig runs w4h and q1, 2 joins in about 35).
 
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
+#include <rex/hook.h>
 #include <rex/logging.h>
+#include <rex/types.h>
 
 #include "online/client/netplay/netplay.h"
+#include "online/client/netplay/sim_pass.h"
 #include "online/client/spectating/observer.h"
 
 namespace {
@@ -48,9 +56,25 @@ uint32_t Mix(uint32_t x) {
   return x;
 }
 
+constexpr uint32_t kMainRng = 0x83B3A88C;
+
 }  // namespace
 
 namespace nhl::det {
+
+SimRngState SimRngNow(const uint8_t* base) {
+  SimRngState state;
+  if (!g_on || !g_armed.load(std::memory_order_acquire)) return state;
+  state.ticks = g_ticks;
+  for (uint32_t i = 0; i < state.words.size(); ++i) state.words[i] = REX_LOAD_U32(kMainRng + 4 * i);
+  return state;
+}
+
+void SimRngTake(uint8_t* base, const SimRngState& state) {
+  if (!g_on || !state.ticks) return;
+  g_ticks = state.ticks;
+  for (uint32_t i = 0; i < state.words.size(); ++i) REX_STORE_U32(kMainRng + 4 * i, state.words[i]);
+}
 
 // StartMatch (online/client/spectating/observer.cpp's hook of sub_8313E798), on every copy.
 void SimRngStartMatch() {

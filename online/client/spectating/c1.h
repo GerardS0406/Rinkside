@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "online/client/netplay/sim_pass.h"
+
 struct PPCContext;
 
 namespace nhl::c1 {
@@ -57,7 +59,12 @@ struct Checkpoint {
   // rewrites them mid-match from each copy's own tables (a player leaving), and one that differs
   // splits the copies a few ticks into the next play (run w4 2026-12-21).
   std::vector<std::pair<uint32_t, std::array<uint16_t, 32>>> ratings;
+  // The main RNG at R, behind the tag "RNG1" at the end (online/client/netplay/sim_rng.cpp).
+  nhl::det::SimRngState rng;
 };
+
+// This copy's main RNG becomes the checkpoint's. A difference is reported, except when joining.
+void AgreeRng(uint8_t* base, const Checkpoint& first, bool joining);
 
 std::vector<uint8_t> Serialize(const Checkpoint& c);
 std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes);
