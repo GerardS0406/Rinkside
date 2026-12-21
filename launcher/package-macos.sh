@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 game=${1:?Game bundle}
 programs=${2:?Directory containing the native programs}
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-[[ $(uname -sm) == 'Darwin arm64' ]]
+[[ $(uname -sm) == 'Darwin arm64' ]] || exit 1
 codesign --verify --deep --strict "$game"
 version=$(plutil -extract CFBundleShortVersionString raw "$game/Contents/Info.plist")
 grep -Fxq "version = \"$version\"" macos/payload/manifest.toml || { echo "Game version mismatch" >&2; exit 1; }

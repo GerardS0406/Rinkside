@@ -43,3 +43,5 @@ jobs:
           bash tools/release/macos/sparkle.sh
           (cd launcher && cargo +stable build --locked -p rinkside -p nhl-legacy-builder)
           bash tools/e2e/macos_release.sh launcher/target/debug
+      - name: Test input and release guards without a network client
+        run: bash tools/e2e/macos_release_guards.sh

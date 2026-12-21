@@ -22,7 +22,8 @@ url = ('https://updates.invalid' if test else
 if test:
     launcher['CFBundleIdentifier'] += '.fixture'
 launcher.update(SUFeedURL=url + '/rinkside-macos.xml', SUPublicEDKey=pub,
-                SURequireSignedFeed=True, SUVerifyUpdateBeforeExtraction=True,
+                SURequireSignedFeed=True, SURequireFeedBundleIdentifier=True,
+                SUVerifyUpdateBeforeExtraction=True, SUSignedFeedFailureExpirationInterval=0,
                 SUAllowsPackageUpdates=False, SUEnableAutomaticChecks=False,
                 SUAutomaticallyUpdate=False)
 info.write_bytes(plistlib.dumps(launcher, sort_keys=False))

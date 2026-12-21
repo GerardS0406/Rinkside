@@ -22,6 +22,9 @@ Windows and Linux binary updaters to preserve the local signature.
 When built with Sparkle, the Mac launcher checks a signed appcast for a
 complete replacement bundle. See [offline checks](macos.md#fork-checks).
 Ordinary local builds have no appcast or Sparkle dependency.
+See the [Mac handoff](macos-release.md) for protected inputs and the two
+opt-in switches. The main Release workflow publishes Windows even when
+both Mac switches are off.
 
 ## Where is ...
 

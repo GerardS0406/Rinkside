@@ -88,7 +88,7 @@ support C++23. The SDK builds its own SDL and audio dependencies.
    # Open the RinkSide Launcher.app printed by the build.
    ```
 
-   The first build generates hundreds of C++ files. Use `NHL_BUILD_JOBS=4` to
+   The first build generates hundreds of C++ files, then configures CMake again to include them. Use `NHL_BUILD_JOBS=4` to
    limit compiler parallelism. Subsequent builds reuse the SDK and generated
    sources. The app is signed locally with an ad hoc signature. Never upload
    the app, a disc image, generated sources, converter libraries or player data.
@@ -104,6 +104,7 @@ To repeat the packaging check locally in a clean checkout from the repository ro
 export RINKSIDE_SPARKLE_DIR="$PWD/out/sparkle"
 bash tools/release/macos/sparkle.sh
 (cd launcher && cargo build --locked -p rinkside -p nhl-legacy-builder)
+bash tools/e2e/macos_release_guards.sh
 bash tools/e2e/macos_release.sh "${CARGO_TARGET_DIR:-$PWD/launcher/target}/debug"
 unset RINKSIDE_SPARKLE_DIR
 ```
@@ -113,7 +114,7 @@ throwaway key and checks a signed XML feed and ZIP on disk. It verifies the
 restored bundle and rejects a key mismatch and changed bytes. The only update
 host in the fixture is `updates.invalid`. An optional second argument is an
 absolute path to a local game app to copy in place of the stand-in. Never
-supply private inputs to pull request jobs.
+supply private inputs to pull request jobs. See the [Mac release handoff](macos-release.md) for upstream setup.
 
 ## Play
 

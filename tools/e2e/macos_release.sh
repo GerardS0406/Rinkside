@@ -33,9 +33,10 @@ fi
 cp launcher/macos/Info.plist "$game/Contents/"
 codesign --force --sign - "$game"
 app=$(bash launcher/package-macos.sh "$game" "$programs")
+bash tools/release/macos/sign-bundle.sh "$app" -
 info="$app/Contents/Info.plist"
-[[ $(plutil -extract SUFeedURL raw "$info") == https://updates.invalid/rinkside-macos.xml ]]
-[[ $(plutil -extract CFBundleIdentifier raw "$info") == org.rinkside.launcher.fixture ]]
+[[ $(plutil -extract SUFeedURL raw "$info") == https://updates.invalid/rinkside-macos.xml ]] || exit 1
+[[ $(plutil -extract CFBundleIdentifier raw "$info") == org.rinkside.launcher.fixture ]] || exit 1
 if MAC_UPDATE_PRIVATE_KEY=$(openssl rand -base64 32) python3 tools/release/macos/archive.py "$app" bad 2>error; then exit 1; fi
 grep -q 'does not match' error
 MAC_UPDATE_PRIVATE_KEY="$key" python3 tools/release/macos/archive.py "$app" output
@@ -45,8 +46,10 @@ feed=rinkside-macos.xml
 signature=$(python3 - "$zip" "$feed" <<'PY'
 import os, sys, xml.etree.ElementTree as ET
 archive, feed = sys.argv[1:]
-item = ET.parse(feed).find('channel/item')
+channel = ET.parse(feed).find('channel')
+item = channel.find('item')
 ns = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
+assert channel.findtext(ns+'bundleIdentifier') == 'org.rinkside.launcher.fixture'
 assert item.findtext(ns+'version') == '123001'
 assert item.findtext(ns+'shortVersionString') == '0.99.1'
 e = item.find('enclosure')

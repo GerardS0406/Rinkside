@@ -21,7 +21,8 @@ if info['CFBundleIdentifier'] != expected:
 base = ('https://updates.invalid' if fixture else 'https://github.com/rinkside15/Rinkside/releases')
 if info['SUFeedURL'] != base + ('' if fixture else '/latest/download') + '/rinkside-macos.xml':
     raise ValueError('Unexpected feed')
-if not info['SURequireSignedFeed'] or not info['SUVerifyUpdateBeforeExtraction']:
+if not all(info[k] for k in ('SURequireSignedFeed', 'SUVerifyUpdateBeforeExtraction',
+                              'SURequireFeedBundleIdentifier')):
     raise ValueError('Missing Sparkle signature policy')
 sign = Path(os.environ['RINKSIDE_SPARKLE_DIR']) / 'bin/sign_update'
 key = os.environ.pop('MAC_UPDATE_PRIVATE_KEY').strip()
@@ -53,6 +54,7 @@ ET.register_namespace('sparkle', namespace)
 rss = ET.Element('rss', version='2.0')
 channel = ET.SubElement(rss, 'channel')
 ET.SubElement(channel, 'title').text = 'RinkSide for Apple Silicon'
+ET.SubElement(channel, f'{{{namespace}}}bundleIdentifier').text = expected
 item = ET.SubElement(channel, 'item')
 ET.SubElement(item, 'title').text = f'RinkSide {version}'
 for name, value in [('version', build), ('shortVersionString', version),
