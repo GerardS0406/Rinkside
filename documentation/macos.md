@@ -613,6 +613,15 @@ This is separate from the render thread priority described above.
 Updates entirely within the 32 texture fetch slots track changed slots once
 per packet. Mixed register packets still use the per-register path.
 
+Sequential type 0 packets with two or more draw or fetch register writes
+use the same reader as SET_CONSTANT, splitting at the command ring boundary.
+Metal checks draw register ranges against a table of consecutive valid
+addresses generated from `register_table.inc` at compile time. This lets
+the worker write ordinary draw state in order without looking up each
+register's metadata. Gaps retain the usual checks, repeated FIFO writes
+stay individual, and fetch writes still track changed texture slots.
+Scratch, coherency and color lookup table writes keep their side effects.
+
 During replays the game frequently overwrites data still in use by the GPU.
 Metal stages uploads up to 1 MiB in the existing 128 MiB ring, including
 400, 528 and 816 KiB transfers that previously needed separate buffers.
