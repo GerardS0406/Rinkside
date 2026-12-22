@@ -1440,27 +1440,42 @@
   const initialOf = (n) => (n || "?").charAt(0).toUpperCase();
   // Numbers from the server as plain whole numbers (never markup).
   const int = (v) => Number.isFinite(+v) ? String(Math.trunc(+v)) : "0";
-  const lbPeople = (list, note) => `<ul class="lb-people">${(list || []).map((p) =>
-    `<li><span class="avatar">${face(p.avatar, initialOf(p.username))}</span><span>${esc(p.username)}</span>${note ? note(p) : ""}</li>`).join("")}</ul>`;
+  const lbPeople = (list, note, tag) => `<ul class="lb-people">${(list || []).map((p) =>
+    `<li>${tag ? tag(p) : ""}<span class="avatar">${face(p.avatar, initialOf(p.username))}</span><span>${esc(p.username)}</span>${note ? note(p) : ""}</li>`).join("")}</ul>`;
+  // Each player under their own team, in line order, with the position they play (a game that is
+  // too old to say its side leaves its player in "rest").
+  const LINE = ["LW", "C", "RW", "LD", "RD", "G"];
+  function teamsOf(g) {
+    if (!g.sides) return null;
+    const rank = (p) => { const i = LINE.indexOf(p.position); return i < 0 ? LINE.length : i; };
+    const [away, home] = ["away", "home"].map((s) => (g.sides[s] || []).slice().sort((a, b) => rank(a) - rank(b)));
+    const placed = new Set([...away, ...home].map((p) => p.username));
+    // An EASHL club game: the club all of a side's players are in.
+    const club = (list) => (g.clubs || []).filter((c) => c.name && list.length && list.every((p) => c.players.some((q) => q.username === p.username))).map((c) => c.name)[0];
+    return { away, home, rest: (g.players || []).filter((p) => !placed.has(p.username)), awayClub: club(away), homeClub: club(home) };
+  }
+  const posTag = (p) => LINE.includes(p.position) ? `<b class="pos">${p.position}</b>` : "";
   function lbGame(g) {
     const players = g.players || [];
     const cap = +int(g.capacity);
     const open = cap > players.length && !g.playing ? cap - players.length : 0;
     const sc = g.playing ? g.score : null;
     // The period and clock from the scoreboard; without one, how long ago it started (real time).
-    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ")
+    const when = sc ? [sc.period, sc.clock && `${sc.clock}${sc.clock.includes(".") ? " s" : ""} left`].filter(Boolean).map(esc).join(" &middot; ")
       : +int(g.minutes) ? `Started ${int(g.minutes)} min ago` : "Started just now";
     const state = g.playing ? `<span class="lb-live"><span class="pulse" aria-hidden="true"></span>${when || "Playing"}</span>`
       : open && (g.mode || "").startsWith("EASHL Drop") ? `<span class="lb-live">${open} ${open === 1 ? "spot" : "spots"} open</span>`
       : `<span class="lb-state">Setting up</span>`;
-    // The scoreboard: away on top, home below, the side that leads in full ink.
-    const board = sc ? `<div class="lb-board">${[["Away", sc.away, sc.away_score, sc.home_score], ["Home", sc.home, sc.home_score, sc.away_score]]
-      .map(([side, abbr, goals, other]) => `<div class="lb-row${+int(goals) < +int(other) ? " trail" : ""}"><b>${esc(abbr)}</b>
-        <span>${esc(NHL_TEAMS[abbr] || side)}</span><strong>${int(goals)}</strong></div>`).join("")}</div>` : "";
+    // The scoreboard: away on top, home below, the side that leads in full ink, each with its players.
+    const teams = sc ? teamsOf(g) : null;
+    const board = sc ? `<div class="lb-board${teams ? " teams" : ""}">${[["Away", sc.away, sc.away_score, sc.home_score, "away"], ["Home", sc.home, sc.home_score, sc.away_score, "home"]]
+      .map(([side, abbr, goals, other, key]) => `<div class="lb-row${+int(goals) < +int(other) ? " trail" : ""}"><b>${esc(abbr)}</b>
+        <span>${esc(teams && teams[key + "Club"] || NHL_TEAMS[abbr] || side)}</span><strong>${int(goals)}</strong></div>${teams && teams[key].length ? lbPeople(teams[key], null, posTag) : ""}`).join("")}</div>` : "";
     // Who's playing: an EASHL club game by club, two players one against the other, else everyone.
     const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
       : players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [players[0]]], [null, [players[1]]]] : null;
-    const who = sides
+    const who = teams ? (teams.rest.length ? `<p class="lb-rest">Team not known yet</p>${lbPeople(teams.rest)}` : "")
+      : sides
       ? `<div class="lb-versus">${sides.map(([name, list], i) => `<div class="lb-side${i ? " right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${lbPeople(list)}</div>`)
           .join('<span class="lb-vs">VS</span>')}</div>`
       : lbPeople(players);

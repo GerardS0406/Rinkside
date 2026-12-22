@@ -548,7 +548,7 @@ class MatchServerTest(unittest.TestCase):
             self.call("POST", "/api/live", board("home", 1, 12), token=tokens["Stayer"])
             self.call("POST", "/api/live", board("away", 1, 12), token=tokens["Quitter"])
             q = self.server.presence._scores["quitter"]
-            self.server.presence._scores["quitter"] = (q[0], q[1] - age, q[2])
+            self.server.presence._scores["quitter"] = (q[0], q[1] - age, *q[2:])
             status, body = self.call("POST", "/api/server/forfeit",
                                      {"match_id": match_id, "mode": "ranked_versus", "quitter": "Quitter",
                                       "opponent": "Stayer", "elapsed": 900}, headers=key)
@@ -764,7 +764,7 @@ class MatchServerTest(unittest.TestCase):
         games = self.call("GET", "/api/lobbies")[1]["games"]
         self.assertEqual(games[0]["score"], board)
         self.assertIsNone(games[1]["score"])  # being set up: no scoreboard
-        self.server.presence._scores["alice"] = (board, time.time() - matchserver.LIVE_SCORE_TTL - 1, None)
+        self.server.presence._scores["alice"] = (board, time.time() - matchserver.LIVE_SCORE_TTL - 1, None, None)
         self.assertIsNone(self.call("GET", "/api/lobbies")[1]["games"][0]["score"])
         # Who is searching, by mode.
         report["players"] = {"Alice": "Queue: EASHL Drop-In", "bob": "Queue: EASHL Drop-In", "cy": "Queue: Ranked"}
