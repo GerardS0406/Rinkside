@@ -416,15 +416,58 @@ thread_local bool g_hold_error = false;
 thread_local int32_t g_held_error = 0;
 // A request of the set-up open now (nhl::gmc::setupGame) failed for good.
 std::atomic<bool> g_setup_failed{false};
+// "You are leaving GM Connected for the game you accepted" (sub_8313C780): its OK leaves the league and joins.
+constexpr uint32_t kErrorAcceptedGame = 9;
+// When it was last shown (steady_clock ms), or long ago.
+std::atomic<int64_t> g_accepted_game_at{INT64_MIN / 2};
+int64_t SteadyMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 }  // namespace
 extern "C" REX_FUNC(sub_8316D6B8) {
   if (g_hold_error) {
     g_held_error = int32_t(ctx.r3.u32);
     return;
   }
+  if (ctx.r3.u32 == kErrorAcceptedGame) g_accepted_game_at = SteadyMs();
   REXLOG_WARN("[gmc] league service error {} shown (caller {:08X})", int32_t(ctx.r3.u32), uint32_t(ctx.lr));
   if (nhl::gmc::setupGame.load()) g_setup_failed = true;
   __imp__sub_8316D6B8(ctx, base);
+}
+
+// An invite accepted in one's own GM Connected lobby joins the game.
+//
+// Two GMs who both chose "Play against User team" each sat in a lobby of their own. Accepting the other's invite there
+// shows the message above, and leaves the lobby in the same frame; the lobby's own "Your opponent has left the match"
+// (PLAYER_LEFT, about this console's player) then closed the message, whose OK is what goes on. The invite waited for
+// ever behind an empty screen.
+//
+// The two senders of that alert are methods of the lobby's session listener: sub_82EA3680(r3, r4 = reason, 6 =
+// PLAYER_LEFT) and sub_82EA3A90(r3, r4, r5 = change, 1 = PLAYER_LEFT). It is dropped while the message is new.
+//
+// Ways this can go wrong, and what is done:
+// - The opponent really leaves just then: the message is up and this console is leaving too, so nothing is lost.
+// - The message is shown from the hub, with no lobby: no alert comes, and the window is over before one could be made.
+// - Any other mode: the message is GM Connected's alone, so the alert is as it was.
+REX_EXTERN(__imp__sub_82EA3680);
+REX_EXTERN(__imp__sub_82EA3A90);
+namespace {
+constexpr int64_t kLeavingForGameMs = 3000;  // the alert came 16 ms after the message
+bool DropPlayerLeft() {
+  const int64_t since = SteadyMs() - g_accepted_game_at.load();
+  if (since > kLeavingForGameMs) return false;
+  REXLOG_INFO("[gmc] own lobby left for an accepted invite: its player-left alert dropped ({} ms after)", since);
+  return true;
+}
+}  // namespace
+extern "C" REX_FUNC(sub_82EA3680) {
+  if (ctx.r4.u32 == 6 && DropPlayerLeft()) return;
+  __imp__sub_82EA3680(ctx, base);
+}
+extern "C" REX_FUNC(sub_82EA3A90) {
+  if (ctx.r5.u32 == 1 && DropPlayerLeft()) return;
+  __imp__sub_82EA3A90(ctx, base);
 }
 
 // The league service request itself: sub_83193BA0 sends one and waits for it (r3 -> 0 when a
