@@ -32,9 +32,11 @@ function ChurnTick {
     if (@(DesyncSpells (Join-Path $test "blaze\blaze.log") | Where-Object { $_ -gt 20000 }).Count) { throw "a copy is out of step at the relay (DESYNC)" }
     foreach ($n in $copyList) {
         $text = LogFrom $n ([long]$churnFrom[$n])
-        $script:churnFrom[$n] = LogSize $n
-        # In live play only: a dead puck still gliding after a whistle can be a bit apart (two starters' too, run
-        # rp1), and the next faceoff puts it back on every copy.
+        # Whole lines only, and from where these end: a "play is stopped" between two reads was lost (run ch3).
+        $text = $text.Substring(0, $text.LastIndexOf("`n") + 1)
+        $script:churnFrom[$n] = [long]$churnFrom[$n] + [Text.Encoding]::UTF8.GetByteCount($text)
+        # In live play only: the tick after the rig's own whistle can put a joined copy a last bit apart until the next
+        # faceoff (the game's stoppages do not, run dp3).
         foreach ($m in [regex]::Matches($text, "play is (live|stopped)|\[observer\] sync mismatch.*mine tag \d+ state (\S+), theirs tag \d+ state (\S+)")) {
             if ($m.Groups[1].Success) { $script:churnLive[$n] = $m.Groups[1].Value -eq "live"; continue }
             if ($churnLive[$n] -and $m.Groups[2].Value -ne $m.Groups[3].Value -and $Env -notmatch "NHL_PROBE") { throw "Player$n is out of step: $($m.Value)" }

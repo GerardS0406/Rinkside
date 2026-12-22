@@ -341,8 +341,9 @@ Every skater's height is set at the restore on every copy, not a tick later. And
 since it was started had lost the input system's per-slot settings (`0x002b` for `0x07EB`): with bit `+0x5C` off a
 human who does not touch his pad is steered by the AI, on that copy only (`midjoin.cpp` `InputSettings`).
 
-**A dead puck** may differ in its last bit after a whistle, on two starters' copies too, until the next faceoff.
-The rig counts live play only, and at the relay what lasts 20 s.
+**The rig's own whistle** (`NHL_TEST_WHISTLE`) can put a joined copy a last bit apart from the tick after it to the
+next faceoff. The game's own stoppages do not: run dp3 had six, with every tick equal on four copies, and parted only
+at the rig's. So the rig counts live play only, and at the relay what lasts 20 s.
 
 ### Leaving and coming back
 
