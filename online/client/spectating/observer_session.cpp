@@ -38,6 +38,7 @@
 #include <rex/logging.h>
 
 #include "shared/performance/frame_pacing.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/network/online.h"
 
@@ -84,6 +85,7 @@ constexpr int64_t kPendingLimitMs = 60000;  // a join that shows nothing by then
 std::atomic<uint32_t> g_game{0};            // the pump's current Blaze game
 std::atomic<int64_t> g_pump_ms{INT64_MIN / 2};
 std::atomic<bool> g_pending{false};
+std::atomic<bool> g_refused{false};  // RemoteSpectateRefused
 std::atomic<int64_t> g_pending_since{0};
 std::atomic<bool> g_go{false};  // the joined game's RSGO
 std::atomic<bool> g_from_watch{false};  // this spectating began with the website's Watch
@@ -115,7 +117,10 @@ void Abort(const char* why) {
 void OnGame(uint32_t game, const std::function<std::string(const char*)>& attribute) {
   g_watchers.store(game ? Number(attribute("RSWCH"), 0) : 0, std::memory_order_relaxed);
   const bool go = game && attribute("RSGO") == "1";
-  if (g_go.exchange(go, std::memory_order_relaxed) != go) REXLOG_INFO("[observer] RSGO {}", go);
+  if (g_go.exchange(go, std::memory_order_relaxed) != go) {
+    if (go) nhl::midjoin::GoComes();
+    REXLOG_INFO("[observer] RSGO {}", go);
+  }
   const std::string rel = game ? attribute("RSREL") : "";
   const size_t colon = rel.rfind(':');
   const uint16_t port = colon == std::string::npos ? 0 : uint16_t(std::atoi(rel.c_str() + colon + 1));
@@ -232,6 +237,7 @@ SpectateRequest RequestSpectate(uint64_t gameId) {
   if (On() || g_game.load() || nhl::frame_pacing::InGameplay() || g_pending.load()) return SpectateRequest::Busy;
   if (gameId == 0 || gameId > 0xFFFFFFFFull) return SpectateRequest::Failed;  // Blaze 3 game ids are 32-bit
   g_pending_since.store(NowMs());
+  g_refused.store(false);
   g_pending.store(true);
   nhl::online::AcceptGameInvite(uint32_t(gameId));
   return SpectateRequest::Started;
@@ -242,6 +248,11 @@ bool GoToMatch() { return On() && g_go.load(std::memory_order_relaxed); }
 bool FromWebsiteWatch() { return g_from_watch.load(std::memory_order_relaxed); }
 
 uint16_t RelayPort() { return g_relay_port.load(std::memory_order_relaxed); }
+
+void RemoteSpectateRefused() {
+  if (g_pending.exchange(false)) g_refused.store(true);
+}
+bool TakeRefused() { return g_refused.exchange(false); }
 
 bool RemoteSpectatePending() {
   if (!g_pending.load()) return false;

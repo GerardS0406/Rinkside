@@ -136,6 +136,8 @@ int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
       .count();
 }  // a joiner entered this match (any copy; reset per match)
+std::atomic<int64_t> g_go_ms{0};     // the match told this copy to come in (SetupChecked)
+std::atomic<int64_t> g_checks_ms{0};  // its side select screen's checks: 0 not begun, -1 under way, else their end
 std::atomic<int64_t> g_menu_change_ms{0};  // MenusReady: the last change's end, -1 while one is under way
 std::atomic<bool> g_playing{false};  // the joiner's copy: in (read by the render and input threads too)
 std::atomic<int> g_own_team{-1};     // the joiner's copy, once in: its team (the arrows, render thread)
@@ -748,11 +750,23 @@ void OnAptTrace(std::string_view text) {
     if (text.find("Adding state to queue") != std::string_view::npos) g_menu_change_ms = -1;
     else if (text.find("OnStateTransitionCompleted") != std::string_view::npos) g_menu_change_ms = NowMs();
   }
+  // "InviteModule::onEvent(EVENT_INVITE_GAME_JOIN_FAILED,This game session is no longer available.)"
+  if (text.find("InviteModule::onEvent(EVENT_INVITE_GAME_JOIN_FAILED") != std::string_view::npos) nhl::observer::RemoteSpectateRefused();
+  if (text.find("gamesetup.Session::_HandleRosterCheck") != std::string_view::npos) g_checks_ms = -1;
+  else if (g_checks_ms == -1 && text.find("eventId: EVENT_TUNER_CHECK_") != std::string_view::npos) g_checks_ms = NowMs();
   constexpr std::string_view kStack = "changeMainScreen() Screen Stack = ";
   if (const size_t at = text.find(kStack); at != std::string_view::npos) {
     const std::string_view stack = text.substr(at + kStack.size());
     g_screen_up = stack.find("coachFeedback") != std::string_view::npos || stack.find("PauseMenuScreen") != std::string_view::npos;
   }
+}
+void GoComes() {
+  g_checks_ms = 0;
+  g_go_ms = NowMs();
+}
+bool SetupChecked() {
+  const int64_t now = NowMs(), checked = g_checks_ms;
+  return (checked > 0 && now - checked >= 200) || now - g_go_ms > 8000;
 }
 bool MenusReady() {
   const int64_t at = g_menu_change_ms.load();

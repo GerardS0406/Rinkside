@@ -51,7 +51,7 @@ nhl::branding::SpectateState Current() {
   // Players see their watchers; a spectator's own menu shows none.
   s.watchers = s.on ? 0 : std::max(0, nhl::observer::WatchersOnThisGame());
   s.pending = nhl::observer::RemoteSpectatePending();
-  s.go = nhl::observer::GoToMatch();
+  s.go = nhl::observer::GoToMatch() && nhl::midjoin::SetupChecked();
   // Joining the match from the spectator's pause menu (online/client/spectating/seat_request.cpp).
   if (s.on) {
     const nhl::midjoin::SeatView seats = nhl::midjoin::Seats();
@@ -74,8 +74,9 @@ nhl::branding::SpectateState Current() {
     else if (seats.full && !nhl::observer::FromWebsiteWatch()) s.legend = 7;
   }
   // A Watch join that stopped pending without spectating failed (60 s, or a game joined
-  // without RSOBS): shown once.
-  if (g_was_pending && !s.pending && !s.on) g_failed = true;
+  // without RSOBS): shown once. Not when the game itself said so: a box over its own has no text, and
+  // "Joining game session..." stood over it for a minute (run me1 2026-12-21).
+  if (g_was_pending && !s.pending && !s.on && !nhl::observer::TakeRefused()) g_failed = true;
   g_was_pending = s.pending;
   s.failed = g_failed;
   g_failed = false;

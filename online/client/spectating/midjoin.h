@@ -57,6 +57,11 @@ void OnAptTrace(std::string_view text);
 // The menus take a join: no change of theirs (into a match, out of one) is under way, and the last one is
 // a moment ago. Any thread.
 bool MenusReady();
+// A match in progress sends this copy to its loading screen (RSGO), but not before the side select screen has
+// checked rosters and tuners. Sent while it did, the screen said "The game timed out before you were ready", left
+// the match, and opened the loading page all the same with an empty box over it (runs h2, m1 2026-12-21).
+void GoComes();
+bool SetupChecked();  // true 8 s after GoComes at the latest
 // A new match (StartMatch prep).
 void Reset();
 // The multi comm's receive is about to run (r3 the comm): a player's copy gives the relay slot
