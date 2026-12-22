@@ -330,6 +330,9 @@ function Long-Periods {
         Say "advance ${i}: days $($p.start) to $($p.end), $($now.results - $p.results) games; the next period is $($now.start) to $($now.end) ($($now.end - $now.start + 1) days)"
         Shot 1 "hub-$i"
     }
+    # A simulated game with an empty side writes past its tables; the crash comes later, somewhere else.
+    $empty = Get-ChildItem (Join-Path $copies "p1\nhllegacy_p1*.log") | Select-String -Pattern "has nobody on the ice" -List | Select-Object -First 1
+    Verdict "no simulated game had an empty side" (-not $empty) "$($empty.Line)"
     $want = @{ 3 = 28; 4 = 92; 5 = 150 }[$Period]
     Verdict "a period had the length picked" $(if ($Period -eq 5) { $longest -ge $want } else { $longest -eq $want }) "the longest was $longest days"
 }
@@ -364,6 +367,9 @@ try {
         Quiet 1 1.5
         Go "Player1 in the league" 1 "A" "changeMainScreen\(\).*MudHubScreen" 30 2
         Quiet 1 2.5
+        # From the trade deadline (2 March) to the draft (23 June) the hub has no "Trade".
+        $day = ((State).day - 42429) % 365
+        if ($day -gt 0 -and $day -le 113) { $script:menu = @($menu | Where-Object { $_ -ne "Trade" }) }
     } else {
     # The league: Player1 runs Pittsburgh. Team Select opens on Anaheim: alphabetical order, but Seattle and Vegas after Washington.
     Open-Menu 1
