@@ -140,6 +140,7 @@
 #   -Churn "<steps>"   players join, leave and come back in one match, step by step (rig\churn.ps1), with
 #                      a whistle every 12 s or so (NHL_TEST_WHISTLE): a join takes seconds, not a minute.
 #                      Example: -Copies 4 -Churn "join 3 H:LW, 4 A:RD; leave 1; join 1 A:C; kill 3; boot 3"
+#   -MidJoinsOff       the host turns Allow Mid-Game Joining off on the create screen (with -Churn "refused 3 H:LW mid-game")
 #   -Copies <n>        with -Churn: game copies (default 4; Player1 and Player2 start the match)
 #   -SameSide          Player2 picks Player1's side (home) instead of the other
 #   -ThreeOnThree      Player1's session is EASHL 3 on 3 (NHL_TEST_SKATERS=3: Skaters 3, 8 players)
@@ -216,6 +217,7 @@ param(
     [switch]$Leave,
     [string]$Churn = "",
     [ValidateRange(3, 12)][int]$Copies = 4,
+    [switch]$MidJoinsOff,
     [int]$PostGame = 0,
     [switch]$BlazeApi,
     [string]$Database = "",
@@ -576,12 +578,25 @@ function Until([string]$what, [int]$max, [scriptblock]$cond) {
 }
 # Copy n's log from byte $from on (the game keeps writing it; "" while it can't be read).
 function LogOf([int]$n) { Join-Path $ol "p$n\nhllegacy_p$n.log" }
-function LogSize([int]$n) { try { (Get-Item (LogOf $n) -ErrorAction Stop).Length } catch { 0 } }
+# A log goes on in a new file every 5 MB (.1 the one before, .2 before that): read as one, or a long match's later
+# lines sit before the place the last look ended (run ch3 2026-12-21: a hand-over went unseen).
+function LogParts([int]$n) {
+    $log = LogOf $n
+    @(foreach ($k in 9..1) { $log -replace "\.log$", ".$k.log" }) + $log | Where-Object { Test-Path $_ }
+}
+function LogSize([int]$n) { $size = 0L; foreach ($f in LogParts $n) { try { $size += (Get-Item $f -ErrorAction Stop).Length } catch { } }; $size }
 function LogFrom([int]$n, [long]$from) {
-    try {
-        $fs = [IO.File]::Open((LogOf $n), "Open", "Read", "ReadWrite, Delete")
-        try { $null = $fs.Seek($from, "Begin"); (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
-    } catch { "" }
+    $text = ""
+    foreach ($f in LogParts $n) {
+        try {
+            $fs = [IO.File]::Open($f, "Open", "Read", "ReadWrite, Delete")
+            try {
+                if ($from -lt $fs.Length) { $null = $fs.Seek($from, "Begin"); $text += (New-Object IO.StreamReader $fs).ReadToEnd(); $from = 0 }
+                else { $from -= $fs.Length }
+            } finally { $fs.Dispose() }
+        } catch { }
+    }
+    $text
 }
 # Sends $press to copies $who, then waits until each one's log after its press matches $until:
 # the front end's trace (NHL_APT_TRACE) names a screen's file as it opens and logs
@@ -1282,7 +1297,23 @@ try {
         InviteKey "room" $false
         if ($RoomReentry -and -not $RoomFormed) { ReenterRoom 1; $ok = $true; Say "done (room re-entry)"; return }
         WindowShot 2 "empty_sessions"
+        $created = LogSize 1
         Go "Player1's create session screen" 1 @("shot p_05_room", "X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
+        if ($MidJoinsOff) {
+            # Steered by the screen's own trace: down to the row, then RIGHT once (it starts on).
+            $rows = { [regex]::Matches((LogFrom 1 $created), "(?m)\] highlightRow: row\.txtSetting\.text = ([^,]+),") | ForEach-Object { $_.Groups[1].Value } }
+            for ($i = 0; @(& $rows)[-1] -ne "Allow Mid-Game Joining"; $i++) {
+                if ($i -ge 14) { WindowShot 1 "create_rows"; throw "create screen: no Allow Mid-Game Joining row ($(@(& $rows) -join ' / '))" }
+                $was = @(& $rows).Count
+                Send 1 @("DOWN")
+                for ($w = 0; @(& $rows).Count -le $was -and $w -lt 20; $w++) { Start-Sleep -Milliseconds 250 }
+            }
+            Verdict "Allow Mid-Game Joining is under Use EASHL Player" ((@(& $rows) -join "|") -match "Use EASHL Player\|(Skaters\|)?Allow Mid-Game Joining") (@(& $rows) -join " / ")
+            WindowShot 1 "create_midjoins_on"
+            Send 1 @("RIGHT", "wait 800")
+            Pause 1.5
+            WindowShot 1 "create_midjoins_off"
+        }
         Send 1 @("A")                  # Create Session (defaults: Unranked)
     } else {
         $sent = @{}
@@ -1735,7 +1766,7 @@ try {
         $same = $rosters[1] -and $rosters[1] -eq $rosters[2]
         $detail = if (-not $rosters[1] -or -not $rosters[2]) { "a copy logged no [match-roster]" }
                   elseif (-not $same) { "Player1 " + ($rosters[1] -replace "`n", " | ").Substring(0, [Math]::Min(160, $rosters[1].Length)) + " ... Player2 " + ($rosters[2] -replace "`n", " | ").Substring(0, [Math]::Min(160, $rosters[2].Length)) }
-        Verdict "both copies built the same teams ([match-roster])" $same $detail
+        if (-not $Churn) { Verdict "both copies built the same teams ([match-roster])" $same $detail }   # a starter who came back builds them with the joiners' players in
         $outOfStep = 0
         foreach ($n in 1, 2) {
             $outOfStep += @(Select-String -Path @((Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") | Where-Object { Test-Path $_ }) -Pattern "\[sync-check\] record .*out of step|\[sync-vote\].*out of step" -ErrorAction SilentlyContinue).Count
@@ -1752,7 +1783,9 @@ try {
         # The relay's own vote sees every slot, a joiner's too, which the players' logs do not
         # call out (run r47: a rejoiner out of step 37 times, the players' verdict passed).
         $relayDesync = @(Select-String -Path (Join-Path $Out "blaze.log") -Pattern "DESYNC .* out of step" -ErrorAction SilentlyContinue)
-        Verdict "no player out of step at the relay (DESYNC)" ($relayDesync.Count -eq 0) "$($relayDesync.Count) line(s)"
+        # -Churn: only one that lasted (rig/churn.ps1); the clock of an open one runs on after the match, so it counts.
+        $lasting = if ($Churn) { @(DesyncSpells (Join-Path $Out "blaze.log") | Where-Object { $_ -gt 20000 }).Count } else { $relayDesync.Count }
+        Verdict "no player out of step at the relay (DESYNC)" ($lasting -eq 0) "$($relayDesync.Count) line(s)"
         # A copy whose sim thread is held at a faceoff keeps its last cut-in camera while the others play
         # (run s11: 4745 ms, "zoomed in on the ice" at a period's start); [versus-pace] logs how long.
         $held = 0
@@ -1778,7 +1811,9 @@ try {
             if (-not $files) { continue }
             $handed[$n] = @(Select-String -Path $files -Pattern "\[midjoin\] record (\d+): team \d entry \d is (?!.*repeated from)" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
             if ($n -le 2) { continue }
-            $split = @(Select-String -Path $files -Pattern "\[observer\] sync mismatch" -ErrorAction SilentlyContinue)
+            $split = @(Select-String -Path $files -Pattern "\[observer\] sync mismatch|play is (live|stopped)" -ErrorAction SilentlyContinue)
+            if ($Churn) { $live = $true; $split = @($split | Where-Object { if ($_.Line -match "play is (live|stopped)") { $live = $Matches[1] -eq "live"; $false } else { $live } }) }
+            else { $split = @($split | Where-Object { $_.Line -match "sync mismatch" }) }
             Verdict "Player$n replayed the match in step ([observer] sync mismatch)" ($split.Count -eq 0) "$($split.Count) line(s)$(if ($split) { ', first ' + ($split[0].Line -replace '.*mismatch ', '').Substring(0, 60) })"
         }
         foreach ($n in @($handed.Keys | Where-Object { $_ -ne 1 } | Sort-Object)) {

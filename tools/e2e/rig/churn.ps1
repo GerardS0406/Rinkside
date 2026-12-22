@@ -2,6 +2,7 @@
 # the order given. Dot-sourced by the rig (its helpers: JoinAs, LogFrom, Send, Feed, Until, Say).
 #   join <n> <seat>[, <n> <seat>...]   those copies press Join at once; each must play
 #   press <n> <seat>                   presses Join and goes on
+#   refused <n> <seat> <text>          its Join must be refused, saying <text>
 #   leave <n>[, <n>...]                leaves by the pause menu, together; each must be back in the menus
 #   kill <n>                           its game is killed; boot <n> starts it again, to the main menu
 #   menu <n>                           that copy must get back to the menus by itself (A for popups)
@@ -9,6 +10,7 @@
 #   wait <seconds>
 # A step fails the run at once: a copy out of step, a join that never comes in, a black screen.
 $script:churnLeft = @{}
+$script:churnLive = @{}
 function CopyProcess([int]$n) {
     Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*nhllegacy_p$n.log*" }
 }
@@ -23,15 +25,29 @@ function ChurnTick {
     }
     if ($clock.Elapsed.TotalSeconds -lt $script:churnLook) { return }
     $script:churnLook = $clock.Elapsed.TotalSeconds + 3
-    if (Blaze "DESYNC") { throw "a copy is out of step at the relay (DESYNC)" }
+    # A dead puck's last bit (below) shows here too, until the faceoff: 20 s covers the wait for one.
+    if (@(DesyncSpells (Join-Path $test "blaze\blaze.log") | Where-Object { $_ -gt 20000 }).Count) { throw "a copy is out of step at the relay (DESYNC)" }
     foreach ($n in $copyList) {
         $text = LogFrom $n ([long]$churnFrom[$n])
         $script:churnFrom[$n] = LogSize $n
-        foreach ($m in [regex]::Matches($text, "\[observer\] sync mismatch.*mine tag \d+ state (\S+), theirs tag \d+ state (\S+)")) {
-            if ($m.Groups[1].Value -ne $m.Groups[2].Value -and $Env -notmatch "NHL_PROBE") { throw "Player$n is out of step: $($m.Value)" }
+        # In live play only: a dead puck still gliding after a whistle can be a bit apart (two starters' too, run
+        # rp1), and the next faceoff puts it back on every copy.
+        foreach ($m in [regex]::Matches($text, "play is (live|stopped)|\[observer\] sync mismatch.*mine tag \d+ state (\S+), theirs tag \d+ state (\S+)")) {
+            if ($m.Groups[1].Success) { $script:churnLive[$n] = $m.Groups[1].Value -eq "live"; continue }
+            if ($churnLive[$n] -and $m.Groups[2].Value -ne $m.Groups[3].Value -and $Env -notmatch "NHL_PROBE") { throw "Player$n is out of step: $($m.Value)" }
         }
         if ($churnIn[$n] -and $text -match "\[chat\] match over") { throw "Player$n lost the match while playing" }
     }
+}
+# How long (ms) each copy the relay saw out of step stayed so: until it was back, else until now.
+function DesyncSpells([string]$log) {
+    $open = @{}
+    foreach ($m in Select-String -Path $log -Pattern '"ts_ms":(\d+).*DESYNC .*\[slot (\d+)\]\] (out of step|back in step)' -ErrorAction SilentlyContinue) {
+        $g = $m.Matches[0].Groups
+        if ($g[3].Value -eq "out of step") { if (-not $open[$g[2].Value]) { $open[$g[2].Value] = [long]$g[1].Value } }
+        elseif ($open[$g[2].Value]) { [long]$g[1].Value - $open[$g[2].Value]; $open.Remove($g[2].Value) }
+    }
+    foreach ($t in $open.Values) { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $t }
 }
 function ChurnUntil([string]$what, [int]$max, [scriptblock]$cond) {
     $end = $clock.Elapsed.TotalSeconds + $max
@@ -158,6 +174,12 @@ function Churn {
                 while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
             }
             "repause" { ChurnRepause ([int]$rest) }
+            "refused" {
+                $n, $seat, $why = $rest -split "\s+", 3
+                $answer = JoinAs "Player$n" $game $seat
+                if ($answer -notmatch "refused.*$([regex]::Escape($why))") { throw "Player$n's join was not refused with '$why': $answer" }
+                Say "Player$n's join was refused: $answer"
+            }
             "menu" { ChurnMenu ([int]$rest) 0 }
             "wait" {
                 $until = $clock.Elapsed.TotalSeconds + [double]$rest
