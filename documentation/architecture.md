@@ -225,11 +225,11 @@ a single place that states them.
    Play a Friend) gets one too while `VersusOnGameServer` is on (default on); with it off they use
    the config value `ZamboniTopology` (default `PeerHosted`). A matched head-to-head pair is first
    probed (`PeerWhenFaster`, default on): the match server's tunnel has the two games ping each
-   other directly, and the game is peer hosted instead when the direct round trip is `PeerMarginMs`
-   under both players' round trips to the server. `ServerGame.CreateAsync` falls back to a peer host when no
+   other directly, and the game is peer hosted instead when either player is `PeerFarMs` or more from
+   the server. A two-player lobby (`createGame`) is peer hosted when its host is that far. `ServerGame.CreateAsync` falls back to a peer host when no
    provider has an instance (no relay, provider down): the game's topology, host slot and host
    address are made over as peer hosted, so the creator hosts (Blaze logs `no game server instance`).
-   - Peer hosted (a pair the probe found faster direct, or with `VersusOnGameServer` off): the two
+   - Peer hosted (a player far from the server, or with `VersusOnGameServer` off): the two
      games run the game's own symmetric lockstep, over the direct path while it answers and is
      faster, else through the match-server tunnel (`online/client/network/direct_path.h`).
    - Online Team Play and EASHL (the team modes; the game uses its multi comm for OSDK

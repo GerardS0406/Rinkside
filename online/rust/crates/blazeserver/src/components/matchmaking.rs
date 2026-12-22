@@ -296,28 +296,30 @@ fn head_to_head(srv: &Server, r: &StartMatchmakingRequest) -> bool {
         && super::game_manager::on_game_server(srv, &rule(r, "OSDK_gameMode"))
 }
 
-/// The game server unless both players' round trips to it are at least `margin` ms worse than the
-/// direct one (-1: not known).
-fn direct_wins(direct: i32, server_a: i32, server_b: i32, margin: i32) -> bool {
-    direct >= 0 && server_a >= 0 && server_b >= 0 && direct + margin < server_a.min(server_b)
+/// Peer hosted when either player is far from the server (`far` ms or more: another continent, the
+/// far coast, a bad route), so long as the direct path is no longer than the way through the server.
+/// Two players near the server play on it: there a late input repeats, peer hosted it freezes both.
+fn plays_direct((direct, a, b): (i32, i32, i32), far: i32) -> bool {
+    direct >= 0 && a >= 0 && b >= 0 && a.max(b) >= far && direct <= a + b
 }
 
-/// No direct answer, but both players are far enough from the server that one would have moved the
-/// game: the pings of one probe can all be lost while the routers open.
-fn worth_another_probe((direct, server_a, server_b): (i32, i32, i32), margin: i32) -> bool {
-    direct < 0 && direct_wins(0, server_a, server_b, margin)
+/// No direct answer from a pair that would play peer hosted with one: the pings of one probe can all
+/// be lost while the routers open.
+fn worth_another_probe((direct, a, b): (i32, i32, i32), far: i32) -> bool {
+    direct < 0 && plays_direct((0, a, b), far)
 }
 
-/// `PeerIfFaster`: peer hosted when the two games reach each other directly faster than both reach
-/// the server (PeerWhenFaster, PeerMarginMs); else the game server. Takes up to a few seconds.
-async fn peer_if_faster(srv: &Server, a: &Queued, b: &Queued, topology: Topology) -> Topology {
+/// `PeerIfFar`: peer hosted when a player is far from the server (PeerWhenFaster, PeerFarMs); else
+/// the game server. Takes up to a few seconds.
+async fn peer_if_far(srv: &Server, a: &Queued, b: &Queued, topology: Topology) -> Topology {
     if !srv.cfg.peer_when_faster || srv.cfg.match_server_url.is_empty() {
         return topology;
     }
     let (na, nb) = (&a.player.name, &b.player.name);
+    let far = srv.cfg.peer_far_ms;
     let probe = || crate::links::matchserver::peer_probe(&srv.cfg, a.player.user.external_id, b.player.user.external_id);
     let mut result = probe().await;
-    if result.as_ref().is_ok_and(|r| worth_another_probe(*r, srv.cfg.peer_margin_ms)) {
+    if result.as_ref().is_ok_and(|r| worth_another_probe(*r, far)) {
         log_info!("GameManager", "match: {na} vs {nb}: no direct answer, probing again");
         // A second probe that cannot run leaves the first one's answer.
         result = probe().await.or(result);
@@ -327,12 +329,12 @@ async fn peer_if_faster(srv: &Server, a: &Queued, b: &Queued, topology: Topology
             log_info!("GameManager", "match: {na} vs {nb}: no direct probe ({why}), game server");
             topology
         }
-        Ok((direct, sa, sb)) => {
-            let m = srv.cfg.peer_margin_ms;
-            let peer = direct_wins(direct, sa, sb, m);
+        Ok(r) => {
+            let peer = plays_direct(r, far);
+            let (direct, sa, sb) = r;
             log_info!(
                 "GameManager",
-                "match: {na} vs {nb}: direct {direct} ms, server {sa}/{sb} ms, margin {m} -> {}",
+                "match: {na} vs {nb}: direct {direct} ms, server {sa}/{sb} ms, far {far} -> {}",
                 if peer { "peer hosted" } else { "game server" }
             );
             if peer { Topology::PeerHosted } else { topology }
@@ -345,7 +347,7 @@ async fn to_matchmaking_game(srv: Arc<Server>, host: Queued, guest: Queued, more
     let r: Result<(), String> = async {
         let mut topology = topology_for(&srv, &host.req);
         if topology == Topology::Dedicated && more.is_empty() && head_to_head(&srv, &host.req) {
-            topology = peer_if_faster(&srv, &host, &guest, topology).await;
+            topology = peer_if_far(&srv, &host, &guest, topology).await;
         }
         let id = games::create_linked(&srv, &host.player, matchmade_request(&host.req, topology), topology, true).await.ok_or("no slots")?;
         made = Some(id);
@@ -376,34 +378,40 @@ async fn to_matchmaking_game(srv: Arc<Server>, host: Queued, guest: Queued, more
 
 #[cfg(test)]
 mod tests {
-    use super::{direct_wins, worth_another_probe};
+    use super::{plays_direct, worth_another_probe};
     use crate::config::Config;
 
-    // Round trips production probes measured, 2026-12-19 to 22.
+    // (direct, one player to the server, the other), ms: probes from production, 2026-12-12 to 22.
     #[test]
-    fn head_to_head_stays_on_the_server_unless_it_is_far_for_both() {
-        let margin = Config::default().peer_margin_ms;
-        for (direct, a, b) in [(11, 37, 27), (18, 30, 39), (5, 37, 34), (28, 42, 42), (33, 44, 53), (23, 52, 71)] {
-            assert!(!direct_wins(direct, a, b, margin), "{direct} ms direct, {a}/{b} ms to the server");
+    fn two_players_near_the_server_play_on_it() {
+        let far = Config::default().peer_far_ms;
+        for p in [(11, 37, 27), (18, 30, 39), (5, 37, 34), (28, 42, 42), (33, 44, 53)] {
+            assert!(!plays_direct(p, far), "{p:?}");
         }
-        for (direct, a, b) in [(48, 121, 110), (62, 113, 126), (32, 91, 116), (9, 90, 101)] {
-            assert!(direct_wins(direct, a, b, margin), "{direct} ms direct, {a}/{b} ms to the server");
-        }
-        // Far for one player only, no direct path, a server round trip not known.
-        assert!(!direct_wins(20, 120, 30, margin));
-        assert!(!direct_wins(-1, 120, 120, margin));
-        assert!(!direct_wins(20, -1, 120, margin));
     }
 
     #[test]
-    fn a_pair_far_from_the_server_is_probed_again_when_no_ping_came_back() {
-        let margin = Config::default().peer_margin_ms;
+    fn a_player_far_from_the_server_plays_peer_hosted() {
+        let far = Config::default().peer_far_ms;
+        // Both in Europe; America and Europe; the far coast and the near one.
+        for p in [(48, 121, 110), (9, 90, 101), (110, 24, 103), (144, 130, 31), (99, 22, 112), (67, 68, 23), (92, 77, 41)] {
+            assert!(plays_direct(p, far), "{p:?}");
+        }
+        // No direct path, one longer than the way through the server, a ping not known.
+        for p in [(-1, 120, 120), (190, 120, 30), (20, -1, 120)] {
+            assert!(!plays_direct(p, far), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_far_pair_is_probed_again_when_no_ping_came_back() {
+        let far = Config::default().peer_far_ms;
         // 2026-12-22: 48 ms apart in every other match, one probe without an answer, and the
         // match was played on the server.
-        assert!(worth_another_probe((-1, 110, 119), margin));
-        assert!(!worth_another_probe((48, 110, 119), margin));
-        assert!(!worth_another_probe((-1, 37, 27), margin));
-        assert!(!worth_another_probe((-1, 119, 30), margin));
-        assert!(!worth_another_probe((-1, -1, 119), margin));
+        assert!(worth_another_probe((-1, 110, 119), far));
+        assert!(worth_another_probe((-1, 119, 30), far));
+        assert!(!worth_another_probe((48, 110, 119), far));
+        assert!(!worth_another_probe((-1, 37, 27), far));
+        assert!(!worth_another_probe((-1, -1, 119), far));
     }
 }

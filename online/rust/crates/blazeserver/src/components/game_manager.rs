@@ -173,6 +173,14 @@ pub async fn create_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
     let mut topology = Topology::parse(&srv.cfg.zamboni_topology);
     if attr(&r.game_attribs, "OSDK_gameMode").is_some_and(|m| on_game_server(srv, m)) {
         topology = Topology::Dedicated;
+        // A head-to-head lobby is made before anyone knows who joins, and a game refuses to change
+        // its topology later: its host's own distance decides (as matchmaking's peer_if_far).
+        let ping = if srv.cfg.test_ping_ms >= 0 { srv.cfg.test_ping_ms } else { conn.ping() };
+        let slots: u32 = r.slot_capacities.iter().flatten().map(|&c| u32::from(c)).sum();
+        if srv.cfg.peer_when_faster && slots == 2 && ping >= srv.cfg.peer_far_ms {
+            log_info!("GameManager", "{}: {ping} ms from the server, far {} -> peer hosted", host.name, srv.cfg.peer_far_ms);
+            topology = Topology::PeerHosted;
+        }
     }
     let id = make(srv, &host, r, topology, created_reason()).await?;
     Ok(CreateGameResponse { game_id: id }.to_struct())
@@ -231,6 +239,35 @@ fn log_in_game_join(game: &Game, r: &JoinGameRequest, outcome: &str) {
 
 fn joined(id: u64) -> Answer {
     Ok(JoinGameResponse { game_id: id, join_state: JoinState::JOINED_GAME }.to_struct())
+}
+
+/// Two games only play over their direct path once a probe had them ping each other; without one, a
+/// peer hosted lobby's traffic all goes through the tunnel. Matchmaking probes before it makes the
+/// game, a lobby once its second player is in (not waited for: the games change path by themselves).
+fn open_direct_path(srv: &Arc<Server>, id: u64) {
+    if !srv.cfg.peer_when_faster || srv.cfg.match_server_url.is_empty() {
+        return;
+    }
+    let pair = match srv.gm.lock().unwrap().games.get(&id) {
+        Some(g) if g.topology == Topology::PeerHosted && g.data.max_player_capacity == 2 && g.members.len() == 2 =>
+            [0, 1].map(|i| g.members[i].player.user.external_id),
+        _ => return,
+    };
+    let srv = srv.clone();
+    tokio::spawn(async move {
+        // Twice at most: the pings of one probe can all be lost while the routers open.
+        for _ in 0..2 {
+            match crate::links::matchserver::peer_probe(&srv.cfg, pair[0], pair[1]).await {
+                Ok((direct, a, b)) => {
+                    log_info!("GameManager", "game {id}: peer hosted, direct {direct} ms, server {a}/{b} ms");
+                    if direct >= 0 {
+                        return;
+                    }
+                }
+                Err(why) => return log_info!("GameManager", "game {id}: peer hosted, no direct probe ({why})"),
+            }
+        }
+    });
 }
 
 pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
@@ -293,6 +330,7 @@ pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         }
     }
     done.map_err(code)?;
+    open_direct_path(srv, id);
     joined(id)
 }
 

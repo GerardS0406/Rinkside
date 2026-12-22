@@ -213,17 +213,17 @@ internal class GameManager : GameManagerBase.Server
           request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity > 2) &&
         OnGameServer(Rule(request, "OSDK_gameMode"));
 
-    // Peer hosted when the two games reach each other directly faster than both reach the
-    // server (PeerWhenFaster, PeerMarginMs); else the game server. Takes up to a few seconds.
-    private static async Task<ZamboniTopology> PeerIfFaster(ServerPlayer a, ServerPlayer b, ZamboniTopology topology)
+    // Peer hosted when either player is far from the server (PeerWhenFaster, PeerFarMs) and the direct
+    // path is no longer than the way through it; else the game server. Takes up to a few seconds.
+    private static async Task<ZamboniTopology> PeerIfFar(ServerPlayer a, ServerPlayer b, ZamboniTopology topology)
     {
         var config = Program.ZamboniConfig;
         if (!config.PeerWhenFaster || string.IsNullOrEmpty(config.MatchServerUrl)) return topology;
         var (nameA, nameB) = (a.UserIdentification.mName, b.UserIdentification.mName);
         var probe = await ResultForwarder.PeerProbe(a.UserIdentification.mExternalId, b.UserIdentification.mExternalId);
-        // No direct answer from a pair far from the server: the pings of one probe can all be lost
+        // No direct answer from a pair that would play peer hosted with one: the pings of one probe can all be lost
         // while the routers open. A second probe that cannot run leaves the first one's answer.
-        if (probe.Ok && probe.Direct < 0 && config.PeerMarginMs < Math.Min(probe.ServerA, probe.ServerB))
+        if (probe.Ok && probe.Direct < 0 && PlaysDirect(0, probe.ServerA, probe.ServerB, config.PeerFarMs))
         {
             Logger.Info($"match: {nameA} vs {nameB}: no direct answer, probing again");
             var again = await ResultForwarder.PeerProbe(a.UserIdentification.mExternalId, b.UserIdentification.mExternalId);
@@ -234,12 +234,14 @@ internal class GameManager : GameManagerBase.Server
             Logger.Info($"match: {nameA} vs {nameB}: no direct probe ({probe.Why}), game server");
             return topology;
         }
-        var peer = probe.Direct >= 0 && probe.ServerA >= 0 && probe.ServerB >= 0 &&
-                   probe.Direct + config.PeerMarginMs < probe.ServerA && probe.Direct + config.PeerMarginMs < probe.ServerB;
+        var peer = PlaysDirect(probe.Direct, probe.ServerA, probe.ServerB, config.PeerFarMs);
         Logger.Info($"match: {nameA} vs {nameB}: direct {probe.Direct} ms, server {probe.ServerA}/{probe.ServerB} ms, " +
-                    $"margin {config.PeerMarginMs} -> {(peer ? "peer hosted" : "game server")}");
+                    $"far {config.PeerFarMs} -> {(peer ? "peer hosted" : "game server")}");
         return peer ? ZamboniTopology.PeerHosted : topology;
     }
+
+    private static bool PlaysDirect(int direct, int serverA, int serverB, int far) =>
+        direct >= 0 && serverA >= 0 && serverB >= 0 && Math.Max(serverA, serverB) >= far && direct <= serverA + serverB;
 
     private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest,
                                                     List<QueuedPlayer>? more = null)
@@ -250,7 +252,7 @@ internal class GameManager : GameManagerBase.Server
             var zamboniTopology = TopologyFor(startMatchmakingRequest);
             if (zamboniTopology == ZamboniTopology.Dedicated && (more == null || more.Count == 0) &&
                 HeadToHead(startMatchmakingRequest))
-                zamboniTopology = await PeerIfFaster(host.ServerPlayer, notHost.ServerPlayer, zamboniTopology);
+                zamboniTopology = await PeerIfFar(host.ServerPlayer, notHost.ServerPlayer, zamboniTopology);
 
             serverGame = await ServerGame.CreateAsync(host.ServerPlayer, startMatchmakingRequest, zamboniTopology);
 

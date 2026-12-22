@@ -61,7 +61,7 @@
 #   -PostGame <n>      with -ToEnd: after the end, n rounds of (window capture p<N>_win_post_<i>, pad shot p<N>_post_<i>, A) 4 s apart on
 #                      both copies (the post-game screens, e.g. a level up)
 #   -Direct            (implies -Versus, -Tunnel) the matched pair plays peer hosted over the direct path
-#                      (online/client/network/direct_path.h): Blaze's PeerMarginMs -1000 (RINKSIDE_PEER_MARGIN_MS)
+#                      (online/client/network/direct_path.h): Blaze's PeerFarMs 0 (RINKSIDE_PEER_FAR_MS)
 #                      makes it pick peer hosted whenever the direct probe answers, and NHL_DIRECT=force
 #                      sends direct on this PC (where the tunnel is as fast). Checks Blaze chose peer
 #                      hosted and both copies sent game traffic direct. Use with -ToEnd -PeriodMinutes 1.
@@ -158,7 +158,7 @@ if ($ChatCheck) {
 # The switch without -ToEnd: -Seconds is the play after the switch.
 if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
 if ($DirectCut -ge 0) { $Direct = $true }
-if ($Direct) { $Versus = $true; $Tunnel = $true; $env:RINKSIDE_PEER_MARGIN_MS = "-1000" } else { Remove-Item Env:RINKSIDE_PEER_MARGIN_MS -ErrorAction SilentlyContinue }
+if ($Direct) { $Versus = $true; $Tunnel = $true; $env:RINKSIDE_PEER_FAR_MS = "0" } else { Remove-Item Env:RINKSIDE_PEER_FAR_MS -ErrorAction SilentlyContinue }
 if ($PeerTunnel) { $Versus = $true; $Tunnel = $true; $env:RINKSIDE_VERSUS_PEER = "1" } else { Remove-Item Env:RINKSIDE_VERSUS_PEER -ErrorAction SilentlyContinue }
 if ($Shootout) { $Versus = $true }   # the Versus flow, Online Shootout instead of Online Versus Play
 $gated = -not ($Versus -or $ClassicMenu)

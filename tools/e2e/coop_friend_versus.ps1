@@ -221,7 +221,7 @@ finally {
     if (Test-Path $blazeLog) {
         Copy-Item $blazeLog (Join-Path $Out "blaze.log") -Force
         # Every online mode asks for a game server (Blaze VersusOnGameServer); with none, the creator hosts.
-        $want = if ($GameServer) { "CLIENT_SERVER_DEDICATED" } else { "CLIENT_SERVER_PEER_HOSTED" }
+        $want = if ($GameServer -and [int]$env:RINKSIDE_TEST_PING_MS -lt 60) { "CLIENT_SERVER_DEDICATED" } else { "CLIENT_SERVER_PEER_HOSTED" }
         # C# logs the game's NTOP, the Rust server one ServerGame line per game (otp_match.ps1 GameTopology).
         $m = Select-String -Path $blazeLog -Pattern "mNetworkTopology\(NTOP\) = (CLIENT_SERVER_\w+)|\[ServerGame\]\[INFO\]: game \d+: (Dedicated on|peer hosted|.* peer hosted)" | Select-Object -First 1
         $got = if (-not $m) { "" } elseif ($m.Matches[0].Groups[1].Success) { $m.Matches[0].Groups[1].Value } elseif ($m.Matches[0].Groups[2].Value -eq "Dedicated on") { "CLIENT_SERVER_DEDICATED" } else { "CLIENT_SERVER_PEER_HOSTED" }
