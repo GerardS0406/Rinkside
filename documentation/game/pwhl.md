@@ -67,7 +67,12 @@ In `tools/content/womens_commentary.csv`, each row has an original sample ID, co
 subject argument and ordered edits. Each edit has the form `sound:start_ms:end_ms` on the original
 timeline. For play-by-play, `sh` replaces the onset of “he” or a contraction. Choose `her`,
 `her_quick`, `her_mid` or `her_high` to match the pace and pitch of “his” or “him”. Use `her_end`
-for a sentence ending. The save replay analyst has separate `replay_sh`, `replay_her` and
+for a sentence ending. For “her own”, the `her_own`, `her_own_fast`, `her_own_low` and
+`her_own_soft` variants use a softer “h” and an unstressed vowel from the same speaker. Cut just
+after the preceding consonant and at the start of “own”. The packer blends 18 ms into the first
+join and 32–36 ms into the second. Sample 2273 is a pickup example.
+
+The save replay analyst has separate `replay_sh`, `replay_her` and
 `replay_her_end` sounds. Listen to the joins in context. For a studio take,
 pass `--recordings <folder>` with the full corrected fragment as `<sample ID>.wav` in mono 16-bit
 44100 Hz PCM. The packer uses that recording in place of the splice. Rebuild after changes.

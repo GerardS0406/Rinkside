@@ -2,6 +2,7 @@
 import argparse
 import array
 import csv
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -27,6 +28,16 @@ SOUNDS = {
     "replay_sh": (57005, 205, 320, 84),
     "replay_her": (56931, 3467, 3636, 90),
     "replay_her_end": (56931, 3467, 3690, 92),
+}
+
+# In "her own", the r runs into a vowel. Join a soft h from "hurt" to
+# the unstressed endings of "together on" (2904) or "blocker on" (149).
+# Each entry gives the h start, vowel cut (as above), and fade into "own".
+HER_OWN = {
+    "her_own":      (1134, (2904, 1291, 1456, 72), 32),
+    "her_own_fast": (1142, (2904, 1312, 1418, 66), 36),
+    "her_own_low":  (1142, (149, 589, 704, 85), 36),
+    "her_own_soft": (1142, (149, 595, 701, 68), 36),
 }
 
 
@@ -102,6 +113,37 @@ def frame(ms):
     return round(int(ms) * RATE / 1000)
 
 
+def crossfade(first, second, smooth=False):
+    n = len(first)
+    out = array.array("h")
+    for i, (a, b) in enumerate(zip(first, second)):
+        if smooth:
+            weight = (1 - math.cos(math.pi * i / max(1, n-1))) / 2
+            out.append(round(a * (1-weight) + b * weight))
+        else:
+            out.append(round((a * (n-i) + b * i) / n))
+    return out
+
+
+def prepare_sounds(src, offsets, decoder, folder):
+    originals = {}
+
+    def cut(donor, start, end, gain):
+        if donor not in originals:
+            originals[donor] = decode(src, offsets[donor], decoder, folder)
+        segment = originals[donor][frame(start):frame(end)]
+        return array.array("h", (round(x * gain / 100) for x in segment))
+
+    sounds = {name: cut(*spec) for name, spec in SOUNDS.items()}
+    overlap = frame(13)
+    for name, (start, vowel, _) in HER_OWN.items():
+        h = cut(16648, start, start + 44, 100)
+        er = cut(*vowel)
+        join = crossfade(h[-overlap:], er[:overlap], smooth=True)
+        sounds[name] = h[:-overlap] + join + er[overlap:]
+    return sounds
+
+
 def splice(pcm, cuts, sounds):
     # Work backwards to keep every edit relative to the unmodified recording.
     # Only the joins get a short crossfade. Keep the original level elsewhere.
@@ -112,12 +154,13 @@ def splice(pcm, cuts, sounds):
         if not 0 <= a < b <= limit:
             raise ValueError(f"Invalid or overlapping cut {cut}")
         audio = sounds[sound][:]
-        fade = frame(10 if sound.endswith("sh") else 16)
-        left, right = min(a, fade), min(len(pcm)-b, fade)
-        for i in range(left):
-            audio[i] = round((pcm[a-left+i]*(left-i) + audio[i]*i) / left)
-        for i in range(right):
-            audio[i-right] = round((audio[i-right]*(right-i) + pcm[b+i]*i) / right)
+        linked = sound in HER_OWN
+        fade = 10 if sound.endswith("sh") else 16
+        left = min(a, frame(18 if linked else fade))
+        right = min(len(pcm)-b, frame(HER_OWN[sound][2] if linked else fade))
+        audio[:left] = crossfade(pcm[a-left:a], audio[:left], linked)
+        if right:
+            audio[-right:] = crossfade(audio[-right:], pcm[b:b+right], linked)
         if sound.endswith("her_end"):
             # These cuts run to the end of a sentence. Fade the vowel into
             # the original trailing silence even when only a few frames remain.
@@ -167,10 +210,7 @@ def build(args):
                 pcm = read_wav(recording)
             else:
                 if not sounds:
-                    for name, (donor, a, b, gain) in SOUNDS.items():
-                        original = decode(src, offsets[donor], args.decoder, Path(tmp))
-                        segment = original[frame(a):frame(b)]
-                        sounds[name] = array.array("h", (round(x * gain / 100) for x in segment))
+                    sounds = prepare_sounds(src, offsets, args.decoder, Path(tmp))
                 original = decode(src, offsets[sample], args.decoder, Path(tmp))
                 pcm = splice(original, row["cuts"], sounds)
             struct.pack_into(">IIII", data, 16+i*16, *key, arg, len(data))
