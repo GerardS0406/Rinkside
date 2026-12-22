@@ -2,10 +2,10 @@
 # Never create a release, move a tag or replace an existing asset.
 set -euo pipefail
 [[ ${GITHUB_REPOSITORY:-} == rinkside15/Rinkside && ${MAC_PUBLISH_ENABLED:-} == true &&
-   ${GITHUB_WORKFLOW:-} == Release && -z ${MAC_UPDATE_FIXTURE:-} ]] || exit 1
+   ${GITHUB_WORKFLOW:-} == 'Release Mac' && -z ${MAC_UPDATE_FIXTURE:-} ]] || exit 1
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 tag="v$VERSION"
-[[ "$GITHUB_REF" == "refs/tags/$tag" || "$GITHUB_REF" == refs/heads/master ]] || exit 1
+[[ "$GITHUB_REF" == "refs/tags/$tag" ]] || exit 1
 repo="repos/$GITHUB_REPOSITORY"
 zip="$1/RinkSide-$VERSION-macos-arm64.zip"
 feed="$1/rinkside-macos.xml"

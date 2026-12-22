@@ -304,6 +304,7 @@ Runs only on pushes/PRs to master/staging that touch `launcher/**` or the workfl
 | push or PR to master/staging | `ci.yml` (+ `ci-linux.yml` if `online/rust` changed) |
 | push to staging touching blazeserver/zamboni/matchserver | `deploy-staging.yml` |
 | tag `v*` or manual dispatch | `release.yml` |
+| GitHub release published by hand, or manual dispatch on its tag | `release-macos.yml` (only when `MAC_BUILD_ENABLED` is set; see [macos-release.md](../macos-release.md)) |
 
 ## 9. Runbooks
 

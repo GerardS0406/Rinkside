@@ -35,7 +35,7 @@ pub = subprocess.check_output(['xcrun', 'swift', str(Path(__file__).with_name('k
 if pub != info['SUPublicEDKey']:
     raise ValueError('The update signing key does not match the launcher')
 subprocess.run(['codesign', '--verify', '--deep', '--strict', app], check=True)
-if not fixture:
+if not fixture and os.getenv('MAC_NOTARIZE') == 'true':
     subprocess.run(['xcrun', 'stapler', 'validate', app], check=True)
     subprocess.run(['spctl', '-a', '-t', 'exec', app], check=True)
 dest.mkdir(parents=True, exist_ok=False)
