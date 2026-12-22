@@ -328,6 +328,22 @@ next collision. The checkpoint names those skaters (tag `LFT1`) and the joining 
 each (`midjoin_pro.cpp` `Leave`). A joiner's first restore also used its own height scales instead of the
 checkpoint's, which put a changed skater 0.2 off his faceoff spot; `TakeRatings` now takes both.
 
+**What else the checkpoint must carry.** Found with `NHL_PROBE=1` digests of a joiner's copy beside a player's:
+
+| Tag | What | Without it |
+|---|---|---|
+| `LFT1` | skaters whose human left | the leaver's skater kept his ratings on a later joiner's copy |
+| `PEN1` | each skater's part of the last penalty | he steered around it differently |
+| `GAU1` | the AI's second normal deviate, kept from the last pair (`0x83C87110`) | the next CPU decision used another number |
+| controllers | the sender's own under his slot's code, not 0 | nobody got the stick of the player whose copy sent it |
+
+Every skater's height is set at the restore on every copy, not a tick later. And a copy that had played a match
+since it was started had lost the input system's per-slot settings (`0x002b` for `0x07EB`): with bit `+0x5C` off a
+human who does not touch his pad is steered by the AI, on that copy only (`midjoin.cpp` `InputSettings`).
+
+**A dead puck** may differ in its last bit after a whistle, on two starters' copies too, until the next faceoff.
+The rig counts live play only, and at the relay what lasts 20 s.
+
 ### Leaving and coming back
 
 A player may leave (or crash) and join the same match again, any number of times, in any position.
@@ -346,8 +362,33 @@ A player may leave (or crash) and join the same match again, any number of times
 - **Too early.** A join pressed while the menus are still coming up after the last match waits for them
   (`midjoin::MenusReady`): the game queued it behind its own change of screen and never ran it (run cx1).
 
+- **Only joiners left.** They send faceoff checkpoints as players do ("joiner's checkpoint X ..." in the log
+  compares one with the agreed one). Without that nobody could join once every starter had gone.
+- **The lists.** A match counts everyone who plays in it, joiners too, in the website's and the launcher's lists,
+  the room's rows and the online status, and an update no longer signs a joiner out in the middle of a match.
+- **The thirteenth.** With all 12 slots used a newcomer watches as an alias of index 11, and "is this entry mine"
+  must not go by that index alone: his copy took player 12's hand-over for its own, his inputs went out on their
+  position, and the game's merge, which takes no two inputs for one position, stopped on every copy (run ch3).
+- **A leaver's slot 0.** A round's tick and sequence are read from its lowest slot. The blank rounds in front of a
+  reopened slot 0 had tick 0, and each copy took itself for the whole match behind (x8).
+- **A short visit.** A copy that catches up reads inputs up to 600 records ahead of its sim. It dropped a pending
+  hand-over when it *read* that player's leaving, so one who came and left inside that window was never seated on
+  it and it drifted (run al1). It is kept until the slot is given again (`midjoin.cpp` `FeedForget`). In the
+  same place the checkpoint's humans are told apart by slot, not by name: a returning player's earlier self has
+  the same name.
+
+The host can turn joining off: Create Session, "Allow Mid-Game Joining" (`MidJoins`, on unless `0`;
+`midmatch_flow.rs` `host_allows`). The Join is then refused with "the host turned off mid-game joining".
+
 The Blaze side has its own harness, which plays a 12-player lobby through this in seconds:
 `rinkside-blaze-harness midmatch --blaze <rinkside-blaze.exe>`. On the rig: `otp_match.ps1 -Churn`.
+
+### His looks
+
+His skater used to be gone for up to three seconds at his first faceoff: the game lets a model go before it asks
+for the next one's files. `DressPro` (`midjoin_pro.cpp`) starts as soon as play has stopped, on a copy of the
+team's table, and `UpdateModel` loads the files through a model nobody sees (skater 17's, goalie 19's) while the
+old one stays on the ice. What is left is about 0.4 s for the parts made per skater, during the stoppage.
 
 ### Random numbers
 

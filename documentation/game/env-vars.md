@@ -216,6 +216,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_TUNNEL_DUMP` | `1`: log the first packets of each ProtoTunnel virtual connection (hook `sub_82595D48`) | `online/client/network/datagrams.cpp` |
 | `NHL_PROBE` | `1`: Phase 0B probe build (press latency, sim CPU per tick, fine digest per confirmed tick, stats upload) | `online/client/diagnostics/probe.cpp`, `online/client/diagnostics/probe_digest.cpp`, `online/client/spectating/c1.h`, `online/client/spectating/observer.cpp` |
 | `NHL_PROBE_DUMP_RANGE` | `<from>:<to>` with `NHL_PROBE=1`: writes the probe's memory areas at every record in that range (`probe_dump_*.bin`) | `online/client/diagnostics/probe_digest.cpp` |
+| `NHL_PROBE_DUMP_RIG` | `1` with a dump range: every 8th record also each dumped skater's animation rig | `online/client/diagnostics/probe_digest.cpp` |
+| `NHL_PROBE_STATICS` | `1`: after each faceoff's restore the game's global data and what it points at go to `probe_statics_<pid>.bin`, for `tools/analysis/statics_diff.py`. Slow; rigs only | `online/client/diagnostics/probe_digest.cpp` |
 | `NHL_PROBE_INPUT_TRACE` | `1` with `NHL_PROBE=1`: first 32 live A ticks per match log game time, index, main-RNG hash and raw OCUQ input record; off by default | `online/client/diagnostics/probe_digest.cpp` |
 | `NHL_C1_AGREE` | `0` turns off faceoff agreement (default on) | `online/client/spectating/c1_capture.cpp` |
 | `NHL_C1_DIR` | Directory for C1 faceoff checkpoint files | `online/client/spectating/c1_capture.cpp`, `online/client/spectating/observer_join.cpp` |
