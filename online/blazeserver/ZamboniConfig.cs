@@ -67,9 +67,11 @@ public class ZamboniConfig
     // games reach each other directly faster than each reaches the server: the match server's
     // tunnel has them ping each other (/api/server/peer-probe, online/client/network/direct_path.cpp), and
     // the direct round trip must be PeerMarginMs under both players' round trips to the server.
+    // Wide on purpose: the game server is the default (there a late input repeats, peer hosted it
+    // freezes both games), so only a pair far from it, such as two players in Europe, leaves it.
     // Peer hosted, their traffic goes direct and back through the tunnel by itself if that stops.
     public bool PeerWhenFaster { get; set; } = true;
-    public int PeerMarginMs { get; set; } = 10;
+    public int PeerMarginMs { get; set; } = 45;
 
     // Relay and game telemetry to the match server (TelemetryForwarder; needs the URL and key below).
     public bool Telemetry { get; set; } = true;

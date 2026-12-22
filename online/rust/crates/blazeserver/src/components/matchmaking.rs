@@ -296,6 +296,12 @@ fn head_to_head(srv: &Server, r: &StartMatchmakingRequest) -> bool {
         && super::game_manager::on_game_server(srv, &rule(r, "OSDK_gameMode"))
 }
 
+/// The game server unless both players' round trips to it are at least `margin` ms worse than the
+/// direct one (-1: not known).
+fn direct_wins(direct: i32, server_a: i32, server_b: i32, margin: i32) -> bool {
+    direct >= 0 && server_a >= 0 && server_b >= 0 && direct + margin < server_a.min(server_b)
+}
+
 /// `PeerIfFaster`: peer hosted when the two games reach each other directly faster than both reach
 /// the server (PeerWhenFaster, PeerMarginMs); else the game server. Takes up to a few seconds.
 async fn peer_if_faster(srv: &Server, a: &Queued, b: &Queued, topology: Topology) -> Topology {
@@ -310,7 +316,7 @@ async fn peer_if_faster(srv: &Server, a: &Queued, b: &Queued, topology: Topology
         }
         Ok((direct, sa, sb)) => {
             let m = srv.cfg.peer_margin_ms;
-            let peer = direct >= 0 && sa >= 0 && sb >= 0 && direct + m < sa && direct + m < sb;
+            let peer = direct_wins(direct, sa, sb, m);
             log_info!(
                 "GameManager",
                 "match: {na} vs {nb}: direct {direct} ms, server {sa}/{sb} ms, margin {m} -> {}",
@@ -352,5 +358,27 @@ async fn to_matchmaking_game(srv: Arc<Server>, host: Queued, guest: Queued, more
         for q in [&host, &guest].into_iter().chain(&more) {
             search_failed(&gm, q, made);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::direct_wins;
+    use crate::config::Config;
+
+    // Round trips production probes measured, 2026-12-19 to 22.
+    #[test]
+    fn head_to_head_stays_on_the_server_unless_it_is_far_for_both() {
+        let margin = Config::default().peer_margin_ms;
+        for (direct, a, b) in [(11, 37, 27), (18, 30, 39), (5, 37, 34), (28, 42, 42), (33, 44, 53), (23, 52, 71)] {
+            assert!(!direct_wins(direct, a, b, margin), "{direct} ms direct, {a}/{b} ms to the server");
+        }
+        for (direct, a, b) in [(48, 121, 110), (62, 113, 126), (32, 91, 116), (9, 90, 101)] {
+            assert!(direct_wins(direct, a, b, margin), "{direct} ms direct, {a}/{b} ms to the server");
+        }
+        // Far for one player only, no direct path, a server round trip not known.
+        assert!(!direct_wins(20, 120, 30, margin));
+        assert!(!direct_wins(-1, 120, 120, margin));
+        assert!(!direct_wins(20, -1, 120, margin));
     }
 }

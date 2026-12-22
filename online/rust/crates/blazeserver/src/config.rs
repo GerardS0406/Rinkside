@@ -96,7 +96,7 @@ impl Default for Config {
             zamboni_topology: "PeerHosted".into(),
             versus_on_game_server: true,
             peer_when_faster: true,
-            peer_margin_ms: 10,
+            peer_margin_ms: 45,
             telemetry: true,
             match_server_url: String::new(),
             match_server_key: String::new(),
