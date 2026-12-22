@@ -150,8 +150,8 @@ A failed run leaves the services of before running; run it again. A re-run resta
 
 Produces `out\server-package\nhl-server.tar.gz` containing `nhl-server/`:
 - `blazeserver-linux-arm64/`, `blazeserver-linux-x64/`: `dotnet publish online\blazeserver\BlazeServer.csproj -c Release -r <rid> --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true` (the VM needs no .NET).
-- `matchserver/`: an explicit file list: `matchserver.py`, `gmconnected.py`, `telemetry.py`, `discordbot.py`, `spectate.py`, `ticklogs.py`, `namefilter.py`, `tunnelsplit.py`, `gmc_custom.py`, `gmc_roster.py`, plus `web/` and `gmc-template.json.gz`, and (for GM Connected custom rosters) `tools/content/gmc_template.py`, `tools/content/gmc_template32.py`, `tools/content/roster_xbox.py`, `tools/content/data/nhlng-roster-meta.xml` beside them (the staging workflow copies the same four). Gotcha: a new Python module imported by `matchserver.py` must be added to this list or the production match server fails at start with an import error (the staging package copies the whole folder, see 5.3).
-- `latest.nhlpack` (warns and omits if missing), `setup.sh`, `blaze_deploy.sh` (both rewritten with LF endings, since bash rejects CRLF).
+- `matchserver/`: every module of `online/matchserver/` except its tests (`test_*`) and rigs (`*_rig.py`), plus `web/` and `gmc-template.json.gz`, and (for GM Connected custom rosters) `tools/content/gmc_template.py`, `tools/content/gmc_template32.py`, `tools/content/roster_xbox.py`, `tools/content/data/nhlng-roster-meta.xml` beside them (the staging workflow copies the same four). The script then loads the modules from the package alone and stops when one is missing.
+- `latest.nhlpack` (warns and omits if missing), `setup.sh`, `blaze_deploy.sh`, `backup_db.py` (rewritten with LF endings: Linux cannot run a CRLF script).
 
 BlazeServer needs the sibling repos `BlazeSDK`, `ZamboniCommonComponents`, `ZProtocol` next to the checkout (`online/blazeserver/README.md`; pinned commits in `.github/workflows/ci.yml`).
 

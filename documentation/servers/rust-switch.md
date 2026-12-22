@@ -58,7 +58,7 @@ call).
 | Service | Switched (UTC) | How |
 |---|---|---|
 | Blaze | 00:29 | `nhl-rust on blaze`: Rust into slot b; slot a (C#) finished its 3 games and exited at 00:43 |
-| Match server | 00:35 | `nhl-rust on match`, after a copy of `matchserver.db` and `gmconnected.db` (the nightly backup leaves out `gmconnected.db`) |
+| Match server | 00:35 | `nhl-rust on match`, after a copy of `matchserver.db` and `gmconnected.db` (the backup of then left out `gmconnected.db`; `nhl-backup.timer` copies both, `tools/deploy/README.md`) |
 | Bot | 00:37 | `nhl-rust on bot`; slash commands registered |
 | Tunnel | 01:08 | players warned 10 minutes ahead (`rinkside-match --db <db> --announce-restart 10`), then `nhl-rust on tunnel --now` and `--announce-restart 0` (a tunnel restart does not clear the notice); players back in about 3 s, the matches in progress went on |
 

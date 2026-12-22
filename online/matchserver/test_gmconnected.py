@@ -260,8 +260,7 @@ class GmConnectedTest(unittest.TestCase):
                                                         "availableStatus": 0, "signedTeamId": 1}])
             db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'ahlrights'", (self.league,))
         # A pending snapshot must not be repaired and then restored over a permanent marker.
-        with self.svc.store.tx() as db:
-            self.svc.tick_route(db, self.league, "start", {"season": 0}, {})
+        self.league_call("GET", "tickprocessing/start")
         self.league_call("GET", "info")
         with self.svc.store.tx() as db:
             self.assertIsNone(db.execute("SELECT 1 FROM gmc_fixes WHERE league=? AND name='ahlrights'",

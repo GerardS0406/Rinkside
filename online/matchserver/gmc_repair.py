@@ -22,6 +22,8 @@
 - A veteran flagged as a rookie (rookie 1; 60 NHL players 26 and over in the official template): Stats Central's
   Rookie Skaters lists whoever has the flag. A player 26 by September 15 of the first season is no rookie (the Calder
   Trophy's age rule), and loses the flag ('rookies').
+- A custom roster's player without a team was stored with contract status 0, which no free agent list shows and the game
+  gives no team can sign: unsigned (-1), and in the free agent pool ('unsigned').
 """
 import logging
 
@@ -157,31 +159,35 @@ def league(server, db, league_id):
     fix_players(server, db, league_id)
     # before 'cap': a player sent down counts on the payroll as an AHL player
     if not done(db, league_id, "unlisted"):
-        n = send_down_unlisted(server, db, league_id, server.docs(db, league_id, "teams"))
+        n = len(send_down_unlisted(server, db, league_id, server.docs(db, league_id, "teams")))
         if n:
             log.info("gmc: league %d: %d players off their NHL roster sent to the AHL", league_id, n)
         db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'unlisted')", (league_id,))
     fix_cap(server, db, league_id)
     fix_rookies(server, db, league_id)
+    fix_unsigned(server, db, league_id)
     fix_join_mails(server, db, league_id)
 
 
 def send_down_unlisted(server, db, league_id, teams):
     """Moves each player whose teamID is one of `teams`' NHL teams but who is not on that team's roster list to its AHL
-    affiliate. A team with an empty list, or without an affiliate, is left alone. How many moved."""
+    affiliate. A team with an empty list, or without an affiliate, is left alone. Who moved: (player, AHL team,
+    jersey)."""
     listed = {}
     for t in teams:
         aff = t.get("ahlAffiliate", -1)
         ids = {i for i in (t.get("roster") or {}).get("playerID") or [] if isinstance(i, int) and i >= 0}
         if t.get("league") == 0 and 0 <= aff < LEAGUE_TEAMS and ids:
             listed[t["teamId"]] = (ids, aff)
-    moved = []
+    moved, who = [], []
     for p in server.docs(db, league_id, "players"):
         b = p["bio"]
         if b.get("teamID") in listed and b.get("playerId") not in listed[b["teamID"]][0]:
-            moved.append(dict(p, bio=dict(b, teamID=listed[b["teamID"]][1])))
+            farm = listed[b["teamID"]][1]
+            who.append((b.get("playerId", -1), farm, b.get("jersey", 0)))
+            moved.append(dict(p, bio=dict(b, teamID=farm)))
     server.put(db, league_id, "players", moved)
-    return len(moved)
+    return who
 
 
 def done(db, league_id, name):
@@ -212,6 +218,19 @@ def fix_rookies(server, db, league_id):
         server.put(db, league_id, "players", cleared)
         log.info("gmc: league %d: %d veterans are no longer rookies", league_id, len(cleared))
     db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'rookies')", (league_id,))
+
+
+def fix_unsigned(server, db, league_id):
+    if done(db, league_id, "unsigned"):
+        return
+    bare = {"teamID": -1, "proTeamID": -1, "contStatus": 0, "contCurrVal": 0, "contCurrLen": 0}
+    freed = [dict(p, bio=dict(p["bio"], contStatus=-1)) for p in server.docs(db, league_id, "players")
+             if all(p["bio"].get(k) == v for k, v in bare.items()) and not p["bio"].get("isDraftable")]
+    if freed:
+        log.info("gmc: league %d: %d players without a team or contract made free agents", league_id, len(freed))
+        server.add_free_agents(db, league_id, freed)
+        server.put(db, league_id, "players", freed)
+    db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'unsigned')", (league_id,))
 
 
 def fix_injuries(server, db, league_id, today):

@@ -73,6 +73,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 | 3.3, 3.4 | not started (needs the `nhl-rig` runner) |
 | 4.1, 4.3 | done: `tools/e2e/determinism_check.ps1`, in the smoke tier. Seed 1, 30 s of play twice: 840 common ticks identical. A group column differing alone also fails it |
 | 6.1 | done: `tools/e2e/menu_monkey.ps1` + `tools/e2e/rig/monkey_blocklist.txt`. Seed 3, 300 presses: 16 screens (Play Now flow, manual, pause menu, replay viewer, popups), PASS. Smoke tier 120 presses, nightly 1500 x 3 seeds |
+| GM Connected | done: `tools/e2e/gmc_advance.ps1`, nightly tier as `gm-connected` (league, trade, lines, crashed advance, head-to-head game; ~9 min). Players found the earlier crashes there, no rig did |
 | 6.4 | nightly tier runs the monkey on the one template profile; mid-season / 32-team profiles not made yet (7.1) |
 
 ## Order

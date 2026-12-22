@@ -302,6 +302,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_fixes.cpp)
     # GM Connected League Members: a commissioner's actions on another member (online/client/gm-connected/gmc_members.cpp).
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_members.cpp)
+    # GM Connected Team Select when joining: a team's panel loads 500 ms after the last LT/RT, or on A.
+    target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_team_select.cpp)
     # GM Connected with 32 teams: the league code's changed functions (tools/codegen/gmc32_gen.py,
     # documentation/online/gmc-32-teams.md) and the switch they read.
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc32.cpp online/client/gm-connected/gmc32_patched.gen.cpp

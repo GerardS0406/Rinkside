@@ -62,3 +62,10 @@ extern "C" uint32_t nhl_league_prospects(uint8_t* base, uint32_t rows);
 extern "C" uint32_t nhl_league_prospect_row(uint32_t i);
 extern "C" uint32_t nhl_league_prospect_id(uint32_t i, uint32_t id);
 extern "C" int nhl_league_keeps_rights(uint8_t rights);
+
+// A 32-team career's per-team bytes for Seattle and Vegas (gmc32_sites stage TRACK, offline/franchise/bagm32.cpp): the
+// guest address of `team`'s byte of the saved block's array at 0x30000 + `field`. Teams 30 and 31 have theirs in the
+// block's unused tail; a team the arrays have no byte for (the farm and junior clubs) gives 0 with `store` set.
+extern "C" uint32_t nhl_bagm32_track(uint8_t* base, uint32_t block, uint32_t field, uint32_t team, int store);
+// A new career: the two clubs' bytes are empty again.
+extern "C" void nhl_bagm32_track_reset(uint8_t* base, uint32_t block);

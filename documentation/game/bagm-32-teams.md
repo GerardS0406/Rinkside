@@ -46,6 +46,9 @@ Run on the roster pack's `_mods/db` after `tools/content/gmc32_db.py`:
   were on no team: their shootouts had no shooters and a Be a Pro career of theirs had no team).
 - Stage R: the next season's calendar (0x82B218E0) has room for 32 teams here. A league saved with 30 teams drops
   the 32-team calendar's Seattle / Vegas games (`nhl_bagm32_calendar`): it plays its 30 teams' games of 2026-27.
+- Stages M, GMREC, FLAGS and TRACK (documentation/online/gmc-32-teams.md, "Found by reading the code") cover offline
+  leagues too: the league team table's sort, Seattle's and Vegas's own GM records, their per-team flags, and a career's
+  per-team bytes (interest, level, best playoff round, cups), kept and saved for those two clubs as well.
 - Be a Pro (Puck Peak's stage W, its own code): a Seattle / Vegas pro's team is an NHL team (`0x82A4FB58`; also
   `0x82A4B914`, the pro's NHL vs farm team), a pro's draft round counts 32 picks a round.
 - Stage Z: a career's Top Prospects teams (`0x82B43FF4`, `sub_82AF8E80`) come after the CHL clubs, on keys 124 / 125

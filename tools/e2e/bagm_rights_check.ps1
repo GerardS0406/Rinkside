@@ -14,6 +14,8 @@
 #     -Mode <m>        GM (default: Be a GM) or Season (the Career list's next entry; the same league set-up)
 #     -Sim <s>         Be a GM only: then sim the preseason to 2 October (about 240 s), save again and check that
 #                      save (verifier --simmed: the league's own signings and trades are allowed)
+#     -CapOn           answer the salary cap question "Yes - CPU will automatically fix teams" (default: the cap off);
+#                      the source of GM Connected's league template (documentation/tools/python-tools.md)
 #     -SimWeeks <n>    with -Sim: the calendar day that many rows (weeks) down instead of 3 (2 October)
 #
 # With a 32-team roster (db\teams32.txt) the save is also checked for the Top Prospects teams and the June
@@ -42,6 +44,7 @@ param(
     [int]$Hold = 0,
     [ValidateSet("GM", "Season")][string]$Mode = "GM",
     [int]$Sim = 0,
+    [switch]$CapOn,
     [int]$SimWeeks = 3
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
@@ -129,7 +132,11 @@ try {
     Pause-Rig 2
     $null = Save-RigShot $game "select-team"
     Advance "salary cap question or save screen" 'SALARY_POPUP|saveload/save' 60
-    if ((Screen) -match 'SALARY_POPUP') { Press @("UP") 800; Press @("A") 1000 }   # No - play with the cap off
+    if ((Screen) -match 'SALARY_POPUP') {
+        $null = Save-RigShot $game "salary-cap"
+        Press $(if ($CapOn) { @("UP", "UP") } else { @("UP") }) 800   # Cancel is marked; above it No (cap off), then Yes
+        Press @("A") 1000
+    }
     Until "league made (save screen)" 180 { (Screen) -match 'saveload/save' }
     # Create new (Be A GM / Season), then the keyboard's Done (START) keeps the offered name; a dropped press is tried again.
     $found = @{ save = $null }

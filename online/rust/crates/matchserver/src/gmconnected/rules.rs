@@ -146,11 +146,11 @@ pub fn doc_key(coll: &str, doc: &J, fallback: i64) -> R<String> {
 
 // --- rosters -------------------------------------------------------------------------------------
 
-const ROSTER_FIELDS: &[&str] = &["numPlayers", "teamId"];
+pub(super) const ROSTER_FIELDS: &[&str] = &["numPlayers", "teamId"];
 const DRESSED: usize = 20;
-const D_SLOTS: &[&str] = &["l1ld", "l1rd", "l2ld", "l2rd", "l3ld", "l3rd"];
-const F_SLOTS: &[&str] = &["l1c", "l1lw", "l1rw", "l2c", "l2lw", "l2rw", "l3c", "l3lw", "l3rw", "l4c", "l4lw", "l4rw"];
-const G_SLOTS: &[&str] = &["g1", "g2"];
+pub(super) const D_SLOTS: &[&str] = &["l1ld", "l1rd", "l2ld", "l2rd", "l3ld", "l3rd"];
+pub(super) const F_SLOTS: &[&str] = &["l1c", "l1lw", "l1rw", "l2c", "l2lw", "l2rw", "l3c", "l3lw", "l3rw", "l4c", "l4lw", "l4rw"];
+pub(super) const G_SLOTS: &[&str] = &["g1", "g2"];
 
 fn regular(pos: char) -> &'static [&'static str] {
     match pos {
@@ -160,7 +160,7 @@ fn regular(pos: char) -> &'static [&'static str] {
     }
 }
 
-fn slot_position(slot: &str) -> char {
+pub(super) fn slot_position(slot: &str) -> char {
     if slot == "g1" || slot == "g2" {
         'G'
     } else if slot.ends_with("ld") || slot.ends_with("rd") {
@@ -170,7 +170,7 @@ fn slot_position(slot: &str) -> char {
     }
 }
 
-fn slot_unit(slot: &str) -> &str {
+pub(super) fn slot_unit(slot: &str) -> &str {
     for suffix in ["ld", "rd", "lw", "rw", "c"] {
         if slot.ends_with(suffix) && slot != suffix {
             return &slot[..slot.len() - suffix.len()];
@@ -183,7 +183,7 @@ fn slot_unit(slot: &str) -> &str {
 }
 
 /// bio position -> line slot group
-fn position_group(pos: Option<i64>) -> Option<char> {
+pub(super) fn position_group(pos: Option<i64>) -> Option<char> {
     match pos? {
         0..=2 => Some('F'),
         3 => Some('D'),
@@ -347,6 +347,11 @@ fn filter_keys(k: &str) -> Option<&'static [&'static str]> {
         "status" => &["status"],
         "league" => &["league"],
         "mailboxitemtype" => &["mailboxitemtype"],
+        "isqualifying" => &["isqualifying"],
+        // leaguetasks/list: the advance runs every task it gets for the league it asks for (sub_82AF6260 compares the
+        // task and the day only), so an NHL task listed under tier=1 too ran twice: two years off every contract
+        "tier" => &["tier"],
+        "task" => &["task"],
         _ => return None,
     })
 }
@@ -363,9 +368,27 @@ pub fn matches(doc: &J, q: &HashMap<String, String>) -> bool {
         low.insert(crate::py::lower(k), v);
     }
     for (k, v) in q {
-        let Some(keys) = filter_keys(&crate::py::lower(k)) else { continue };
+        let k = crate::py::lower(k);
+        // contract offers: a range of the player's answer
+        if let (Some(end), Some(have), Ok(edge)) = (k.strip_prefix("rejectacceptstatus"),
+            low.get("rejectacceptstatus").and_then(|h| h.int_like()), v.parse::<i64>())
+        {
+            if end == "start" && have < edge || end == "end" && have > edge {
+                return false;
+            }
+            continue;
+        }
+        let Some(keys) = filter_keys(&k) else { continue };
         if let Some(have) = keys.iter().find_map(|x| low.get(*x)) {
-            if str_of(have) != *v {
+            // rfa/list: the offer sheets not withdrawn. The game's word for "active" or "resolved", in no record itself
+            if k == "status" && v == "not_void" {
+                if str_of(have) == "void" {
+                    return false;
+                }
+                continue;
+            }
+            // a flag is stored as true or 1 and asked for as 1
+            if have.int_like().map_or_else(|| str_of(have), |n| n.to_string()) != *v {
                 return false;
             }
         }
@@ -374,7 +397,7 @@ pub fn matches(doc: &J, q: &HashMap<String, String>) -> bool {
 }
 
 const WRITE_WORDS: &[&str] = &["add", "addupdate", "addorupdate", "update", "delete", "deleteall", "deleteolddata", "drop",
-    "approve", "accept", "join", "processtick", "promoterookies", "resetalltargets", "increasevisitnum", "gen", "tickprocessing"];
+    "approve", "accept", "join", "processtick", "promoterookies", "resetalltargets", "increasevisitnum", "gen", "tickprocessing", "becomecommissioner", "approvecommissioner"];
 
 /// `writes`: whether a league request changes the league
 pub fn writes(rest: &str, b: &J) -> bool {
@@ -486,6 +509,16 @@ pub fn signable(b: &J) -> bool {
     lt(b.gd("proTeamID", &J::Int(-1)), &J::Int(0)).unwrap_or(false) && !b.g("isDraftable").truthy()
 }
 
+/// fa/resign/list: whose contract the summer's advance takes a year off (sub_82B49E28), as the offline game's own query
+/// picks them (sub_82B383B0): every signed player with years left, and a tendered restricted free agent with none. Not
+/// one of no NHL organisation (an AHL club's own player, the European leagues'): the game makes free agents of an
+/// organisation's players only, so he would be left neither signed nor free.
+pub fn contract_year(b: &J) -> bool {
+    let (status, years) = (b.gd("contStatus", &J::Int(UNSIGNED)), b.gd("contCurrLen", &J::Int(0)));
+    let owned = lt(&neg1(), b.gd("proTeamID", &neg1())).unwrap_or(false);
+    owned && (eq_i(status, 0) && lt(&J::Int(0), years).unwrap_or(false) || eq_i(status, 2) && eq_i(years, 0))
+}
+
 fn neg1() -> J {
     J::Int(-1)
 }
@@ -533,11 +566,11 @@ pub fn contract_remaining<T: AsRef<J>>(players: &[T], years: &J) -> R<Vec<J>> {
     let mut out = Vec::new();
     for p in players {
         let b = bio(p.as_ref())?;
-        if lt(b.gd("teamID", &neg1()), &J::Int(0))? || eq_i(b.gd("contStatus", &J::Int(0)), UNSIGNED) || !eq(b.gd("contCurrLen", &J::Int(0)), years) {
+        if eq_i(b.gd("contStatus", &J::Int(0)), UNSIGNED) || !eq(b.gd("contCurrLen", &J::Int(0)), years) {
             continue;
         }
         out.push(jobj! {"playerId" => b.at("playerId")?.clone(), "contStatus" => b.gd("contStatus", &J::Int(0)).clone(),
-            "ufaYear" => record_year(b.gd("ufaYear", &neg1())), "teamID" => b.at("teamID")?.clone(),
+            "ufaYear" => record_year(b.gd("ufaYear", &neg1())), "teamID" => b.gd("teamID", &neg1()).clone(),
             "position" => b.gd("position", &J::Int(0)).clone()});
     }
     sort_by_key(out, |r| Ok(vec![r.g("playerId").clone()]), false)
@@ -594,11 +627,11 @@ pub fn free_agent_kind(b: &J) -> Obj {
     ])
 }
 
-/// `free_agent_record(p, league, rank)`
-pub fn free_agent_record(p: &J, league: i64, rank: usize) -> R<J> {
+/// `free_agent_record(p, league, rank, year)`: his age is that of the season beginning in `year`
+pub fn free_agent_record(p: &J, league: i64, rank: usize, year: i64) -> R<J> {
     let b = bio(p)?;
     let asking = max2(b.gd("contCurrVal", &J::Int(0)), &J::Int(MIN_CONTRACT_UNITS))?.clone();
-    let age = sub(&J::Int(SEASON_YEAR - GAME_YEAR_BASE), &record_year(b.gd("birthYear", &J::Int(SEASON_YEAR - GAME_YEAR_BASE - 25))))?;
+    let age = sub(&J::Int(year - GAME_YEAR_BASE), &record_year(b.gd("birthYear", &J::Int(year - GAME_YEAR_BASE - 25))))?;
     let ov = overall(p)?;
     let mut rec = jobj! {"playerId" => b.at("playerId")?.clone(), "competitionId" => league, "salary" => asking.clone(),
         "adjTradEval" => 0, "tradeQualityTier" => 0, "tradeAgeTier" => 0, "age" => age, "overallRtg" => ov.clone(),

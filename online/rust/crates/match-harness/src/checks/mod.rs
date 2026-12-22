@@ -10,13 +10,19 @@ pub mod discord;
 #[cfg(feature = "c_gmc")]
 pub mod gmc;
 #[cfg(feature = "c_gmc")]
+pub mod gmc_advance;
+#[cfg(feature = "c_gmc")]
 pub mod gmc_custom;
 #[cfg(feature = "c_gmc")]
 pub mod gmc_delete;
 #[cfg(feature = "c_gmc")]
 pub mod gmc_leaders;
 #[cfg(feature = "c_gmc")]
+pub mod gmc_lines;
+#[cfg(feature = "c_gmc")]
 pub mod gmc_strategy;
+#[cfg(feature = "c_gmc")]
+pub mod gmc_mail;
 pub mod gmc_trades;
 #[cfg(feature = "c_accounts")]
 pub mod moderation;
@@ -51,8 +57,14 @@ pub fn all() -> Vec<Check> {
     #[cfg(feature = "c_gmc")]
     v.extend(gmc_leaders::checks());
     #[cfg(feature = "c_gmc")]
+    v.extend(gmc_lines::checks());
+    #[cfg(feature = "c_gmc")]
     v.extend(gmc_strategy::checks());
     v.extend(gmc_trades::checks());
+    #[cfg(feature = "c_gmc")]
+    v.extend(gmc_advance::checks());
+    #[cfg(feature = "c_gmc")]
+    v.extend(gmc_mail::checks());
     v
 }
 
@@ -78,7 +90,13 @@ pub fn not_black_box() -> Vec<(&'static str, &'static str)> {
     #[cfg(feature = "c_gmc")]
     v.extend_from_slice(gmc_leaders::NOT_BLACK_BOX);
     #[cfg(feature = "c_gmc")]
+    v.extend_from_slice(gmc_lines::NOT_BLACK_BOX);
+    #[cfg(feature = "c_gmc")]
     v.extend_from_slice(gmc_strategy::NOT_BLACK_BOX);
     v.extend_from_slice(gmc_trades::NOT_BLACK_BOX);
+    #[cfg(feature = "c_gmc")]
+    v.extend_from_slice(gmc_advance::NOT_BLACK_BOX);
+    #[cfg(feature = "c_gmc")]
+    v.extend_from_slice(gmc_mail::NOT_BLACK_BOX);
     v
 }

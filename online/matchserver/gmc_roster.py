@@ -273,7 +273,7 @@ def keep_best(entries, n):
 
 def free_agent(p):
     """No team and no deal, as the roster's own free agents (gmc_template.build)."""
-    p["bio"].update(teamID=-1, proTeamID=-1, contStatus=0)
+    p["bio"].update(teamID=-1, proTeamID=-1, contStatus=-1)
     for k in ("contCurrVal", "contCurrLen", "contCurr2Way", "contExVal", "contExLen", "contEx2Way"):
         p["bio"][k] = 0
 

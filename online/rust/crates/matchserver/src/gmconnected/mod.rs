@@ -14,9 +14,11 @@
 //! A new league is a copy of the template, or of its creator's custom roster's (`custom`: the
 //! official template with a roster save's players, `roster`).
 
+mod advance;
 mod custom;
 mod injuries;
 mod leaders;
+mod lines;
 mod mailbox;
 mod overall_fit;
 pub mod delete;
@@ -27,6 +29,7 @@ mod template32;
 mod routes;
 pub mod rules;
 mod store;
+mod voting;
 
 use crate::accounts::Accounts;
 use crate::error::{api, Error};
@@ -322,9 +325,9 @@ impl GmConnected {
 
     /// `identify_request`: the ticket's player, else the player whose ticket last came on `conn`.
     fn identify_request(&self, ticket: &str, conn: Option<&str>) -> crate::error::Result<Option<i64>> {
-        let me = match self.accounts.user_for_ticket(ticket)? {
-            Some((_, name)) => i64::try_from(self.accounts.xuid(&name)).ok(),
-            None => None,
+        let (me, name) = match self.accounts.user_for_ticket(ticket)? {
+            Some((_, name)) => (i64::try_from(self.accounts.xuid(&name)).ok(), name),
+            None => (None, String::new()),
         };
         let now = crate::py::now();
         let mut by_conn = self.by_conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -333,7 +336,9 @@ impl GmConnected {
                 if by_conn.len() > MAX_CONNS {
                     by_conn.retain(|_, v| now - v.1 < CONN_IDENTITY_SECONDS);
                 }
-                by_conn.insert(c.to_string(), (me, now));
+                if by_conn.insert(c.to_string(), (me, now)).is_none_or(|was| was.0 != me) {
+                    info!("gmc: {name} is {me}"); // the lines below name players by XUID only
+                }
             }
             return Ok(Some(me));
         }
@@ -412,23 +417,28 @@ impl GmConnected {
         };
         drop(body);
         let started = Instant::now();
-        let (status, out) = match self.route_path(&req.method, &req.target, b, me) {
+        // one ticket a game: the launcher gets it as it starts the game
+        let ticket = req.header_or_empty("X-RinkSide-Ticket");
+        let session: String = if ticket.is_empty() { String::new() } else {
+            crate::py::sha256(ticket.as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let (status, out) = match self.route_path(&req.method, &req.target, b, me, &session) {
             Ok(a) => a,
             Err(e) => {
-                crate::error!("gmc {} {}: {}", req.method, req.target, e.0);
+                crate::error!("gmc {} {} from {me}: {}", req.method, req.target, e.0);
                 (500, Out::J(crate::jobj! {"error" => "server"}))
             }
         };
         let took = started.elapsed().as_secs_f64();
         if took >= SLOW_REQUEST_SECONDS {
-            warn!("gmc: slow request ({took:.1} s) {} {}", req.method, req.target);
+            warn!("gmc: slow request ({took:.1} s) {} {} from {me}", req.method, req.target);
         }
         // written after the store's lock is let go
         Ok(answer(status, &out))
     }
 
     /// `handle_body`'s path handling: the league path and its query.
-    fn route_path(&self, method: &str, target: &str, b: J, me: i64) -> R<(u16, Out)> {
+    fn route_path(&self, method: &str, target: &str, b: J, me: i64, session: &str) -> R<(u16, Out)> {
         let no_frag = target.split('#').next().unwrap_or("");
         let (path, query) = no_frag.split_once('?').unwrap_or((no_frag, ""));
         let q = crate::py::parse_qsl(query);
@@ -440,7 +450,7 @@ impl GmConnected {
         }
         let p = strip_prefix(&collapsed);
         crate::debug!("gmc: {method} {p} {q:?}");
-        self.route(p, q, b, me)
+        self.route(p, q, b, me, session)
     }
 }
 

@@ -81,6 +81,8 @@ install_build() {  # <folder>: the package's Blaze build into <folder>/build, un
 install_build $sa
 install_build /opt/nhl/redirector
 install -m 755 "$here/blaze_deploy.sh" /usr/local/sbin/nhl-blaze-deploy
+install -m 755 "$here/backup_db.py" /usr/local/sbin/nhl-backup-db
+mkdir -p /opt/nhl/backups
 cp -r "$here/matchserver/." /opt/nhl/match/
 # Only a first install takes the package's roster pack: tools/deploy/publish_rosters.ps1
 # keeps the live one current, and a server update must not roll it back.
@@ -188,7 +190,7 @@ find /opt/nhl -mindepth 1 -maxdepth 1 ! -name updates -exec chown -R nhl:nhl {} 
 chown root:root /opt/nhl /opt/nhl/slots /opt/nhl/slots/active
 chmod 755 /opt/nhl /opt/nhl/slots
 # The accounts database (password hashes), reports and GM Connected's database: nhl only.
-chmod 700 /opt/nhl/match
+chmod 700 /opt/nhl/match /opt/nhl/backups
 chmod 600 /opt/nhl/server.key /opt/nhl/db.key $sa/zamboni-config.yml /opt/nhl/slots/b/zamboni-config.yml \
   /opt/nhl/redirector/zamboni-config.yml
 chmod 644 /opt/nhl/slots/active
@@ -398,6 +400,32 @@ WantedBy=multi-user.target
 EOF
 fi
 
+# Daily copies of the accounts and GM Connected databases (backup_db.py; README.md "Restoring a database").
+cat > /etc/systemd/system/nhl-backup.service <<EOF
+[Unit]
+Description=NHL Legacy database backup
+
+[Service]
+Type=oneshot
+User=nhl
+ExecStart=/usr/local/sbin/nhl-backup-db --from /opt/nhl/match --to /opt/nhl/backups --keep 7
+Nice=15
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+EOF
+cat > /etc/systemd/system/nhl-backup.timer <<EOF
+[Unit]
+Description=NHL Legacy database backup, daily
+
+[Timer]
+OnCalendar=*-*-* 09:20:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
 # The VM's own firewall (Oracle's Ubuntu images reject everything but SSH).
 open_port() {
   iptables -C INPUT -p "$1" --dport "$2" -j ACCEPT 2>/dev/null || iptables -I INPUT -p "$1" --dport "$2" -j ACCEPT
@@ -532,6 +560,7 @@ touch $migrated
 systemctl daemon-reload
 # nhl-tunnel first: it takes UDP 47801 from a match server of before the split (stopped above).
 systemctl enable --now nhl-tunnel
+systemctl enable --now nhl-backup.timer
 systemctl enable --now nhl-match nhl-redirector
 # The active slot: started if it isn't running; a running one keeps its matches.
 active=a
