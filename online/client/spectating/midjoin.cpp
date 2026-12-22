@@ -875,6 +875,10 @@ void ClearOwners() {
 void FeedForget(int32_t index) {
   std::erase_if(g_named, [&](const Other& o) { return o.slot == index; });
   if (g_unowned == index) g_unowned = -1;
+  // Nor is it the announced join's. That one is told by position and name, and somebody who had played there before had
+  // the same: this copy took their old slot for the one announced, waited for its hand-over for good, and never
+  // got to its own join (run fc3 2026-12-22).
+  if (g_slot == index && !g_given && !g_join.self) g_slot = -1;
 }
 
 bool FeedSkips(uint32_t index) { return g_frozen >= 0 && uint32_t(g_frozen) == index; }
