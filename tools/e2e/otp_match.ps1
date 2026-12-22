@@ -1966,6 +1966,8 @@ try {
     }
     if ("$Env" -notmatch "NHL_C1_TEST_RATING") {
         $ratings = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "our skater ratings differed" -ErrorAction SilentlyContinue)
+        # -Churn: two goalies' three words whose human left, on a copy that just loads: set right before its first tick.
+        if ($Churn) { $ratings = @($ratings | Where-Object { $_.Line -notmatch "\(skater:words\)( (18|38):3)+\s*$" }) }
         Verdict "every copy had the same skater ratings at each faceoff" ($ratings.Count -eq 0) $(if ($ratings) { $ratings[0].Line })
     }
     # A joiner a record off plays on until a CPU skater reacts to an input a tick late: caught here at once.

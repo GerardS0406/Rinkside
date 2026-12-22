@@ -2,6 +2,8 @@
 # the order given. Dot-sourced by the rig (its helpers: JoinAs, LogFrom, Send, Feed, Until, Say).
 #   join <n> <seat>[, <n> <seat>...]   those copies press Join at once; each must play
 #   press <n> <seat>                   presses Join and goes on
+#   over                               the match may end from here on (its last players leave)
+#   look <n> <seconds>                 its window, photographed twice a second (after press: what a join shows)
 #   refused <n> <seat> <text>          its Join must be refused, saying <text>
 #   leave <n>[, <n>...]                leaves by the pause menu, together; each must be back in the menus
 #   kill <n>                           its game is killed; boot <n> starts it again, to the main menu
@@ -174,6 +176,15 @@ function Churn {
                 while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
             }
             "repause" { ChurnRepause ([int]$rest) }
+            "over" { foreach ($n in $copyList) { $script:churnIn[$n] = $false } }
+            "look" {
+                $n, $seconds = $rest -split "\s+"
+                for ($k = 0; $k -lt 2 * [int]$seconds; $k++) {
+                    WindowShot ([int]$n) ("look_{0}_{1:000}" -f $i, $k)
+                    ChurnTick
+                    Start-Sleep -Milliseconds 350
+                }
+            }
             "refused" {
                 $n, $seat, $why = $rest -split "\s+", 3
                 $answer = JoinAs "Player$n" $game $seat
