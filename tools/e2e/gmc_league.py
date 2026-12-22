@@ -87,10 +87,13 @@ def check(db):
         for slot, i in lines.items():
             if i not in ids:
                 problems.append(f"team {team}: {slot} is player {i}, not one of the team's")
+        # A club short of a lineup (12 forwards, 6 defensemen, 2 goalies), as in the summer when contracts end, plays some
+        # of its players twice.
+        fit = collections.Counter("FFFDG"[players[i]["position"]] for i in ids if i in players and not players[i].get("injuryDaysLeft"))
+        full = fit["F"] >= 12 and fit["D"] >= 6 and fit["G"] >= 2
         for kind in (LINES, GOALIES):
             for i, n in collections.Counter(lines[s] for s in kind if s in lines).items():
-                # (A club short of a lineup's 20, as on 1 July when contracts end, plays some of them twice.)
-                if n > 1 and len(ids) >= 20:
+                if n > 1 and full:
                     problems.append(f"team {team}: player {i} is in {n} line slots")
     for i, where in on.items():
         if len(where) > 1:
@@ -190,6 +193,12 @@ def main():
         return
     if sys.argv[1] == "meet":
         print(json.dumps(meet(db, int(sys.argv[3]), int(sys.argv[4]))))
+        return
+    if sys.argv[1] == "save":  # a copy to go on from later (gmc_advance.ps1 -FromDb)
+        db.rollback()
+        with sqlite3.connect(sys.argv[3]) as copy:
+            db.backup(copy)
+        copy.close()
         return
     if sys.argv[1] == "relines":
         relines(db, [int(t) for t in sys.argv[3:]])

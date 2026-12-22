@@ -9,7 +9,8 @@
 #   -Advances <n>        advances after the crash (default 3; about 40 play a whole season, its playoffs and the summer)
 #   -Period <3|4|5>      only longer schedule periods: Player1 makes the league with 4 weeks (3), half a season (4) or to
 #                        the season's end (5) picked in the menu and advances it -Advances times, alone
-#   -FromDb <file>       with -Period: go on with this league (the gmconnected.db of an earlier -Out) in place of a new one
+#   -FromDb <file>       with -Period: go on with this league (gmconnected.db, or one of the last three before-<advance>.db, of
+#                        an earlier -Out) in place of a new one
 #   -Python              the Python league service in place of the Rust one
 #   -Play <s>            seconds of the head-to-head game (default 45)
 #   -Budget <s>          abort after this many seconds (default 1200)
@@ -320,6 +321,8 @@ function Long-Periods {
     $first = (State).period; $longest = $first.end - $first.start + 1
     for ($i = $(if ($from) { 1 } else { 0 }); $i -le $Advances; $i++) {
         $p = (State).period
+        & py $league save $db (Join-Path $Out "before-$i.db")
+        Get-ChildItem $Out -Filter "before-*.db" | Sort-Object LastWriteTime -Descending | Select-Object -Skip 3 | Remove-Item
         Advance "advance $i" -season ($i -gt 0) -max 1500
         $c = Check "advance-$i"
         $now = $c.period
