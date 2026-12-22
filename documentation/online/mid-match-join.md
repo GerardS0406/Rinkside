@@ -91,11 +91,12 @@ team's next open one (`seat_request.cpp` `OnSeats`, log `[seat] H:C was taken; c
 change goes to the match server right away (`presence.rs` `SEATS_CHANGED`); the F1 page asks every 2 s
 and the launcher every 3 s, and a position picked there that is taken goes back to "Any position".
 
-**The chooser.** A joiner picks a position on a full-screen card (`online/client/ui/nhl_join_chooser.cpp`,
-data from `spectate_ui.cpp` `JoinCard::Chooser`): the score, period and clock on top; the away team's
-logo and open positions on the left, the home team's on the right, listed Center, Left Wing, Right
-Wing, Left Defense, Right Defense, Goalie. **LEFT/RIGHT** picks the team, **UP/DOWN** the position,
-A asks Blaze for it, B cancels (`seat_request.cpp`, which logs `[seat] choosing H:RW` on each
+**The chooser.** A joiner picks a position on a full-screen page drawn like the game's own Side Select
+(`online/client/ui/nhl_join_chooser.cpp`, data from `spectate_ui.cpp` `JoinCard::Chooser`): the logos, names and
+number of players with the score, period and clock between them; under each, over the club's darkened logo, Center,
+Right Wing, Left Wing, Right Defense, Left Defense and Goalie with who plays there (`midjoin::SeatNames`); the
+controller in the middle; the buttons of the pad in use along the bottom. **LEFT/RIGHT** picks the team, **UP/DOWN**
+the position, A asks Blaze for it, B cancels (`seat_request.cpp`, which logs `[seat] choosing H:RW` on each
 change). While the joiner's copy still replays the match, the score is the match server's (the
 players' boards, `GET /api/lobbies`); then the copy's own. Logos come from the club logo art
 (`nhl_team_logo.h` `TeamLogoPath`); an EASHL club without one shows its abbreviation.
@@ -397,6 +398,8 @@ A player may leave (or crash) and join the same match again, any number of times
   waited 30 s for a report it never sends for such a match, and said the connection to the opponent was lost.
   `midjoin_report.cpp` ends the wait, the box reads "All opponents have left the game. You win!"
   (`RS_OPPONENTS_LEFT`, `version_refusal.cpp`), and the MATCH XP card lies over it (renderer.md). XP: servers/blaze.md.
+  An A pressed just before the end can still reach that box and close it at once; the card then stays up and takes
+  its own A (`level_card.cpp` `HoldsInput`, run wo4).
 - **Chat.** Whoever plays, joiners too, sends to and hears everyone else who plays. Until a joiner is handed a
   position the server treats them as a spectator: they do not get the lobby's lines, nor it theirs.
 

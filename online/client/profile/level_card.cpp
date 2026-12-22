@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #include <rex/logging.h>
 
@@ -20,6 +21,7 @@ namespace {
 
 constexpr std::string_view kScreenMark = "changeMainScreen() [sScreenId, objContextData] ";
 constexpr std::string_view kLeftBox = "[stdPopup] showByObj: message = YourOpponentHasLeftTheMatch";
+constexpr double kHoldFor = 3.5;   // seconds a walkover's card is up at least: its bar is done by then
 constexpr double kWaitFor = 45.0;  // seconds to wait for the server to count the match
 constexpr auto kPollEvery = std::chrono::seconds(2);
 
@@ -227,7 +229,17 @@ void OnAptTrace(std::string_view text) {
   }
   if (started) NoteMatchStart();
   if (text.find(kLeftBox) != std::string_view::npos && midjoin::OpponentsLeft()) return Show("the opponents-left box", true);
-  if (text.find("[stdPopup] close()") != std::string_view::npos && HasWalkoverCard()) return Hide("the opponents-left box closed");
+  if (text.find("[stdPopup] close()") != std::string_view::npos && HasWalkoverCard()) {
+    {
+      std::lock_guard lock(g_mutex);
+      if (g_card && Now() - g_card->shown_at < kHoldFor) {
+        g_card->box_gone = true;
+        REXLOG_INFO("[level-card] the opponents-left box closed after {:.1f} s: the card stays", Now() - g_card->shown_at);
+        return;
+      }
+    }
+    return Hide("the opponents-left box closed");
+  }
   const size_t at = text.find(kScreenMark);
   if (at == std::string_view::npos) return;
   std::string_view id = text.substr(at + kScreenMark.size());
@@ -245,10 +257,20 @@ void OnAptTrace(std::string_view text) {
     Hide("screen " + std::string(id));
 }
 
-bool HoldsInput() {
-  // The match ends in the middle of play, with the player's thumb on A.
-  std::lock_guard lock(g_mutex);
-  return g_card && g_card->walkover && Now() - g_card->shown_at < 3.5;
+bool HoldsInput(bool a_down) {
+  static bool a_was = false, until_release = false;  // under g_mutex
+  {
+    std::lock_guard lock(g_mutex);
+    const bool pressed = a_down && !std::exchange(a_was, a_down);
+    if (!g_card || !g_card->walkover) return until_release = until_release && a_down;
+    // The match ends in the middle of play, with the player's thumb on A.
+    if (Now() - g_card->shown_at < kHoldFor) return true;
+    if (!g_card->box_gone) return false;
+    if (!pressed) return true;
+    until_release = true;  // this A is the card's, not the menu's under it
+  }
+  Hide("A");
+  return true;
 }
 
 std::optional<Card> Current() {

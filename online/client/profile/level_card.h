@@ -11,7 +11,8 @@
 // shows until the server has counted a newer game (last_game changes), at most kWaitFor.
 //
 // A match that ends because every opponent left has no progress screen, only a message box ("All opponents have left the
-// game. You win!", spectating/midjoin_leave.cpp). The card covers that box and says so itself; A closes both.
+// game. You win!", spectating/midjoin_leave.cpp). The card covers that box and says so itself; A closes both. An A from
+// just before the end can still reach the box and close it at once: then the card stays, and takes its own A.
 //
 // The screen changes come from the front end's ActionScript trace (shared/frontend/apt_trace.cpp hands every
 // line to OnAptTrace): "changeMainScreen() [sScreenId, objContextData] <id>,...".
@@ -40,6 +41,7 @@ struct Card {
   std::optional<name_tags::OtpLine> before;  // when the match started (nothing: not fetched)
   std::optional<name_tags::OtpLine> after;   // with this match counted (nothing: still waiting)
   bool walkover = false;        // every opponent left: over the game's message box, not its progress screen
+  bool box_gone = false;        // a walkover's box closed before the card could be read: A closes the card alone
   bool gave_up = false;         // the server never counted the match (kWaitFor passed)
   double shown_at = 0;          // seconds (steady clock) when it showed
 };
@@ -52,8 +54,9 @@ void OnAptTrace(std::string_view text);
 // The card to draw now, if any.
 std::optional<Card> Current();
 
-// The game gets no pad input yet: the card just came up over live play.
-bool HoldsInput();
+// Whether the game gets no pad input for now: the card just came up over live play, or is up without its box.
+// `a_down`: whether A is held on the player's pad, before anything is held back.
+bool HoldsInput(bool a_down);
 
 // Seconds on the steady clock (the card's shown_at).
 double Now();
