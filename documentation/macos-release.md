@@ -28,6 +28,14 @@ to the shared server and the Linux job uploads to the release.
   compares the numeric bundle build (`Release Mac` run number × 1000 + attempt).
   Preserve that sequence when replacing the workflow. Only release newer
   gameplay versions with fresh tags. Do not republish old versions.
+- Two things carry over between runs, through GitHub's cache: the game's code as C++
+  (about ten minutes on one core to make; `generated/default`) and the compiled objects
+  (ccache). Only runs on master save them, so a trial there makes the next release's build
+  fast. The first is reused only with the same private inputs, manifests and SDK patches,
+  and is stored encrypted with `MAC_INPUTS_URL`, because any pull request can read a public
+  repository's caches. GitHub drops a cache unused for 7 days; the build is then only slower.
+  Measured on an 8-job Mac, game and SDK: 973 s without them, 36 s with both, the same program
+  as with the compiled objects alone.
 - Mac updates use a single ZIP containing the launcher, native installer
   and Metal game. No changes to the community service, match servers, other
   platforms' update channels, roster sync or picture packs are needed.
