@@ -11,6 +11,7 @@
 #   repause <n>                        opens the pause menu, resumes, and must open it again
 #   chat <n>                           says a line, which everybody else who plays must get
 #   pause <n>                          START right after the next goal (NHL_TEST_GOALS), and leaves the pause open
+#   break <seconds>                    the next intermission must begin within that long
 #   live <seconds>                     play must go on within that long for everybody who plays
 #   won <n>                            every opponent left: the win card with the XP, closed with A
 #   wait <seconds>
@@ -247,6 +248,10 @@ function Churn {
                 Send $n @("A")
                 ChurnUntil "the card closed" 15 { (LogFrom $n $from) -match "\[level-card\] closed" }
                 Start-Sleep 2; WindowShot $n "after_won"
+            }
+            "break" {   # the next intermission has begun on a copy that plays
+                $n = @($copyList | Where-Object { $churnIn[$_] })[0]; $from = LogSize $n
+                ChurnUntil "intermission" ([int]$rest) { (LogFrom $n $from) -match "Handle_OnlineOverlay :: sAction = SHOW sData = 1\|" }
             }
             "wait" {
                 $until = $clock.Elapsed.TotalSeconds + [double]$rest

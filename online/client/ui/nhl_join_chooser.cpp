@@ -14,6 +14,7 @@
 #include <rex/ui/imgui_drawer.h>
 #include <rex/ui/immediate_drawer.h>
 
+#include "online/client/match/match_rules.h"
 #include "online/client/ui/nhl_lobby_pictures.h"
 #include "shared/frontend/branding.h"
 #include "shared/input/ps_buttons.h"
@@ -112,6 +113,7 @@ void DrawJoinChooser(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO&
   const Page p{d, drawer, s, (io.DisplaySize.x - 1900 * s) / 2, (io.DisplaySize.y - 1013 * s) / 2};
   const bool board = !c.away.empty() && !c.home.empty();
   const bool sony = nhl::ps_buttons::PlayStationPad();
+  const bool three = nhl::online::ThreeOnThree();
   d->AddRectFilled({0, 0}, io.DisplaySize, IM_COL32(0, 0, 0, 200));
 
   // The page and its header.
@@ -152,7 +154,11 @@ void DrawJoinChooser(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO&
       const float label = right ? x0 + 32 : x1 - 34;
       p.Text(label, y, 32, c.open[index] ? kWhite : kDim, kPosition[kListed[i]], true, right ? -1 : 1);
       // Who has it: this player while choosing it, the one who plays there, or a joiner on the way.
-      const std::string who = mine ? c.self : !c.names[index].empty() ? c.names[index] : c.open[index] ? "" : "Taken";
+      // 3 on 3 has no RD, and only one wing: the other one is nobody's.
+      const int position = kListed[i];
+      const bool none = three && (position == 2 || (position == 3 && !c.names[index + 2].empty()) ||
+                                  (position == 5 && !c.names[index - 2].empty()));
+      const std::string who = mine ? c.self : !c.names[index].empty() ? c.names[index] : c.open[index] || none ? "" : "Taken";
       if (who.empty()) continue;
       const bool person = who != "Taken";
       const float face = right ? x1 - 38 : x0 + 38;
