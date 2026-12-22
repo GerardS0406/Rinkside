@@ -377,6 +377,16 @@ A player may leave (or crash) and join the same match again, any number of times
   same place the checkpoint's humans are told apart by slot, not by name: a returning player's earlier self has
   the same name.
 
+- **The menus' checks.** `RSGO` sends the joiner to the loading page (`NPlayerInterface.StartGame`), on a timer of one
+  second. Landing while the side select screen still checked rosters and tuners, it got "The game timed out before
+  you were ready", left the match, and the loading page came up all the same with an empty box over it (runs h2,
+  m1). `midjoin.cpp` `SetupChecked` waits for `EVENT_TUNER_CHECK_...`, eight seconds at most.
+- **A match that is gone.** The game says "This game session is no longer available" itself; RinkSide's "Joining game
+  session..." no longer opens over it (`RemoteSpectateRefused`). A match that ends while somebody loads or catches up
+  gives them "You have lost your connection to the other player(s)" and the menus.
+- **A slow PC.** Live is within a second of the match, or within two for ten seconds in a row. One still catching up
+  after four minutes leaves with "This PC could not catch up" (`observer_feed.cpp`; `NHL_TEST_SLOW_PC`).
+
 The host can turn joining off: Create Session, "Allow Mid-Game Joining" (`MidJoins`, on unless `0`;
 `midmatch_flow.rs` `host_allows`). The Join is then refused with "the host turned off mid-game joining".
 
@@ -538,6 +548,12 @@ not a loss; results are written once (idempotent).
   "Not built").
 
 ### Results
+
+**The report.** The game writes a line for each user in the table it fills while a match is set up. A copy that joined
+has nobody in it that plays now, and sent a report without any line: no stats, no XP, and an end screen that waited
+for them. `midjoin_report.cpp` fills the table from the lineup while the report is made and leaves only this copy's
+own line, under the id 1; Blaze puts the sender's in (`reporting.rs` `own_line`). One who left and came back
+is reported as a quitter by those who stayed; their own line replaces it.
 
 Decided once, when the match leaves `IN_GAME` (or the game is removed), from who was in play at
 the end. Nothing is written while the match is on, so leaving and coming back changes nothing in

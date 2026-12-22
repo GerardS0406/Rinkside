@@ -10,6 +10,7 @@
 #   menu <n>                           that copy must get back to the menus by itself (A for popups)
 #   repause <n>                        opens the pause menu, resumes, and must open it again
 #   wait <seconds>
+#   finish <seconds>                   plays the match to its end, then photographs every window for that long (XP cards)
 # A step fails the run at once: a copy out of step, a join that never comes in, a black screen.
 $script:churnLeft = @{}
 $script:churnLive = @{}
@@ -176,6 +177,23 @@ function Churn {
                 while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
             }
             "repause" { ChurnRepause ([int]$rest) }
+            "finish" {
+                $playing = PlayingNow
+                $from = @{}; foreach ($n in $playing) { $from[$n] = LogSize $n }
+                foreach ($n in $copyList) { $script:churnIn[$n] = $false }
+                ChurnUntil "end of the match" 1500 {
+                    foreach ($n in $playing) {
+                        if (-not $feedQ[$n].Count) { $script:feedQ[$n] = @($moves[(($n - 1) % 2) + 1] + @("wait 1760")) }
+                        Feed $n
+                    }
+                    @($playing | Where-Object { (LogFrom $_ $from[$_]) -notmatch "\[chat\] match over" }).Count -eq 0
+                }
+                for ($k = 0; $k -lt [int]$rest / 4; $k++) {
+                    foreach ($n in $playing) { WindowShot $n ("finish_{0:00}" -f $k) }
+                    if ($k % 3 -eq 2) { foreach ($n in $playing) { Send $n @("A") } }   # the end screens, one by one
+                    Start-Sleep -Seconds 4
+                }
+            }
             "over" { foreach ($n in $copyList) { $script:churnIn[$n] = $false } }
             "look" {
                 $n, $seconds = $rest -split "\s+"
