@@ -89,8 +89,8 @@ fn groups(srv: &Server) -> Groups {
     let gm = srv.gm.lock().unwrap();
     let mut out = Groups::new();
     for g in gm.games.values() {
-        let ids: Arc<Vec<i64>> = Arc::new(g.members.iter().filter(|m| m.player.observer().is_none())
-            .map(|m| m.player.user.blaze_id).collect());
+        let ids: Arc<Vec<i64>> = Arc::new(g.members.iter().filter(|m| m.player.observer().is_none()).map(|m| &m.player)
+            .chain(g.joiners()).map(|p| p.user.blaze_id).collect());
         for &id in ids.iter() {
             out.insert(id, (g.id(), ids.clone()));
         }
@@ -365,7 +365,7 @@ fn refresh_playing(srv: &Server) {
             if g.data.game_state != GameState::IN_GAME || !crate::state::observers::spectatable(&srv.cfg, g) {
                 continue;
             }
-            in_play.entry(room).or_default().extend(g.members.iter().map(|m| m.player.clone()).filter(|p| p.observer().is_none()));
+            in_play.entry(room).or_default().extend(g.members.iter().map(|m| &m.player).filter(|p| p.observer().is_none()).chain(g.joiners()).cloned());
         }
     }
     let mut guard = STATE.lock().unwrap();

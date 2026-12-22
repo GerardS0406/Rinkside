@@ -46,7 +46,7 @@ fn mint(srv: &Server, player: &str) -> (u16, String) {
     let Some(p) = srv.player_by_name(player) else { return (404, String::new()) };
     // One at a time under the games lock, so concurrent mints cannot pass the cap together.
     let mut gm = srv.gm.lock().unwrap();
-    let Some(g) = gm.game_of(&p).and_then(|id| gm.games.get_mut(&id)) else { return (404, String::new()) };
+    let Some(g) = gm.playing_in(&p).and_then(|id| gm.games.get_mut(&id)) else { return (404, String::new()) };
     let Some((host, port)) = state::observers::relay(g).cloned() else { return (404, String::new()) };
     let id = g.id();
     if let Some(status) = state::observers::refusal(&srv.cfg, g) {
@@ -282,7 +282,7 @@ fn sign_out(srv: &Arc<Server>, name: &str) -> (u16, String) {
     let Some(p) = srv.player_by_name(name).filter(|p| p.observer().is_none()) else { return (404, String::new()) };
     {
         let gm = srv.gm.lock().unwrap();
-        if gm.game_of(&p).is_some() || gm.queued(&p).is_some() {
+        if gm.playing_in(&p).is_some() || gm.queued(&p).is_some() {
             return (409, json!({"busy": true}).to_string());
         }
     }

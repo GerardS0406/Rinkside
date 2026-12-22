@@ -169,7 +169,12 @@ fn browser_data(cfg: &Config, g: &Game, fit: u32) -> GameBrowserMatchData {
                 player_name: m.entry.player_name.clone(),
                 player_state: m.entry.player_state,
                 team_index: m.entry.team_index,
-            }).collect()),
+            }).chain(g.joiners().map(|p| GameBrowserPlayerData {
+                account_locale: p.user.account_locale,
+                player_id: p.user.blaze_id,
+                player_name: Some(p.name.clone()),
+                ..Default::default()
+            })).collect()),
             // A match in progress closes itself to browsing and joining; listed for watching or a
             // mid-match join, it shows its lobby's settings (the room screen's Join Game Session
             // refused it as "no longer available" before asking Blaze: run r54; C# had this).
@@ -180,7 +185,7 @@ fn browser_data(cfg: &Config, g: &Game, fit: u32) -> GameBrowserMatchData {
             network_topology: d.network_topology,
             persisted_game_id: d.persisted_game_id.clone(),
             ping_site_alias: d.ping_site_alias.clone(),
-            player_counts: Some(vec![g.members.len() as u16]),
+            player_counts: Some(vec![g.humans().count() as u16]),
             presence_mode: d.presence_mode,
             queue_capacity: d.queue_capacity,
             // C# fills the count with the capacity.

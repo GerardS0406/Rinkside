@@ -93,7 +93,11 @@ function ChurnLeave([int[]]$who) {
     }
     foreach ($n in $who) { $from[$n] = LogSize $n }
     # Yes is above the highlighted No; an UP while the prompt still slides in is lost, so again if need be.
-    foreach ($n in $who) { Send $n @("wait 700", "UP", "wait 400", "A") }
+    foreach ($n in $who) { Send $n @("wait 1500", "UP", "wait 500", "A") }
+    $end = $clock.Elapsed.TotalSeconds + 5
+    while ($clock.Elapsed.TotalSeconds -lt $end) { ChurnTick; Start-Sleep -Milliseconds 150 }
+    # The UP lost all the same: he answered No and plays on.
+    foreach ($n in $who) { if ((LogFrom $n $from[$n]) -match "Resume Game") { Say "Player$n answered No; again"; ChurnLeave $n } }
     Say "Player$($who -join ' and Player') left by the pause menu"
     foreach ($n in $who) { ChurnMenu $n $from[$n] @("UP", "wait 400", "A") }
 }

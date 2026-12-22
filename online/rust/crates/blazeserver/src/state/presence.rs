@@ -50,7 +50,7 @@ pub fn status_of(gm: &Gm, p: &Player) -> String {
         let ranked = q.req.game_settings.0 & GameSettings::Ranked.0 != 0;
         return format!("Queue: {}", mode_name(&rule(&q.req, "OSDK_gameMode"), &rule(&q.req, "ClubRules"), ranked, None));
     }
-    if let Some(g) = gm.game_of(p).and_then(|id| gm.games.get(&id)) {
+    if let Some(g) = gm.playing_in(p).and_then(|id| gm.games.get(&id)) {
         let mode = mode_name(g.attr("OSDK_gameMode").unwrap_or(""), g.attr("ClubRules").unwrap_or(""), g.is_ranked(), Some(g.attr("Skaters").unwrap_or("")));
         return if g.data.game_state == GameState::IN_GAME { format!("Playing {mode}") } else { format!("Lobby: {mode}") };
     }
@@ -86,7 +86,9 @@ async fn club_groups(db: &crate::db::Db, players: &[(i64, String)]) -> Result<Js
 /// The games going on, for the website.
 fn games(srv: &Server, gm: &Gm) -> Vec<Json> {
     gm.games.values().filter_map(|g| {
-        let mut players: Vec<&str> = g.members.iter().filter_map(|m| m.entry.player_name.as_deref()).filter(|n| !n.is_empty()).collect();
+        // With those who came in during the match: a match whose starters have all left goes on, and is joined.
+        let mut players: Vec<&str> = g.members.iter().filter_map(|m| m.entry.player_name.as_deref())
+            .chain(g.joiners().map(|p| p.name.as_str())).filter(|n| !n.is_empty()).collect();
         if players.is_empty() {
             return None;
         }
@@ -205,7 +207,7 @@ fn listed(srv: &Arc<Server>, reply: &str) {
         let Some(p) = srv.player_by_name(&name) else { continue };
         let playing = {
             let gm = srv.gm.lock().unwrap();
-            gm.game_of(&p).and_then(|id| gm.games.get(&id)).is_some_and(|g| g.data.game_state == GameState::IN_GAME)
+            gm.playing_in(&p).and_then(|id| gm.games.get(&id)).is_some_and(|g| g.data.game_state == GameState::IN_GAME)
         };
         if playing {
             continue;

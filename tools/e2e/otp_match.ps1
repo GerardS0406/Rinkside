@@ -1935,7 +1935,7 @@ try {
     }
     # A joiner a record off plays on until a CPU skater reacts to an input a tick late: caught here at once.
     $players = @{}
-    Select-String -Path (Join-Path $Out "nhllegacy_p[12]*.log") -Pattern "\[c1\] X (\d+), records up to it:(.*)" -ErrorAction SilentlyContinue |
+    Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[c1\] X (\d+), records up to it:(.*)" -ErrorAction SilentlyContinue |
         ForEach-Object { $players[$_.Matches[0].Groups[1].Value] = $_.Matches[0].Groups[2].Value.Trim() }
     $starts = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[join\] X (\d+), records up to it:(.*)" -ErrorAction SilentlyContinue)
     $off = @($starts | Where-Object { $players[$_.Matches[0].Groups[1].Value] -ne $_.Matches[0].Groups[2].Value.Trim() })

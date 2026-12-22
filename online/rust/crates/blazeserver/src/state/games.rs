@@ -773,6 +773,7 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
         gm.member_of.remove(&leaver.conn.id);
     }
     set_user_game(gm, leaver, game_id, false);
+    super::presence::SEATS_CHANGED.notify_one();  // or his next Join there is "you are in that game already"
     crate::components::vote_kick::left(srv, gm, game_id, leaver.id());
     crate::components::forfeit_vote::left(srv, gm, game_id, leaver.id());
 
