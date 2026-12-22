@@ -616,9 +616,11 @@ Trades with CPU teams (`metaData` pieces name the team they leave; body fields r
 Whose trade it is (outside an advance): the server sets `senderId`. `trades/add` is between the member's team and one
 other, and goes to that team's GM whatever `recipientId` says; else 403. `trades/cpu/add` has his team and at most one
 other. A piece whose `teamid` is no number is refused. Only a GM who still runs the other team accepts. `rfaoffer/add`:
-`offerteamid` is his own team, and the mail goes to the GM of the player's `proTeamID`. `waiver/add` from a GM: his own
-team's player. `mailboxitem/add|update` from a GM drops the types an advance acts on (`moves_players`) and signs the rest
-with his id. Refusals are logged as `refused` or `dropped`.
+`offerteamid` is his own team, for one player of another club's; the mail goes to the GM of the player's `proTeamID`, or
+only to the advance when that club has none. `waiver/add` from a GM: his own team's player. `mailboxitem/add|update` from
+a GM keeps only what his game posts itself (`members_own`: `member_mail`, `trade_gm_reject`, `rfa_offer_accept`,
+`rfa_offer_matched`, `rfa_offer_not_matched`, and `trade_gm_accept` on an `add`), signed with his id. Refusals are logged
+as `refused` or `dropped`.
 
 `trades/<id>/accept|approve` needs an open offer or an accepted trade; one withdrawn, turned down or carried out is 404.
 A posted `trade_gm_accept` alone accepts an open offer to its poster with the same `metaData`; without one it is dropped.

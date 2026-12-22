@@ -1596,14 +1596,16 @@ class GmConnected:
                     log.info("gmc: league %d offer sheet from %d refused: not his team's", league, me)
                     return 403, {"error": "not your offer"}
                 base["senderId"] = self.mail_sender(db, league, me)
-                # the GM who may match it is the one who runs the player's team
-                for player in (as_id(p.get("playerid")) for p in gmc_mailbox.meta(base)):
-                    p = self.doc_map(db, league, "players").get(str(player))
-                    team = as_id(p["bio"].get("proTeamID", -1)) if p else None
-                    gms = [x["id"] for x in gmc_mailbox.active(everyone) if team is not None and team >= 0
-                           and as_id(x.get("teamid")) == team]
-                    if gms and as_id(base.get("recipientId")) not in gms:
-                        base["recipientId"] = gms[0]
+                # the GM who may match it is the one who runs the player's team; a CPU team's, the advance answers
+                players = [as_id(p.get("playerid")) for p in gmc_mailbox.meta(base)]
+                p = self.doc_map(db, league, "players").get(str(players[0])) if len(players) == 1 else None
+                team = as_id(p["bio"].get("proTeamID", -1)) if p else None
+                if team is None or team < 0 or team == mine:
+                    log.info("gmc: league %d offer sheet from %d refused: no other team's player %s", league, me, players)
+                    return 403, {"error": "not a player to offer to"}
+                gms = [x["id"] for x in gmc_mailbox.active(everyone) if as_id(x.get("teamid")) == team]
+                if as_id(base.get("recipientId")) not in gms:
+                    base["recipientId"] = gms[0] if gms else -1
             to = as_id(base.get("recipientId"))
             to_gm = to is not None and to >= 0
             base["recipientType"] = "gm" if to_gm else "commish"
@@ -2468,7 +2470,7 @@ class GmConnected:
                 # A GM's game posts his own mail, and none that an advance carries out: those have routes of their own.
                 from_, kept = self.mail_sender(db, league, me), []
                 for x in items:
-                    if gmc_mailbox.moves_players(x) or verb != "add" and x.get("mailBoxItemType") == TRADE_ACCEPTED:
+                    if not gmc_mailbox.members_own(x, verb):
                         log.info("gmc: league %d %r mail from %d dropped: not his to post", league, x.get("mailBoxItemType"), me)
                     else:
                         kept.append(dict(x, senderId=from_, mailBoxItemId=-1))

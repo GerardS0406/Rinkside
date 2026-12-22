@@ -173,10 +173,17 @@ fn own_team_only(c: &Ctx) -> R {
     g.lg(&s.u7, l, &format!("member/{}/team/1/update/role/gm", s.m9), None)?;
     eq!(s.status(&s.u9, &format!("trades/{id}/accept"))?, 200);
     // An offer sheet of another team; one that names someone else than the player's GM.
-    let sheet = |team: i64, to: i64| Some(json!({"mailBoxItemId": -1, "senderId": 1, "recipientId": to, "status": "",
-        "metaData": format!("[{{\"offerteamid\":{team},\"playerid\":10}}]")}));
-    eq!(g.lg_status(&s.u8, l, "rfaoffer/add", sheet(0, s.m9))?.0, 403);
-    let v = g.lg(&s.u8, l, "rfaoffer/add", sheet(2, 1))?;
+    let sheet = |team: i64, player: i64, to: i64| Some(json!({"mailBoxItemId": -1, "senderId": 1, "recipientId": to, "status": "",
+        "metaData": format!("[{{\"offerteamid\":{team},\"playerid\":{player}}}]")}));
+    eq!(g.lg_status(&s.u8, l, "rfaoffer/add", sheet(0, 10, s.m9))?.0, 403);
+    let of = |id: i64, team: i64| json!({"bio": {"playerId": id, "teamID": team, "proTeamID": team}});
+    g.lg(&s.u7, l, "player/update/skaters", Some(json!({"players": [of(20, 2), of(30, 3)]})))?;
+    for (player, why) in [(9999, "nobody"), (100, "a free agent"), (20, "his own")] {
+        eq!(g.lg_status(&s.u8, l, "rfaoffer/add", sheet(2, player, s.m9))?.0, 403, "{why}");
+    }
+    let v = g.lg(&s.u8, l, "rfaoffer/add", sheet(2, 30, s.m9))?;
+    eq!((int(&v["recipientId"]), v["recipientType"].clone()), (-1, json!("commish")), "a CPU team's player: nobody's to answer");
+    let v = g.lg(&s.u8, l, "rfaoffer/add", sheet(2, 10, 1))?;
     eq!((int(&v["senderId"]), int(&v["recipientId"])), (m8, s.m9));
     // Another team's player on waivers.
     let waiver = |team: i64, p: i64| Some(json!({"mailBoxItemId": -1, "senderId": -1, "recipientId": 1, "status": "",
@@ -185,7 +192,9 @@ fn own_team_only(c: &Ctx) -> R {
     eq!(g.lg_status(&s.u8, l, "waiver/add", waiver(2, 20))?.0, 200);
     // None of it by posting the mail itself.
     let before = g.docs(l, "mailBoxItem")?.len();
-    for kind in ["trade_request", "trade_request_mobile", "trade_accept", "waiver_request", "waiver_accept", "rfa_offer_request", "join"] {
+    for kind in ["trade_request", "trade_request_mobile", "trade_accept", "waiver_request", "waiver_accept", "rfa_offer_request", "join",
+                 "trade_approve", "trade_commish_reject", "trade_league_reject", "trade_status", "fa_offer_accept", "fa_offer_reject",
+                 "getcommish", "", "nonsense"] {
         let mail = json!({"mailBoxItem": [{"mailBoxItemId": -1, "mailBoxItemType": kind, "senderId": s.m9, "recipientId": m8, "status": "unread",
             "metaData": swap(2, 20, 1, 10).to_string()}]});
         g.lg(&s.u8, l, "mailboxitem/add", Some(mail.clone()))?;
@@ -196,6 +205,12 @@ fn own_team_only(c: &Ctx) -> R {
         "recipientId": 1, "status": "unread", "metaData": "hi"}]})))?;
     let mail = arr(&g.lg(&s.u7, l, "mailboxitem/list?mailBoxItemType=member_mail", None)?["mailBoxItem"]);
     eq!(mail.iter().map(|m| int(&m["senderId"])).collect::<Vec<_>>(), vec![m8], "signed by who sent it");
+    // His no to a trade, and his answers to an offer sheet.
+    for kind in ["trade_gm_reject", "rfa_offer_accept", "rfa_offer_matched", "rfa_offer_not_matched"] {
+        g.lg(&s.u8, l, "mailboxitem/add", Some(json!({"mailBoxItem": [{"mailBoxItemId": -1, "mailBoxItemType": kind, "senderId": m8,
+            "recipientId": s.m9, "status": "unread", "metaData": swap(2, 20, 1, 10).to_string()}]})))?;
+        eq!(s.listed(&s.u9, kind)?.len(), 1, "{kind}");
+    }
     Ok(())
 }
 

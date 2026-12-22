@@ -27,7 +27,8 @@ const RFA_ANSWERS: [&str; 3] = ["rfa_offer_accept", "rfa_offer_matched", "rfa_of
 pub(crate) const NO_MEMBER: i64 = -2;
 /// The advance's own mail (mailboxitem/add from the commissioner's game).
 const FA_ANSWERS: [&str; 2] = ["fa_offer_accept", "fa_offer_reject"];
-const TRADE_TURNED_DOWN: [&str; 2] = ["trade_league_reject", "trade_gm_reject"];
+const TRADE_GM_REJECT: &str = "trade_gm_reject";
+const TRADE_TURNED_DOWN: [&str; 2] = ["trade_league_reject", TRADE_GM_REJECT];
 /// A GM's trade offer waiting for the other GM: only he sees it and accepts it.
 pub(crate) const GM_OFFERS: [&str; 2] = [TRADE_REQUEST, "trade_request_mobile"];
 
@@ -115,9 +116,11 @@ pub(crate) fn asked(members: &[J], item: &J, me: i64) -> R<Option<i64>> {
     Ok(offer_to(members, theirs))
 }
 
-/// Mail an advance acts on. A member makes it only through its own route, which checks whose it is.
-pub(crate) fn moves_players(item: &J) -> bool {
-    is_offer(item) || [TRADE_DONE, WAIVER_REQUEST, WAIVER_CLAIM, RFA_OFFER, JOIN_MAIL].iter().any(|k| eq_s(item.g("mailBoxItemType"), k))
+/// Mail a GM's game posts itself: his own to a member, his no to a trade, his answer to an offer sheet, and its copy of
+/// a trade he accepts. All other mail is the advance's or has a route of its own, which checks whose it is.
+pub(crate) fn members_own(item: &J, verb: &str) -> bool {
+    let kind = item.g("mailBoxItemType");
+    [MEMBER_MAIL, TRADE_GM_REJECT].iter().chain(&RFA_ANSWERS).any(|k| eq_s(kind, k)) || verb == "add" && eq_s(kind, TRADE_ACCEPTED)
 }
 
 /// The member ids of a team's GMs.

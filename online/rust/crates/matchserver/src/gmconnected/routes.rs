@@ -1806,13 +1806,21 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
                 return err(403, "not your offer");
             }
             base.set("senderId", J::Int(mail_sender(db, league, me)?));
-            // the GM who may match it is the one who runs the player's team
-            for player in mailbox::offered_players(&base) {
-                let Some(p) = db.doc(league, "players", &player.to_string())? else { continue };
-                let gms = mailbox::gms_of(&all, bio(&p)?.g("proTeamID").as_id().unwrap_or(-1));
-                if !gms.is_empty() && !base.g("recipientId").as_id().is_some_and(|to| gms.contains(&to)) {
-                    base.set("recipientId", J::Int(gms[0]));
+            // the GM who may match it is the one who runs the player's team; a CPU team's, the advance answers
+            let players = mailbox::offered_players(&base);
+            let mut team = None;
+            if let [player] = players[..] {
+                if let Some(p) = db.doc(league, "players", &player.to_string())? {
+                    team = bio(&p)?.g("proTeamID").as_id().filter(|t| *t >= 0 && *t != mine);
                 }
+            }
+            let Some(team) = team else {
+                info!("gmc: league {league} offer sheet from {me} refused: no other team's player {players:?}");
+                return err(403, "not a player to offer to");
+            };
+            let gms = mailbox::gms_of(&all, team);
+            if !base.g("recipientId").as_id().is_some_and(|to| gms.contains(&to)) {
+                base.set("recipientId", J::Int(gms.first().copied().unwrap_or(-1)));
             }
         }
         let gm = base.g("recipientId").as_id().filter(|t| *t >= 0);
@@ -2700,10 +2708,9 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
             items = stamped_news(db, league, items, me)?;
         }
         if root == "mailBoxItem" && !commish {
-            // A GM's game posts his own mail, and none that an advance carries out: those have routes of their own.
             let from = mail_sender(db, league, me)?;
             items.retain(|x| {
-                let ok = !mailbox::moves_players(x) && (verb == "add" || !eq_s(x.g("mailBoxItemType"), TRADE_ACCEPTED));
+                let ok = mailbox::members_own(x, &verb);
                 if !ok {
                     info!("gmc: league {league} {} mail from {me} dropped: not his to post", json::repr(x.g("mailBoxItemType")));
                 }

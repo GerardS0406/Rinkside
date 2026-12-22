@@ -11,7 +11,8 @@ TRADE_REQUEST, TRADE_ACCEPTED, TRADE_DONE = "trade_request", "trade_gm_accept", 
 GM_OFFERS = (TRADE_REQUEST, "trade_request_mobile")
 TRADE_COMMISH_REJECT = "trade_commish_reject"  # the game's own type for a trade its commissioner turned down
 FA_ANSWERS = ("fa_offer_accept", "fa_offer_reject")  # the advance's own mail (mailboxitem/add)
-TRADE_TURNED_DOWN = ("trade_league_reject", "trade_gm_reject")
+TRADE_GM_REJECT = "trade_gm_reject"
+TRADE_TURNED_DOWN = ("trade_league_reject", TRADE_GM_REJECT)
 WAIVER_REQUEST = "waiver_request"
 # a GM's claim on a waiver (waiver/<id>/accept): the advance's waiver step moves the player to the team of the
 # member in senderId (sub_83173BD0 matches it to member/list?role=gm)
@@ -108,9 +109,11 @@ def asked(members, item, me):
     return offer_to(members, [theirs])
 
 
-def moves_players(item):
-    """Mail an advance acts on. A member makes it only through its own route, which checks whose it is."""
-    return is_offer(item) or item.get("mailBoxItemType") in (TRADE_DONE, WAIVER_REQUEST, WAIVER_CLAIM, RFA_OFFER, JOIN_MAIL)
+def members_own(item, verb):
+    """Mail a GM's game posts itself: his own to a member, his no to a trade, his answer to an offer sheet, and its copy
+    of a trade he accepts. All other mail is the advance's or has a route of its own, which checks whose it is."""
+    kind = item.get("mailBoxItemType")
+    return kind in (MEMBER_MAIL, TRADE_GM_REJECT, *RFA_ANSWERS) or verb == "add" and kind == TRADE_ACCEPTED
 
 
 def offer_to(members, teams):
