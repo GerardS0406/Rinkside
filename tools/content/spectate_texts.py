@@ -31,6 +31,9 @@ TEXTS = {
     "RS_PREV_PLAYER": "Previous Player",
     "RS_STOP_SPECTATING": "Stop Spectating",
     "RS_STOP_SPECTATING_CONFIRM": "Stop spectating this match and return to the menus?",
+    # Create Session, under Use EASHL Player (online/client/lobby/session_settings.cpp).
+    "RS_MID_JOINS": "Allow Mid-Game Joining",
+    "RS_MID_JOINS_HELP": "On: players can join open positions while the game is being played. Off: nobody can join once it has started.",
     # Joining the match from the spectator's pause menu (online/client/spectating/seat_request.cpp): the
     # positions are RS_SEAT_<i>, i = team * 6 + (G LD RD LW C RW), team 0 home.
     "RS_JOIN_MATCH": "Join Match",

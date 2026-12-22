@@ -161,6 +161,11 @@ fn hears(c: &mut Client, prefix: &str) -> bool {
 
 /// `count` players in a Team Play lobby with Club Rules on, its match just begun, each in their seat.
 fn start<'a>(blaze: &Blaze, node: &'a Node, tag: &str, count: usize, xuid: u64) -> Result<(Match<'a>, Vec<Client>), String> {
+    start_with(blaze, node, tag, count, xuid, &[])
+}
+
+/// ... with `more` among the lobby's settings.
+fn start_with<'a>(blaze: &Blaze, node: &'a Node, tag: &str, count: usize, xuid: u64, more: &[(&str, &str)]) -> Result<(Match<'a>, Vec<Client>), String> {
     let mut players = Vec::new();
     for i in 0..count {
         players.push(sign(blaze.core, &format!("{tag}_{i}"), xuid + i as u64)?);
@@ -168,7 +173,7 @@ fn start<'a>(blaze: &Blaze, node: &'a Node, tag: &str, count: usize, xuid: u64) 
     let mut req = Struct::new();
     for (t, v) in client::create_game("3", 12).with("GSET", 15u32).fields {
         req.fields.push((t, if t == blaze_proto::tdf::tag("ATTR") {
-            client::str_map(&[("ClubRules", "1"), ("OSDK_gameMode", "3"), ("OSDK_rosterVersion", "harness")])
+            client::str_map(&[&[("ClubRules", "1"), ("OSDK_gameMode", "3"), ("OSDK_rosterVersion", "harness")], more].concat())
         } else { v }));
     }
     let r = players[0].call("GameManager.resetDedicatedServer", &req).map_err(e)?;
@@ -187,6 +192,8 @@ fn start<'a>(blaze: &Blaze, node: &'a Node, tag: &str, count: usize, xuid: u64) 
     let seats = players.iter().enumerate().map(|(i, p)| (p.name.clone(), SEATS[i % 2 * 6 + i / 2])).collect();
     let m = Match { node, gid, uuid, seats };
     m.lineup();
+    // It comes by the node's link, a Join by the player's: no seat is free before it is in.
+    std::thread::sleep(Duration::from_millis(300));
     Ok((m, players))
 }
 
@@ -211,7 +218,8 @@ fn run(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch) -> Result<(), 
     full_lobby(report, &blaze, &node)?;
     starters_gone(report, &blaze, &node)?;
     together(report, &blaze, &node)?;
-    small_lobby(report, &blaze, &node)
+    small_lobby(report, &blaze, &node)?;
+    host_choice(report, &blaze, &node)
 }
 
 /// Twelve players: one leaves and comes back, again and again, then another takes the seat.
@@ -342,6 +350,21 @@ fn small_lobby(report: &Report, blaze: &Blaze, node: &Node) -> Result<(), String
     report.check("and can join another match", next.is_ok(), format!("{:?}", next.err().map(error_name)));
     for c in q.iter_mut().chain([&mut a]) {
         let _ = leave(c, m2.gid);
+    }
+    Ok(())
+}
+
+/// Create Session's "Allow Mid-Game Joining": off, nobody comes in; on or absent (`start`), they do.
+fn host_choice(report: &Report, blaze: &Blaze, node: &Node) -> Result<(), String> {
+    for (setting, comes_in, id) in [("0", false, 7500), ("1", true, 7600)] {
+        let (m, mut p) = start_with(blaze, node, &format!("user_i{setting}"), 2, id, &[("MidJoins", setting)])?;
+        let mut a = sign(blaze.core, &format!("user_j{setting}"), id + 50)?;
+        let r = m.ask(&mut a, "H:LW")?;
+        report.check(&format!("the host set mid-game joining to {setting}: a joiner {}", if comes_in { "gets in" } else { "is refused" }),
+            r.is_ok() == comes_in, format!("{:?}", r.err().map(error_name)));
+        for c in p.iter_mut().chain([&mut a]) {
+            let _ = leave(c, m.gid);
+        }
     }
     Ok(())
 }

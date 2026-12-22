@@ -58,7 +58,12 @@ pub fn takes_joins_cfg(cfg: &crate::config::Config, g: &Game) -> bool {
     let test = test_seat().is_some();
     let team_play = matches!(g.attr("OSDK_gameMode"), Some("3" | "5"));
     !cfg.observer_key.is_empty() && (cfg.mid_match_joins || test) && ((team_play && g.attr("ClubRules") == Some("1")) || test)
-        && observers::relay(g).is_some()
+        && observers::relay(g).is_some() && host_allows(g)
+}
+
+/// Create Session's "Allow Mid-Game Joining" (the game's session_settings.cpp); a client without the row sends nothing: on.
+fn host_allows(g: &Game) -> bool {
+    g.attr("MidJoins") != Some("0")
 }
 
 /// Every position is a human's: nobody comes in (a website Watch still watches).
@@ -311,6 +316,7 @@ fn joiner_gone(srv: &Arc<Server>, gm: &mut Gm, id: u64, player: i64) {
     crate::components::vote_kick::left(srv, gm, id, player);
     crate::components::forfeit_vote::left(srv, gm, id, player);
     games::end_if_deserted(srv, gm, id);
+    super::presence::SEATS_CHANGED.notify_one();  // or his next Join there is "you are in that game already"
     srv.lobby_changed();
 }
 
@@ -348,7 +354,7 @@ pub fn join_info(srv: &Server, g: &Game) -> serde_json::Value {
         // A lobby is joined as always (the in-game list and the launcher send the player there).
         if g.has_space() { None } else { Some("the lobby is full") }
     } else if !takes_joins(srv, g) {
-        Some(if g.attr("ClubRules") == Some("1") { "this match takes no joins" } else { "only Club Rules matches can be joined in progress" })
+        Some(if !host_allows(g) { "the host turned off mid-game joining" } else if g.attr("ClubRules") == Some("1") { "this match takes no joins" } else { "only Club Rules matches can be joined in progress" })
     } else if !g.mid.lineup_known() {
         Some("waiting for the next faceoff")
     } else if g.mid.vacant().is_empty() {
