@@ -373,7 +373,6 @@ public sealed class Dedicated
     // faceoff after its game said it plays live (Observer.JoinReady).
     private string? _joinWanted;
     private static readonly ConcurrentDictionary<ulong, Dedicated> Relays = new();
-    private readonly ulong _gameId;
 
     // Blaze, a relay in its process (a managed relay gets the node's stdin command).
     public static bool RequestJoin(ulong gameId, string name) => Relays.TryGetValue(gameId, out var r) && r.RequestJoin(name);
