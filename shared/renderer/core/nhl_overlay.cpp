@@ -1168,7 +1168,7 @@ void NhlEnhancementsDialog::AddFonts(ImFontAtlas* atlas) {
   if (!g_front_display) g_front_display = g_menu_bold;
   if (!g_front_caption) g_front_caption = g_front_display;
   if (!g_front_matchup) g_front_matchup = g_front_display;
-  rinkside::GetFonts() = {g_menu_font, g_menu_semibold, g_menu_bold};
+  rinkside::GetFonts() = {g_menu_font, g_menu_semibold, g_menu_bold, g_front_display};
 }
 
 // The Graphics tab's On-screen counter section: what the corner readout shows
@@ -2409,7 +2409,7 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
   }
   nhl::ui::DrawScorerCard(dl, drawer, card, b.id, at, s, unlocked ? 1.0f : 0.55f, t, at.x + card_w / 2);
   if (!unlocked) {
-    const ImVec2 b0(at.x, at.y + 22 * s), b1(at.x + card_w, at.y + 96 * s);
+    const ImVec2 b0(at.x, at.y + nhl::ui::kScorerTabHeight * s), b1(at.x + card_w, at.y + nhl::ui::kScorerCardHeight * s);
     dl->AddRectFilled(b0, b1, IM_COL32(8, 10, 16, 120));
     Padlock(dl, ImVec2((b0.x + b1.x) / 2, (b0.y + b1.y) / 2), 30 * s, IM_COL32(255, 255, 255, 235));
   }
@@ -2417,7 +2417,8 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
 
   // Dots: where this one is in the list; filled for unlocked ones.
   {
-    const float d = U(7), gap = U(10);
+    // Closer together when the list is longer than the row.
+    const float step = std::min(U(17), avail / float(std::max<size_t>(count, 1))), d = std::min(U(7), step * 0.55f), gap = step - d;
     const ImVec2 o = ImGui::GetCursorScreenPos();
     const float start = o.x + (avail - (d * float(count) + gap * float(count - 1))) * 0.5f;
     for (size_t i = 0; i < count; ++i) {
@@ -2447,11 +2448,13 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
     ImGui::SetCursorPosY(line_y + std::max(bh, ImGui::GetTextLineHeight() * 1.1f) + U(4));
     rinkside::Note(b.stat == bg::Stat::kNone     ? "Everyone's card. Its colour comes from your profile picture."
                    : b.stat == bg::Stat::kSecret ? "You found it. Up, up, down, down..."
+                   : b.stat == bg::Stat::kRandom ? "Redeemed in the launcher. Every 5 EASHL games earn another."
                                                  : "Unlocked.");
     if (const std::string why = bg::EquipError(); !why.empty()) rinkside::Note(("Couldn't equip: " + why).c_str());
   } else {
     char text[128];
-    if (b.stat == bg::Stat::kGranted) {
+    const bool chance = b.stat == bg::Stat::kGranted || b.stat == bg::Stat::kRandom;  // nothing to count toward this one
+    if (chance) {
       std::snprintf(text, sizeof(text), "Locked: %s.", b.challenge);
     } else if (!progress.known) {
       std::snprintf(text, sizeof(text), "Locked: %s. Loading your progress...", b.challenge);
@@ -2460,7 +2463,7 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
                     std::min(bg::ProgressOf(b, progress), b.need), b.need);
     }
     rinkside::Note(text);
-    if (progress.known && b.stat != bg::Stat::kGranted) {
+    if (progress.known && !chance) {
       // A progress bar under the challenge.
       const ImVec2 o = ImGui::GetCursorScreenPos();
       const float w = std::min(avail, U(360)), h = U(6);
