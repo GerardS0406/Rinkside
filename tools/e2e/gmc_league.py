@@ -1,6 +1,6 @@
 """What a GM Connected league's database holds, for tools/e2e/gmc_advance.ps1. The last two change the league.
 
-    py tools/e2e/gmc_league.py state <gmconnected.db>              one JSON line: day, members, mail, advance running
+    py tools/e2e/gmc_league.py state <gmconnected.db>              one JSON line: day, period, members, mail, advance running
     py tools/e2e/gmc_league.py check <gmconnected.db> <dump.json>  the same plus every roster and line to <dump.json>,
                                                                    a digest of all records, and "problems"
     py tools/e2e/gmc_league.py meet <gmconnected.db> <team> <team> the two teams' next game day becomes a game between
@@ -10,7 +10,8 @@
 The newest league is read. "problems" is what must never be true, whatever was played:
   - a player on two teams, on a team twice, or whose own record names another team than the roster they are on;
   - a line or goalie slot held by a player who is not on the team, or one player in two slots of the same kind;
-  - another number of players on a team than its numPlayers says.
+  - another number of players on a team than its numPlayers says;
+  - outside an advance, a game of the season before the league's day without a result.
 """
 import collections
 import datetime
@@ -39,10 +40,25 @@ def state(db):
         "league": league,
         "day": day[0] if day else 0,
         "advancing": bool(db.execute("SELECT COUNT(*) FROM gmc_tick_run WHERE league = ?", (league,)).fetchone()[0]),
+        "period": period(db, league),
         "members": [{"team": m.get("teamid"), "role": m.get("role")} for m in members],
         "mail": [{"id": m.get("mailBoxItemId"), "type": m.get("mailBoxItemType"), "status": m.get("status"),
                   "data": m.get("metaData")} for m in docs(db, league, "mailBoxItem")],
     }
+
+
+def period(db, league):
+    """The length setting, the current period's first and last day (as "day"), and the games with a result."""
+    info, settings = (json.loads(d) for d in db.execute("SELECT info, settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone())
+    ends = [day_of(info, f"tick{e}") if f"tick{e}Year" in info else 0 for e in ("Start", "End")]
+    results = db.execute("SELECT COUNT(*) FROM gmc_docs WHERE league = ? AND coll = 'gamestats'", (league,)).fetchone()[0]
+    return {"length": settings.get("gametimeticklength"), "start": ends[0], "end": ends[1], "results": results}
+
+
+def day_of(doc, prefix=""):
+    """A date of the game (months and days from 0) as a day number."""
+    year, month, day = (doc[prefix + k if prefix else k.lower()] for k in ("Year", "Month", "Day"))
+    return (datetime.date(year, month + 1, day + 1) - datetime.date(1900, 1, 1)).days
 
 
 def digest(db, league):
@@ -82,6 +98,12 @@ def check(db):
             problems.append(f"player {i} of team {where[0]} has no record")
         elif players[i]["teamID"] != where[0]:
             problems.append(f"player {i} is on team {where[0]}, but the record says {players[i]['teamID']}")
+    if not out["advancing"]:
+        results = {g["gameId"] for g in docs(db, league, "gamestats")}
+        missing = [g["gameId"] for g in docs(db, league, "schedule")
+                   if g.get("league", 0) == 0 and 0 <= g["month"] < 12 and day_of(g) < out["day"] and g["gameId"] not in results]
+        if missing:
+            problems.append(f"{len(missing)} games before day {out['day']} have no result: {missing[:5]}")
     # A record that names a team whose roster lacks the player: they play nowhere, but nothing breaks on it.
     unlisted = [i for i, b in players.items() if 0 <= b["teamID"] < 64 and i not in on]
     injured = [i for i, b in players.items() if b.get("injuryDaysLeft", 0) > 0]

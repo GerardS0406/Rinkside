@@ -7,6 +7,8 @@
 #   -GameRoot <dir>      game files (default: game\ beside the exe); its _mods from this checkout's ui_patch.py
 #   -GmcTemplate <file>  32-team league template (tools\content\gmc_template32.py; default out\gmc-template.json.gz)
 #   -Advances <n>        advances after the crash (default 3; about 40 play a whole season, its playoffs and the summer)
+#   -Period <3|4|5>      only longer schedule periods: Player1 makes the league with 4 weeks (3), half a season (4) or to
+#                        the season's end (5) picked in the menu and advances it -Advances times, alone
 #   -Python              the Python league service in place of the Rust one
 #   -Play <s>            seconds of the head-to-head game (default 45)
 #   -Budget <s>          abort after this many seconds (default 1200)
@@ -32,12 +34,15 @@
 #  13  the two GMs' game never starts, or is played with different teams: "[match-teams]" of both logs, after a line of
 #      each team was changed between the two copies' readings; a desync: the sync checks of $Play s of play
 #  14  the GM who stays is stuck after the other one leaves the game
+#  15  -Period: the menu does not offer the length or the league stores another one; a period has another length than
+#      picked, stops in the middle of the season or runs past its end; games in it get no result
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
     [string]$GameRoot = "",
     [string]$GmcTemplate = "out\gmc-template.json.gz",
     [int]$Advances = 3,
+    [ValidateSet(0, 3, 4, 5)][int]$Period = 0,
     [switch]$Python,
     [int]$Play = 45,
     [int]$Budget = 1200
@@ -174,7 +179,7 @@ function Hub-Menu([int]$n, [string]$entry, [bool]$season = $true) {
 }
 
 # One advance, from the hub. $kill: the game dies that many seconds after the service noted the start.
-function Advance([string]$step, [double]$kill = 0, [bool]$season = $true) {
+function Advance([string]$step, [double]$kill = 0, [bool]$season = $true, [int]$max = 180) {
     $from = State
     for ($try = 1; ; $try++) {
         Hub-Menu 1 "Advance" $season
@@ -196,7 +201,7 @@ function Advance([string]$step, [double]$kill = 0, [bool]$season = $true) {
         return
     }
     $at = Get-RigSeconds
-    if (-not (Stored "$step ended" 180 { param($s) -not $s.advancing })) { throw "$step still runs after 180 s" }
+    if (-not (Stored "$step ended" $max { param($s) -not $s.advancing })) { throw "$step still runs after $max s" }
     $to = State
     Verdict "$step moved the day" ($to.day -gt $from.day) "$($from.day) to $($to.day) in $((Get-RigSeconds) - $at) s"
     Quiet 1 3
@@ -297,6 +302,26 @@ function Play-HeadToHead {
     Shot 1 "left"
 }
 
+# The league's schedule period length: the second row under the name and the description, on 2 weeks.
+function Pick-Period { Keys 1 "DOWN*3;wait 500;RIGHT*$($Period - 2);wait 700;shot period;wait 500" ; Pause-Rig 5 }
+# Advances with a long period: how long each one was, and that no game was left out.
+function Long-Periods {
+    Remove-RigCopy "Player2"; Stop-Process -Id (Process-Of 2) -Force
+    Verdict "the league has the length picked" ((State).period.length -eq $Period) "gametimeticklength $((State).period.length)"
+    $longest = 0
+    for ($i = 0; $i -le $Advances; $i++) {
+        $p = (State).period
+        Advance "advance $i" -season ($i -gt 0) -max 1500
+        $c = Check "advance-$i"
+        $now = $c.period
+        $longest = [math]::Max($longest, $now.end - $now.start + 1)
+        Say "advance ${i}: days $($p.start) to $($p.end), $($now.results - $p.results) games; the next period is $($now.start) to $($now.end) ($($now.end - $now.start + 1) days)"
+        Shot 1 "hub-$i"
+    }
+    $want = @{ 3 = 28; 4 = 92; 5 = 150 }[$Period]
+    Verdict "a period had the length picked" $(if ($Period -eq 5) { $longest -ge $want } else { $longest -eq $want }) "the longest was $longest days"
+}
+
 $env:NHL_TEST_LIGHT = "1"; $env:NHL_FAST_BOOT = "4"; $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1"
 $env:RINKSIDE_SERVERS = if ($Python) { "" } else { "rust" }
 $setup = $true
@@ -323,6 +348,7 @@ try {
     # The league: Player1 runs Pittsburgh. Team Select opens on Anaheim: alphabetical order, but Seattle and Vegas after Washington.
     Open-Menu 1
     Keys 1 "DOWN*2;A;wait 6000;Y;wait 1500;A;RIGHT;A;RIGHT;A;START;wait 1500"
+    if ($Period) { Pause-Rig 12; Pick-Period }
     Go "team select (new league)" 1 "A" "changeMainScreen\(\).*MudSelectTeamScreen" 40
     Quiet 1
     Keys 1 "LT*10;wait 2500"; Pause-Rig 7; Quiet 1
@@ -336,6 +362,7 @@ try {
     $new = Check "new"
     Verdict "32 teams and their farm teams" (@((Get-Content (Join-Path $Out "league-new.json") -Raw | ConvertFrom-Json).teams.PSObject.Properties).Count -eq 64)
 
+    if ($Period) { Long-Periods } else {
     # Player2 finds it, asks for Seattle; Player1 lets them in.
     Open-Menu 2
     Keys 2 "DOWN;A;wait 3000;DOWN*2"; Pause-Rig 5
@@ -385,9 +412,11 @@ try {
         if ($i -eq 1) { Trade-Done $c }
         Lines-Held "advance $i" $c
     }
+    }
     $log = @(Get-Content $serverLog)
     Verdict "the league service logged no error" (-not @($log -match "Traceback|panicked| ERROR ").Count)
-    Verdict "one advance was undone, the crashed one" (@($log -match "advance undone").Count -eq 1)
+    if ($Period) { Verdict "no advance was undone" (-not @($log -match "advance undone").Count) }
+    else { Verdict "one advance was undone, the crashed one" (@($log -match "advance undone").Count -eq 1) }
 } catch { $failure = $_.Exception.Message; Shot 1 "end"; Shot 2 "end"; Start-Sleep 2 }
 foreach ($n in 1, 2) { Remove-RigCopy "Player$n" }
 New-Item -ItemType Directory -Force (Join-Path $Out "shots") | Out-Null
