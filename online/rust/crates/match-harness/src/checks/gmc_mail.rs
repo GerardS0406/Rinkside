@@ -331,6 +331,8 @@ fn replace_commissioner(c: &Ctx) -> R {
     let mail = s.listed(&s.u8, "getcommish")?;
     eq!(mail.len(), 1, "asked twice, one vote");
     eq!((s.listed(&u5, "getcommish")?, s.listed(&s.u9, "getcommish")?), (mail.clone(), vec![]), "the other GMs'");
+    let sent = arr(&s.g.lg(&s.u8, l, "mailboxitem/list?mailBoxItemType=getcommish", None)?["mailBoxItem"]);
+    eq!(int(&sent[0]["senderId"]), s.u9.x as i64, "the game looks the sender up by account, and leaves the league without one");
     let yes = format!("voting/{}/approvecommissioner", mail[0]);
     eq!((s.status(&s.u9, &yes)?, s.status(&outsider, &yes)?), (403, 403), "his own, and an outsider's");
     let last = s.g.lg(&s.u8, l, &yes, None)?;

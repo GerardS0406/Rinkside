@@ -99,8 +99,10 @@ def ask(server, db, league, me):
     mail = next((d.get("mailBoxItemId") for d in server.docs(db, league, "mailBoxItem")
                  if d.get("mailBoxItemType") == VOTE_MAIL and gmc_mailbox.sender(members, d) == me), None)
     if not count(server, db, league, members, me, -1 if mail is None else mail) and mail is None:
+        # the sender is a persona, as in a join request: the game looks him up by account and leaves the league
+        # when there is none (a member id, rig 2026-12-21)
         server.new_mail(db, league, {"mailBoxItemId": -1, "locString": "TXT_MAILBOX_COMISSIONER_CHANGE",
-                                     "senderType": "member", "senderId": -1, "recipientType": "gm", "recipientId": -1,
+                                     "senderType": "member", "senderId": me, "recipientType": "gm", "recipientId": -1,
                                      "status": "unread", "metaData": ""}, me, VOTE_MAIL)
     return 200, {}
 

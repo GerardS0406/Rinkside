@@ -135,8 +135,10 @@ pub(crate) fn ask(db: &mut Inner, league: i64, me: i64) -> A {
     if count(db, league, &all, me, mail.unwrap_or(-1))? || mail.is_some() {
         return empty();
     }
+    // The sender is a persona, as in a join request: the game looks him up by account, and a member id (which nobody
+    // has as an account) made it leave the league with "server is currently not available" (rig 2026-12-21).
     let item = jobj! {"mailBoxItemId" => -1, "locString" => "TXT_MAILBOX_COMISSIONER_CHANGE", "senderType" => "member",
-        "senderId" => -1, "recipientType" => "gm", "recipientId" => -1, "status" => "unread", "metaData" => ""};
+        "senderId" => me, "recipientType" => "gm", "recipientId" => -1, "status" => "unread", "metaData" => ""};
     new_mail(db, league, &item, me, VOTE_MAIL)?;
     empty()
 }

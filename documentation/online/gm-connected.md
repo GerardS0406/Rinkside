@@ -748,12 +748,16 @@ So the plain list keeps a `player` record for each member and only the `role=pla
 
 Replace as Commissioner is a vote (`gmconnected/voting.rs`, `gmc_voting.py`), as the game's popup says: "The league's GMs
 will need to vote with a majority for league approval."
+- League Members offers it on the commissioner's row (popup 116) only with at least 5 GMs besides him, active or not:
+  the game drops button 29 when `sub_831A9D10` (the `role=gm` records, less the commissioner's own) counts fewer. A
+  smaller league never sees it.
 - `voting/becomecommissioner` (sub_83127F70): a GM with a team asks. Nothing happens (200, logged with the reason) unless
   every commissioner has been away for 7 days (`AWAY_DAYS`). `gmc_seen` holds each member's last request, written at most
   hourly; for older leagues it counts from the update.
 - Every other GM gets one `getcommish` mail (type 9 of the table at 0x83A871E0, "I would like to propose a commissioner
   change for our league"). Accept sends `voting/<mail id>/approvecommissioner` (sub_8312CE68, called from sub_831C2BD0),
-  Decline deletes the mail for that GM alone.
+  Decline deletes the mail for that GM alone. Its `senderId` is the asker's persona, as in a join request: the game
+  looks the sender up by account, and with a member id there left the league with "server is currently not available".
 - The asker counts as a yes. It takes more than half of the GMs who played in the last 7 days: the others would hold up a
   league they left. One GM alone therefore takes over at once. Asking again sends no second mail but counts again, as GMs
   may have stopped playing since. A league without any commissioner needs no vote.
@@ -761,8 +765,9 @@ will need to vote with a majority for league approval."
   League has a new Commissioner." The old one becomes a GM.
 - The vote ends when the commissioner plays again, when everyone has answered without a majority, or with a new
   commissioner. `gmc_votes` holds the yes votes.
-- Read from the game's code and tested on both servers (`gmc.replace_commissioner`, `gmc.replace_commissioner_vote_ends`);
-  the mail and its popup have not been seen in the game yet.
+- Checks: `gmc.replace_commissioner`, `gmc.replace_commissioner_vote_ends` (both servers). Rig 2026-12-21, two copies in
+  a league of six with the commissioner 8 days away: asked, "Commissioner Changes" in the other GM's mailbox, Accept,
+  the news on both hubs and the new roles in League Members.
 Leave League by the last member sends `delete`: the league is deleted; with other members left it is 403.
 
 Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_mates(a, b)` (same league; uses
