@@ -1,14 +1,16 @@
 #!/bin/bash
-# Use the same inside-out signing order for the offline rehearsal and Developer ID.
+# Use the same inside-out signing order for free ad-hoc releases (identity -), the
+# offline rehearsal and Developer ID.
 set -euo pipefail
 app=${1:?Launcher bundle}
 identity=${2:?Signing identity}
-timestamp=--timestamp
+options=(--options runtime --timestamp)
 if [[ "$identity" == - ]]; then
-    [[ ${MAC_UPDATE_FIXTURE:-} == 1 ]] || exit 1
-    timestamp=--timestamp=none
+    # No hardened runtime: its library validation needs a Team ID, which an ad-hoc
+    # signature lacks, so the launcher and game could not load their own libraries.
+    options=(--timestamp=none)
 fi
-sign() { codesign --force --options runtime "$timestamp" --sign "$identity" "$1"; }
+sign() { codesign --force "${options[@]}" --sign "$identity" "$1"; }
 shopt -s nullglob
 game="$app/Contents/Helpers/RinkSide.app"
 for binary in "$game/Contents/MacOS/"{*.dylib,nhllegacy}; do sign "$binary"; done
