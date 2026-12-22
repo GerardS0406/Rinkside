@@ -289,7 +289,8 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
 
 ## 1.5 GM Connected plumbing that lives here
 `g_league_sockets` marks sockets connected to the league service (port 80 at the server); `NetDll_send` prepends
-`X-RinkSide-Xuid`, `X-RinkSide-Gmc: 32` and `X-RinkSide-Ticket` headers to each request start (`IsRequestStart`) on those sockets.
+`X-RinkSide-Xuid`, `X-RinkSide-Gmc: 32` and `X-RinkSide-Ticket` headers to each request start (`IsRequestStart`) on those sockets
+(and `X-RinkSide-Game` while a head-to-head GM Connected game reads its teams).
 `NetDll_connect` redirects a port-80 connect to loopback/any to the server (`LeagueTarget`) when the server is not local,
 and calls `nhl_gmc32_enter()` (online/client/gm-connected/gmc32.h). Details: [gm-connected.md](gm-connected.md).
 

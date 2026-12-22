@@ -135,6 +135,10 @@ class Store:
             -- Mail a member deleted that others still see (gmc_mailbox.mail_delete).
             CREATE TABLE IF NOT EXISTS gmc_mail_hidden (league INTEGER NOT NULL, mail INTEGER NOT NULL,
                 persona INTEGER NOT NULL, PRIMARY KEY (league, mail, persona));
+            -- The answers a head-to-head game's set-up got, for its other console (GmConnected.game_request).
+            CREATE TABLE IF NOT EXISTS gmc_game_reads (league INTEGER NOT NULL, game TEXT NOT NULL,
+                request TEXT NOT NULL, persona INTEGER NOT NULL, at REAL NOT NULL, answer BLOB NOT NULL,
+                PRIMARY KEY (league, game, request));
         """)
         if "at" not in {r[1] for r in self.db.execute("PRAGMA table_info(gmc_tick_info)")}:
             self.db.execute("ALTER TABLE gmc_tick_info ADD COLUMN at REAL")
@@ -484,6 +488,18 @@ def writes(rest, b):
             or bool(b) and re.fullmatch(r"team/\d+/roster", rest) is not None)
 
 
+# The reads of a head-to-head game's set-up whose answer is the same for every member (GmConnected.game_request).
+GAME_READS = re.compile(r"teamstrategy/list|states/list|settings/info|team/info|team/roster|player/[0-9]+/info|"
+                        r"(pro)?team/[0-9]+/(players|roster|roster/org|roster/org/player|teambyaisettings/info)")
+
+
+def game_id(header):
+    """X-RinkSide-Game: a Blaze game id (u64) in decimal; None when there is none."""
+    if not re.fullmatch(r"[0-9]{1,20}", header or "") or not 0 < int(header) < 1 << 64:
+        return None
+    return int(header)
+
+
 def matches(doc, q):
     """A list's query filters (owner=, team=, player=, year=, ...) against a record (any key case)."""
     low = {k.lower(): v for k, v in doc.items()}
@@ -721,12 +737,12 @@ class GmConnected:
             # one ticket a game: the launcher gets it as it starts the game
             ticket = headers.get("X-RinkSide-Ticket") or ""
             session = hashlib.sha256(ticket.encode("utf-8", "surrogateescape")).hexdigest()[:16] if ticket else ""
-            return self.handle_body(method, path, body, me, session)
+            return self.handle_body(method, path, body, me, session, game_id(headers.get("X-RinkSide-Game")))
         finally:
             if big:
                 self._big_body.release()
 
-    def handle_body(self, method, path, body, me, session=""):
+    def handle_body(self, method, path, body, me, session="", game=None):
         try:
             b = json.loads(body) if body else {}
         except ValueError:
@@ -738,7 +754,7 @@ class GmConnected:
             log.debug("gmc: %s %s %s %s", method, p, q, str(b)[:300])
         started = time.monotonic()
         try:
-            return self.route(method, p, q, b, me, session)
+            return self.route(method, p, q, b, me, session, game)
         except Exception:  # noqa: BLE001 - one bad request must not stop the service
             log.exception("gmc %s %s from %s", method, path, me)
             return 500, {"error": "server"}
@@ -773,7 +789,7 @@ class GmConnected:
         return None
 
     # --- the endpoints ---------------------------------------------------------------------------
-    def route(self, method, p, q, b, me, session=""):
+    def route(self, method, p, q, b, me, session="", game=None):
         if p == "protected/global/yeartunable":
             return 200, {"values": LEAGUE_LENGTHS, "defaultvalue": DEFAULT_LEAGUE_LENGTH}
         if p == "protected/global/TemplateTeamMetaInfo":
@@ -792,7 +808,42 @@ class GmConnected:
         if league == 0:  # no league yet: Team Select shows the template's teams
             return self.template_route(rest, q, b, me)
         with self.store.tx() as db:
+            return self.game_request(db, game, league, rest, q, b, me, session)
+
+    def game_request(self, db, game, league, rest, q, b, me, session):
+        """A league request. A head-to-head game's set-up reads both teams on each console for itself, and a change
+        between the two reads was a desync: those requests carry the Blaze game's id (X-RinkSide-Game), and the second
+        console gets the answer the first one got (kept in the database for GAME_READS_SECONDS). The ways this can go
+        wrong are listed in the Rust server's gmconnected/game_reads.rs."""
+        def anew():
             return gmc_advance.league_request(self, db, league, rest, q, b, me, session)
+
+        if game is None or writes(rest, b) or not GAME_READS.fullmatch(rest):
+            return anew()
+        request = f"{rest}\n{sorted(q.items())}\n{json.dumps(b, ensure_ascii=False)}"
+        now = time.time()
+        db.execute("DELETE FROM gmc_game_reads WHERE at < ?", (now - GAME_READS_SECONDS,))
+        kept = db.execute("SELECT persona, answer FROM gmc_game_reads WHERE league = ? AND game = ? AND request = ?",
+                          (league, str(game), request)).fetchone()
+        if kept is not None:
+            if rest == "team/roster" and kept[0] != me:
+                log.info("gmc: league %d game %d: %d gets the rosters %d got", league, game, me, kept[0])
+            return 200, json.loads(kept[1])
+        row = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?", (league, me)).fetchone()
+        if row is None or json.loads(row[0]).get("role") == "pending":
+            return anew()  # only the league's own GMs fix what a game reads
+        held = db.execute("SELECT COUNT(*) FROM gmc_game_reads WHERE persona = ?", (me,)).fetchone()[0]
+        if held >= MAX_KEPT_EACH:
+            log.warning("gmc: league %d game %d %s from %d refused: %d answers kept for his games", league, game, rest,
+                        me, held)
+            return 503, {"error": "busy"}
+        status, obj = anew()
+        if status == 200:
+            text = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+            db.execute("INSERT INTO gmc_game_reads VALUES (?, ?, ?, ?, ?, ?)", (league, str(game), request, me, now, text))
+            if rest == "team/roster":
+                log.info("gmc: league %d game %d: the rosters %d got are kept for the other GM", league, game, me)
+        return status, obj
 
     def template_route(self, rest, q, b, me):
         tpl = self.template_for(me)
@@ -2261,6 +2312,7 @@ class GmConnected:
                 self.store.cache.pop((league, "players"), None)
                 db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'players' AND key = ?",
                                [(league, x) for x in gone])
+                gmc_mailbox.players_gone(self, db, league, gone)
             return 200, {}
         m = re.fullmatch(r"player/contract/remaining/(\d+)/list", rest)
         if m:
@@ -2312,7 +2364,6 @@ class GmConnected:
         made, changed = [], []
         for pick in picks:
             owner = pick.get("owner", pick.get("origTeamId"))
-                gmc_mailbox.players_gone(self, db, league, gone)
             choice = next((i for i in lists.get(owner, []) if i in left and allowed(owner, i)), None)
             if choice is None:
                 choice = next((i for i in board if i in left and allowed(owner, i)), None)
@@ -2670,11 +2721,13 @@ CONN_IDENTITY_SECONDS = 15 * 60
 MAX_CONNS = 4096            # remembered connections before the idle ones are dropped
 TICK_SNAPSHOT_DAYS = 7      # an advance's snapshot whose advance never ended is dropped at startup after this
 UNUSED_DAYS = 90            # a league not advanced for this long is deleted (drop_unused)
+GAME_READS_SECONDS = 600    # a game's set-up reads are kept this long (game_request)
+MAX_KEPT_EACH = 1000        # ... at most this many for one member's games (one asks for well under a hundred)
 UNUSED_CHECK_SECONDS = 86400  # ... checked at start and this often
 # The tables with a "league" column (gmc_leagues is by id): Store.drop_league.
 LEAGUE_TABLES = ("gmc_members", "gmc_states", "gmc_docs", "gmc_tick_docs", "gmc_tick_states", "gmc_tick_info",
                  "gmc_fixes", "gmc_invites", "gmc_counters", "gmc_mail_hidden", "gmc_seen", "gmc_tick_run",
-                 "gmc_tick_writes")
+                 "gmc_tick_writes", "gmc_game_reads")
 # A request inflated. An advance uploads every team's players: the largest league's are 15.6 MB
 # stored (2026-11-11), so this leaves about twice that while bounding what one parse can cost (a
 # dict per 3 bytes of "{},"; it was 64 MB).

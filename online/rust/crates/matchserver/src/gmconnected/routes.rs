@@ -146,7 +146,7 @@ fn org_page<T: AsRef<J>>(players: &[T], org: i64, q: &Q, out: impl Fn(&T) -> R<O
 }
 
 impl GmConnected {
-    pub(super) fn route(&self, p: &str, q: Q, mut b: J, me: i64, session: &str) -> A {
+    pub(super) fn route(&self, p: &str, q: Q, mut b: J, me: i64, session: &str, game: Option<u64>) -> A {
         if p == "protected/global/yeartunable" {
             return ok(jobj! {"values" => J::arr(LEAGUE_LENGTHS.iter().map(|v| J::Int(*v)).collect()), "defaultvalue" => 0});
         }
@@ -170,7 +170,7 @@ impl GmConnected {
         if league == 0 {
             return self.template_route(&rest, &q, &b, me);
         }
-        self.store.tx(|db| self.league_request(db, league, &rest, &q, &mut b, me, session))
+        self.store.tx(|db| self.game_request(db, game, league, &rest, &q, &mut b, me, session))
     }
 
     fn template_route(&self, rest: &str, q: &Q, b: &J, me: i64) -> A {

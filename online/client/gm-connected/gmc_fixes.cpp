@@ -27,6 +27,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/gm-connected/gmc32.h"
 #include "online/client/gm-connected/gmc_perf.h"
+#include "online/client/social/chat.h"
 
 namespace {
 // Only the full season creation loop (32 teams x 84 games / 2). The guest ignores
@@ -207,7 +208,6 @@ extern "C" REX_FUNC(sub_83179A68) {
   __imp__sub_83179A68(ctx, base);
 }
 
-// gmc32_sub_831746E0: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
 // A club without a salary cap record stays out of the salary cap table.
 //
 // sub_82B5F560(r3 = SalaryCapManager, *0x83BDC414; r4 = team) works out a club's record again after its roster changed.
@@ -225,6 +225,7 @@ extern "C" REX_FUNC(sub_82B5F560) {
                 uint32_t(ctx.lr));
 }
 
+// gmc32_sub_831746E0: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
 REX_EXTERN(gmc32_sub_831746E0);
 void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after);  // gmc_trace.cpp
 
@@ -413,6 +414,8 @@ namespace {
 // Set while a request that is about to be made again runs (sub_82A30F58 below): its error is kept, not shown.
 thread_local bool g_hold_error = false;
 thread_local int32_t g_held_error = 0;
+// A request of the set-up open now (nhl::gmc::setupGame) failed for good.
+std::atomic<bool> g_setup_failed{false};
 }  // namespace
 extern "C" REX_FUNC(sub_8316D6B8) {
   if (g_hold_error) {
@@ -420,6 +423,7 @@ extern "C" REX_FUNC(sub_8316D6B8) {
     return;
   }
   REXLOG_WARN("[gmc] league service error {} shown (caller {:08X})", int32_t(ctx.r3.u32), uint32_t(ctx.lr));
+  if (nhl::gmc::setupGame.load()) g_setup_failed = true;
   __imp__sub_8316D6B8(ctx, base);
 }
 
@@ -447,7 +451,8 @@ extern "C" REX_FUNC(sub_83193BA0) {
 // after a failure it went on with the rosters this console had, which need not be the opponent's. The request makes
 // three tries itself, then shows the error and leaves the service. For this one call a lost connection (error 2) now
 // gets up to two more rounds before the error is shown; none starts after kRosterRetryLimit, since the opponent waits.
-// A failed round leaves the caller's rosters as they were.
+// A failed round leaves the caller's rosters as they were: a head-to-head game is then refused (sub_82A35DF0 below),
+// a game against the CPU goes on with them as it always did.
 REX_EXTERN(__imp__sub_82A30F58);
 namespace {
 constexpr uint32_t kMakeGameRosters = 0x82A36600;  // the return address in sub_82A35DF0
@@ -476,8 +481,11 @@ extern "C" REX_FUNC(sub_82A30F58) {
     const bool again = !last && g_held_error == kErrorConnection &&
                        std::chrono::steady_clock::now() - started < kRosterRetryLimit;
     REXLOG_WARN("[gmc] the game's rosters were not read (round {}, error {}): {}", round, g_held_error,
-                again ? "asked again" : "the game goes on with the rosters this console has");
+                again                             ? "asked again"
+                : nhl::gmc::setupGame.load() ? "the game will not start"
+                                                  : "the game goes on with the rosters this console has");
     if (again) continue;
+    if (nhl::gmc::setupGame.load()) g_setup_failed = true;
     if (g_held_error) {  // held back above: show it now, as the request would have
       const PPCRegister result = ctx.r3;
       ctx.r3.s64 = g_held_error;
@@ -489,13 +497,109 @@ extern "C" REX_FUNC(sub_82A30F58) {
   }
 }
 
+// A head-to-head GM Connected game starts with the same teams on both consoles, or not at all.
+//
+// sub_82A35DF0(r3, r4 = the game's data, r5 / r6) makes a game's two 38,520-byte team records. In GM Connected it
+// reads the league service for them (team/roster, team/<id>/players, team/<id>/roster, teamstrategy/list,
+// team/<id>/teambyaisettings/info, states/list, settings/info, player/<id>/info), each console for itself: a trade,
+// a line change or an advance between the two consoles' reads gave them different teams, and a failed read left one
+// with the teams it had in memory. The match is a lockstep simulation, so either was a desync.
+//
+// While it runs in a Blaze game, its requests carry that game's id, the same on both consoles, and the service
+// answers the second console as it answered the first (gmconnected/game_reads.rs, gmconnected.py). If any request
+// fails, the game's own online set-up (sub_83217B40, a state machine: +168, 8 = ready, 9 = failed) is put in its
+// failed state, which it also takes itself when the session is gone.
+//
+// Ways this can go wrong, and what is done:
+// - A game against the CPU, an offline league, Versus or EASHL: no Blaze game, or not GM Connected (the game's own
+//   test, service +28): the original alone, no header, nothing refused.
+// - A failure that shows no error here: after an error the helpers skip their requests in silence while the
+//   service's byte kServiceOk is 0, so that byte is read at the end, too.
+// - A refusal left over for the next game: it is dropped as soon as another game is made, and only acts on the
+//   Blaze game it was made for.
+// - The set-up already done when the reads end (the game makes the teams before it): logged, since it cannot be
+//   taken back.
+// - The other console: its set-up waits for this one and ends on the game's own time-out.
+// - An opponent on an older RinkSide sends no id and gets the league as it is, as before.
+// - An older league service ignores the header: as before, but a failed read still refuses the game.
+REX_EXTERN(__imp__sub_82A35DF0);
+REX_EXTERN(__imp__sub_83217B40);
+namespace {
+constexpr uint32_t kServiceOk = 0x83A84E18;  // u8, what sub_8315A098 returns: 0 after a service error was shown
+constexpr uint32_t kSetupState = 168;
+constexpr uint32_t kSetupReady = 8, kSetupFailed = 9;
+std::atomic<uint64_t> g_refused_game{0};
+
+// The game's own test in sub_82A35DF0 for reading the teams from the league service.
+bool ReadsLeagueService(PPCContext& caller, uint8_t* base) {
+  if (!nhl_gmc32 || nhl_gmc32_offline) return false;
+  rex::CallFrame call(caller);
+  PPCContext& ctx = call.ctx;
+  sub_8289F5B0(ctx, base);
+  const uint32_t service = ctx.r3.u32;
+  if (!service) return false;
+  ctx.r3.u64 = service;
+  REX_CALL_INDIRECT_FUNC(REX_LOAD_U32(REX_LOAD_U32(service) + 28));
+  return ctx.r3.u8 != 0;
+}
+}  // namespace
+
+extern "C" REX_FUNC(sub_82A35DF0) {
+  g_refused_game = 0;
+  if (!ReadsLeagueService(ctx, base)) {
+    __imp__sub_82A35DF0(ctx, base);
+    return;
+  }
+  const uint64_t game = nhl::chat::GameId();
+  if (!game) {
+    REXLOG_INFO("[gmc] a game's teams are read for this console alone (no online game)");
+    __imp__sub_82A35DF0(ctx, base);
+    return;
+  }
+  const auto started = std::chrono::steady_clock::now();
+  g_setup_failed = false;
+  nhl::gmc::setupGame = game;
+  __imp__sub_82A35DF0(ctx, base);
+  nhl::gmc::setupGame = 0;
+  const auto ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+  if (g_setup_failed.exchange(false) || REX_LOAD_U8(kServiceOk) == 0) {
+    g_refused_game = game;
+    REXLOG_WARN("[gmc] Blaze game {}: the teams were not all read from the league service ({} ms): it will not start",
+                game, ms);
+  } else {
+    REXLOG_INFO("[gmc] Blaze game {}: both teams read from the league service ({} ms)", game, ms);
+  }
+}
+
+extern "C" REX_FUNC(sub_83217B40) {
+  if (const uint64_t refused = g_refused_game.load(std::memory_order_relaxed)) {
+    const uint64_t now = nhl::chat::GameId();
+    const uint32_t state = ctx.r3.u32 + kSetupState;
+    g_refused_game = 0;
+    if (now && now != refused) {
+      REXLOG_INFO("[gmc] Blaze game {} was refused and left; this is game {}", refused, now);
+    } else if (REX_LOAD_U32(state) < kSetupReady) {
+      REXLOG_WARN("[gmc] Blaze game {} refused in set-up state {}: its teams may not be the opponent's", refused,
+                  REX_LOAD_U32(state));
+      REX_STORE_U32(state, kSetupFailed);
+    } else {
+      REXLOG_ERROR("[gmc] Blaze game {} could not be refused: its set-up was in state {}", refused,
+                   REX_LOAD_U32(state));
+    }
+  }
+  __imp__sub_83217B40(ctx, base);
+}
+
 // The two reply handlers' failure callbacks that say "not available (error: connection)" on
 // their own (vtable slots at 0x8217593C and 0x8217ACE4, not through sub_8316D6B8).
 void GmcLogFailureCallback(uint8_t* base, const char* name, uint32_t self, uint32_t lr);
+constexpr uint32_t kMemberNames = 0x83143DAC;  // sub_83143C28: a league member's name not found, no team read
 #define GMC_FAILURE_CALLBACK(fn)                                   \
   REX_EXTERN(__imp__##fn);                                         \
   extern "C" REX_FUNC(fn) {                                        \
     GmcLogFailureCallback(base, #fn, ctx.r3.u32, uint32_t(ctx.lr));\
+    if (nhl::gmc::setupGame.load() && uint32_t(ctx.lr) != kMemberNames) g_setup_failed = true; \
     __imp__##fn(ctx, base);                                        \
   }
 GMC_FAILURE_CALLBACK(sub_831A9920)

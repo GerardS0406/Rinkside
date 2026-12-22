@@ -45,6 +45,8 @@ std::string LeagueHeaders() {
   // league service keeps those leagues from games without it.
   std::string h = fmt::format("X-RinkSide-Xuid: {}\r\nX-RinkSide-Gmc: 32\r\n", nhl::online::detail::TunnelXuid());
   if (const char* t = std::getenv("NHL_ONLINE_TICKET"); t && *t) h += fmt::format("X-RinkSide-Ticket: {}\r\n", t);
+  // X-RinkSide-Game: a head-to-head game's set-up reads the teams (gmc_fixes.cpp, sub_82A35DF0).
+  if (const uint64_t game = nhl::gmc::setupGame.load()) h += fmt::format("X-RinkSide-Game: {}\r\n", game);
   return h;
 }
 

@@ -1027,6 +1027,8 @@ pub enum Out {
     Rec(Arc<J>),
     Obj(Vec<(&'static str, Out)>),
     Arr(Vec<Out>),
+    /// JSON as it was written before, in the answers' style (game_reads.rs)
+    Text(Vec<u8>),
 }
 
 impl From<J> for Out {
@@ -1050,6 +1052,7 @@ impl Out {
         match self {
             Out::J(v) => write(out, v, st),
             Out::Rec(v) => write(out, v, st),
+            Out::Text(t) => out.extend_from_slice(t),
             Out::Arr(a) => {
                 out.push(b'[');
                 for (i, x) in a.iter().enumerate() {

@@ -184,6 +184,7 @@ read while a league request writes, so an invite never waits on the lock). Table
 | `gmc_counters(league, name, value)` | last mail and member id given |
 | `gmc_mail_hidden(league, mail, persona)` | mail a member deleted that others still see |
 | `gmc_seen(league, persona, at)` | when a member last played |
+| `gmc_game_reads(league, game, request, persona, at, answer)` | what a head-to-head game's set-up was answered (1.5a) |
 | `gmc_invites(league, persona, sender, at)` | friend invites |
 
 `_Tx` (`store.tx()`): `BEGIN`/`COMMIT` under the lock; rollback on error, and the whole cache cleared only when the
@@ -335,6 +336,26 @@ settings, members and their teams kept (NHL keys 0-29 are the same teams); `info
 mail) is lost. Returns the league ids. Old games are kept out of such leagues by the `X-RinkSide-Gmc` check in `handle`
 (HTTP 426). Template side: `tools/content/gmc_template32.py` (section 2.3). Key layout of a 32-team league: NHL keys 0-31 (Utah
 in slot 22, Seattle 30, Vegas 31), AHL 32-63 (62 Coachella Valley, 63 Henderson), other leagues' clubs from 64.
+
+### 1.5a A head-to-head game's reads (`game_request`, Rust `game_reads.rs`)
+
+Each console makes a GM Connected game's two teams from its own league requests (section 3.1, `sub_82A35DF0`), and the
+match is a lockstep simulation: a trade, a line change or a day of an advance between the two consoles' reads was a
+desync. Those requests carry `X-RinkSide-Game: <Blaze game id>`, the same on both consoles. For the reads in
+`GAME_READS` (`team/roster`, `team/<id>/players`, `team/<id>/roster`, `[pro]team/<id>/roster/org[/player]`,
+`team/info`, `team/<id>/teambyaisettings/info`, `teamstrategy/list`, `states/list`, `settings/info`,
+`player/<id>/info`) the first answer to a league member is stored in `gmc_game_reads` and every later request with the
+same game, path, query and body gets it, for `GAME_READS_SECONDS` = 600 s. The look-up and the storing are one
+transaction, so two requests at once cannot differ, and a server restart in between forgets nothing.
+
+- No id (an older client, a menu, a game against the CPU), a save, a `member/...` request or an error: as without this.
+- A spectator from outside the league gets the stored answers but never makes one.
+- A member has at most `MAX_KEPT_EACH` = 1000 stored answers; past that the read is refused with 503, and the game
+  does not start.
+- A stored answer does not count as the member's reading of a roster (1.7), so another GM's later move still survives
+  this member's next save.
+- An opponent whose client sends no id still reads the league as it is: both need the update for the guarantee.
+- Log: `gmc: league L game G: the rosters P are kept for the other GM`, then `... Q gets the rosters P got`.
 
 ### 1.6 Collections and the generic route
 
@@ -731,6 +752,19 @@ or the sender's only league; records via `record_invite`; if the league lock is 
 affiliate). Stars: `half_stars` maps a mean overall to 0-10 half stars (`STARS_FROM` 65, `OVERALL_PER_HALF_STAR` 2).
 Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING_BASE` 36 (stored rating = value - 36).
 
+In the game, joining a league: LT/RT shows dashes and the team's panel loads 500 ms after the last scroll
+(`online/client/gm-connected/gmc_team_select.cpp`). The load is several requests (players, `member/list`,
+`settings/info`) on the frontend's thread, so it waits for the scrolling to stop; pressing A while the panel shows
+dashes loads it at once, and the next A asks to join. How the game does it: the action handler `sub_831AAEA8` (view
+`+112` timer handler, `+117` load pending, `+128` index in the team list, `+132` league id) starts a 200 ms timer
+(`0x831AAFB4`) in the league menus' list (`sub_82BEB4C0`), and its callback `sub_831A4FF0` requests the team from
+`sub_831FA510`. The list is counted down (`sub_82BEA798`) by a stopwatch the frontend update restarts earlier in the
+same frame (`0x8299B514`, read at `0x8299B624`), which reads 0 ms in most frames on a fast PC, so the 200 ms took 10 to
+16 s. The hook gives this screen's timer a deadline on the real clock and logs `[gmc] team select: loading team ...`.
+Four other league screens use the same list and still have the game's slow count: `sub_831A4D88`, `sub_831A6500` and
+`sub_831AC2D0` (100 ms), `sub_831AA6B0` (150 ms). A new league's Team Select (`+132` = 0) uses no timer. A load that
+fails leaves the dashes, and A does nothing until the next LT/RT, as in the game.
+
 ### 1.17 Helpers
 
 `doc_key`, `own` (set `competitionId` to this league), `matches`, `game_slot`, `inflate`, `release_memory`,
@@ -752,19 +786,6 @@ Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING
 | `nhl_gmc32_roster(ready)` | `shared/filesystem/loose_tree_device.cpp`: `_mods/db/teams32.txt` exists (`tools/content/bagm32_roster.py`) |
 | `nhl_gmc32_room(table, rows)` | roster rooms (`sub_82A07E58`): the two calendars get 1,345 rows with the 32-team roster |
 | `nhl_gmc32_setup(function, lr)` | logs a league set-up (`sub_82B28FB0`, `sub_82B3DFC8`) |
-In the game, joining a league: LT/RT shows dashes and the team's panel loads 500 ms after the last scroll
-(`online/client/gm-connected/gmc_team_select.cpp`). The load is several requests (players, `member/list`,
-`settings/info`) on the frontend's thread, so it waits for the scrolling to stop; pressing A while the panel shows
-dashes loads it at once, and the next A asks to join. How the game does it: the action handler `sub_831AAEA8` (view
-`+112` timer handler, `+117` load pending, `+128` index in the team list, `+132` league id) starts a 200 ms timer
-(`0x831AAFB4`) in the league menus' list (`sub_82BEB4C0`), and its callback `sub_831A4FF0` requests the team from
-`sub_831FA510`. The list is counted down (`sub_82BEA798`) by a stopwatch the frontend update restarts earlier in the
-same frame (`0x8299B514`, read at `0x8299B624`), which reads 0 ms in most frames on a fast PC, so the 200 ms took 10 to
-16 s. The hook gives this screen's timer a deadline on the real clock and logs `[gmc] team select: loading team ...`.
-Four other league screens use the same list and still have the game's slow count: `sub_831A4D88`, `sub_831A6500` and
-`sub_831AC2D0` (100 ms), `sub_831AA6B0` (150 ms). A new league's Team Select (`+132` = 0) uses no timer. A load that
-fails leaves the dashes, and A does nothing until the next LT/RT, as in the game.
-
 | `sub_82B1B9D8` hook | a saved league's NHL team count (its state 20): 30 switches the mode off (leagues made before), 32 on |
 | `nhl_gmc32_probe(function)` | dev: the first call of each probed function is logged |
 | `nhl_gmc32_note(what, a, b)` | dev: log a note |
@@ -869,7 +890,8 @@ Sibling data tools (Python, not part of the C++ build; read only their docstring
 
 ## 3. Game-side C++ hooks (`online/client/`)
 
-All are in the CMake target `nhllegacy` (`gmc_trace.cpp`, `gmc_fixes.cpp`, `gmc_members.cpp`, `gmc32.cpp`, `gmc32_patched.gen.cpp`). Hooks
+All are in the CMake target `nhllegacy` (`gmc_trace.cpp`, `gmc_fixes.cpp`, `gmc_members.cpp`, `gmc_team_select.cpp`, `gmc32.cpp`,
+`gmc32_patched.gen.cpp`). Hooks
 follow the repo pattern: `extern "C" REX_FUNC(sub_XXXXXXXX)` replaces the recompiled function and `__imp__sub_XXXXXXXX`
 calls the original (see [re/hooking-guide.md](../re/hooking-guide.md)). The hooks are installed in every mode (they
 are not gated on `nhl_gmc32`). The code comments place all of them in the GM Connected menus, league requests and the
@@ -890,9 +912,12 @@ are unchanged.
 | `sub_8298A438` (simulated game) | looks for a drawn position among a side's players on the ice | skips the event if a side has nobody on the ice (logs up to 20); resets the draw counter and marks "in position search" |
 | `sub_82A5C4D0` (draw table, r4, r5) -> position 0 C, 1 LW, 2 RW, 3 LD, 4 RD | position draw | after 32 draws inside one `sub_8298A438`, walks positions in turn (a four-man penalty kill without a RW looped forever) |
 | `sub_8316D6B8` (error 1..11) | shows a league service error ("This RinkSide server is currently not available") | logs the error and caller (`tools/content/roster_default.py` adds the cause text); held back while `sub_82A30F58` below may ask again |
-| `sub_82A30F58` (r4 team ids, r5 rosters) | reads teams' rosters (`team/roster`); the call with lr `0x82A36600` is a GM Connected game being made (`sub_82A35DF0`), whose result the game ignores: it went on with the rosters this console had | for that call only, a lost connection (error 2) gets up to two more rounds of the request's three tries, none starting after 20 s; then the error is shown as before and logged. The two consoles' rosters are not compared: the set-up record they exchange (`sub_82C38DE0`, 664 bytes) is a fixed size with no field known to be free |
+| `sub_82A30F58` (r4 team ids, r5 rosters) | reads teams' rosters (`team/roster`); the call with lr `0x82A36600` is a GM Connected game being made (`sub_82A35DF0`), whose result the game ignores: it went on with the rosters this console had | for that call only, a lost connection (error 2) gets up to two more rounds of the request's three tries, none starting after 20 s; then the error is shown as before and logged. A game against the CPU still goes on with this console's rosters; a head-to-head game is refused (next rows) |
+| `sub_82A35DF0` (r4 = game data) | makes a game's two 38,520-byte team records, in GM Connected from the league service (the service's +28 is the game's own test for it) | in a Blaze game (`nhl::chat::GameId()`) its requests carry the game's id (`nhl::gmc::setupGame`, section 3.3), so both consoles get the same answers (1.5a). If one fails (an error shown, a failure callback, or the service's byte `0x83A84E18` at 0, after which requests are skipped in silence), the game is refused. Everything else runs the original alone |
+| `sub_83217B40` (r3 = set-up, state at +168: 8 ready, 9 failed) | the online set-up, once a frame | a refused game's set-up is put in state 9, the game's own failed end (`sub_83212B30`; it goes there itself when the session is gone). The other console's set-up ends on the game's own time-out. Not yet seen in a running game |
 | `sub_83193BA0` | sends one league request and waits (r3 0 = reply came; else no connection, 15 s timeout, HTTP error); its caller `sub_82B08600` tries 3 times then shows error 2 | logs failures and requests of 3 s or more with the caller |
 | `sub_831A9920`, `sub_831F6388` | reply handlers' failure callbacks (vtable slots `0x8217593C`, `0x8217ACE4`) that show "not available (error: connection)" themselves | log via `GmcLogFailureCallback` (name, vtable, call chain). `sub_831F6388` with lr `0x83143DAC` = the member lookup `sub_83143C28` (user service `"user"` vfn+4 per 64-bit id) could not name a league member: Blaze answers offline members from `KnownUsers` (`servers/blaze.md`) |
+| `sub_82B5F560` (SalaryCapManager, r4 = team) | works out a club's salary cap record again; the roster clean-up `sub_829A8808` calls it for any club key below 32 | does nothing for a club without a record. Clubs outside the NHL's system have keys -1 to -24: when one of their players retired, the game wrote up to 8 KB in front of the table, over the league's event list (`*0x83BDCAB0`) among others, and crashed when the league was next loaded or left (`sub_82BB5D60`). Offline franchises too |
 | `sub_82A2ED68` (r4 year, r5 round-1 order, r6 later rounds' order, r7 team count) | posts a draft order; the draft is made by `sub_82B741E8` | `FillOrder` logs each order and fills empty or duplicate places with the missing teams (an unfilled place wrote past a table and crashed) |
 
 Exported/shared: `g_guessed_today` (global), `GmcTraceAdvance`, `GmcTracePositions`, `GmcLogFailureCallback` (the last
@@ -933,7 +958,6 @@ The performance stage in `tools/codegen/gmc32_sites.py` changes four functions. 
 - The JSON reader (`sub_8312D960`) remembers field indices for one reply. It checks the parent and the full
   case-sensitive name on every hit. A miss runs the original container and field scans, which preserve the
   first match and error 10000. Serialization, value conversion and callbacks still run in the game.
-| `sub_82B5F560` (SalaryCapManager, r4 = team) | works out a club's salary cap record again; the roster clean-up `sub_829A8808` calls it for any club key below 32 | does nothing for a club without a record. Clubs outside the NHL's system have keys -1 to -24: when one of their players retired, the game wrote up to 8 KB in front of the table, over the league's event list (`*0x83BDCAB0`) among others, and crashed when the league was next loaded or left (`sub_82BB5D60`). Offline franchises too |
 - The league simulator (`sub_82A5CBB0`, called by `sub_82983458`) batches long runs of identical weight
   adjustments for positive intervals. It leaves the final subtraction, comparison and signed clamp in place.
   The helper is shared with offline league simulation. It makes no random draws.
@@ -1029,7 +1053,7 @@ See the [client source map](../../online/client/README.md) for the related roste
 or to no address goes to the configured server instead, because the game's DirtySock remap to the XLSP site could be
 lost after timed-out requests; the game's sockaddr is restored after the call),
 `LeagueHeaders()` adds `X-RinkSide-Xuid: <xuid>`, `X-RinkSide-Gmc: 32` and, if the environment variable
-`NHL_ONLINE_TICKET` is set, `X-RinkSide-Ticket`. The `NetDll_send` hook splices them after the request line of every
+`NHL_ONLINE_TICKET` is set, `X-RinkSide-Ticket`; while a head-to-head game reads its teams, `X-RinkSide-Game` (1.5a). The `NetDll_send` hook splices them after the request line of every
 request on a league socket (`g_league_sockets`, `IsRequestStart`: a first line `GET|POST|PUT|DELETE|HEAD /... HTTP/1.x`)
 and reports the original length back to the game. The connect hook adds the socket to `g_league_sockets` and calls
 `nhl_gmc32_enter()` when `IsLeagueService` holds, else removes it (handles are reused).
@@ -1203,8 +1227,9 @@ account through the server.
 
 Harness checks on both servers (`rinkside-match-harness conformance --impl rust|python --only gmc`): `gmc_advance.rs`
 (an advance that crashes, is started over, goes silent, was left by an old server or had one in between, two
-commissioners; stale rosters, one list for each player, long lists, repeated adds, later seasons) and `gmc_mail.rs` (deletes, ids, offers, CPU trades, own team only, offer sheets, contract offers,
-approve, Replace Commissioner, Leave League). Each file starts with the ways it could go wrong. Not covered by any rig:
+commissioners; stale rosters, one list for each player, long lists, repeated adds, later seasons) and `gmc_mail.rs` (deletes, ids, offers, CPU trades, own team only, offer sheets, mail of a player the advance removed, contract offers,
+approve, Replace Commissioner, Leave League) and `gmc_game_reads.rs` (both consoles of a game read the same bytes: with saves
+in between, at once, over a restart; what is not kept; expiry and the limit). Each file starts with the ways it could go wrong. Not covered by any rig:
 the same in the real game.
 
 ## 7. Gotchas and open problems

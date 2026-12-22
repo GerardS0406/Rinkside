@@ -16,6 +16,7 @@
 
 mod advance;
 mod custom;
+mod game_reads;
 mod injuries;
 mod leaders;
 mod lines;
@@ -421,7 +422,8 @@ impl GmConnected {
         let session: String = if ticket.is_empty() { String::new() } else {
             crate::py::sha256(ticket.as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect()
         };
-        let (status, out) = match self.route_path(&req.method, &req.target, b, me, &session) {
+        let game = game_reads::game_id(req.header_or_empty("X-RinkSide-Game"));
+        let (status, out) = match self.route_path(&req.method, &req.target, b, me, &session, game) {
             Ok(a) => a,
             Err(e) => {
                 crate::error!("gmc {} {} from {me}: {}", req.method, req.target, e.0);
@@ -437,7 +439,7 @@ impl GmConnected {
     }
 
     /// `handle_body`'s path handling: the league path and its query.
-    fn route_path(&self, method: &str, target: &str, b: J, me: i64, session: &str) -> R<(u16, Out)> {
+    fn route_path(&self, method: &str, target: &str, b: J, me: i64, session: &str, game: Option<u64>) -> R<(u16, Out)> {
         let no_frag = target.split('#').next().unwrap_or("");
         let (path, query) = no_frag.split_once('?').unwrap_or((no_frag, ""));
         let q = crate::py::parse_qsl(query);
@@ -449,7 +451,7 @@ impl GmConnected {
         }
         let p = strip_prefix(&collapsed);
         crate::debug!("gmc: {method} {p} {q:?}");
-        self.route(p, q, b, me, session)
+        self.route(p, q, b, me, session, game)
     }
 }
 

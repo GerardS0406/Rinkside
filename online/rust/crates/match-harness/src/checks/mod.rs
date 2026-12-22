@@ -16,6 +16,8 @@ pub mod gmc_custom;
 #[cfg(feature = "c_gmc")]
 pub mod gmc_delete;
 #[cfg(feature = "c_gmc")]
+pub mod gmc_game_reads;
+#[cfg(feature = "c_gmc")]
 pub mod gmc_leaders;
 #[cfg(feature = "c_gmc")]
 pub mod gmc_lines;
@@ -55,6 +57,8 @@ pub fn all() -> Vec<Check> {
     #[cfg(feature = "c_gmc")]
     v.extend(gmc_delete::checks());
     #[cfg(feature = "c_gmc")]
+    v.extend(gmc_game_reads::checks());
+    #[cfg(feature = "c_gmc")]
     v.extend(gmc_leaders::checks());
     #[cfg(feature = "c_gmc")]
     v.extend(gmc_lines::checks());
@@ -87,6 +91,8 @@ pub fn not_black_box() -> Vec<(&'static str, &'static str)> {
     v.extend_from_slice(gmc::NOT_BLACK_BOX);
     #[cfg(feature = "c_gmc")]
     v.extend_from_slice(gmc_delete::NOT_BLACK_BOX);
+    #[cfg(feature = "c_gmc")]
+    v.extend_from_slice(gmc_game_reads::NOT_BLACK_BOX);
     #[cfg(feature = "c_gmc")]
     v.extend_from_slice(gmc_leaders::NOT_BLACK_BOX);
     #[cfg(feature = "c_gmc")]
