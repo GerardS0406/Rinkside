@@ -99,9 +99,16 @@ def check(db):
         elif players[i]["teamID"] != where[0]:
             problems.append(f"player {i} is on team {where[0]}, but the record says {players[i]['teamID']}")
     if not out["advancing"]:
-        results = {g["gameId"] for g in docs(db, league, "gamestats")}
-        missing = [g["gameId"] for g in docs(db, league, "schedule")
-                   if g.get("league", 0) == 0 and 0 <= g["month"] < 12 and day_of(g) < out["day"] and g["gameId"] not in results]
+        results = {g["gameId"]: g for g in docs(db, league, "gamestats")}
+        games = [g for g in docs(db, league, "schedule") if g.get("league", 0) == 0 and 0 <= g["month"] < 12]
+        wins = collections.Counter()
+        for g in games:
+            r = results.get(g["gameId"])
+            if r and g["round"]:
+                wins[g["round"], g["homeTeamId" if r["scorehome"] > r["scoreaway"] else "awayTeamId"]] += 1
+        # A playoff series is over at four wins; what is left of its seven games is not played.
+        over = lambda g: g["round"] and max(wins[g["round"], g[t]] for t in ("homeTeamId", "awayTeamId")) >= 4
+        missing = [g["gameId"] for g in games if day_of(g) < out["day"] and g["gameId"] not in results and not over(g)]
         if missing:
             problems.append(f"{len(missing)} games before day {out['day']} have no result: {missing[:5]}")
     # A record that names a team whose roster lacks the player: they play nowhere, but nothing breaks on it.
