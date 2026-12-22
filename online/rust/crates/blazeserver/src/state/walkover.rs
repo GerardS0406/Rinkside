@@ -1,6 +1,6 @@
 //! A Team Play match that ends because one team has nobody left in it (every copy ends it then). The games send no
-//! result for it, so no report counts it; the players still there get level XP for the part they played instead
-//! (eashl_stats.rs adds it up). Wins, losses and stats stay as they are.
+//! result for it, so no report counts it; the players still there get a win, and level XP for the part they played
+//! (eashl_stats.rs adds both up). Their stats, and the leavers' record, stay as they are.
 
 use std::sync::Arc;
 
@@ -33,12 +33,17 @@ pub fn settle(srv: &Arc<Server>, g: &mut Game, played: Option<f64>, forfeited: b
     let (game_xp, win_xp) = xp(played.unwrap_or(0.0), minutes);
     log_info!("Walkover", "game {id}: all opponents left after {:.0} s of play: +{} XP for {} players", played.unwrap_or(0.0), game_xp + win_xp, winners.len());
     let Some(db) = srv.db.clone().filter(|_| game_xp > 0) else { return };
+    let eashl = g.is_eashl();
     srv.link.spawn(async move {
-        for player in winners {
-            let r = db.exec("INSERT INTO eashl_walkovers (game_id, user_id, xp_game, xp_win) VALUES ($1::numeric, $2::numeric, $3::integer, $4::integer) ON CONFLICT DO NOTHING",
-                &[&id.to_string(), &player.to_string(), &game_xp.to_string(), &win_xp.to_string()]).await;
+        // The EASHL stats count only the games noted here, which else happens with a report (club_games.rs).
+        if eashl {
+            super::club_games::note_eashl(&db, id).await;
+        }
+        for (player, seat) in winners {
+            let r = db.exec("INSERT INTO eashl_walkovers (game_id, user_id, xp_game, xp_win, post) VALUES ($1::numeric, $2::numeric, $3::integer, $4::integer, $5::smallint) ON CONFLICT DO NOTHING",
+                &[&id.to_string(), &player.to_string(), &game_xp.to_string(), &win_xp.to_string(), &seat.post().to_string()]).await;
             if let Err(e) = r {
-                log_warn!("Walkover", "game {id}: XP of {player} not stored: {}", crate::db::describe(&e));
+                log_warn!("Walkover", "game {id}: win of {player} not stored: {}", crate::db::describe(&e));
             }
         }
     });

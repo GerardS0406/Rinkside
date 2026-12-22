@@ -472,11 +472,16 @@ fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &G
     // A pro who came in during the match (a mid-match join) keeps a win but never takes a loss.
     let sub = format!(" AND NOT {}", crate::state::midmatch_results::substitute_row());
     // Matches won because every opponent left (state/walkover.rs), but for one its reports count after all.
-    let walkovers = format!("eashl_walkovers w WHERE w.user_id = $1::numeric AND w.created_at >= TIMESTAMP '{since}' \
+    let unreported = format!("eashl_walkovers w WHERE w.user_id = $1::numeric \
         AND w.game_id NOT IN (SELECT game_id FROM reports_otp WHERE user_id = $1::numeric AND {played})");
+    let walkovers = format!("{unreported} AND w.created_at >= TIMESTAMP '{since}'");
+    // Each is a game and a win, a skater's or a goalie's.
+    let walkover_wins = |only: &str| format!("(SELECT COUNT(*) FROM {unreported} AND {eashl}post IS NOT NULL{only} AND {}{rank_filter})", at_position(pos));
     let select: Vec<String> = g.stats.iter().map(|s| {
         let x = match s.2 {
-            Kind::Games => "COUNT(*)".to_string(),
+            Kind::Games => format!("COUNT(*) + {}", walkover_wins("")),
+            Kind::Sum("swin") => format!("COALESCE(SUM({}), 0) + {}", res("swin"), walkover_wins(" AND post <> 0")),
+            Kind::Sum("gwin") => format!("COALESCE(SUM({}), 0) + {}", res("gwin"), walkover_wins(" AND post = 0")),
             Kind::Sum(c) => format!("COALESCE(SUM({}), 0)", res(c)),
             Kind::SkaterLoss => format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0{sub})", res("swin")),
             Kind::SkaterOvertimeLoss => {

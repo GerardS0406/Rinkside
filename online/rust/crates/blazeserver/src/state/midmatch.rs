@@ -115,7 +115,7 @@ pub struct MidMatch {
     lineup_known: bool,
     settled: bool,
     /// The players left when the other team's last one went (take_walkover), and that it happened.
-    walkover: Option<Vec<i64>>,
+    walkover: Option<Vec<(i64, SeatId)>>,
     walked_over: bool,
     /// EASHL 3 on 3: a side is G, C, the D (LD) and one wing, LW or RW; never RD. A wing is open
     /// while neither wing of that side is a human's or claimed.
@@ -315,17 +315,17 @@ impl MidMatch {
 
     /// `team` lost a player: nobody of it left while the other team still plays is a walkover for them.
     fn note_walkover(&mut self, team: Option<u8>) {
-        let playing: Vec<(i64, Option<u8>)> = self.parts.iter().filter(|(_, p)| p.in_play).map(|(id, p)| (*id, p.seat.map(|s| s.team))).collect();
+        let playing: Vec<(i64, Option<SeatId>)> = self.parts.iter().filter(|(_, p)| p.in_play).map(|(id, p)| (*id, p.seat)).collect();
         let Some(team) = team.filter(|_| !self.walked_over && !playing.is_empty()) else { return };
         // A player whose seat no lineup has shown yet may be on the leaver's team.
-        if playing.iter().all(|(_, t)| t.is_some_and(|t| t != team)) {
+        if playing.iter().all(|(_, s)| s.is_some_and(|s| s.team != team)) {
             self.walked_over = true;
-            self.walkover = Some(playing.into_iter().map(|(id, _)| id).collect());
+            self.walkover = Some(playing.into_iter().filter_map(|(id, s)| Some((id, s?))).collect());
         }
     }
 
-    /// The winners of a walkover, once.
-    pub fn take_walkover(&mut self) -> Option<Vec<i64>> {
+    /// The winners of a walkover and where they played, once.
+    pub fn take_walkover(&mut self) -> Option<Vec<(i64, SeatId)>> {
         self.walkover.take()
     }
 
@@ -440,7 +440,7 @@ mod tests {
         assert_eq!(m.take_walkover(), None); // 3 still plays for home
         m.claim(4, s("H:RW"), any);
         m.leave(3);
-        assert_eq!(m.take_walkover(), Some(vec![2])); // 4 only waits
+        assert_eq!(m.take_walkover().map(|w| w.into_iter().map(|(id, _)| id).collect()), Some(vec![2])); // 4 only waits
         m.leave(2);
         assert_eq!(m.take_walkover(), None);
         // After the final whistle, and before any lineup, leaving is no walkover.
