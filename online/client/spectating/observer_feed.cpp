@@ -449,7 +449,7 @@ int SlowTest() {
 
 void SetFast(bool fast) {
   if (g_fast.exchange(fast) == fast) return;
-  rex::chrono::Clock::set_guest_time_scalar(!fast ? 1.0 : SlowTest() ? 0.7 : kFastScale);
+  rex::chrono::Clock::set_guest_time_scalar(fast && !SlowTest() ? kFastScale : 1.0);
   REXLOG_INFO("[observer] guest clock x{} (relay tick {}, live {})", fast ? kFastScale : 1.0, g_pushed_n,
               g_live.load(std::memory_order_relaxed));
 }
@@ -696,9 +696,9 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   const uint32_t sim = g_pushed_n > queued ? g_pushed_n - queued : 0;
   if (g_pushed_n) ReleaseLobby(sim, false);
   NoteBehind(g_live.load(std::memory_order_relaxed) > sim ? g_live.load(std::memory_order_relaxed) - sim : 0);
-  SetFast(!g_over && FastForward(g_fast.load(), g_live.load(std::memory_order_relaxed), sim));
+  const uint32_t live = g_live.load(std::memory_order_relaxed) + (SlowTest() ? 300 : 0);
+  SetFast(!g_over && FastForward(g_fast.load(), live, sim));
   // Live: the sim within a second of the newest tick the relay may send, at x1.
-  const uint32_t live = g_live.load(std::memory_order_relaxed);
   // A slow PC can hold one to two seconds behind and get no closer: live too, once it has for ten seconds. It
   // waited for good before ("Almost there...", run cx3 2026-12-22).
   using Clock = std::chrono::steady_clock;
