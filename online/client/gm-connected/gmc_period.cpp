@@ -15,6 +15,7 @@
 // advance such a league; an older one fails the advance, which leaves the league as it was.
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #ifdef _WIN32
@@ -37,7 +38,9 @@ constexpr uint32_t kSummaryLabels = 0x83A8E84C;  // the same three labels, of th
 constexpr uint32_t kCalendar = 0x83BDC000;       // -> the league's calendar: u32 +16 today
 constexpr uint32_t kStock = 3, kLast = 2;        // the game's own choices, the last of them
 constexpr uint32_t kResultDays = 28;             // of past games on the hub, with the longer periods
-constexpr uint32_t kSeasonStart = 0, kSeasonEnd = 1;  // kinds of key date
+constexpr uint32_t kTaskTag = 0x82092700;       // "SequencedTask", the name of such an allocation
+constexpr uint32_t kGamesRequest = 0x82BF2AC4;   // where the list of games (sub_82BF2570) asks the league service
+constexpr uint32_t kTradeDeadline = 5, kSigningDeadline = 15;  // the kinds of key date that cut a season (March, 1 December)
 
 struct Choice {
   const char* key;    // of its text: a text database may have it, else
@@ -53,6 +56,7 @@ constexpr uint32_t kCount = kStock + uint32_t(std::size(kAdded));
 uint32_t g_labels = 0;      // kCount text pointers
 uint32_t g_dates = 0;       // the key dates a long period keeps: begin, end, then the dates
 constexpr uint32_t kMaxDates = 64;
+uint32_t g_games_end = 0;   // the day the list of an advance's games ends before, while it is read
 int32_t g_played = 0;       // days in the period the running advance has just played
 
 // The table and the setting's row are in the image's read-only data.
@@ -85,26 +89,19 @@ int32_t DayNumber(PPCContext& ctx, uint8_t* base, uint32_t year, uint32_t month,
   return int32_t(REX_LOAD_U32(out));
 }
 
-// The key dates (day number, kind) without those inside the season. 0: as the game has them.
+// The key dates (day number, kind) without the two in the middle of the season. 0: as the game has them.
 uint32_t DatesOutsideSeason(uint8_t* base, uint32_t list) {
   const uint32_t begin = REX_LOAD_U32(list), end = REX_LOAD_U32(list + 4);
   if (!begin || end <= begin || (end - begin) / 8 > kMaxDates) return 0;
-  uint32_t first = 0, last = 0;
-  for (uint32_t at = begin; at < end; at += 8) {
-    const uint32_t day = REX_LOAD_U32(at), kind = REX_LOAD_U32(at + 4);
-    REXLOG_DEBUG("[gmc] period: key date {} on day {}", kind, day);
-    if (kind == kSeasonStart) first = day;
-    if (kind == kSeasonEnd) last = day;
-  }
-  if (!first || last <= first) return 0;
   if (!g_dates) g_dates = nhl::guest::GuestAlloc(8 + 8 * kMaxDates);
   if (!g_dates) return 0;
   uint32_t to = g_dates + 8;
   for (uint32_t at = begin; at < end; at += 8) {
-    const uint32_t day = REX_LOAD_U32(at);
-    if (day > first && day < last) continue;
+    const uint32_t day = REX_LOAD_U32(at), kind = REX_LOAD_U32(at + 4);
+    REXLOG_DEBUG("[gmc] period: key date {} on day {}", kind, day);
+    if (kind == kTradeDeadline || kind == kSigningDeadline) continue;
     REX_STORE_U32(to, day);
-    REX_STORE_U32(to + 4, REX_LOAD_U32(at + 4));
+    REX_STORE_U32(to + 4, kind);
     to += 8;
   }
   REX_STORE_U32(g_dates, g_dates + 8);
@@ -195,6 +192,65 @@ extern "C" REX_FUNC(sub_82C3EBA8) {
   if (uint32_t(ctx.lr) == 0x831C1308 && ctx.r4.u32 == 12 && Added(REX_LOAD_U32(ctx.r31.u32 + 3580)))
     REX_STORE_U32(ctx.r5.u32 + 4, REX_LOAD_U32(ctx.r5.u32 + 8) + 1 - kResultDays);
   __imp__sub_82C3EBA8(ctx, base);
+}
+
+// The task that plays an advance's games (r5 -> the first day, r6 -> the day after the last) asks the league service for
+// them by first day, first month and last day: the last month is the same one or the next. Longer periods lost every
+// game after that, so the request (sub_83114DC8, r4 = the range: +36 last day, +40 its month, +44 its year, days and
+// months from 0) gets the real end.
+REX_EXTERN(__imp__sub_82A26050);
+extern "C" REX_FUNC(sub_82A26050) {
+  g_games_end = REX_LOAD_U32(ctx.r6.u32);
+  if (g_games_end <= REX_LOAD_U32(ctx.r5.u32)) g_games_end = 0;
+  __imp__sub_82A26050(ctx, base);
+  g_games_end = 0;
+}
+
+REX_EXTERN(__imp__sub_83114DC8);
+extern "C" REX_FUNC(sub_83114DC8) {
+  if (g_games_end && uint32_t(ctx.lr) == kGamesRequest) {
+    using namespace std::chrono;
+    const year_month_day end{sys_days{year{1900} / 1 / 1} + days{g_games_end}};
+    const uint32_t range = ctx.r4.u32;
+    REX_STORE_U32(range + 36, unsigned(end.day()) - 1);
+    REX_STORE_U32(range + 40, unsigned(end.month()) - 1);
+    REX_STORE_U32(range + 44, uint32_t(int(end.year())));
+  }
+  __imp__sub_83114DC8(ctx, base);
+}
+
+// Adds a task (r4) to a day's list of them (r3: +8 the tasks, +12 their number, +16 the room, +20 the next to run). The
+// list of an advance has room for 64 and the game does not check it.
+REX_EXTERN(__imp__sub_82BE3898);
+extern "C" REX_FUNC(sub_82BE3898) {
+  const uint32_t list = ctx.r3.u32, count = REX_LOAD_U32(list + 12), room = REX_LOAD_U32(list + 16);
+  if (room && count >= room) {
+    const uint32_t old = REX_LOAD_U32(list + 8);
+    PPCContext call = ctx;
+    call.r1.u32 -= 256;
+    call.lr = 0;
+    call.r3.u64 = 8 * room;
+    call.r4.u64 = 9;
+    call.r5.u64 = kTaskTag;
+    call.r6.u64 = 0;
+    call.r7.u64 = 16;
+    call.r8.u64 = 0;
+    sub_82E53E80(call, base);
+    const uint32_t bigger = call.r3.u32;
+    if (bigger) {
+      std::memset(base + bigger, 0, 8 * room);
+      std::memcpy(base + bigger, base + old, 4 * room);
+      REX_STORE_U32(list + 8, bigger);
+      REX_STORE_U32(list + 16, 2 * room);
+      call = ctx;
+      call.r1.u32 -= 256;
+      call.lr = 0;
+      call.r3.u64 = old;
+      sub_828A3478(call, base);
+      REXLOG_INFO("[gmc] period: a day's list of {} tasks was full, now {}", room, 2 * room);
+    }
+  }
+  __imp__sub_82BE3898(ctx, base);
 }
 
 // The game's text lookup (r4 = the text's room, r5 = its key, r6 = the room's size): r3 = 0 and an empty text for a key
