@@ -1450,6 +1450,11 @@
     const rank = (p) => { const i = LINE.indexOf(p.position); return i < 0 ? LINE.length : i; };
     const [away, home] = ["away", "home"].map((s) => (g.sides[s] || []).slice().sort((a, b) => rank(a) - rank(b)));
     const placed = new Set([...away, ...home].map((p) => p.username));
+    // One against one: the other player has the other team.
+    if (["Versus", "Ranked", "HUT"].includes(g.mode) && placed.size === 1 && (g.players || []).length === 2) {
+      const other = g.players.find((p) => !placed.has(p.username));
+      if (other) { (away.length ? home : away).push(other); placed.add(other.username); }
+    }
     // An EASHL club game: the club all of a side's players are in.
     const club = (list) => (g.clubs || []).filter((c) => c.name && list.length && list.every((p) => c.players.some((q) => q.username === p.username))).map((c) => c.name)[0];
     return { away, home, rest: (g.players || []).filter((p) => !placed.has(p.username)), awayClub: club(away), homeClub: club(home) };

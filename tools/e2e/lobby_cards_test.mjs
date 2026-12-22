@@ -78,7 +78,8 @@ const READ = (card, live, row, people, abbr) => `[...document.querySelectorAll($
       return [text(li.querySelector(".pos")), name].filter(Boolean).join(" ");
     }).join(", ") : "-");
   });
-  return { live: text(c.querySelector(${JSON.stringify(live)})), teams, all: text(c), over: c.scrollWidth > c.clientWidth };
+  return { live: text(c.querySelector(${JSON.stringify(live)})), teams, all: text(c), over: c.scrollWidth > c.clientWidth,
+    spare: Math.round(c.getBoundingClientRect().bottom - parseFloat(getComputedStyle(c).paddingBottom) - c.lastElementChild.getBoundingClientRect().bottom) };
 })`;
 
 let ws, id = 0;
@@ -119,7 +120,7 @@ try {
   const home = [["Ice_Dog", "RW"], ["Top_Shelf", "LD"], ["Wrister", "C"]];
   const old = "Old_Version";
   const tokens = {};
-  for (const n of [...team(away), ...team(home), old, "Ann", "Bob", "Cyr", "Dee"]) {
+  for (const n of [...team(away), ...team(home), old, "Ann", "Bob", "Cyr", "Dee", "Eve", "Fay"]) {
     const [status, b] = await call("POST", "/api/register", { username: n, password: "correct horse" }, {}, `127.0.0.${Object.keys(tokens).length + 2}`);
     if (status !== 200) throw new Error(`register ${n}: ${status} ${JSON.stringify(b)}`);
     tokens[n] = b.token;
@@ -130,6 +131,7 @@ try {
         clubs: [{ name: "Night Owls", players: team(away) }, { name: "Ice Dogs", players: [...team(home), old] }] },
       { id: "2", mode: "Versus", playing: true, minutes: 20, capacity: 2, players: ["Ann", "Bob"], clubs: null },
       { id: "3", mode: "Ranked", playing: true, minutes: 9, capacity: 2, players: ["Cyr", "Dee"], clubs: null },
+      { id: "4", mode: "Ranked", playing: true, minutes: 9, capacity: 2, players: ["Eve", "Fay"], clubs: null },
     ],
   };
   step("presence taken", (await call("POST", "/api/server/presence", presence, { "X-Server-Key": "rig-key" }))[0] === 200);
@@ -141,6 +143,8 @@ try {
   for (const [n, position] of home) posted.push(await live(n, { ...eashl, side: "home", position }));
   const versus = { away: "ANA", home: "VAN", away_score: 1, home_score: 0, period: "3rd", clock: "45.3" };
   posted.push(await live("Bob", { ...versus, side: "away" }), await live("Ann", { ...versus, side: "home" }));
+  // Only one of these two has a game that says its side.
+  posted.push(await live("Dee", { ...versus, away: "TOR", home: "MTL", side: "home" }));
   step("the games' scoreboards taken", posted.every((s) => s === 200), posted.join(","));
   await sleep(1100);  // the listing's cache
   const [, lobbies] = await call("GET", "/api/lobbies");
@@ -165,7 +169,8 @@ try {
   };
 
   const check = (where, cards) => {
-    const [club, vs, none] = cards;
+    const by = (re) => cards.find((c) => re.test(c.all));
+    const club = by(/Night_Owl/), vs = by(/Ann/), half = by(/Cyr/), none = by(/Eve/);
     step(`${where}: the club game shows the time left`, club?.live === "2nd · 12:34 left", club?.live);
     step(`${where}: its players under their team, by position`, JSON.stringify(club?.teams) === JSON.stringify([
       "NOWL: LW Habs4Life, C Sens_Army, RD Very_Long_Named, G Night_Owl", "ICED: C Wrister, RW Ice_Dog, LD Top_Shelf"]), club?.teams.join(" | "));
@@ -173,11 +178,13 @@ try {
     step(`${where}: a player whose game says no side is listed apart`, new RegExp(`Team not known yet.*${old}`).test(club?.all));
     step(`${where}: a last minute clock`, vs?.live === "3rd · 45.3 s left", vs?.live);
     step(`${where}: Versus players under their teams, no positions`, JSON.stringify(vs?.teams) === JSON.stringify(["ANA: Bob", "VAN: Ann"]), vs?.teams.join(" | "));
-    step(`${where}: without a scoreboard, when it started`, none?.live === "Started 9 min ago" && /Cyr.*Dee/.test(none.all), none?.live);
+    step(`${where}: without a scoreboard, when it started`, none?.live === "Started 9 min ago" && /Eve.*Fay/.test(none.all), none?.live);
+    step(`${where}: one of two players says a side, the other has the other team`, JSON.stringify(half?.teams) === JSON.stringify(["TOR: Cyr", "MTL: Dee"]) && !/not known/.test(half.all), half?.teams.join(" | "));
+    step(`${where}: no card is stretched`, cards.every((c) => c.spare <= 2), cards.map((c) => c.spare).join(","));
     step(`${where}: nothing runs out of a card`, cards.every((c) => !c.over));
   };
   for (const width of [1280, 390]) {
-    await open(`http://127.0.0.1:${PORT}/`, width, `document.querySelectorAll("#games .game").length === 3`);
+    await open(`http://127.0.0.1:${PORT}/`, width, `document.querySelectorAll("#games .game").length === 4`);
     check(`site ${width}`, await js(READ("#games .game", ".live", ".b-row", ".people", ".abbr")));
     await shot(`site-${width}`, "#games");
   }
