@@ -43,6 +43,16 @@ struct GameIdentity {
     let name, id, ticket, token: String
 }
 
+// Only the fields accepted by the match server may cross the helper socket.
+struct LiveScore: Codable {
+    enum Side: String, Codable { case home, away }
+    enum Position: String, Codable { case C, RW, LW, RD, LD, G }
+    let away, home, period, clock: String
+    let away_score, home_score: Int
+    let side: Side?
+    let position: Position?
+}
+
 final class RinkSideService {
     let server: URL
     private let session: URLSession
@@ -57,7 +67,7 @@ final class RinkSideService {
     }
     deinit { session.invalidateAndCancel() }
 
-    private func fetch(_ route: String, fields: [String:String]? = nil, token: String? = nil,
+    private func fetch(_ route: String, fields: (any Encodable)? = nil, token: String? = nil,
                        query: [URLQueryItem] = []) async throws -> Data {
         var url = server.appendingPathComponent(route)
         if !query.isEmpty { url.append(queryItems: query) }
@@ -100,6 +110,10 @@ final class RinkSideService {
             throw URLError(.cannotParseResponse)
         }
         return GameIdentity(name: login.username, id: login.id_name, ticket: result.ticket, token: login.token)
+    }
+
+    func postLiveScore(_ score: LiveScore, token: String) async throws {
+        _ = try await fetch("api/live", fields: score, token: token)
     }
 
     func postMessage(_ text: String, token: String, game: UInt64 = 0) async throws {

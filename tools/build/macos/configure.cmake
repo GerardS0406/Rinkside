@@ -62,6 +62,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/match/tuner_check.cpp
     shared/rosters/guest_roster.cpp
     shared/app/macos/match.cpp
+    online/client/match/live_score.cpp
     online/client/match/match_rules.cpp
     online/client/match/waiting_players.cpp
     online/client/netplay/input_queue_room.cpp

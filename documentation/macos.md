@@ -5,9 +5,6 @@ ARM64 and renders through Metal. It uses a small Finder launcher and the same
 RinkSide offline league, player type, career, language, mod and camera code as
 the PC client. The port is intended for local builds.
 
-The Mac target builds the shared lobby positioning code with `NHL_OFFLINE_ONLY`.
-It omits the live score position reporter along with its spectator capture caller.
-
 The Mac bundle carries the same numbered logo resources as the Windows client.
 Core Graphics decodes and scales the artwork. RinkSide's shared frontend code
 generates the boot splash, PRESS START title, menu and broadcast graphics and
@@ -57,9 +54,9 @@ packages a matching local build of this app as a helper. It supplies
 input is empty for offline play or carries a JSON object containing the
 release, community URL, profile identifiers, game ticket and account
 token. Keep that pipe private. The token stays in the Swift helper. It opens
-an anonymous socket pair for the game's standard input. Only typed chat
-requests, chat pages and the lobby summary cross this connection. The
-helper fixes the request routes and uses the existing account service.
+an anonymous socket pair for the game's standard input. Chat, lobby summaries
+and live score reports use this connection. The helper decodes each request
+and fixes its route. The game cannot supply an HTTP endpoint.
 The game gets the short-lived game ticket. The helper validates the disc
 and release and uses the same profile roots as a standalone launch.
 
@@ -298,6 +295,20 @@ For development, launch the executable directly with `NHL_ONLINE=1`,
 server-issued `NHL_ONLINE_TICKET`. Use an isolated `RINKSIDE_PROFILE`.
 Leave `NHL_NETPLAY` unset. `NHL_ONLINE_TRACE=1` logs UDP counts and
 roster checks. Keep accounts, tickets and logs private.
+
+### Live scores and player positions
+
+The Mac client builds the [shared score reader](game/frontend-and-assets.md#10-onlineclientmatchlive_scorehcpp-nhllive_score)
+and the same lineup lookup as Windows. The Mac hooks in `shared/app/macos/match.cpp`
+record the local side when the guest builds a new player list and check the lineup at
+faceoffs until the position is known. Club Rules can put a player in a different lineup
+slot from their actual position. The reporting code uses the player they control.
+A new match or leaving the game clears the position. Versus, HUT and Ranked omit it.
+
+For a signed-in player in a joined game, the Swift helper sends the board, side and
+known position to `POST /api/live`. The Mac client doesn't need spectator capture or
+Discord for this. Set `NHL_LIVE_SCORE_LOG=1` to see side and scoreboard updates in
+the log. Play Now can exercise the score reader offline without submitting a report.
 
 ### Diagnosing an online match
 

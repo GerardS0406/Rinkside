@@ -4,6 +4,8 @@
 #include "online/client/netplay/sim_pass.h"
 #include <rex/hook.h>
 #include <rex/logging.h>
+#include "online/client/lobby/lobby_sessions.h"
+#include "online/client/match/live_score.h"
 #include "online/client/network/game_registry.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
@@ -14,6 +16,7 @@
 namespace {
 std::atomic<uint16_t> relay_port{0};
 thread_local bool in_sim_pass = false;
+thread_local unsigned player_setups = 0;
 std::atomic<uint32_t> input_index{0};
 }
 
@@ -22,12 +25,38 @@ namespace nhl::observer {
 bool On() { return false; }
 uint16_t RelayPort() { return relay_port.load(); }
 void OnGame(uint32_t game, const std::function<std::string(const char*)>& attribute) {
+  // The network pump calls OnGame before updating chat's current game ID.
+  if (!game && nhl::chat::GameId()) nhl::live_score::SetSide(-1);
   // Windows derives the per-match simulation seed from this Blaze attribute,
   // including the zero fallback for a game without a relay.
   const std::string relay = game ? attribute("RSREL") : "";
   const auto colon = relay.rfind(':');
   relay_port.store(colon == std::string::npos ? 0 : uint16_t(std::atoi(relay.c_str() + colon + 1)));
 }
+}
+
+// Windows observes these guest calls in observer.cpp and c1_capture.cpp.
+// Setup can run again with the same players. Only a newly built list
+// starts a match and clears the position recorded at the first faceoff.
+REX_EXTERN(__imp__sub_83213168);
+REX_HOOK_RAW(sub_83213168) {
+  __imp__sub_83213168(ctx, base);
+  ++player_setups;
+}
+
+REX_EXTERN(__imp__sub_83216400);
+REX_HOOK_RAW(sub_83216400) {
+  const auto setup = ctx.r3.u32;
+  const auto before = player_setups;
+  __imp__sub_83216400(ctx, base);
+  if (setup && player_setups != before)
+    nhl::live_score::SetSide(int32_t(REX_LOAD_U32(setup + 0x48)));
+}
+
+REX_EXTERN(__imp__sub_8331E8A8);
+REX_HOOK_RAW(sub_8331E8A8) {
+  if (nhl::online::Enabled() && nhl::chat::GameId()) nhl::online::NotePosition(base);
+  __imp__sub_8331E8A8(ctx, base);
 }
 
 namespace nhl::probe {
