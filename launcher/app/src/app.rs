@@ -3330,6 +3330,7 @@ fn demo(v: &mut View) {
     v.live.push(LiveItem { what: "3 games".into(), detail: "on now".into(), tone: "games".into() });
     let p = |n: &str, pic: &str| json!({"username": n, "avatar": pic});
     let pic = "https://cdn.discordapp.com/embed/avatars/2.png";
+    let at = |n: &str, position: &str| json!({"username": n, "avatar": "", "position": position});
     v.lobbies = json!({
         "queues": [{"mode": "Ranked", "players": 2}],
         "games": [
@@ -3337,6 +3338,7 @@ fn demo(v: &mut View) {
              "players": [p("Night_Owl", pic), p("Sens_Army", ""), p("Ice_Dog", ""), p("Top_Shelf", "")],
              "clubs": [{"name": "Night Owls", "players": [p("Night_Owl", pic), p("Sens_Army", "")]},
                        {"name": "Ice Dogs", "players": [p("Ice_Dog", ""), p("Top_Shelf", "")]}],
+             "sides": {"away": [at("Night_Owl", "C"), at("Sens_Army", "G")], "home": [at("Ice_Dog", "LW"), at("Top_Shelf", "RD")]},
              "score": {"away": "NOWL", "home": "ICED", "away_score": 4, "home_score": 4, "period": "OT", "clock": "2:15"}},
             {"mode": "Ranked", "playing": true, "minutes": 14, "capacity": 2, "players": [p("RinkRat", ""), p("sens_army", "")],
              "clubs": null, "score": {"away": "ANA", "home": "VAN", "away_score": 1, "home_score": 3, "period": "2nd", "clock": "8:42"}},

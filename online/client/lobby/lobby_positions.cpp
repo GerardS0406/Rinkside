@@ -59,6 +59,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/match/live_score.h"
 #include "online/client/social/chat.h"
 #include "shared/input/ps_buttons.h"
 #include "shared/media/vp6_bridge.h"
@@ -571,6 +572,29 @@ void LogLineup(uint8_t *base, const char *why) {
         text += fmt::format(" {} {}", kPositions[e], int8_t(REX_LOAD_U8(teams + team * kTeamBytes + kLineOne[e])));
       REXLOG_INFO("[lineup] {} team {} first line in the match's team data:{}", why, team, text);
     }
+}
+
+// This copy's player's position, for the live score. The lineup entry is not it with Club Rules on
+// (humans keep their join order there), so it is the first-line place of the player they are held
+// to; nobody is held in Versus, HUT or Ranked. Held players can move between lines later in Team
+// Play, so the first faceoff's answer stays for the match.
+void NotePosition(uint8_t *base) {
+  if (nhl::live_score::PositionKnown()) return;
+  const uint32_t gd = REX_LOAD_U32(kGameData), teams = REX_LOAD_U32(0x83C1D610);
+  if (!gd) return;
+  for (uint32_t team = 0; team < 2; ++team)
+    if (const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team))
+      for (uint32_t e = 0; e < kEntries; ++e) {
+        if (REX_LOAD_U32(lineup + e * kEntry) != 0) continue;  // 0: the local player
+        const int32_t held = int32_t(REX_LOAD_U32(lineup + e * kEntry + kHeld));
+        if (held < 0) return;
+        std::array<int32_t, kEntries> line;
+        for (uint32_t p = 0; p < kEntries; ++p)
+          line[p] = teams ? int8_t(REX_LOAD_U8(teams + team * kTeamBytes + kLineOne[p])) : -1;
+        for (uint32_t p = 0; p < kEntries; ++p)
+          if (PositionPlayer(line, p) == held) return nhl::live_score::SetPosition(kPositions[p]);
+        return;
+      }
 }
 
 // Logs both lineups when a human's entry, owner or held player changed since the last call (the

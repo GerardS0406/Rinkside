@@ -588,7 +588,7 @@ extern "C" REX_FUNC(sub_825AF500) {
                     Float(base, field + 8), Float(base, field + 12), Float(base, field + 16), Float(base, field + 56));
     }
   }
-  // The layouts are kept for the live score (the in-game scoreboard) too.
+  // The layouts are kept for the lobby cards too, pictures on or not.
   if (!Enabled() && !g_capture_menu && !nhl::live_score::Wanted()) return;
   if (Enabled()) StartWorker();
   const uint32_t layout = ctx.r3.u32;
@@ -710,27 +710,28 @@ void SawMenuLayout(uint32_t layout_addr, uint32_t state, uint8_t* base) {
 }
 }  // namespace
 
-extern "C" REX_FUNC(sub_825AF628) {
-  // The in-game scoreboard's boxes, where they're drawn, for the live score.
-  if (ctx.r3.u32 && ctx.r4.u32 && nhl::live_score::Wanted()) {
-    std::string text;
-    float x = 0, y = 0;
-    {
-      std::lock_guard lock(g_mutex);
-      const auto layout = g_layouts.find(ctx.r3.u32);
-      // The scoreboard's boxes are 70.5 wide (the box runs -2..70.5).
-      if (layout != g_layouts.end() && std::fabs(layout->second.right - 70.5f) < 0.75f) {
-        const uint32_t state = ctx.r4.u32;
-        const float sx = Float(base, state + 0), sy = Float(base, state + 20);
-        if (Float(base, state + 68) > 5 && sx > 0.05f && sy > 0.05f) {
-          text = layout->second.text;
-          x = Float(base, state + 48) + layout->second.left * sx;
-          y = Float(base, state + 52) + layout->second.top * sy;
-        }
-      }
+// The scorebug's update (sub_829BCC18, its only caller) asks this first whether to hide it. The
+// scorebug object is in r31, with the texts it gives the overlay as C strings, as of its last
+// refresh (sub_829B7060): clock +68, period +76, home score +118, away score +182, home team
+// +452, away team +484; +524 is 1 while it shows.
+REX_EXTERN(__imp__sub_829B3D70);
+extern "C" REX_FUNC(sub_829B3D70) {
+  const uint32_t bug = ctx.r31.u32;
+  __imp__sub_829B3D70(ctx, base);
+  if (!bug || !nhl::live_score::Wanted() || !REX_LOAD_U8(bug + 524)) return;
+  const auto text = [&](uint32_t offset, uint32_t size) {
+    std::string s;
+    for (uint32_t i = 0; i < size; ++i) {
+      const char c = char(REX_LOAD_U8(bug + offset + i));
+      if (!c) break;
+      s += c;
     }
-    if (!text.empty()) nhl::live_score::OnBoxDrawn(text, x, y);
-  }
+    return s;
+  };
+  nhl::live_score::OnScorebug({text(484, 8), text(182, 8), text(452, 8), text(118, 8), text(76, 32), text(68, 8)});
+}
+
+extern "C" REX_FUNC(sub_825AF628) {
   if (ctx.r3.u32 && ctx.r4.u32 && (CardsEnabled() || g_capture_menu))
     SawMenuLayout(ctx.r3.u32, ctx.r4.u32, base);
   if (!Enabled() || !g_have_players.load(std::memory_order_relaxed) || !ctx.r3.u32 || !ctx.r4.u32) {
