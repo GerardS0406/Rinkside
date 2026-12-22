@@ -17,8 +17,11 @@
 //
 // The lookup is ION_Localization.LocalizeString (sub_826F3830): it reads its key with
 // sub_826EF6F8(0) and hands the text to the scripts with sub_826EAF48(&string). While a swap is
-// on, the first returns the RS_ key. For it and every other RS_ key this install's text files lack
-// (the localizer then gives an empty text; seen in a run), the second gets the English text
+// on, the first returns the RS_ key.
+//
+// The same way "YourOpponentHasLeftTheMatch" ("You have lost your connection to the other player(s)") becomes
+// RS_OPPONENTS_LEFT when a Team Play match ended because the other side has no humans left
+// (nhl::midjoin::OpponentsLeft). For these and every other RS_ key this install's text files lack (the localizer then gives an empty text; seen in a run), the second gets the English text
 // (rs_texts.h). Front-end only: nothing in the sim.
 
 #include <atomic>
@@ -34,6 +37,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/network/rs_texts.h"
+#include "online/client/spectating/midjoin.h"
 
 namespace {
 
@@ -44,7 +48,7 @@ constexpr char kKey[] = "RS_VERSION_OUT_OF_SYNC";
 constexpr int64_t kWindowMs = 10000;
 
 std::atomic<int64_t> g_refused_at{0};  // steady clock ms of the last refusal, 0: none
-thread_local bool g_swapping = false;   // inside a LocalizeString whose text is swapped
+thread_local uint32_t g_swap_key = 0;    // inside a LocalizeString whose text is swapped: the key it gets instead
 thread_local int g_text = -1;           // inside a LocalizeString of this one of our texts
 
 int64_t NowMs() {
@@ -73,6 +77,8 @@ uint32_t GuestText(const char *text, size_t size) {
   return p;
 }
 uint32_t KeyVa() { static const uint32_t va = GuestText(kKey, sizeof kKey); return va; }
+constexpr char kOpponentsLeft[] = "RS_OPPONENTS_LEFT";
+uint32_t OpponentsLeftVa() { static const uint32_t va = GuestText(kOpponentsLeft, sizeof kOpponentsLeft); return va; }
 uint32_t EnglishVa(int i) {  // front end thread
   static uint32_t va[std::size(nhl::online::kRsTexts)] = {};
   const char *text = nhl::online::kRsTexts[i].english;
@@ -123,6 +129,15 @@ extern "C" REX_FUNC(sub_82E78330) {
 REX_EXTERN(__imp__sub_826EF6F8);
 REX_EXTERN(__imp__sub_826EAF48);
 REX_EXTERN(__imp__sub_826F3830);
+namespace {
+void Swapped(PPCContext& ctx, uint8_t* base, uint32_t key) {
+  g_swap_key = key;
+  g_text = TextOf(base, key);
+  __imp__sub_826F3830(ctx, base);
+  g_swap_key = 0;
+  g_text = -1;
+}
+}  // namespace
 extern "C" REX_FUNC(sub_826F3830) {
   // sub_826EF6F8 only reads the scripts' argument stack; it clobbers volatile registers only.
   const uint64_t r3 = ctx.r3.u64;
@@ -136,13 +151,14 @@ extern "C" REX_FUNC(sub_826F3830) {
       if (!GuestEquals(base, key, generic) || !KeyVa()) continue;
       g_refused_at.store(0, std::memory_order_relaxed);
       REXLOG_INFO("[version] {} -> {}", generic, kKey);
-      g_swapping = true;
-      g_text = TextOf(base, KeyVa());
-      __imp__sub_826F3830(ctx, base);
-      g_swapping = false;
-      g_text = -1;
+      Swapped(ctx, base, KeyVa());
       return;
     }
+  }
+  if (key && nhl::midjoin::OpponentsLeft() && GuestEquals(base, key, "YourOpponentHasLeftTheMatch") && OpponentsLeftVa()) {
+    REXLOG_INFO("[texts] YourOpponentHasLeftTheMatch -> {}", kOpponentsLeft);
+    Swapped(ctx, base, OpponentsLeftVa());
+    return;
   }
   g_text = key ? TextOf(base, key) : -1;
   __imp__sub_826F3830(ctx, base);
@@ -151,8 +167,8 @@ extern "C" REX_FUNC(sub_826F3830) {
 
 // The key LocalizeString looks up.
 extern "C" REX_FUNC(sub_826EF6F8) {
-  if (g_swapping) {
-    ctx.r3.u64 = KeyVa();
+  if (g_swap_key) {
+    ctx.r3.u64 = g_swap_key;
     return;
   }
   __imp__sub_826EF6F8(ctx, base);

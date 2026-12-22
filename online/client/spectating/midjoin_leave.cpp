@@ -9,6 +9,8 @@
 //    gave the team's skater 0 the ratings of a created player who does not exist.
 // The lineup is the same on every copy, so once anyone has joined, and on every spectator's copy,
 // the lookup answers from it while a player is being dropped.
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 
 #include <rex/hook.h>
@@ -16,6 +18,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/network/online.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 
@@ -27,12 +30,22 @@ constexpr uint32_t kGameData = 0x83BFE99C;  // u32: gd (+0x68 / +0x6C the lineup
 constexpr uint32_t kEntry = 48, kHeld = 0x28;
 constexpr uint32_t kUserOwner = 100, kUserHeld = 108;
 bool g_dropping = false;  // sim thread
+std::atomic<int64_t> g_opponents_left{0};  // steady clock, seconds; 0: never
+
+int64_t Seconds() {
+  return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 }  // namespace
 
 namespace nhl::midjoin {
 
 void Dropping(bool on) { g_dropping = on; }
+
+bool OpponentsLeft() {
+  const int64_t at = g_opponents_left.load();
+  return at && Seconds() - at < 60;
+}
 
 }  // namespace nhl::midjoin
 
@@ -64,8 +77,21 @@ REX_EXTERN(__imp__sub_8313ABE8);
 extern "C" REX_FUNC(sub_8313ABE8) {
   const uint32_t home = ctx.r4.u32, away = ctx.r5.u32;
   __imp__sub_8313ABE8(ctx, base);
-  if ((ctx.r3.u32 & 0xFF) || !nhl::observer::On() || nhl::observer::JoinSettled() || nhl::observer::LeaveRequested())
+  if (ctx.r3.u32 & 0xFF) return;
+  if (!nhl::observer::On() || nhl::observer::JoinSettled() || nhl::observer::LeaveRequested()) {
+    // The box that follows says "You have lost your connection to the other player(s)": this copy's player learns that
+    // the others are gone instead, if it plays and it is the other side that is empty.
+    const bool playing = !nhl::observer::On() || nhl::midjoin::Playing();
+    int own = -1;
+    if (const uint32_t gd = REX_LOAD_U32(kGameData))
+      for (uint32_t team = 0; team < 2; ++team)
+        for (uint32_t e = 0, l = REX_LOAD_U32(gd + 0x68 + 4 * team); l && e < 6; ++e)
+          if (REX_LOAD_U32(l + kEntry * e) == 0) own = int(team);
+    REXLOG_INFO("[midjoin] {} home and {} away humans left: the match ends (this copy's side {})", home, away, own);
+    if (playing && own >= 0 && nhl::online::TeamPlayGame() && !nhl::observer::LeaveRequested() && (own ? away : home) && !(own ? home : away))
+      g_opponents_left = Seconds();
     return;
+  }
   REXLOG_INFO("[midjoin] {} home and {} away humans before the checkpoint: the match goes on", home, away);
   ctx.r3.u64 = 1;
 }

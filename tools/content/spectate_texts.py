@@ -37,6 +37,8 @@ TEXTS = {
     # Joining the match from the spectator's pause menu (online/client/spectating/seat_request.cpp): the
     # positions are RS_SEAT_<i>, i = team * 6 + (G LD RD LW C RW), team 0 home.
     "RS_JOIN_MATCH": "Join Match",
+    # Instead of YourOpponentHasLeftTheMatch when a side of a Team Play match is empty (version_refusal.cpp).
+    "RS_OPPONENTS_LEFT": "All opponents have left the game. You win!",
     "RS_JOIN_CANCEL": "Cancel Join",
     **{f"RS_SEAT_{t * 6 + i}": f"{side} {pos}"
        for t, side in enumerate(("Home", "Away"))

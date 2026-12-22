@@ -34,14 +34,14 @@ constexpr uint32_t kRoster = 556, kPlayer = 624, kNameSize = 25;  // a team tabl
 constexpr uint8_t kPosition[6] = {4, 5, 3, 2, 1, 0};  // by entry (C, RW, LW, RD, LD, G): G 0, LD 1, RD 2, LW 3, C 4, RW 5
 constexpr uint32_t kReportNames = 8, kReportIds = 392;  // the report object: 12 names of 32 bytes, 12 u64
 constexpr uint64_t kOwnId = 1;
+constexpr uint32_t kNoLines = 723, kState = 724, kDone = 3;  // the wait for the answer ends at state 2 or 3
 
 int g_own = -1;           // while a report is made: this copy's own place in the table
 uint32_t g_records = 0;   // guest memory for the twelve
 
 }  // namespace
 
-// r3 the report object, r4 the match's result: makes the report and sends it.
-extern "C" REX_FUNC(sub_83121570) {
+static void MakeReport(PPCContext& ctx, uint8_t* base) {
   const uint32_t gd = REX_LOAD_U32(kGameData);
   if (!nhl::observer::On() || !nhl::midjoin::Playing() || !gd) return __imp__sub_83121570(ctx, base);
   if (!g_records) g_records = REX_KERNEL_MEMORY()->SystemHeapAlloc(12 * kRecord);
@@ -79,6 +79,18 @@ extern "C" REX_FUNC(sub_83121570) {
   REXLOG_INFO("[midjoin] match report made{}", REX_LOAD_U8(report + 723) ? ", without a line" : "");
   g_own = -1;
   for (uint32_t i = 0; i < 12; ++i) REX_STORE_U32(kUsers + 4 * i, had[i]);
+}
+
+// r3 the report object, r4 the match's result: makes the report and sends it.
+extern "C" REX_FUNC(sub_83121570) {
+  const uint32_t report = ctx.r3.u32;
+  MakeReport(ctx, base);
+  // A match that ends because every opponent left has no line to send, yet the end of the match (sub_829F1918) waits
+  // up to 30 s for the server's answer to it, on "Please Wait", before it says what happened.
+  if (nhl::midjoin::OpponentsLeft() && REX_LOAD_U8(report + kNoLines)) {
+    REXLOG_INFO("[midjoin] no report to wait for (state {})", REX_LOAD_U32(report + kState));
+    REX_STORE_U32(report + kState, kDone);
+  }
 }
 
 // r3 the report object: puts in every user's name, team and numbers.
