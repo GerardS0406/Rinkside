@@ -248,7 +248,7 @@ void OnAptTrace(std::string_view text) {
 bool HoldsInput() {
   // The match ends in the middle of play, with the player's thumb on A.
   std::lock_guard lock(g_mutex);
-  return g_card && g_card->walkover && Now() - g_card->shown_at < 2.0;
+  return g_card && g_card->walkover && Now() - g_card->shown_at < 3.5;
 }
 
 std::optional<Card> Current() {

@@ -391,6 +391,13 @@ A player may leave (or crash) and join the same match again, any number of times
 - **A slow PC.** Live is within a second of the match, or within two for ten seconds in a row. One still catching up
   after four minutes leaves with "This PC could not catch up" (`observer_feed.cpp`; `NHL_TEST_SLOW_PC`).
 
+- **Every opponent left.** The game ends a match once a side has no human left (`sub_8313ABE8`), on every copy. It then
+  waited 30 s for a report it never sends for such a match, and said the connection to the opponent was lost.
+  `midjoin_report.cpp` ends the wait, the box reads "All opponents have left the game. You win!"
+  (`RS_OPPONENTS_LEFT`, `version_refusal.cpp`), and the MATCH XP card lies over it (renderer.md). XP: servers/blaze.md.
+- **Chat.** Whoever plays, joiners too, sends to and hears everyone else who plays. Until a joiner is handed a
+  position the server treats them as a spectator: they do not get the lobby's lines, nor it theirs.
+
 The host can turn joining off: Create Session, "Allow Mid-Game Joining" (`MidJoins`, on unless `0`;
 `midmatch_flow.rs` `host_allows`). The Join is then refused with "the host turned off mid-game joining".
 

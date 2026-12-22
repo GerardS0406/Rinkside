@@ -446,6 +446,11 @@ level card: `last_game` (its id, 0 for none) and `last_xp_game`, `last_xp_win`, 
 the scorer card's badge and the F1 menu's Profile tab (renderer.md 7, `online/client/ui/nhl_level_badge.h`).
 Rig: `otp_card.ps1` (`-ServerOnly` for both servers) checks Player1 at level 3, 235 of 440 XP.
 
+**A match every opponent left** (Rust port, `state/walkover.rs`). It sends no report, so the players still there get a
+share of the 100 and the 50: the time played against three periods of the lobby's length times 1.5, at most 90 %.
+Stored in `eashl_walkovers`, which the level's query adds; the record of wins and losses and the stats stay as they
+are. Nothing after a forfeit vote (that match does send a report) or when the relay failed.
+
 ## Reports, results, forfeits, trust
 
 Flow for an online game (`GameReportingComponent.SubmitGameReportAsync`): every player's game submits a report that

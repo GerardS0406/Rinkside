@@ -10,7 +10,7 @@
 #   menu <n>                           that copy must get back to the menus by itself (A for popups)
 #   repause <n>                        opens the pause menu, resumes, and must open it again
 #   chat <n>                           says a line, which everybody else who plays must get
-#   pause <n>                          START at the next stoppage or goal, and leaves the pause open
+#   pause <n>                          START right after the next goal (NHL_TEST_GOALS), and leaves the pause open
 #   live <seconds>                     play must go on within that long for everybody who plays
 #   won <n>                            every opponent left: the win card with the XP, closed with A
 #   wait <seconds>
@@ -225,7 +225,7 @@ function Churn {
             }
             "pause" {   # the shared pause: START in a stoppage
                 $n = [int]$rest; $from = LogSize $n; $script:churnHold[$n] = $true; $script:feedQ[$n] = @()
-                ChurnUntil "stoppage" 120 { (LogFrom $n $from) -match "\[test-events\] (record \d+: play is stopped|.*goal by)" }
+                ChurnUntil "goal" 240 { (LogFrom $n $from) -match "\[test-events\] record \d+: shot by[\s\S]*play is stopped" }
                 Send $n @("START")
                 ChurnUntil "pause" 20 { (LogFrom $n $from) -match "Handle_OnlineOverlay :: sAction = SHOW sData = (\S+)" }
                 $null = (LogFrom $n $from) -match "Handle_OnlineOverlay :: sAction = SHOW sData = (\S+)"
@@ -239,7 +239,9 @@ function Churn {
             }
             "won" {   # every opponent left: the card with the XP, and A back to the menus
                 $n = [int]$rest; $from = 0
-                ChurnUntil "the win card on Player$n" 60 { (LogFrom $n 0) -match "\[level-card\] bar done" }
+                ChurnUntil "the win card on Player$n" 60 { (LogFrom $n 0) -match "\[level-card\] shown over" }
+                $script:churnHold[$n] = $true; $script:feedQ[$n] = @()   # its own play moves would press A on the card
+                ChurnUntil "the XP on Player$n's card" 30 { (LogFrom $n 0) -match "\[level-card\] bar done" }
                 $from = LogSize $n
                 WindowShot $n "won"
                 Send $n @("A")

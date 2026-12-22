@@ -146,7 +146,33 @@ void Whistles(PPCContext& ctx, uint8_t* base) {
 }
 }  // namespace
 
-void InATick(PPCContext& ctx, uint8_t* base) { Whistles(ctx, base); }
+// NHL_TEST_GOALS=1100:home;900:away: a shot in each of the three seconds from there. By the period clock alone, so a
+// copy that joined later makes it too (the schedule below runs on the starters' copies only).
+void Goals(uint8_t* base) {
+  static const std::vector<std::pair<int, int>> at = [] {
+    std::vector<std::pair<int, int>> v;
+    const char* e = std::getenv("NHL_TEST_GOALS");
+    for (std::string s = e ? e : ""; !s.empty();) {
+      const size_t end = s.find(';');
+      const std::string item = s.substr(0, end);
+      v.emplace_back(std::atoi(item.c_str()), item.ends_with(":away") ? 1 : 0);
+      s = end == std::string::npos ? "" : s.substr(end + 1);
+    }
+    return v;
+  }();
+  static int last = 0;
+  if (at.empty()) return;
+  const int clock = int16_t(REX_LOAD_U16(kClockLeft));
+  if (std::exchange(last, clock) <= clock || !REX_LOAD_U32(kPuck) || !ReadPlayState(base).live()) return;
+  for (const auto& [from, team] : at)
+    if (clock <= from && clock > from - 3 && PlaceShot(base, team))
+      REXLOG_INFO("[test-events] record {}: shot by {}, {} s left", nhl::probe::StreamIndex(), team ? "away" : "home", clock);
+}
+
+void InATick(PPCContext& ctx, uint8_t* base) {
+  Whistles(ctx, base);
+  Goals(base);
+}
 
 void AfterATick(PPCContext& ctx, uint8_t* base) {
   // A copy that came in later counts its own ticks: what the others made happen it has from the checkpoint.
