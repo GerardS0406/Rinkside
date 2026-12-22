@@ -1062,6 +1062,10 @@ void nhl::midjoin::QmInput(PPCContext& ctx, uint8_t* base) {
 extern "C" REX_FUNC(sub_8360E7D8) {
   __imp__sub_8360E7D8(ctx, base);
   Adopt(base);
+  // The next joiner's looks: on his own copy while it still catches up, else once play has stopped.
+  const bool next = g_join.set && !g_given;
+  nhl::midjoin::DressPro(ctx, base, next ? fmt::format("{}:{}:{}", g_join.team, g_join.entry, g_join.name) : "", g_join.team,
+                         g_join.entry, g_join.self || REX_LOAD_U32(0x83C1D220) != 4);
   if (g_join.set && (g_slot >= 0 || g_row_set) && REX_LOAD_U32(0x83C1D220) == 2) SkipGateLog(ctx, base);
   if (g_given && g_after_give >= 0 && ++g_after_give % 600 == 0) ControllerDump(base);
   // The joiner's copy: a timed EASHL screen left open while it spectated shows as 0x4000 (its timer

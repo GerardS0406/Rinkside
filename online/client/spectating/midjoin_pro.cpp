@@ -55,6 +55,13 @@ std::mutex g_mutex;
 std::map<std::string, std::vector<uint8_t>> g_kept;                          // under it: by join text
 std::map<std::pair<uint8_t, uint8_t>, std::vector<uint8_t>> g_seated;        // sim thread
 std::map<std::pair<uint8_t, uint8_t>, nhl::midjoin::LeftSkater> g_left;     // sim thread
+struct Dressed {
+  std::string join;              // who for; "" once he is seated, or never
+  std::vector<uint8_t> player;
+  uint32_t table = 0;            // a copy of the team's table with him in it, for the looks
+};
+std::array<Dressed, 40> g_dressed{};                                         // sim thread
+std::array<std::atomic<uint32_t>, 40> g_table{};                             // his table, 0: the game's (sim -> render)
 std::array<std::atomic<bool>, 40> g_rebuild{};                               // sim -> render thread
 uint32_t g_scratch = 0;                                                      // guest memory for one player
 
@@ -134,7 +141,13 @@ bool Seat(PPCContext& ctx, uint8_t* base, uint32_t team, uint32_t roster, const 
   Ratings(ctx, base, team, roster);
   g_seated[{uint8_t(team), uint8_t(roster)}] = bytes;
   g_left.erase({uint8_t(team), uint8_t(roster)});
-  g_rebuild[20 * team + roster].store(true, std::memory_order_release);
+  // Dressed as him already: his model stays, or loads on.
+  Dressed& d = g_dressed[20 * team + roster];
+  if (d.join.empty() || d.player != bytes) {
+    g_table[20 * team + roster].store(0, std::memory_order_relaxed);
+    g_rebuild[20 * team + roster].store(true, std::memory_order_release);
+  }
+  d.join.clear();
   return true;
 }
 
@@ -214,6 +227,39 @@ void SeatPro(PPCContext& ctx, uint8_t* base, const std::string& join, uint32_t t
               in ? fmt::format("as {:08x}", Hash(player)) : "as he was");
 }
 
+void DressPro(PPCContext& ctx, uint8_t* base, const std::string& join, uint32_t team, uint32_t entry, bool unseen) {
+  for (uint32_t object = 0; object < 40; ++object) {
+    Dressed& d = g_dressed[object];
+    if (d.join.empty() || d.join == join) continue;
+    REXLOG_INFO("[pro] skater {} is not {}'s after all: his own looks again", object, d.join);
+    d.join.clear();
+    g_table[object].store(0, std::memory_order_relaxed);
+    g_rebuild[object].store(true, std::memory_order_release);
+  }
+  if (!unseen || join.empty() || team > 1 || entry > 5) return;
+  const uint32_t roster = kEntryRoster[entry], object = 20 * team + roster;
+  Dressed& d = g_dressed[object];
+  if (d.join == join) return;
+  std::vector<uint8_t> player;
+  {
+    std::lock_guard lock(g_mutex);
+    if (const auto it = g_kept.find(join); it != g_kept.end()) player = it->second;
+  }
+  if (player.size() != kProSize || (player[121] == kGoalie) != (roster >= 18)) return;
+  const uint32_t gd = REX_LOAD_U32(kGameData), scratch = Scratch();
+  const uint32_t table = gd ? REX_LOAD_U32(gd + 124 + 4 * team) : 0;
+  if (!d.table) d.table = REX_KERNEL_MEMORY()->SystemHeapAlloc(kTeamSize);
+  if (!table || !scratch || !d.table) return;
+  std::memcpy(REX_RAW_ADDR(d.table), REX_RAW_ADDR(table), kTeamSize);
+  std::memcpy(REX_RAW_ADDR(scratch), player.data(), player.size());
+  Write(ctx, base, d.table, roster, scratch);
+  d.join = join;
+  d.player = std::move(player);
+  g_table[object].store(d.table, std::memory_order_relaxed);
+  g_rebuild[object].store(true, std::memory_order_release);
+  REXLOG_INFO("[pro] record {}: skater {} gets the looks of {}", nhl::probe::StreamIndex(), object, join);
+}
+
 std::vector<SeatedPro> SeatedPros() {
   std::vector<SeatedPro> out;
   for (const auto& [where, player] : g_seated) out.push_back({where.first, where.second, player});
@@ -249,6 +295,8 @@ void ResetPros() {
   g_seated.clear();
   g_left.clear();
   for (auto& r : g_rebuild) r.store(false);
+  for (auto& t : g_table) t.store(0);
+  for (Dressed& d : g_dressed) d.join.clear();
 }
 
 }  // namespace nhl::midjoin
@@ -274,48 +322,131 @@ void Virtual(PPCContext& from, uint8_t* base, uint32_t object, uint32_t slot, ui
   if (result) *result = ctx.r3.u32;
 }
 
-// Render thread, before each frame's update of one model: a rebuild lets the model go, asks for the
-// assets of the player he is now, and leaves him undrawn until they are in.
+// The look a model's assets are named by (76 bytes for each of the forty; sub_8289FB28 fills them all at the
+// start): player `index`'s, into `into`'s place.
+void Look(PPCContext& ctx, uint8_t* base, uint32_t index, uint32_t into, bool goalie) {
+  PPCContext c = Frame(ctx, base);
+  c.r3.u64 = into;
+  sub_83613290(c, base);
+  c.r4.u64 = index / 20;
+  c.r5.u64 = index;
+  c.r6.u64 = goalie;
+  const uint32_t look = c.r3.u32;
+  sub_8361BF98(c, base);
+  const uint32_t table = g_table[index].load(std::memory_order_acquire), roster = index % 20;
+  if (!table) return;
+  // Dressed ahead of the hand-over: the same again from his own table (sub_8361BF98's steps).
+  REX_STORE_U32(look + 4, table);
+  c = Frame(ctx, base);
+  c.r3.u64 = look;
+  sub_8361A9C8(c, base);
+  c = Frame(ctx, base);
+  sub_82C36BE8(c, base);
+  const uint32_t second = c.r3.u32 & 0xFF ? kSecondTable : 0;
+  if (roster < 18) {
+    c = Frame(ctx, base);
+    c.r3.u64 = REX_LOAD_U16(table + second + kPlayer * roster + 904);
+    sub_8330BB80(c, base);
+    const float scale = float(c.f1.f64);
+    uint32_t bits = 0;
+    std::memcpy(&bits, &scale, 4);
+    REX_STORE_U32(look + 20, bits);
+  }
+  const uint32_t build = REX_LOAD_U16(table + second + kPlayer * roster + 556 + (goalie ? 438 : 398));
+  REX_STORE_U32(look + 24, build);
+  REX_STORE_U32(look + 28, build);
+}
+
+void AskForAssets(PPCContext& ctx, uint8_t* base, uint32_t object) {
+  PPCContext c = Frame(ctx, base);
+  sub_82E5B698(c, base);
+  sub_82E5E7D0(c, base);
+  Virtual(ctx, base, object, 4, 0);
+}
+
+bool HasAssets(PPCContext& ctx, uint8_t* base, uint32_t object) {
+  uint32_t loaded = 0;
+  Virtual(ctx, base, object, 12, 0, &loaded);
+  return loaded & 0xFF;
+}
+
+// Render thread, before each frame's update of one model. A rebuild lets the model go and asks for the
+// assets of the player he is now, and nothing is drawn until they are in: half a second to three, on the
+// ice, at the faceoff he comes in at. So the assets are asked for first through a model nobody sees, the
+// team's last skater's or its backup goalie's, and the player keeps the model he has until they are in
+// memory; then his own is let go and built again in the same frame. The spare gets its own back after.
 void UpdateModel(PPCContext& ctx, uint8_t* base, const Model& m) {
   using Clock = std::chrono::steady_clock;
-  static std::array<Clock::time_point, 40> since{};  // set: loading
+  static std::array<Clock::time_point, 40> since{};  // set: his model is let go and its assets asked for
+  enum class Spare : uint8_t { kFree, kAsked, kLoading, kLoaded };
+  struct Load {
+    Spare step = Spare::kFree;
+    uint32_t index = 0;  // who for
+    Clock::time_point at{};
+  };
+  static std::array<Load, 40> spares{};         // by the spare's own index
+  static std::array<uint32_t, 40> objects{};    // the model last updated for each index
   const uint32_t object = ctx.r3.u32, renderer = ctx.r4.u32, index = REX_LOAD_U32(object + m.index);
-  if (index < 40 && g_rebuild[index].exchange(false, std::memory_order_acquire)) {
+  if (index >= 40) return m.update(ctx, base);
+  if (std::exchange(objects[index], object) != object) since[index] = {}, spares[index] = {};  // another match's
+  auto ms = [](Clock::time_point t) { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t).count(); };
+  const uint32_t spare = index / 20 * 20 + (m.goalie ? 19 : 17);
+  Load& load = spares[spare];
+
+  if (index == spare && load.step != Spare::kFree) {
+    if (load.step == Spare::kAsked) {
+      Virtual(ctx, base, object, 20, 0);
+      Look(ctx, base, load.index, spare, m.goalie);
+      AskForAssets(ctx, base, object);
+      load.step = Spare::kLoading;
+    } else if (load.step == Spare::kLoading && HasAssets(ctx, base, object)) {
+      load.step = Spare::kLoaded;
+    }
+    REX_STORE_U16(object + m.seen, 0);
+    return;
+  }
+
+  bool now = false;  // let the model go in this frame
+  if (g_rebuild[index].load(std::memory_order_acquire)) {
+    const bool mine = load.step != Spare::kFree && load.index == index;
+    if (index == spare || !objects[spare] || since[spare] != Clock::time_point{} || since[index] != Clock::time_point{}) {
+      now = load.step == Spare::kFree;  // no spare to use: as before
+    } else if (load.step == Spare::kFree) {
+      load = {Spare::kAsked, index, Clock::now()};
+    } else if (mine) {
+      now = load.step == Spare::kLoaded || ms(load.at) > 8000;
+    }  // else the spare is another's: next
+    if (now) g_rebuild[index].store(false, std::memory_order_relaxed);
+  }
+  if (now) {
     Virtual(ctx, base, object, since[index] == Clock::time_point{} ? 20 : 8, 0);  // +8: assets asked for, no model yet
-    // The look the assets are named by (sub_8289FB28 does it for all forty at the start).
-    PPCContext c = Frame(ctx, base);
-    c.r3.u64 = index;
-    sub_83613290(c, base);
-    c.r4.u64 = index / 20;
-    c.r5.u64 = index;
-    c.r6.u64 = m.goalie;
-    sub_8361BF98(c, base);
+    Look(ctx, base, index, index, m.goalie);
     if (const uint32_t stamp = g_stamp.load(std::memory_order_acquire)) {
-      c = Frame(ctx, base);
+      PPCContext c = Frame(ctx, base);
       c.r3.u64 = stamp;
       c.r4.u64 = g_stamp_device.load(std::memory_order_relaxed);
       c.r5.u64 = index;
       sub_8362E3C0(c, base);
     }
-    c = Frame(ctx, base);
-    sub_82E5B698(c, base);
-    sub_82E5E7D0(c, base);
-    Virtual(ctx, base, object, 4, 0);
+    AskForAssets(ctx, base, object);
     since[index] = Clock::now();
+    if (load.step != Spare::kFree && load.index == index) {
+      REXLOG_INFO("[pro] skater {}'s assets {} after {} ms", index, load.step == Spare::kLoaded ? "in memory" : "not in", ms(load.at));
+      load = {};
+      g_rebuild[spare].store(true, std::memory_order_release);  // the spare's own look again
+    }
   }
-  if (index < 40 && since[index] != Clock::time_point{}) {
-    uint32_t loaded = 0;
-    Virtual(ctx, base, object, 12, 0, &loaded);
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - since[index]).count();
-    if (!(loaded & 0xFF)) {
+  if (since[index] != Clock::time_point{}) {
+    if (!HasAssets(ctx, base, object)) {
       REX_STORE_U16(object + m.seen, 0);
       static bool late = false;
-      if (ms > 10000 && !std::exchange(late, true)) REXLOG_ERROR("[pro] skater {}'s model is not in after 10 s", index);
+      if (ms(since[index]) > 10000 && !std::exchange(late, true))
+        REXLOG_ERROR("[pro] skater {}'s model is not in after 10 s", index);
       return;
     }
     Virtual(ctx, base, object, 16, renderer);
+    REXLOG_INFO("[pro] skater {}'s model rebuilt, {} ms not drawn", index, ms(since[index]));
     since[index] = {};
-    REXLOG_INFO("[pro] skater {}'s model rebuilt in {} ms", index, ms);
   }
   m.update(ctx, base);
 }

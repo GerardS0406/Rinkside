@@ -35,6 +35,11 @@ void KeepPro(const std::string& join, std::vector<uint8_t> player);
 // The hand-over: his player becomes the position's first-line skater. Sim thread, same record on
 // every copy.
 void SeatPro(PPCContext& ctx, uint8_t* base, const std::string& join, uint32_t team, uint32_t entry);
+// The skater `join` takes over gets his looks ahead of that, once this copy holds the player he brings and
+// nobody is watching the skater (`unseen`): his model takes a while to load. Looks only, so each copy does
+// it in its own time. "" or another join: a skater dressed for one that was called off gets his own back.
+// Sim thread, any record.
+void DressPro(PPCContext& ctx, uint8_t* base, const std::string& join, uint32_t team, uint32_t entry, bool unseen);
 // The players seated so far this match, for the faceoff checkpoint, by team and roster index.
 std::vector<SeatedPro> SeatedPros();
 // The skaters who have the default ratings since their human left, for the checkpoint too.
