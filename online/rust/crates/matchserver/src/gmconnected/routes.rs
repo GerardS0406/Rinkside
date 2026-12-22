@@ -635,6 +635,9 @@ impl GmConnected {
         if rest == "fa/list" {
             return ok(Out::Obj(vec![("players", free_agents(db, league, q)?)]));
         }
+        if rest == "fa/resign/list" {
+            return ok(Out::Obj(vec![("players", players_page(db, league, q, |b| Ok(rules::contract_year(b)))?)]));
+        }
         if let Some(m) = re!(r"^mailboxitem/(-?\d+)/delete$").captures(rest) {
             let id = pint(&m[1])?;
             let item = db.docs(league, "mailBoxItem")?.into_iter().find(|d| eq_i(d.g("mailBoxItemId"), id));
@@ -1598,10 +1601,15 @@ fn free_agents(db: &mut Inner, league: i64, q: &Q) -> R<Out> {
             wanted.insert(HK::I(qint_str(v)?));
         }
     }
+    players_page(db, league, q, |b| Ok(wanted.contains(&hk(b.g("contStatus"))?) && rules::signable(b)))
+}
+
+/// One page of the league's players whose bio `takes`, by player id. The game asks for the next page until one comes
+/// back short.
+fn players_page(db: &mut Inner, league: i64, q: &Q, takes: impl Fn(&J) -> R<bool>) -> R<Out> {
     let mut mine = Vec::new();
     for p in db.docs(league, "players")? {
-        let b = bio(&p)?;
-        if wanted.contains(&hk(b.g("contStatus"))?) && rules::signable(b) {
+        if takes(bio(&p)?)? {
             mine.push(p);
         }
     }

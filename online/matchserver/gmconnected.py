@@ -475,7 +475,10 @@ def own(doc, league):
 FILTERS = {"owner": ("owner",), "origteam": ("origteamid",), "year": ("year",), "round": ("round",),
            "player": ("playerindex", "playerid"), "team": ("teamid", "team"), "teamid": ("teamid",),
            "playerid": ("playerid",), "status": ("status",), "league": ("league",),
-           "mailboxitemtype": ("mailboxitemtype",), "isqualifying": ("isqualifying",)}
+           "mailboxitemtype": ("mailboxitemtype",), "isqualifying": ("isqualifying",),
+           # leaguetasks/list: the advance runs every task it gets for the league it asks for (sub_82AF6260 compares the
+           # task and the day only), so an NHL task listed under tier=1 too ran twice: two years off every contract
+           "tier": ("tier",), "task": ("task",)}
 # A league request path holding one of these words changes the league (the game's own request names).
 WRITE_WORDS = frozenset(("add", "addupdate", "addorupdate", "update", "delete", "deleteall", "deleteolddata", "drop",
                          "approve", "accept", "join", "processtick", "promoterookies", "resetalltargets",
@@ -512,6 +515,11 @@ def matches(doc, q):
                 return False
             continue
         have = [low[x] for x in FILTERS.get(k, ()) if x in low]
+        # rfa/list: the offer sheets not withdrawn. The game's word for "active" or "resolved", in no record itself
+        if have and k == "status" and v == "not_void":
+            if have[0] == "void":
+                return False
+            continue
         # a flag is stored as true or 1 and asked for as 1
         if have and str(int(have[0]) if isinstance(have[0], int) else have[0]) != str(v):
             return False
@@ -1475,6 +1483,8 @@ class GmConnected:
                                          "overallRtg": overall(p)} for p in best[:TOP_FREE_AGENTS]]}
         if rest == "fa/list":
             return 200, {"players": self.free_agents(db, league, q)}
+        if rest == "fa/resign/list":
+            return 200, {"players": self.players_page(db, league, q, contract_year)}
         m = re.fullmatch(r"mailboxitem/(-?\d+)/delete", rest)
         if m:  # one item (the collection route took the id for a team and emptied the whole mailbox)
             return self.delete_mail(db, league, int(m.group(1)), me, role == "commish")
@@ -1561,9 +1571,12 @@ class GmConnected:
         can still pick (isDraftable) is nobody's to sign: they were listed, every team's unsigned prospects
         open to all (an RFA is listed: his team keeps his rights and may match)."""
         wanted = {int(v) for k, v in q.items() if k in ("ufa", "rfa") and re.fullmatch(r"-?\d+", v)}
-        mine = sorted((p for p in self.docs(db, league, "players")
-                       if p["bio"].get("contStatus") in wanted and signable(p["bio"])),
-                      key=lambda p: p["bio"]["playerId"])
+        return self.players_page(db, league, q, lambda b: b.get("contStatus") in wanted and signable(b))
+
+    def players_page(self, db, league, q, takes):
+        """One page of the league's players whose bio `takes`, by player id. The game asks for the next page until
+        one comes back short."""
+        mine = sorted((p for p in self.docs(db, league, "players") if takes(p["bio"])), key=lambda p: p["bio"]["playerId"])
         first = int(q.get("firstResult", 0))
         return [served_player(p) for p in mine[first:first + int(q.get("maxResults", 100))]]
 
@@ -2813,12 +2826,21 @@ def contract_remaining(players, years):
     out = []
     for p in players:
         b = p["bio"]
-        if b.get("teamID", -1) < 0 or b.get("contStatus", 0) == UNSIGNED or b.get("contCurrLen", 0) != years:
+        if b.get("contStatus", 0) == UNSIGNED or b.get("contCurrLen", 0) != years:
             continue
         out.append({"playerId": b["playerId"], "contStatus": b.get("contStatus", 0),
-                    "ufaYear": record_year(b.get("ufaYear", -1)), "teamID": b["teamID"],
+                    "ufaYear": record_year(b.get("ufaYear", -1)), "teamID": b.get("teamID", -1),
                     "position": b.get("position", 0)})
     return sorted(out, key=lambda r: r["playerId"])
+
+
+def contract_year(b):
+    """fa/resign/list: whose contract the summer's advance takes a year off (sub_82B49E28), as the offline game's own
+    query picks them (sub_82B383B0): every signed player with years left, and a tendered restricted free agent with
+    none. The game starts an extension or makes a free agent of one who has no years left then. Unanswered, no
+    contract in GM Connected ever ran out."""
+    status, years = b.get("contStatus", UNSIGNED), b.get("contCurrLen", 0)
+    return status == 0 and years > 0 or status == 2 and years == 0
 
 
 SENT_FIELDS = ("creationYear", "creationMonth", "creationDay", "creationHour", "creationMinute", "creationSecond")

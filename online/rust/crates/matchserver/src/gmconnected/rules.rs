@@ -348,6 +348,10 @@ fn filter_keys(k: &str) -> Option<&'static [&'static str]> {
         "league" => &["league"],
         "mailboxitemtype" => &["mailboxitemtype"],
         "isqualifying" => &["isqualifying"],
+        // leaguetasks/list: the advance runs every task it gets for the league it asks for (sub_82AF6260 compares the
+        // task and the day only), so an NHL task listed under tier=1 too ran twice: two years off every contract
+        "tier" => &["tier"],
+        "task" => &["task"],
         _ => return None,
     })
 }
@@ -376,6 +380,13 @@ pub fn matches(doc: &J, q: &HashMap<String, String>) -> bool {
         }
         let Some(keys) = filter_keys(&k) else { continue };
         if let Some(have) = keys.iter().find_map(|x| low.get(*x)) {
+            // rfa/list: the offer sheets not withdrawn. The game's word for "active" or "resolved", in no record itself
+            if k == "status" && v == "not_void" {
+                if str_of(have) == "void" {
+                    return false;
+                }
+                continue;
+            }
             // a flag is stored as true or 1 and asked for as 1
             if have.int_like().map_or_else(|| str_of(have), |n| n.to_string()) != *v {
                 return false;
@@ -498,6 +509,13 @@ pub fn signable(b: &J) -> bool {
     lt(b.gd("proTeamID", &J::Int(-1)), &J::Int(0)).unwrap_or(false) && !b.g("isDraftable").truthy()
 }
 
+/// fa/resign/list: whose contract the summer's advance takes a year off (sub_82B49E28), as the offline game's own query
+/// picks them (sub_82B383B0): every signed player with years left, and a tendered restricted free agent with none.
+pub fn contract_year(b: &J) -> bool {
+    let (status, years) = (b.gd("contStatus", &J::Int(UNSIGNED)), b.gd("contCurrLen", &J::Int(0)));
+    eq_i(status, 0) && lt(&J::Int(0), years).unwrap_or(false) || eq_i(status, 2) && eq_i(years, 0)
+}
+
 fn neg1() -> J {
     J::Int(-1)
 }
@@ -545,11 +563,11 @@ pub fn contract_remaining<T: AsRef<J>>(players: &[T], years: &J) -> R<Vec<J>> {
     let mut out = Vec::new();
     for p in players {
         let b = bio(p.as_ref())?;
-        if lt(b.gd("teamID", &neg1()), &J::Int(0))? || eq_i(b.gd("contStatus", &J::Int(0)), UNSIGNED) || !eq(b.gd("contCurrLen", &J::Int(0)), years) {
+        if eq_i(b.gd("contStatus", &J::Int(0)), UNSIGNED) || !eq(b.gd("contCurrLen", &J::Int(0)), years) {
             continue;
         }
         out.push(jobj! {"playerId" => b.at("playerId")?.clone(), "contStatus" => b.gd("contStatus", &J::Int(0)).clone(),
-            "ufaYear" => record_year(b.gd("ufaYear", &neg1())), "teamID" => b.at("teamID")?.clone(),
+            "ufaYear" => record_year(b.gd("ufaYear", &neg1())), "teamID" => b.gd("teamID", &neg1()).clone(),
             "position" => b.gd("position", &J::Int(0)).clone()});
     }
     sort_by_key(out, |r| Ok(vec![r.g("playerId").clone()]), false)

@@ -371,6 +371,15 @@ collections with their own identity in `doc_key`: `arenas`(arenaid), `teams`/`st
 `COMPACT` = {`rookies`, `scoutvisit`, `draftPick`, `freeagent`}: zero-valued fields are dropped in lists (the game's
 records start at 0; its reply buffer is 200 KB).
 
+`FILTERS` (`filter_keys` in Rust) names the query keys a list is filtered by; **a key it does not name is ignored**, so a
+new one must be added there. Two matter to the advance:
+
+- `leaguetasks/list?tier=<n>` (0 NHL, 1 AHL): the game runs each task of the answer whose day has come, for the league it
+  asked for, and does not look at the task's own `tier` (`sub_82AF6260`). Unfiltered, every NHL task ran a second time
+  as the AHL's: two years off every contract, and advances that took about 60% longer (31.6 s against 18.7 s for one).
+- `rfa/list?status=not_void`: every offer sheet but the withdrawn ones. `not_void` is the game's word for `active` or
+  `resolved` and is in no record; compared as it is, the advance saw no offer sheet.
+
 `collection_route(db, league, rest, q, b, me)`: the name is the first path part (case-insensitive) and must be in
 `COLLECTIONS`. `team/<n>/draftpick/<verb>` is rewritten to `draftpick/<verb>`; a `draftpick .../update` also records the
 draft order (`draftOrder` by year, so `run_draft` knows the game posted its own order). Verbs:
@@ -515,7 +524,8 @@ would empty the new season's tabs. The advance asks the same lists (`sub_82B7112
 - `player/<id>/update`, `player/update/<x>`: `put_players` merges each section over the stored record. The game sends
   `p_overall`/`g_overall` as 0 (it computes them); the stored non-zero values are kept (`OVERALLS`).
 - `player/delete` (body `listPlayerId`), `player/contract/remaining/<years>/list` (`contract_remaining`, Upcoming Free
-  Agents screen, `sub_82B26AC8`), `player/injured/list`, `player/draftable/<year>`, `player/rookies/<year>/promoterookies`.
+  Agents screen, `sub_82B26AC8`; the summer's advance asks for `0`, the contracts that have just run out),
+  `player/injured/list`, `player/draftable/<year>`, `player/rookies/<year>/promoterookies`.
 - `team/<org>/players`: `org_page(players, org, q)`: players with `bio.proTeamID == org` (an NHL team's players, its AHL
   affiliate's and unsigned prospects; -1 = nobody's), sorted by id, paged by `firstResult`/`maxResults` (default 100).
   Every player of a page must belong to the organisation asked: the game derives the next page's organisation from
@@ -553,6 +563,13 @@ Service side:
   check and every later advance was undone.)
 
 ### 1.13 Free agents
+
+`fa/resign/list?dummy=1&firstResult=&maxResults=90`: whose contract the summer's advance takes a year off (`contract_year`;
+the game's side is `sub_82B49E28`, run by the league task of the draft's end). As the offline game's own query picks them
+(`sub_82B383B0`): `contStatus` 0 with `contCurrLen` above 0, or `contStatus` 2 with 0. The game posts the players back with
+a year less, starts the extension (`contEx*`) of one whose deal is over, and makes the others free agents (`contStatus` 4
+restricted, 5 unrestricted, until 1 July). A player on an entry-level deal with under ten NHL games keeps his year. Without
+this route no contract ever ran out: no re-signing, no restricted free agents and no offer sheets.
 
 `fa/list?ufa=-1&rfa=2&firstResult=&maxResults=`: players whose `bio.contStatus` is in the asked set (`-1` UFA, `2` RFA),
 sorted by id, only `signable(bio)` (an unsigned prospect with `proTeamID` >= 0 or `isDraftable` is excluded), paged

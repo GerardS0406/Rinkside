@@ -35,6 +35,8 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.players", run: players,
                 covers: t!("test_players_by_organisation_in_pages", "test_player_updates_merge",
                            "test_writes_keep_the_parsed_records", "test_upcoming_free_agents") },
+        Check { name: "gmc.contract_year", run: contract_year, covers: &[] },
+        Check { name: "gmc.advance_filters", run: advance_filters, covers: &[] },
         Check { name: "gmc.schedule", run: schedule, covers: t!("test_schedule") },
         Check { name: "gmc.records_mail_and_news", run: records_mail_news,
                 covers: t!("test_records_are_the_leagues", "test_mail_ids_and_deleting_one", "test_posted_news_gets_id_sender_and_time") },
@@ -440,6 +442,86 @@ fn players(c: &Ctx) -> R {
     let mut keys: Vec<String> = two[0].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
     keys.sort();
     eq!(keys, vec!["contStatus", "playerId", "position", "teamID", "ufaYear"]);
+    // One whose rights an NHL team holds and who plays for no club: his contract runs out as any other.
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [{"bio": {"playerId": 9, "contCurrLen": 0, "teamID": -1}}]})))?;
+    let none = arr(&g.lg(&u, l, "player/contract/remaining/0/list", None)?["players"]);
+    ensure!(none.iter().any(|r| r["playerId"] == 9 && r["teamID"] == -1), "a player without a club is not listed: {none:?}");
+    Ok(())
+}
+
+/// The summer takes a year off the contracts of `fa/resign/list` (the game does it; sub_82B49E28). Ways it could fail:
+/// the list is empty, so no contract ever runs out; it names an unsigned player or a prospect, who would become a
+/// restricted free agent; it leaves out a tendered one; it takes a contract with no years below zero; a page before the
+/// last is short, where the game stops, or a player is on two pages and loses two years; a player comes without his
+/// record.
+fn contract_year(c: &Ctx) -> R {
+    let g = Gm::start(c, &without_player_zero())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    let all = [9, 1, 10, 11, 20, 21, 30, 31];
+    // status, years: signed 1 and 3 years; signed with none; unsigned; a prospect; tendered; restricted, not tendered
+    let set = [(0, 1), (0, 3), (0, 0), (-1, 2), (1, 0), (2, 0), (4, 0)];
+    let bios: Vec<Value> = all.iter().enumerate().map(|(i, p)| {
+        let (status, years) = set.get(i).copied().unwrap_or((-1, 0));
+        json!({"bio": {"playerId": p, "contStatus": status, "contCurrLen": years}})
+    }).collect();
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": bios})))?;
+    let page = |first: usize, max: usize| -> R<Vec<Value>> {
+        Ok(arr(&g.lg(&u, l, &format!("fa/resign/list?dummy=1&firstResult={first}&maxResults={max}"), None)?["players"]))
+    };
+    let whole = page(0, 90)?;
+    let ids: Vec<i64> = whole.iter().map(|p| int(&p["bio"]["playerId"])).collect();
+    eq!(ids, vec![1, 9, 21]);
+    ensure!(whole.iter().all(|p| p["bio"]["lastname"].is_string()), "a player without his record: {whole:?}");
+    let mut paged = Vec::new();
+    for first in (0..).step_by(2) {
+        let p = page(first, 2)?;
+        paged.extend(p.iter().map(|p| int(&p["bio"]["playerId"])));
+        if p.len() < 2 {
+            break;
+        }
+    }
+    eq!(paged, ids);
+    Ok(())
+}
+
+/// The two lists the advance trusts to be filtered. Ways it could fail: a level's tasks hold another level's (the game
+/// then runs the NHL's day, draft and contract year twice), or lack its own; a moved task is there twice or on its old
+/// day; `not_void` is taken for a status (the advance then sees no offer sheet), or lets a withdrawn one through; the
+/// other statuses stop working.
+fn advance_filters(c: &Ctx) -> R {
+    let g = Gm::start(c, &template())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    let task = |id: i64, task: i64, tier: i64, day: i64| json!({"startDate": day, "endDate": day, "task": task, "tier": tier, "id": id});
+    g.lg(&u, l, "leaguetasks/addOrUpdate?endoftick=true", Some(json!({"tasks": [task(102, 17, 0, 42543), task(78, 13, 0, 42469),
+        task(79, 13, 1, 42470), task(12, 2, 0, 42256), task(13, 2, 1, 42256), task(164, 27, 2, 42612)]})))?;
+    g.lg(&u, l, "leaguetasks/addOrUpdate?endoftick=true", Some(json!({"tasks": [task(102, 17, 0, 42545)]})))?;
+    let ids = |q: &str| -> R<Vec<(i64, i64)>> {
+        let mut v: Vec<_> = arr(&g.lg(&u, l, &format!("leaguetasks/list{q}"), None)?["tasks"]).iter()
+            .map(|t| (int(&t["id"]), int(&t["startDate"]))).collect();
+        v.sort();
+        Ok(v)
+    };
+    eq!(ids("?tier=0&endoftick=true")?, vec![(12, 42256), (78, 42469), (102, 42545)]);
+    eq!(ids("?tier=1&endoftick=true")?, vec![(13, 42256), (79, 42470)]);
+    eq!(ids("?task=13&tier=1")?, vec![(79, 42470)]);
+    eq!(ids("")?.len(), 6);
+
+    for (player, status) in [(20, "active"), (21, "resolved"), (30, "void")] {
+        g.lg(&u, l, "rfas/add", Some(json!({"playerId": player, "teamId": 1, "status": status})))?;
+    }
+    let sheets = |q: &str| -> R<Vec<i64>> {
+        let j = g.lg(&u, l, &format!("rfa/list{q}"), None)?;
+        let mut v: Vec<i64> = j.as_object().and_then(|o| o.values().next()).map(arr).unwrap_or_default().iter()
+            .map(|r| int(&r["playerId"])).collect();
+        v.sort();
+        Ok(v)
+    };
+    eq!(sheets("?status=not_void&endoftick=true")?, vec![20, 21]);
+    eq!(sheets("?status=active")?, vec![20]);
+    eq!(sheets("?status=active&teamid=1")?, vec![20]);
+    eq!(sheets("?status=not_void&teamid=0")?, Vec::<i64>::new());
     Ok(())
 }
 
