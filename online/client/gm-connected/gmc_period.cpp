@@ -37,8 +37,13 @@ constexpr uint32_t kDays = 0x8216BF04;           // 3, 7, 14
 constexpr uint32_t kSummaryLabels = 0x83A8E84C;  // the same three labels, of the league's page (sub_831A7560)
 constexpr uint32_t kCalendar = 0x83BDC000;       // -> the league's calendar: u32 +16 today
 constexpr uint32_t kStock = 3, kLast = 2;        // the game's own choices, the last of them
+constexpr int32_t kMaxRounds = 14;               // of the computer clubs' moves in an advance
 constexpr uint32_t kResultDays = 28;             // of past games on the hub, with the longer periods
 constexpr uint32_t kTaskTag = 0x82092700;       // "SequencedTask", the name of such an allocation
+constexpr uint32_t kMoneyRead = 0x83134548;      // where sub_83134520 reads the GMs' records
+constexpr uint32_t kGmBytes = 452;               // one of them: +0 club, +112 spent, +444 games, +448 payroll sum
+constexpr uint32_t kSalaryLogic = 0x83BDC414;    // -> the clubs' salary records
+constexpr uint32_t kSalaryReady = 0x83BDC29D;    // u8, they are made
 constexpr uint32_t kGamesRequest = 0x82BF2AC4;   // where the list of games (sub_82BF2570) asks the league service
 constexpr uint32_t kTradeDeadline = 5, kSigningDeadline = 15;  // the kinds of key date that cut a season (March, 1 December)
 
@@ -161,11 +166,52 @@ extern "C" REX_FUNC(sub_83113590) {
               dates ? ", past the season's key dates" : "");
 }
 
-// The advance's daily upkeep of the clubs (sub_831723B8, r4 = days) is given the length of the setting, now the next
-// period's. A long one gets the days that were played; the game's own two weeks stay as they are.
+// The clubs' money on the league service: sub_83134520(r5 = days) reads the GMs' records (sub_83131000) and adds payroll *
+// days / season days to what each club has spent, in 32 bits. From 61 days on the product no longer fits (69,765,000 * 197
+// was booked as 4,359,406): the clubs seemed to have paid next to nothing, the lowest payroll could not be reached any
+// more and the next advance failed. What the game's sum will be short of is added to the records first.
+REX_EXTERN(__imp__sub_83131000);
+REX_EXTERN(__imp__sub_82B4F168);
+REX_EXTERN(__imp__sub_82B5FC00);
+extern "C" REX_FUNC(sub_83131000) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_83131000(ctx, base);
+  const int32_t days = ctx.r29.s32;
+  if (lr != kMoneyRead || !(ctx.r3.u32 & 0xFF) || days <= 14) return;
+  const uint32_t begin = REX_LOAD_U32(ctx.r30.u32), end = REX_LOAD_U32(ctx.r30.u32 + 4);
+  const uint32_t logic = REX_LOAD_U32(kSalaryLogic);
+  if (!logic || !REX_LOAD_U8(kSalaryReady)) return;
+  PPCContext call = ctx;
+  __imp__sub_82B4F168(call, base);
+  const uint32_t season = call.r3.u32;
+  if (!season) return;
+  uint32_t clubs = 0;
+  for (uint32_t at = begin; at + kGmBytes <= end; at += kGmBytes) {
+    const uint32_t games = REX_LOAD_U32(at + 444);
+    uint32_t payroll = 0;
+    if (games) {
+      payroll = REX_LOAD_U32(at + 448) / games;
+    } else {
+      call = ctx;
+      call.r3.u64 = logic;
+      call.r4.u64 = REX_LOAD_U32(at);
+      __imp__sub_82B5FC00(call, base);
+      payroll = call.r3.u32;
+    }
+    const uint32_t right = uint32_t(uint64_t(payroll) * uint32_t(days) / season);
+    const uint32_t wrapped = payroll * uint32_t(days) / season;
+    if (right == wrapped) continue;
+    REX_STORE_U32(at + 112, REX_LOAD_U32(at + 112) + right - wrapped);
+    ++clubs;
+  }
+  REXLOG_INFO("[gmc] period: {} days of payroll booked, {} clubs' past 32 bits", days, clubs);
+}
+
+// The computer clubs' trades and signings at the end of an advance (sub_831723B8, r4 = the setting's days): that many
+// rounds, one after the other on the same day. The game's most is 14; 92 of them took 100 s.
 REX_EXTERN(__imp__sub_831723B8);
 extern "C" REX_FUNC(sub_831723B8) {
-  if (ctx.r4.s32 > 14) ctx.r4.s64 = std::clamp(g_played, 14, 400);
+  if (ctx.r4.s32 > kMaxRounds) ctx.r4.s64 = kMaxRounds;
   __imp__sub_831723B8(ctx, base);
 }
 
