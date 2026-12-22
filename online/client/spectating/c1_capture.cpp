@@ -519,6 +519,10 @@ constexpr char kLeftTag[4] = {'L', 'F', 'T', '1'};
 constexpr char kPenaltiesTag[4] = {'P', 'E', 'N', '1'};
 constexpr char kGaussTag[4] = {'G', 'A', 'U', '1'};
 constexpr uint32_t kGauss = 0x83C87110;  // u8: one is kept; +4 float: it
+constexpr char kStoppageTag[4] = {'S', 'T', 'P', '1'};
+// The injured skaters' handling at a stoppage (sub_833D9578: +0 its state, 3 = done; +4, +8 its timers), asked before
+// play goes on: done on the players' copies, a newcomer's would start it. And where the last stoppage was (x, y, z).
+constexpr std::array<uint32_t, 6> kStoppage{0x83C7292C, 0x83C72930, 0x83C72934, 0x83C1FC70, 0x83C1FC74, 0x83C1FC78};
 constexpr char kRngTag[4] = {'R', 'N', 'G', '1'};
 
 // A player object's ratings: 29 words at +0x4D8 and 3 at +0x79C, all that sub_83325438 loads.
@@ -547,6 +551,8 @@ void AgreeRatings(uint8_t* base, const nhl::c1::Checkpoint& first) {
     REX_STORE_U8(kGauss, uint8_t(first.gauss[0]));
     REX_STORE_U32(kGauss + 4, first.gauss[1]);
   }
+  if (first.has_stoppage)
+    for (size_t i = 0; i < kStoppage.size(); ++i) REX_STORE_U32(kStoppage[i], first.stoppage[i]);
   std::string penalties;
   for (const auto& [object, words] : first.penalties) {
     uint32_t player = 0;
@@ -719,6 +725,10 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     out.insert(out.end(), kGaussTag, kGaussTag + 4);
     for (const uint32_t w : c.gauss) Put32(out, w);
   }
+  if (c.has_stoppage) {
+    out.insert(out.end(), kStoppageTag, kStoppageTag + 4);
+    for (const uint32_t w : c.stoppage) Put32(out, w);
+  }
   return out;
 }
 
@@ -826,6 +836,11 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
     r.at += 4;
     for (uint32_t& w : c.gauss) w = r.U32();
     c.has_gauss = r.ok;
+  }
+  if (r.ok && r.at + 28 <= bytes.size() && std::memcmp(bytes.data() + r.at, kStoppageTag, 4) == 0) {
+    r.at += 4;
+    for (uint32_t& w : c.stoppage) w = r.U32();
+    c.has_stoppage = r.ok;
   }
   return c;
 }
@@ -1035,6 +1050,8 @@ nhl::c1::Checkpoint Take(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t 
   c.has_gauss = true;
   // A used one is of no matter, and differs.
   c.gauss = {REX_LOAD_U8(kGauss), REX_LOAD_U8(kGauss) ? REX_LOAD_U32(kGauss + 4) : 0};
+  c.has_stoppage = true;
+  for (size_t i = 0; i < kStoppage.size(); ++i) c.stoppage[i] = REX_LOAD_U32(kStoppage[i]);
   c.pros = nhl::midjoin::SeatedPros();
   c.left = nhl::midjoin::LeftSkaters();
   return c;
@@ -1088,6 +1105,7 @@ std::string Differences(const nhl::c1::Checkpoint& a, const nhl::c1::Checkpoint&
   part("left", a.left == b.left);
   part("penalties", a.penalties == b.penalties);
   part("gauss", a.gauss == b.gauss);
+  part("stoppage", a.stoppage == b.stoppage);
   part("rng", a.rng.ticks == b.rng.ticks && a.rng.words == b.rng.words);
   return out;
 }

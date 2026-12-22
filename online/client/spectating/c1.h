@@ -75,6 +75,9 @@ struct Checkpoint {
   // kept, it}. Behind the tag "GAU1" after the penalties.
   std::array<uint32_t, 2> gauss{};
   bool has_gauss = false;
+  // What the stoppages leave behind in globals the archive does not hold (kStoppage), behind the tag "STP1".
+  std::array<uint32_t, 6> stoppage{};
+  bool has_stoppage = false;
   // The main RNG at R, behind the tag "RNG1" at the end (online/client/netplay/sim_rng.cpp).
   nhl::det::SimRngState rng;
 };

@@ -32,7 +32,7 @@ constexpr uint32_t kClockLeft = kGameState + 426;
 // The rink's length runs along z: the goalies stand at z = +-26.4, the goal lines are at +-27.1 m.
 constexpr float kGoalLine = 27.13f;
 
-enum class Op { kGoalHome, kGoalAway, kEnd, kLog, kReentry, kMinor, kPenaltyWhistle };
+enum class Op { kGoalHome, kGoalAway, kEnd, kLog, kReentry, kMinor, kMinorCenter, kPenaltyWhistle };
 struct Event {
   uint32_t tick;
   Op op;
@@ -57,6 +57,7 @@ std::vector<Event> Parse() {
     else if (op == "end") v.push_back({tick, Op::kEnd});
     else if (op == "log") v.push_back({tick, Op::kLog});
     else if (op == "minor") v.push_back({tick, Op::kMinor});
+    else if (op == "minor:center") v.push_back({tick, Op::kMinorCenter});
     else if (op == "penalty-whistle") v.push_back({tick, Op::kPenaltyWhistle});
     else if (op == "reentry") v.push_back({tick, Op::kReentry});
     else REXLOG_WARN("[test-events] unknown op '{}'", op);
@@ -127,6 +128,27 @@ bool PlaceShot(uint8_t* base, int team, bool reentry = false) {
 }  // namespace
 
 namespace {
+// A minor through the rules, on a skater of the team without the puck: the first from `from` in its on-ice list
+// (goalie, defence, LW, C, RW).
+void CallMinor(PPCContext& ctx, uint8_t* base, unsigned from) {
+  const uint32_t owner = REX_LOAD_U32(REX_LOAD_U32(kPuck) + 180);
+  const uint32_t team = owner < 20 ? 1 : 0;
+  const uint32_t club = REX_LOAD_U32(0x83C1D26C + 4 * team);
+  if (!club || REX_LOAD_U8(skaters::kPenaltyBox + 2168)) return;
+  for (unsigned i = from; i < 7; ++i) {
+    const uint32_t player = REX_LOAD_U32(club + 424 + 4 * i);
+    if (!player || !Body(base, player)) continue;
+    const PPCContext saved = ctx;
+    sub_8346F7E8(ctx, base);
+    ctx.r4.u64 = player;
+    sub_83488270(ctx, base);
+    ctx = saved;
+    REXLOG_INFO("[test-events] record {}: minor on team {}, skater {}, pending {}", nhl::probe::StreamIndex(), team, i,
+                unsigned(REX_LOAD_U8(skaters::kPenaltyBox + 2168)));
+    return;
+  }
+}
+
 void Whistles(PPCContext& ctx, uint8_t* base) {
   static const uint32_t every = [] { const char* v = std::getenv("NHL_TEST_WHISTLE"); return v ? uint32_t(std::atoi(v)) : 0u; }();
   static int last = 0;
@@ -135,10 +157,16 @@ void Whistles(PPCContext& ctx, uint8_t* base) {
   const bool live = REX_LOAD_U32(kPuck) && ReadPlayState(base).live();
   if (std::exchange(was_live, live) != live) REXLOG_INFO("[test-events] record {}: play is {}", nhl::probe::StreamIndex(), live ? "live" : "stopped");
   const int clock = int16_t(REX_LOAD_U16(kClockLeft));
-  if (const int was = std::exchange(last, clock); !live || clock >= was || clock <= 0 || clock % int(every)) return;
+  // NHL_TEST_WHISTLE_MINOR=1: three seconds before each whistle a minor on a skater without the puck, another each time.
+  static const bool minors = [] { const char* v = std::getenv("NHL_TEST_WHISTLE_MINOR"); return v && *v == '1'; }();
+  if (const int was = std::exchange(last, clock); !live || clock >= was || clock <= 0) return;
+  if (minors && clock % int(every) == 3) CallMinor(ctx, base, 1 + unsigned(clock / int(every)) % 6);
+  if (clock % int(every)) return;
   const PPCContext saved = ctx;
-  sub_8346F7E8(ctx, base);  // the rules; the call as for a penalty's stoppage (kPenaltyWhistle)
-  ctx.r4.u64 = 3;
+  sub_8346F7E8(ctx, base);  // the rules
+  // 3, a penalty's stoppage, takes up the last penalty of the match again, which a copy that joined since does not
+  // know: its skaters moved a last bit differently until the next faceoff. So only with one to call.
+  ctx.r4.u64 = REX_LOAD_U8(skaters::kPenaltyBox + 2168) ? 3 : 7;
   ctx.r5.u64 = 0;
   sub_83481038(ctx, base);
   ctx = saved;
@@ -200,28 +228,12 @@ void AfterATick(PPCContext& ctx, uint8_t* base) {
   if (g_period_cap > 0 && int16_t(REX_LOAD_U16(kClockLeft)) > g_period_cap) REX_STORE_U16(kClockLeft, uint16_t(g_period_cap));
   while (next < events.size() && tick >= events[next].tick) {
     const Event& e = events[next];
-    if (e.op == Op::kMinor) {
+    if (e.op == Op::kMinor || e.op == Op::kMinorCenter) {
       if (!live) break;
       // Use the rules path so presentation receives the penalty event
       // and offender, not just a new penalty-box entry. Pick a skater
       // from the team without possession for a delayed call.
-      const uint32_t owner = REX_LOAD_U32(puck + 180);
-      const uint32_t team = owner < 20 ? 1 : 0;
-      const uint32_t club = REX_LOAD_U32(0x83C1D26C + 4 * team);
-      if (club && !REX_LOAD_U8(skaters::kPenaltyBox + 2168)) {
-        for (unsigned i = 1; i < 7; ++i) {
-          const uint32_t player = REX_LOAD_U32(club + 424 + 4 * i);
-          if (!player || !Body(base, player)) continue;
-          const PPCContext saved = ctx;
-          sub_8346F7E8(ctx, base);
-          ctx.r4.u64 = player;
-          sub_83488270(ctx, base);
-          ctx = saved;
-          REXLOG_INFO("[test-events] tick {}: minor on team {}, pending {}", tick, team,
-                      unsigned(REX_LOAD_U8(skaters::kPenaltyBox + 2168)));
-          break;
-        }
-      }
+      CallMinor(ctx, base, e.op == Op::kMinorCenter ? 4 : 1);
       ++next;
       continue;
     }

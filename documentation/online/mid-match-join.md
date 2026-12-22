@@ -335,15 +335,17 @@ checkpoint's, which put a changed skater 0.2 off his faceoff spot; `TakeRatings`
 | `LFT1` | skaters whose human left | the leaver's skater kept his ratings on a later joiner's copy |
 | `PEN1` | each skater's part of the last penalty | he steered around it differently |
 | `GAU1` | the AI's second normal deviate, kept from the last pair (`0x83C87110`) | the next CPU decision used another number |
+| `STP1` | the state of the injured skaters' handling (`sub_833D9578`, 3 = done), and where the last stoppage was | a newcomer's copy starts that handling, which play waits for |
 | controllers | the sender's own under his slot's code, not 0, and one for each slot | nobody got the stick of the player whose copy sent it; with a slot given again, a newcomer could take its last player's (run fc3) |
 
 Every skater's height is set at the restore on every copy, not a tick later. And a copy that had played a match
 since it was started had lost the input system's per-slot settings (`0x002b` for `0x07EB`): with bit `+0x5C` off a
 human who does not touch his pad is steered by the AI, on that copy only (`midjoin.cpp` `InputSettings`).
 
-**The rig's own whistle** (`NHL_TEST_WHISTLE`) can put a joined copy a last bit apart from the tick after it to the
-next faceoff. The game's own stoppages do not: run dp3 had six, with every tick equal on four copies, and parted only
-at the rig's. So the rig counts live play only, and at the relay what lasts 20 s.
+**The rig's own whistle** (`NHL_TEST_WHISTLE`) used a penalty's stoppage, which takes up the match's last penalty from the
+event list again (`sub_833119D8`). A copy that joined since has no such event, so its skaters moved a last bit
+differently until the next faceoff (runs pc1, ps1). It now calls an ordinary stoppage, and a penalty's only with a
+real one to call (`NHL_TEST_WHISTLE_MINOR=1` calls one before each).
 
 ### Leaving and coming back
 
