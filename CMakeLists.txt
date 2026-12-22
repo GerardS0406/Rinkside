@@ -371,6 +371,10 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/netplay/sim_rng.cpp)
     # Engine free: free(NULL) short-cut + corrupt allocator report (shared/runtime/heap_guard.cpp).
     target_sources(nhllegacy PRIVATE shared/runtime/heap_guard.cpp)
+    # A pool with no room: the block comes from outside it (it stopped the game while a match loaded).
+    target_sources(nhllegacy PRIVATE shared/runtime/heap_overflow.cpp)
+    # The collision engine's 256-record contact stack never overflows into the heap behind it.
+    target_sources(nhllegacy PRIVATE shared/runtime/contact_stack_guard.cpp)
     target_sources(nhllegacy PRIVATE shared/runtime/ai_tuning_guard.cpp)
     target_sources(nhllegacy PRIVATE shared/media/movie_shutdown.cpp)
     # Job scheduler watchdog: no report (it crashed walking guest stacks), the wait goes on (shared/diagnostics/job_watchdog.cpp).
