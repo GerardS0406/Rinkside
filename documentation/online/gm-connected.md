@@ -843,7 +843,7 @@ stage of the same letter; comments in the file give object sizes and detail:
 | LINES | the clean-up keeps a human GM's valid lines (#448) |
 | GMREC | a team's GM record `sub_82BED038` / `sub_82BED0A0`: limited by the table's own count |
 | FLAGS | per-team flags cleared for 32 teams (`sub_82B77488`, `sub_82B58AC0`, `sub_82B600C8`) |
-| TRACK | a career's 30 per-team bytes: teams 30 and 31 are not stored past their end |
+| TRACK | a career's per-team bytes: 32 teams, 30 and 31 in the saved block's unused end (`nhl_bagm32_track`, [gmc-32-teams.md](gmc-32-teams.md)) |
 | replies | bigger reply buffers for `player/<id>/info` (`sub_82B2E998`) and `stats/player` (`sub_82B317D0`) |
 
 Dev stages, read by `tools/codegen/gmc32_sites.py` at generation time (so they need a re-run of `gmc32_gen.py` and a rebuild):

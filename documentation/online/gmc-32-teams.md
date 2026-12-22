@@ -62,8 +62,14 @@ Found by reading the code (2026-12-21; compiled, not yet run in the game):
   A row past the count is not written (0x82BED0A0).
 - Stage FLAGS: per-team flags cleared for 30 teams (0x82B77488, 0x82B58AC0, 0x82B600C8); each has room for 32.
 - Stage TRACK: a career's per-team bytes (0x30000 + 9744, 11073, 11103, 11133 and 11329 of the block at tracker +4) are
-  30 long, packed and saved with the career. Teams 30 and 31 wrote into the field after them; their bytes are not
-  stored now. The user's own results still count, but a career keeps no interest or playoff record for those two clubs.
+  30 long, packed and saved with the career (best playoff round, a club's interest, best level, level, cups). Teams 30
+  and 31 wrote into the field after them. Their bytes are now in the saved block's unused end, at 0x30000 + 11400 (the
+  last field used ends at +11398, the block at +11416): u16 0x3332, then two bytes for each array
+  (`nhl_bagm32_track` in `offline/franchise/bagm32.cpp`), and every reader, writer and loop counts 32. A new career
+  resets them (0x82B9DEE8); one saved before has no 0x3332 and gets the two clubs on first use: no round or cup, level 2
+  with the middle of its range as the interest, his own club -1 (`[bagm32] career: Seattle's and Vegas's bytes set`).
+  The tracker object is larger (9,416 bytes, 0x82B8D6EC) for the two lists that hold a row a club. The career's four lists
+  of clubs by standing (+9774, +9804, +11176, +11296) still hold 30. Read from the code, not yet played.
 - Stage `replies` (every league size): the buffers for `player/<id>/info` (0x82B2E998: 5,120 to 16,384 bytes; a goalie
   is up to 5,136) and `stats/player` (0x82B317D0: 350 to 512 bytes a player; a record is about 360). A reply longer
   than its buffer is an error after three tries. Both are heap blocks for the one request, and the same helper

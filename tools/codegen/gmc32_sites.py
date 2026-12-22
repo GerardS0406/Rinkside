@@ -589,27 +589,81 @@ STAGE_FLAGS = [
 STAGES["FLAGS"] = STAGE_FLAGS
 
 
-# --- Stage TRACK: a career's per-team bytes (*(tracker + 4) + 0x30000 + 9744, 11073, 11103, 11133, 11329) are 30 long
-# and packed against other saved fields: Seattle (30) and Vegas (31) wrote into the next one. The block is saved with
-# the career and has no room, so their bytes are not stored (the user's own results still count).
-def _track(addr, asm, value, base, at, team):
-    return replace(addr, asm, f"if (!nhl_gmc32 || {team} < 30) REX_STORE_U8(ctx.{base}.u32 + ctx.{at}.u32, ctx.{value}.u8);",
-                   "career tracker: 30 teams' bytes")
+# --- Stage TRACK: a career's per-team bytes (*(tracker + 4) + 0x30000 + 9744 best playoff round, 11073 interest,
+# 11103 best interest level, 11133 interest level, 11329 cups) are 30 long and packed against other saved fields.
+# Seattle's (30) and Vegas's (31) are in the saved block's unused tail: nhl_bagm32_track (offline/franchise/bagm32.cpp)
+# gives a byte's address. Two lists in the tracker itself (not saved) are too short for 32 as well: the teams by cups
+# (30 bytes at +8234) and by interest (34 words at +8828: 29 teams and 5 headers). They move behind the object,
+# which gets 192 bytes more: cups at +9224, interest at +9256 (40 words).
+_TRACK_WHY = "career tracker: 32 teams' bytes"
 
 
+def _track_store(addr, asm, value, field, team, block):
+    return replace(addr, asm, f"if (const uint32_t at = nhl_bagm32_track(base, {block}, {field}, {team}, 1)) "
+                              f"REX_STORE_U8(at, ctx.{value}.u8);", _TRACK_WHY)
+
+
+def _track_load(addr, asm, to, field, team, block):
+    return replace(addr, asm, f"ctx.{to}.u64 = REX_LOAD_U8(nhl_bagm32_track(base, {block}, {field}, {team}, 0));", _TRACK_WHY)
+
+
+_TRACKED = "REX_LOAD_U32(ctx.r31.u32 + 4)"  # the tracker in r31
 STAGE_TRACK = [
-    _track(0x82B9D968, "stbx r28,r11,r10", "r28", "r11", "r10", "ctx.r4.u32"),
+    imm(0x82B8D6EC, "li r3,9224", 9224, 9224 + 192, "career tracker: room for the two lists of 32 teams"),
+    before(0x82B9DF20, "lwz r10,4(r31)", f"if (nhl_gmc32) nhl_bagm32_track_reset(base, {_TRACKED});", _TRACK_WHY),
+    # the best playoff round and the cups
+    _track_store(0x82B9D968, "stbx r28,r11,r10", "r28", 9744, "ctx.r4.u32", _TRACKED),
     replace(0x82B9DA84, "ble cr6,0x82b9daa4",
-            "if (!ctx.cr6.gt || (nhl_gmc32 && ctx.r26.u32 >= 30)) goto loc_82B9DAA4;", "career tracker: 30 teams' bytes"),
-    _track(0x82B82C9C, "stbx r9,r11,r10", "r9", "r11", "r10", "ctx.r4.u32"),
-    _track(0x82B97BD0, "stbx r3,r11,r29", "r3", "r11", "r29", "ctx.r30.u32"),
-    _track(0x82B97BDC, "stbx r26,r11,r28", "r26", "r11", "r28", "ctx.r30.u32"),
+            "if (!ctx.cr6.gt || (nhl_gmc32 && ctx.r26.u32 >= 32)) goto loc_82B9DAA4;", "career tracker: no byte for a farm club"),
+    after(0x82B9DA94, "addi r10,r10,11329", f"ctx.r10.u64 = nhl_bagm32_track(base, {_TRACKED}, 11329, ctx.r26.u32, 0);", _TRACK_WHY),
+    _track_store(0x82B82C9C, "stbx r9,r11,r10", "r9", 9744, "ctx.r4.u32", "REX_LOAD_U32(ctx.r3.u32 + 4)"),
+    # the teams by cups
+    count(0x82B8497C, "li r9,30", 30, 32, _TRACK_WHY),
+    _track_load(0x82B849A4, "lbzx r9,r9,r29", "r9", 11329, "ctx.r11.u32 - 1", "ctx.r8.u32"),
+    count(0x82B849B0, "addi r30,r31,8234", 8234, 9224, "career tracker: the longer list"),
+    count(0x82B849B4, "li r6,30", 30, 32, _TRACK_WHY),
+    _track_load(0x82B849D8, "lbzx r11,r11,r29", "r11", 11329, "ctx.r11.u32 - ctx.r10.u32", "ctx.r10.u32"),
+    count(0x82B849E8, "cmpwi cr6,r3,30", 30, 32, _TRACK_WHY),
+    count(0x82B84A18, "lbz r30,8234(r11)", 8234, 9224, "career tracker: the longer list"),
+    _track_load(0x82B84A48, "lbzx r5,r11,r10", "r5", 11329, "ctx.r30.u32", _TRACKED),
+    # a new career's interest
+    after(0x82B81E84, "addi r11,r11,-1", "if (nhl_gmc32 && ctx.r4.u32 >= 30) goto loc_82B81EC0;",
+          "career tracker: the related clubs' table has 30 rows"),
+    _track_store(0x82B82D04, "stbx r25,r11,r27", "r25", 11133, "ctx.r30.u32", _TRACKED),
+    _track_store(0x82B82D10, "stbx r25,r11,r28", "r25", 11103, "ctx.r30.u32", _TRACKED),
+    _track_store(0x82B82D1C, "stbx r25,r11,r29", "r25", 11073, "ctx.r30.u32", _TRACKED),
+    _track_store(0x82B82D50, "stbx r10,r11,r29", "r10", 11073, "ctx.r26.u32", _TRACKED),
+    _track_store(0x82B82D5C, "stbx r9,r11,r28", "r9", 11103, "ctx.r26.u32", _TRACKED),
+    _track_store(0x82B82D68, "stbx r9,r11,r27", "r9", 11133, "ctx.r26.u32", _TRACKED),
+    count(0x82B82D70, "cmpwi cr6,r26,30", 30, 32, _TRACK_WHY),
+    # the interest's readers
+    count(0x82B843E0, "li r11,30", 30, 32, _TRACK_WHY),
+    _track_load(0x82B8440C, "lbzx r6,r11,r9", "r6", 11133, "ctx.r10.u32", "ctx.r8.u32"),
+    _track_load(0x82B84424, "lbzx r11,r11,r6", "r11", 11103, "ctx.r10.u32", "ctx.r8.u32"),
+    _track_load(0x82B84438, "lbzx r11,r11,r9", "r11", 11133, "ctx.r10.u32", "ctx.r8.u32"),
+    _track_load(0x82B84468, "lbzx r11,r11,r10", "r11", 11133, "ctx.r4.u32", "REX_LOAD_U32(ctx.r3.u32 + 4)"),
+    # the teams by interest
+    count(0x82B8A990, "addi r11,r31,2207", 2207, 2314, "career tracker: the longer list"),
+    count(0x82B8A99C, "addi r11,r31,2206", 2206, 2313, "career tracker: the longer list"),
+    count(0x82B8A9A0, "li r10,30", 30, 32, _TRACK_WHY),
+    _track_load(0x82B8A9C8, "lbzx r10,r10,r8", "r10", 11133, "ctx.r11.u32", "REX_LOAD_U32(ctx.r30.u32 + 4)"),
+    count(0x82B8AA5C, "addi r11,r30,2207", 2207, 2314, "career tracker: the longer list"),
+    count(0x82B8AA78, "addi r10,r11,2207", 2207, 2314, "career tracker: the longer list"),
+    count(0x82B8AB10, "addi r11,r30,2207", 2207, 2314, "career tracker: the longer list"),
+    _track_load(0x82B8AB80, "lbzx r11,r11,r10", "r11", 11073, "ctx.r30.u32", _TRACKED),
+    # an event changes a club's interest
+    _track_load(0x82B97B88, "lbzx r11,r11,r28", "r11", 11073, "ctx.r30.u32", _TRACKED),
+    _track_load(0x82B97BB4, "lbzx r11,r11,r29", "r11", 11133, "ctx.r30.u32", _TRACKED),
+    _track_store(0x82B97BD0, "stbx r3,r11,r29", "r3", 11133, "ctx.r30.u32", _TRACKED),
+    _track_store(0x82B97BDC, "stbx r26,r11,r28", "r26", 11073, "ctx.r30.u32", _TRACKED),
     replace(0x82B97BE0, "beq cr6,0x82b97cc0",
-            "if (ctx.cr6.eq || (nhl_gmc32 && ctx.r30.u32 >= 30)) goto loc_82B97CC0;",
-            "career tracker: no byte to compare with, so no change of interest to report"),
-    _track(0x82B91B80, "stbx r3,r11,r9", "r3", "r11", "r9", "ctx.r30.u32"),
-    _track(0x82B91B90, "stbx r10,r11,r7", "r10", "r11", "r7", "ctx.r30.u32"),
-    _track(0x82B91BA0, "stbx r10,r11,r9", "r10", "r11", "r9", "ctx.r30.u32"),
+            "if (ctx.cr6.eq || (nhl_gmc32 && ctx.r30.u32 >= 32)) goto loc_82B97CC0;",
+            "career tracker: a farm club has no byte to compare with, so no change of interest to report"),
+    _track_load(0x82B97BF4, "lbzx r11,r11,r10", "r11", 11103, "ctx.r30.u32", _TRACKED),
+    # the player changes clubs
+    _track_store(0x82B91B80, "stbx r3,r11,r9", "r3", 11073, "ctx.r30.u32", _TRACKED),
+    _track_store(0x82B91B90, "stbx r10,r11,r7", "r10", 11103, "ctx.r30.u32", _TRACKED),
+    _track_store(0x82B91BA0, "stbx r10,r11,r9", "r10", 11133, "ctx.r30.u32", _TRACKED),
 ]
 STAGES["TRACK"] = STAGE_TRACK
 
