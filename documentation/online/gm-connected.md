@@ -752,6 +752,19 @@ Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING
 | `nhl_gmc32_roster(ready)` | `shared/filesystem/loose_tree_device.cpp`: `_mods/db/teams32.txt` exists (`tools/content/bagm32_roster.py`) |
 | `nhl_gmc32_room(table, rows)` | roster rooms (`sub_82A07E58`): the two calendars get 1,345 rows with the 32-team roster |
 | `nhl_gmc32_setup(function, lr)` | logs a league set-up (`sub_82B28FB0`, `sub_82B3DFC8`) |
+In the game, joining a league: LT/RT shows dashes and the team's panel loads 500 ms after the last scroll
+(`online/client/gm-connected/gmc_team_select.cpp`). The load is several requests (players, `member/list`,
+`settings/info`) on the frontend's thread, so it waits for the scrolling to stop; pressing A while the panel shows
+dashes loads it at once, and the next A asks to join. How the game does it: the action handler `sub_831AAEA8` (view
+`+112` timer handler, `+117` load pending, `+128` index in the team list, `+132` league id) starts a 200 ms timer
+(`0x831AAFB4`) in the league menus' list (`sub_82BEB4C0`), and its callback `sub_831A4FF0` requests the team from
+`sub_831FA510`. The list is counted down (`sub_82BEA798`) by a stopwatch the frontend update restarts earlier in the
+same frame (`0x8299B514`, read at `0x8299B624`), which reads 0 ms in most frames on a fast PC, so the 200 ms took 10 to
+16 s. The hook gives this screen's timer a deadline on the real clock and logs `[gmc] team select: loading team ...`.
+Four other league screens use the same list and still have the game's slow count: `sub_831A4D88`, `sub_831A6500` and
+`sub_831AC2D0` (100 ms), `sub_831AA6B0` (150 ms). A new league's Team Select (`+132` = 0) uses no timer. A load that
+fails leaves the dashes, and A does nothing until the next LT/RT, as in the game.
+
 | `sub_82B1B9D8` hook | a saved league's NHL team count (its state 20): 30 switches the mode off (leagues made before), 32 on |
 | `nhl_gmc32_probe(function)` | dev: the first call of each probed function is logged |
 | `nhl_gmc32_note(what, a, b)` | dev: log a note |
