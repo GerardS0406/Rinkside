@@ -165,7 +165,7 @@ sample,trigger,subject,cuts
 2265,PUCK_PICKUP,AI_player_ID,her_own:395:538
 2266,PUCK_PICKUP,AI_player_ID,her_own:620:766
 2269,PUCK_PICKUP,AI_player_ID,her_own_low:931:1057
-2273,PUCK_PICKUP,AI_player_ID,her_own:676:851
+2273,PUCK_PICKUP,AI_player_ID,her_own_end:674:884
 2274,PUCK_PICKUP,AI_player_ID,her:543:806
 2323,PUCK_PICKUP,AI_player_ID,sh:0:17
 2324,PUCK_PICKUP,AI_player_ID,sh:0:17

@@ -70,7 +70,9 @@ timeline. For play-by-play, `sh` replaces the onset of “he” or a contraction
 for a sentence ending. For “her own”, the `her_own`, `her_own_fast`, `her_own_low` and
 `her_own_soft` variants use a softer “h” and an unstressed vowel from the same speaker. Cut just
 after the preceding consonant and at the start of “own”. The packer blends 18 ms into the first
-join and 32–36 ms into the second. Sample 2273 is a pickup example.
+join and 32–36 ms into the second. Pickup 2273 uses `her_own_end` instead. It keeps the recorded
+transition from the “r” into “own” from sample 1048 and fades back during the vowel. The edited
+clip has the same frame count as the original.
 
 The save replay analyst has separate `replay_sh`, `replay_her` and
 `replay_her_end` sounds. Listen to the joins in context. For a studio take,

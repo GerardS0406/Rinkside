@@ -30,14 +30,17 @@ SOUNDS = {
     "replay_her_end": (56931, 3467, 3690, 92),
 }
 
-# In "her own", the r runs into a vowel. Join a soft h from "hurt" to
-# the unstressed endings of "together on" (2904) or "blocker on" (149).
-# Each entry gives the h start, vowel cut (as above), and fade into "own".
+# In "her own", the r runs into a vowel. Each entry gives two cuts
+# (as above), their overlap, and the fade back into the original line.
+# The first cut is from "hurt". The second carries the r into a vowel.
 HER_OWN = {
-    "her_own":      (1134, (2904, 1291, 1456, 72), 32),
-    "her_own_fast": (1142, (2904, 1312, 1418, 66), 36),
-    "her_own_low":  (1142, (149, 589, 704, 85), 36),
-    "her_own_soft": (1142, (149, 595, 701, 68), 36),
+    # The stressed "own" in pickup 2273 matches "your own end" in 1048.
+    "her_own_end":  ((16648, 1141, 1249, 71), (1048, 2416, 2596, 122), 24, 36),
+    # Unstressed endings of "together on" (2904) and "blocker on" (149).
+    "her_own":      ((16648, 1134, 1178, 100), (2904, 1291, 1456, 72), 13, 32),
+    "her_own_fast": ((16648, 1142, 1186, 100), (2904, 1312, 1418, 66), 13, 36),
+    "her_own_low":  ((16648, 1142, 1186, 100), (149, 589, 704, 85), 13, 36),
+    "her_own_soft": ((16648, 1142, 1186, 100), (149, 595, 701, 68), 13, 36),
 }
 
 
@@ -135,12 +138,11 @@ def prepare_sounds(src, offsets, decoder, folder):
         return array.array("h", (round(x * gain / 100) for x in segment))
 
     sounds = {name: cut(*spec) for name, spec in SOUNDS.items()}
-    overlap = frame(13)
-    for name, (start, vowel, _) in HER_OWN.items():
-        h = cut(16648, start, start + 44, 100)
-        er = cut(*vowel)
-        join = crossfade(h[-overlap:], er[:overlap], smooth=True)
-        sounds[name] = h[:-overlap] + join + er[overlap:]
+    for name, (onset, vowel, overlap_ms, _) in HER_OWN.items():
+        first, second = cut(*onset), cut(*vowel)
+        overlap = frame(overlap_ms)
+        join = crossfade(first[-overlap:], second[:overlap], smooth=True)
+        sounds[name] = first[:-overlap] + join + second[overlap:]
     return sounds
 
 
@@ -157,7 +159,7 @@ def splice(pcm, cuts, sounds):
         linked = sound in HER_OWN
         fade = 10 if sound.endswith("sh") else 16
         left = min(a, frame(18 if linked else fade))
-        right = min(len(pcm)-b, frame(HER_OWN[sound][2] if linked else fade))
+        right = min(len(pcm)-b, frame(HER_OWN[sound][3] if linked else fade))
         audio[:left] = crossfade(pcm[a-left:a], audio[:left], linked)
         if right:
             audio[-right:] = crossfade(audio[-right:], pcm[b:b+right], linked)
