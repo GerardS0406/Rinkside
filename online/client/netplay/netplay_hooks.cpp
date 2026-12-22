@@ -25,6 +25,10 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/input/input.h>
+#ifdef __APPLE__
+#include "online/client/netplay/netplay.h"
+#include "shared/app/macos/netplay_imports.inc"
+#else
 #include <rex/input/input_system.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
@@ -163,6 +167,7 @@ u32 NhlXamInputGetKeystrokeEx(mapped_u32 user_index_ptr, u32 flags,
   return X_ERROR_EMPTY;
 }
 
+#endif
 // Desync diagnostics: calls into the guest's main RNG generator, per
 // (state pointer, return address). Diffing two peers' dumps shows which call
 // sites draw a different number of numbers.
@@ -234,7 +239,9 @@ void ScoreProbeOnFrame();  // online/client/diagnostics/score_probe.cpp
 // input thread's calls are dropped and the VdSwap hook runs exactly one update
 // per frame instead, at the frame boundary.
 REX_HOOK_RAW(sub_828972A8) {
+#ifndef __APPLE__
   nhl::ThreadProbeMark(ctx, "InputManagerUpdate");
+#endif
   if (nhl::netplay::Active() && !nhl::netplay::OnFrameThread()) {
     uint32_t prev = g_input_manager.exchange(ctx.r3.u32, std::memory_order_relaxed);
     if (prev != ctx.r3.u32) {
@@ -249,11 +256,15 @@ REX_HOOK_RAW(sub_828972A8) {
 // Frame boundary: advance the lockstep frame, run the frame's one input-manager
 // update with the new synced pads, then the SDK swap.
 REX_HOOK_RAW(__imp__VdSwap) {
+#ifndef __APPLE__
   nhl::ThreadProbeMark(ctx, "VdSwap");
   nhl::ThreadProbeOnFrame();
+#endif
   nhl::netplay::OnFrame();
+#ifndef __APPLE__
   nhl::ScoreProbeOnFrame();
   nhl::probe::OnPresent();
+#endif
   if (nhl::netplay::Active()) {
     if (uint32_t mgr = g_input_manager.load(std::memory_order_relaxed)) {
       rex::CallFrame frame(ctx);
@@ -262,7 +273,15 @@ REX_HOOK_RAW(__imp__VdSwap) {
       __imp__sub_828972A8(frame.ctx, base);
     }
   }
+#ifdef __APPLE__
+  static auto swap = KernelImport("__imp__VdSwap");
+  swap(ctx, base);
+  nhl::netplay::swaps.fetch_add(1, std::memory_order_relaxed);
+}
+#else
   rex::ppc::HostToGuestFunction<&rex::kernel::xboxkrnl::VdSwap_entry>(ctx, base);
 }
 REX_HOOK(__imp__XamInputGetCapabilities, NhlXamInputGetCapabilities);
 REX_HOOK(__imp__XamInputGetKeystrokeEx, NhlXamInputGetKeystrokeEx);
+
+#endif

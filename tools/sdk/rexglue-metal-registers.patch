@@ -1,0 +1,81 @@
+diff --git a/src/gpu/xenos/metal/metal_command_processor.mm b/src/gpu/xenos/metal/metal_command_processor.mm
+--- a/src/gpu/xenos/metal/metal_command_processor.mm
++++ b/src/gpu/xenos/metal/metal_command_processor.mm
+@@ -2357,8 +2357,47 @@
+   return frame_command_buffer_;
+ }
+
++// Draw-state registers have no side effects in CommandProcessor::WriteRegister.
++// Derive contiguous runs from the same table as GetRegisterInfo so gaps
++// still reach the normal warning path. All scratch, coherency and LUT
++// registers are below this range. Shader and fetch constants are above it.
++namespace {
++constexpr uint32_t kDrawFirst = 0x2000;
++constexpr uint32_t kDrawEnd = 0x4000;
++constexpr auto kDrawRuns = [] {
++  std::array<uint16_t, kDrawEnd - kDrawFirst> runs{};
++  auto mark = [&](uint32_t reg) {
++    if (reg >= kDrawFirst && reg < kDrawEnd) {
++      runs[reg - kDrawFirst] = 1;
++    }
++  };
++#define REXGPU_REGISTER(index, type, name) mark(index);
++#include <rex/xenos/register_table.inc>
++#undef REXGPU_REGISTER
++  for (size_t i = runs.size() - 1; i > 0; --i) {
++    if (runs[i - 1]) {
++      runs[i - 1] += runs[i];
++    }
++  }
++  return runs;
++}();
++
++inline bool IsDrawRun(uint32_t first, uint32_t count) {
++  const uint32_t offset = first - kDrawFirst;
++  return offset < kDrawRuns.size() && count <= kDrawRuns[offset];
++}
++}  // namespace
++
+ void MetalCommandProcessor::WriteRegistersFromMem(uint32_t start, uint32_t* words,
+                                                    uint32_t count) {
++  if (count && IsDrawRun(start, count)) {
++    // Preserve the order and volatile semantics of the original stores.
++    volatile uint32_t* dest = register_file_->values + start;
++    for (uint32_t i = 0; i < count; ++i) {
++      dest[i] = rex::memory::load<rex::be_u32>(words + i);
++    }
++    return;
++  }
+   // Metal packs float constants from the register file at draw time. Unlike
+   // fetch constants these have no side effects or cached dirty bits.
+   constexpr uint32_t first = std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X);
+@@ -2409,6 +2448,10 @@
+        index < kFetchEnd) ||
+       (index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_BOOL_000_031) &&
+        index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_LOOP_31))) {
++    const_cast<volatile uint32_t&>(register_file_->values[index]) = value;
++    return;
++  }
++  if (IsDrawRun(index, 1)) {
+     const_cast<volatile uint32_t&>(register_file_->values[index]) = value;
+     return;
+   }
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -685,6 +685,15 @@
+
+   u32 base_index = (packet & 0x7FFF);
+   u32 write_one_reg = (packet >> 15) & 0x1;
++  // Use the same split-at-wrap reader as SET_CONSTANT for sequential
++  // draw and fetch packets. The backend still validates the full range
++  // and handles dirty texture slots. Never coalesce repeated FIFO writes.
++  if (!write_one_reg && count >= 2 &&
++      ((base_index >= 0x2000 && base_index + count <= 0x4000) ||
++       (base_index >= 0x4800 && base_index + count <= 0x48C0))) {
++    WriteRegisterRangeFromRing(reader, base_index, count);
++    return true;
++  }
+   // Type 0 can carry the same contiguous shader constants as SET_CONSTANT.
+   // Keep FIFO writes and mixed register ranges on the per-word path.
+   if (!write_one_reg && count >= 4 &&

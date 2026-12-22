@@ -24,9 +24,17 @@
 #include <string>
 
 #include <rex/logging.h>
+#ifdef __APPLE__
+#include <rex/hook.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/thread_state.h>
+#include "online/client/network/online.h"
+#else
 #include <rex/system/kernel_state.h>
+#endif
 
 #include "online/client/social/chat.h"
+#include "online/client/network/game_registry.h"
 #include "online/client/match/forfeit.h"
 #include "online/client/match/vote_kick.h"
 #ifdef NHL_HAVE_VULKAN_BACKEND
@@ -42,8 +50,10 @@ REX_EXTERN(__imp__sub_82E972E8);
 REX_EXTERN(__imp__sub_82520218);
 
 namespace {
-constexpr uint32_t kPumpCaller = 0x83145B50;
-constexpr uint32_t kHub = 0x83BFA1BC;
+using nhl::registry::CurrentGame;
+using nhl::registry::kHub;
+using nhl::registry::kPumpCaller;
+using nhl::registry::VirtualCall;
 constexpr uint32_t kChatType = 0x67636874;  // 'gcht'
 constexpr uint32_t kTextAttribute = 0xFF02;
 constexpr uint32_t kMessagingService = 0x6D736767;  // 'msgg'
@@ -69,7 +79,13 @@ struct Scratch {
 const Scratch &SendScratch(uint8_t *base) {
   static const Scratch scratch = [base] {
     Scratch s;
+#ifdef __APPLE__
+    auto* thread = rex::kernel::ThreadState::Get();
+    if (!thread) return s;
+    const uint32_t block = thread->GetAddressSpace()->SystemHeapAlloc(0x80 + 0x400);
+#else
     const uint32_t block = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x80 + 0x400);
+#endif
     if (!block) return s;
     s.listener = block;
     const uint32_t vtable = block + 0x10;
@@ -81,44 +97,6 @@ const Scratch &SendScratch(uint8_t *base) {
     return s;
   }();
   return scratch;
-}
-
-// r3 = vcall(object, offset, r4..r7).
-uint32_t VirtualCall(PPCContext &ctx, uint8_t *base, uint32_t object, uint32_t offset, uint64_t r4 = 0,
-                     uint64_t r5 = 0, uint64_t r6 = 0, uint64_t r7 = 0) {
-  if (!object || !REX_LOAD_U32(object)) return 0;
-  const uint32_t fn = REX_LOAD_U32(REX_LOAD_U32(object) + offset);
-  if (!fn) return 0;
-  PPCContext c = ctx;
-  c.r3.u64 = object;
-  c.r4.u64 = r4;
-  c.r5.u64 = r5;
-  c.r6.u64 = r6;
-  c.r7.u64 = r7;
-  {
-    PPCContext &ctx = c;  // REX_CALL_INDIRECT_FUNC calls with `ctx`
-    REX_CALL_INDIRECT_FUNC(fn);
-  }
-  return c.r3.u32;
-}
-
-// The Blaze game this console is in, 0 when there is none: the first game in
-// the SDK GameManager's registry (gm = u32[vcall(hub, 192) + 1400]; 16-byte
-// entries {u64 id, game*} from u32[gm + 452] to u32[gm + 456]). It lasts from
-// the lobby until the game is left; the game-setup service the lobby UI uses
-// (vcall(hub, 88)) is gone once the match is being played.
-uint32_t CurrentGame(PPCContext &ctx, uint8_t *base, uint64_t *id = nullptr) {
-  const uint32_t sdk = VirtualCall(ctx, base, REX_LOAD_U32(kHub), 192);
-  const uint32_t manager = sdk ? REX_LOAD_U32(sdk + 1400) : 0;
-  if (!manager) return 0;
-  const uint32_t first = REX_LOAD_U32(manager + 452), end = REX_LOAD_U32(manager + 456);
-  if (!first || end < first || end - first > 16 * 64) return 0;
-  for (uint32_t entry = first; entry < end; entry += 16)
-    if (const uint32_t game = REX_LOAD_U32(entry + 8)) {
-      if (id) *id = REX_LOAD_U64(entry);
-      return game;
-    }
-  return 0;
 }
 
 // What sub_82E8E5E0 does, with the game from the registry instead of its
@@ -172,10 +150,17 @@ void Send(PPCContext &ctx, uint8_t *base, uint32_t game, const std::string &text
 }  // namespace
 
 // Network pump: refresh the session state and send queued lines.
+#ifdef __APPLE__
+REX_HOOK_RAW(sub_82E972E8) {
+#else
 extern "C" REX_FUNC(sub_82E972E8) {
+#endif
   const uint32_t lr = uint32_t(ctx.lr);
   __imp__sub_82E972E8(ctx, base);
   if (lr != kPumpCaller) return;
+#ifdef __APPLE__
+  if (!nhl::online::Enabled()) return;
+#endif
   uint64_t game_id = 0;
   const uint32_t game = CurrentGame(ctx, base, &game_id);
   const bool connected = game != 0;
@@ -189,9 +174,11 @@ extern "C" REX_FUNC(sub_82E972E8) {
                 game, game_id);
     was_connected = connected;
   }
-#ifdef NHL_HAVE_VULKAN_BACKEND
+#if defined(NHL_HAVE_VULKAN_BACKEND) || defined(__APPLE__)
   nhl::online::SetInGame(connected);  // friend games (online/client/network/online.h)
   nhl::online::UpdateMatchRules(ctx, base, game);  // EASHL: no game misconducts
+#endif
+#ifdef NHL_HAVE_VULKAN_BACKEND
   if (auto format = nhl::online::FormatMessage(connected ? game_id : 0); !format.empty())
     Send(ctx, base, game, format, 0x72666D74); // 'rfmt' private server control
   nhl::vote_kick::SetGame(connected, nhl::online::OnlineTeamPlay());
@@ -209,6 +196,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
     if (!line) break;
     Send(ctx, base, game, *line);
   }
+#ifndef __APPLE__
   for (int i = 0; i < 2; ++i) {
     auto line = nhl::vote_kick::TakeOutgoing();
     if (!line) break;
@@ -219,6 +207,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
     if (!line) break;
     Send(ctx, base, game, *line, nhl::forfeit::kType);
   }
+#endif
 }
 
 // The SDK messaging component's NotifyMessage dispatch, r4 = the decoded
@@ -227,13 +216,18 @@ extern "C" REX_FUNC(sub_82E972E8) {
 //   payload = u32[m + 160]: TYPE u32 at +52; ATTR map at u32[payload + 100],
 //   a sorted array of 16-byte {u32 key, char* value} from u32[map + 4] to
 //   u32[map + 8]; NAME char* at u32[m + 32].
+#ifdef __APPLE__
+REX_HOOK_RAW(sub_82520218) {
+#else
 extern "C" REX_FUNC(sub_82520218) {
+#endif
   const uint32_t message = ctx.r4.u32;
   // Vote kick and forfeit lines from the server (online/client/match/vote_kick.h, online/client/match/forfeit.h): no listener of the
   // game's knows the types.
   if (const uint32_t payload = message ? REX_LOAD_U32(message + 160) : 0;
       payload && (REX_LOAD_U32(payload + 52) == nhl::vote_kick::kType || REX_LOAD_U32(payload + 52) == nhl::forfeit::kType)) {
     const uint32_t type = REX_LOAD_U32(payload + 52);
+#ifndef __APPLE__
     if (const uint32_t map = REX_LOAD_U32(payload + 100)) {
       const uint32_t first = REX_LOAD_U32(map + 4), end = REX_LOAD_U32(map + 8);
       for (uint32_t entry = first; first && entry < end && entry - first < 16 * 32; entry += 16)
@@ -244,6 +238,7 @@ extern "C" REX_FUNC(sub_82520218) {
           break;
         }
     }
+#endif
     REX_STORE_U32(payload + 52, 0);
     __imp__sub_82520218(ctx, base);
     REX_STORE_U32(payload + 52, type);

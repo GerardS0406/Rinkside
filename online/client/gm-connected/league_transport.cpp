@@ -1,4 +1,6 @@
 #include "online/client/network/live_imports.h"
+#include <atomic>
+#include <fmt/format.h>
 #include <mutex>
 #include <unordered_set>
 #include <cstdlib>
@@ -49,7 +51,7 @@ std::string LeagueHeaders() {
 }
 
 // send(caller, s, buf, len, flags)
-REX_HOOK_RAW(__imp__NetDll_send) {
+NHL_SERVICE_HOOK(__imp__NetDll_send) {
   NHL_SDK(NetDll_send);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   const uint32_t sock = ctx.r4.u32, buf = ctx.r5.u32, len = ctx.r6.u32;
@@ -85,7 +87,11 @@ REX_HOOK_RAW(__imp__NetDll_send) {
     const int32_t sent = int32_t(ctx.r3.u32);
     if (sent >= int32_t(len + extra)) ctx.r3.u64 = len;
     else if (sent > 0) ctx.r3.u64 = uint32_t(std::max<int32_t>(0, sent - int32_t(extra)));
+#ifdef __APPLE__
+    (void)REX_GUEST_MEMORY()->Free(copy);
+#else
     REX_KERNEL_MEMORY()->SystemHeapFree(copy);
+#endif
     if (Cfg().trace) REXLOG_INFO("[online] league request: {} bytes, +{} header bytes, sent {}", len, extra, sent);
   }
   if (league && nhl::gmc::advancing && ctx.r3.s32 >= 1024) ++nhl::gmc::leagueTransfers;
@@ -97,10 +103,6 @@ void NoteLeagueRead(uint32_t socket) {
   if (!nhl::gmc::kFastAdvance) return;
   std::lock_guard lock(g_league_mutex);
   if (g_league_sockets.count(socket)) ++nhl::gmc::leagueTransfers;
-}
-
-bool IsLoopbackOrAny(uint32_t net) {
-  return net == 0 || (ntohl(net) >> 24) == 127;
 }
 }  // namespace nhl::online::detail
 
@@ -124,7 +126,7 @@ uint32_t LeagueTarget(const uint8_t* sa) {
 
 // sendto/connect: also log the destination (guest sockaddr_in: be16 family,
 // be16 port, in_addr).
-REX_HOOK_RAW(__imp__NetDll_connect) {
+NHL_SERVICE_HOOK(__imp__NetDll_connect) {
   NHL_SDK(NetDll_connect);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
   uint32_t moved_from = 0;

@@ -105,7 +105,7 @@ extern "C" REX_FUNC(sub_8320E8C0) {
     if (player < 0) continue;
     ++players;
     const uint32_t r = record(player);
-    values += fmt::format(" {}:{:02x}/{:08x}/{}", i, REX_LOAD_U8(r), REX_LOAD_U32(r + 4), REX_LOAD_U32(r + 8));
+    values += fmt::format(" {}:{:02x}/{:08x}/{}", i, uint32_t(REX_LOAD_U8(r)), REX_LOAD_U32(r + 4), REX_LOAD_U32(r + 8));
     if (same(player, local)) {
       ++agree;
     } else {
@@ -119,7 +119,7 @@ extern "C" REX_FUNC(sub_8320E8C0) {
     // Two players: the game's check stands (it counts a desync and everyone rewinds).
     if (index != (last_index + 1) % kRecords)
       REXLOG_WARN("[sync-check] record {} (tag {}, game time {}): the other copy is out of step, "
-                  "the game rewinds (players tag/state/time:{}; {})", index, REX_LOAD_U8(record(local)),
+                  "the game rewinds (players tag/state/time:{}; {})", index, uint32_t(REX_LOAD_U8(record(local))),
                   REX_LOAD_U32(record(local) + 8), values, Where());
     last_index = index;
     return;
@@ -128,7 +128,7 @@ extern "C" REX_FUNC(sub_8320E8C0) {
     REXLOG_WARN("[sync-vote] record {} (tag {}): this copy (slot {}) agrees with {}/{} players, "
                 "slot(s) {} differ: no rewind (the relay drops whoever is out of step) "
                 "(players tag/state/time:{}; {})",
-                index, REX_LOAD_U8(record(local)), local_slot, agree, players, odd, values, Where());
+                index, uint32_t(REX_LOAD_U8(record(local))), local_slot, agree, players, odd, values, Where());
   last_index = index;
   ctx.r3.u64 = 1;
 }

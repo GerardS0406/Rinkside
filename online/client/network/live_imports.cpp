@@ -1,10 +1,17 @@
 #include "online/client/network/live_imports.h"
 #include <atomic>
+#include <fmt/format.h>
 #include <mutex>
 #include <set>
+#ifdef __APPLE__
+#include <rex/kernel/object/event_object.h>
+#include <rex/kernel/object/object_table.h>
+#include <rex/kernel/types/io.h>
+#else
 #include <rex/system/xevent.h>
 #include <rex/kernel/xboxkrnl/threading.h>
 #include "online/client/lobby/lobby_pictures.h"
+#endif
 
 using nhl::online::detail::Cfg;
 using nhl::online::detail::TraceCall;
@@ -17,6 +24,9 @@ using nhl::guest::LoadBE32;
 namespace nhl::online::detail {
 // The SDK's own implementation of a guest import, from rexruntime's exports.
 PPCFn SdkImport(const char* name) {
+#ifdef __APPLE__
+  return KernelImport(name);
+#else
   // Dev builds link the RelWithDebInfo runtime, release builds the Release one.
   static HMODULE runtime = [] {
     HMODULE m = GetModuleHandleA("rexruntimerd.dll");
@@ -25,11 +35,31 @@ PPCFn SdkImport(const char* name) {
   auto fn = runtime ? reinterpret_cast<PPCFn>(GetProcAddress(runtime, name)) : nullptr;
   if (!fn) REXLOG_ERROR("[online] rexruntime does not export {}", name);
   return fn;
+#endif
 }
 
 void SignalEvent(uint32_t handle) {
   if (!handle) return;
+#ifdef __APPLE__
+  if (auto ev = REX_RUNTIME()->GetObjectTable().Get<rex::kernel::IGuestEvent>(handle)) ev->Set();
+#else
   if (auto ev = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XEvent>(handle)) ev->Set(0, false);
+#endif
+}
+
+void CompleteRequest(uint32_t address, uint32_t result, uint32_t error, uint32_t length) {
+#ifdef __APPLE__
+  auto span = REX_GUEST_MEMORY()->GetWritableSpan(address, sizeof(rex::kernel::XOVERLAPPED));
+  if (!span) return;
+  void* op = span->data();
+  const auto event = rex::kernel::XOverlappedGetEvent(op);
+  rex::kernel::XOverlappedSetLength(op, length);
+  rex::kernel::XOverlappedSetExtendedError(op, error);
+  rex::kernel::XOverlappedSetResult(op, result);
+  SignalEvent(event);
+#else
+  REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(address, result, error, length);
+#endif
 }
 
 // Trace helper for pass-through imports.
@@ -70,7 +100,7 @@ void ForwardWsaError(PPCContext& ctx, uint8_t* base, int host_error) {
 
 // Pass-through with trace (level 1 = always, level 2 = only with
 #define NHL_TRACE_IMPORT(fn, level)                                                         \
-  REX_HOOK_RAW(__imp__##fn) {                                                               \
+  NHL_SERVICE_HOOK(__imp__##fn) {                                                               \
     NHL_SDK(fn);                                                                            \
     const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32,                              \
                            ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};                             \
@@ -81,7 +111,7 @@ void ForwardWsaError(PPCContext& ctx, uint8_t* base, int host_error) {
 
 // NHL_TRACE_IMPORT for calls that end in host winsock (see ForwardWsaError).
 #define NHL_SOCKET_IMPORT(fn, level)                                                        \
-  REX_HOOK_RAW(__imp__##fn) {                                                               \
+  NHL_SERVICE_HOOK(__imp__##fn) {                                                               \
     NHL_SDK(fn);                                                                            \
     const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32,                              \
                            ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};                             \
@@ -105,7 +135,7 @@ NHL_SOCKET_IMPORT(NetDll_getpeername, 1)
 NHL_SOCKET_IMPORT(NetDll_select, 2)
 // recv and WSARecv also show the lobby pictures (online/client/lobby/lobby_pictures.h) which online
 // players' names this game received.
-REX_HOOK_RAW(__imp__NetDll_recv) {
+NHL_SERVICE_HOOK(__imp__NetDll_recv) {
   NHL_SDK(NetDll_recv);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   WSASetLastError(0);
@@ -114,16 +144,19 @@ REX_HOOK_RAW(__imp__NetDll_recv) {
   // (xnet, socket, buffer, length, flags)
   if (ctx.r3.s32 > 0 && uint32_t(ctx.r3.s32) <= a[3] && a[2]) {
     if (ctx.r3.u32 >= 1024 && !(a[4] & MSG_PEEK)) nhl::online::detail::NoteLeagueRead(a[1]);
+#ifndef __APPLE__
     nhl::lobby_pictures::SawNetworkData(base + a[2], ctx.r3.u32);
+#endif
   }
   if (Cfg().trace >= 2) TraceCall("NetDll_recv", a, ctx.r3.u32);
 }
-REX_HOOK_RAW(__imp__NetDll_WSARecv) {
+NHL_SERVICE_HOOK(__imp__NetDll_WSARecv) {
   NHL_SDK(NetDll_WSARecv);
   // (xnet, socket, buffers, count, bytes received, flags, overlapped, ...)
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   TraceCaller("NetDll_WSARecv", uint32_t(ctx.lr));
   CallSdk();
+#ifndef __APPLE__
   // Finished right away: the buffers ({length, address} each) hold *bytes received.
   if (ctx.r3.u32 == 0 && a[2] && a[4] && a[3] && a[3] < 64) {
     uint32_t left = REX_LOAD_U32(a[4]);
@@ -134,6 +167,7 @@ REX_HOOK_RAW(__imp__NetDll_WSARecv) {
       left -= n;
     }
   }
+#endif
   if (Cfg().trace >= 2) TraceCall("NetDll_WSARecv", a, ctx.r3.u32);
 }
 NHL_TRACE_IMPORT(NetDll_XNetDnsRelease, 1)
@@ -163,7 +197,7 @@ void TraceLiveRequest(const char* name, PPCContext& ctx, uint8_t* base, const ui
 constexpr uint32_t kStringVerify = 0x5000C;  // XLIVEBASE message
 constexpr uint32_t kArbitrationRegister = 0xB001A;  // XGI message
 
-REX_HOOK_RAW(__imp__XMsgStartIORequest) {
+NHL_SERVICE_HOOK(__imp__XMsgStartIORequest) {
   NHL_SDK(XMsgStartIORequest);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   if (Cfg().enabled && a[0] == 0xFB) OnSessionRequest(base, a[1], a[3]);
@@ -192,7 +226,7 @@ REX_HOOK_RAW(__imp__XMsgStartIORequest) {
       const uint32_t array = results + 6;
       for (int i = 0; i < 4; ++i) base[results + 2 + i] = uint8_t(array >> (24 - 8 * i));
     }
-    if (a[2]) REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(a[2], 0, 0, size);  // length: the result
+    if (a[2]) nhl::online::detail::CompleteRequest(a[2], 0, 0, size);  // length: the result
     if (Cfg().trace) REXLOG_INFO("[online] XStringVerify: {} string(s) pass", count);
     ctx.r3.u64 = a[2] ? 997 : 0;  // ERROR_IO_PENDING with an overlapped, as Live answers
     return;
@@ -202,7 +236,7 @@ REX_HOOK_RAW(__imp__XMsgStartIORequest) {
   ctx.lr = lr;
   TraceLiveRequest("XMsgStartIORequest", ctx, base, a);
 }
-REX_HOOK_RAW(__imp__XMsgStartIORequestEx) {
+NHL_SERVICE_HOOK(__imp__XMsgStartIORequestEx) {
   NHL_SDK(XMsgStartIORequestEx);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   if (Cfg().enabled && a[0] == 0xFB) OnSessionRequest(base, a[1], a[3]);
@@ -218,7 +252,7 @@ REX_HOOK_RAW(__imp__XMsgStartIORequestEx) {
 // drop, lost Blaze 8 s later and the game was torn down. XAM completes a pending
 // request with ERROR_CANCELLED (which signals its event) and has nothing to wait
 // for on a finished one.
-REX_HOOK_RAW(__imp__XMsgCancelIORequest) {
+NHL_SERVICE_HOOK(__imp__XMsgCancelIORequest) {
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   TraceCaller("XMsgCancelIORequest", uint32_t(ctx.lr));
   const uint32_t result = a[0] ? LoadBE32(base + a[0]) : 0;
@@ -227,7 +261,7 @@ REX_HOOK_RAW(__imp__XMsgCancelIORequest) {
                 a[0] ? LoadBE32(base + a[0] + 0xC) : 0);
   }
   if (result == 997) {  // ERROR_IO_PENDING
-    REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(a[0], 1223, 1223, 0);  // ERROR_CANCELLED
+    nhl::online::detail::CompleteRequest(a[0], 1223, 1223, 0);  // ERROR_CANCELLED
   }
   ctx.r3.u64 = 0;
 }

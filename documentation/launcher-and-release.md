@@ -12,6 +12,20 @@ documented elsewhere (see "Related docs").
 The C++ launcher, setup and packager were removed on 2026-12-06 (see "Removed: the C++
 launcher, setup and packager").
 
+## Apple Silicon
+
+The [Mac build](macos.md) packages this workspace’s Tauri app, Rust installer
+and native game together. See [installation and testing](../launcher/macos/README.md).
+The Mac builder reads the same disc and expands EB archives in Rust. The app
+checks the community release and synchronizes content. It skips the loose
+Windows and Linux binary updaters to preserve the local signature.
+When built with Sparkle, the Mac launcher checks a signed appcast for a
+complete replacement bundle. See [offline checks](macos.md#fork-checks).
+Ordinary local builds have no appcast or Sparkle dependency.
+See the [Mac handoff](macos-release.md) for protected inputs and the two
+opt-in switches. The main Release workflow publishes Windows even when
+both Mac switches are off.
+
 ## Where is ...
 
 | Concept or task | File and symbol |

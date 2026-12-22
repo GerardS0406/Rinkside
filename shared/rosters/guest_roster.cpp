@@ -53,7 +53,11 @@ std::string RosterVersion(PPCContext& ctx, uint8_t* base) {
 // A guest buffer of at least size bytes.
 uint32_t RosterBuffer(uint32_t size) {
   if (size > g_roster_buffer_size) {
+#ifdef __APPLE__
+    if (g_roster_buffer) (void)REX_GUEST_MEMORY()->Free(g_roster_buffer);
+#else
     if (g_roster_buffer) REX_KERNEL_MEMORY()->SystemHeapFree(g_roster_buffer);
+#endif
     g_roster_buffer = GuestAlloc(size);
     g_roster_buffer_size = g_roster_buffer ? size : 0;
   }

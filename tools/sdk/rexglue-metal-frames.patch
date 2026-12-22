@@ -1,0 +1,160 @@
+diff --git a/src/gpu/xenos/metal/metal_command_processor.mm b/src/gpu/xenos/metal/metal_command_processor.mm
+--- a/src/gpu/xenos/metal/metal_command_processor.mm
++++ b/src/gpu/xenos/metal/metal_command_processor.mm
+@@ -29,6 +29,7 @@
+ #include <dlfcn.h>
+ #include <objc/runtime.h>
+ #include <pthread.h>
++#include <pthread/qos.h>
+
+ // Public ObjC ABI for manual autorelease-pool scopes that span calls (the
+ // per-frame pool cycled at IssueSwap can't be an @autoreleasepool block).
+@@ -2362,6 +2363,25 @@
+   constexpr uint32_t last = std::to_underlying(xenos::Register::SHADER_CONSTANT_511_W);
+   if (count && start >= first && start <= last && count <= last - start + 1) {
+     rex::memory::copy_and_swap(register_file_->values + start, words, count);
++    return;
++  }
++  // Fetch registers arrive in packets. Track changed six-word slots locally
++  // instead of dispatching a virtual write and dirtying three masks per word.
++  constexpr uint32_t fetch = 0x4800u;
++  constexpr uint32_t end = fetch + 32u * 6u;
++  if (count && start >= fetch && start < end && count <= end - start) {
++    uint32_t changed = 0;
++    for (uint32_t i = 0; i < count; ++i) {
++      const uint32_t value = rex::memory::load<rex::be_u32>(words + i);
++      auto& reg = register_file_->values[start + i];
++      if (reg != value) {
++        const_cast<volatile uint32_t&>(reg) = value;
++        changed |= 1u << ((start + i - fetch) / 6u);
++      }
++    }
++    fetch_constant_dirty_mask_ |= changed;
++    fetch_plain_known_mask_ &= ~changed;
++    bind_memo_fetch_written_ |= changed;
+     return;
+   }
+   CommandProcessor::WriteRegistersFromMem(start, words, count);
+@@ -21135,6 +21155,9 @@
+ void MetalCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
+                                       uint32_t frontbuffer_width,
+                                       uint32_t frontbuffer_height) {
++  // Keep the Metal command producer on the same priority as its encoder.
++  [[maybe_unused]] thread_local const int qos =
++      pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+   // SWAP WALL TIME: how long the guest's swap spends inside our swap path. The GPU finishes a frame in about 8 ms,
+   // so if this is anywhere near the frame interval then the pacing point, not the guest or the GPU, is the limiter.
+   // SWAP WALL TIME: how long the guest's swap spends inside our swap path. The GPU finishes a frame in about 8 ms,
+@@ -22529,7 +22552,59 @@
+         (present_source_path == std::string_view("fb-snapshot") ||
+          present_source_path ==
+              std::string_view("fb-snapshot-ram-fallback-failed"));
+-    if (swizzle_source) {
++    // With matching RGBA8 targets the intermediate swizzle and blit
++    // round-trip the same bytes. Apply the 256-entry ramp directly instead.
++    static const bool fused_enabled = !std::getenv("RINKSIDE_LEGACY_PRESENT");
++    bool fused = false;
++    if (fused_enabled && swizzle_source && present_guest_swizzle == 0xA0A &&
++        source_rt.pixelFormat == MTLPixelFormatRGBA8Unorm &&
++        mailbox.pixelFormat == source_rt.pixelFormat &&
++        source_rt.width == mailbox.width && source_rt.height == mailbox.height &&
++        (source_rt.textureType == MTLTextureType2D ||
++         source_rt.textureType == MTLTextureType2DArray) &&
++        ::rex::graphics::metal::GetMetalSettings().metal_guest_gamma_ramp.Get() &&
++        !PwlGammaSelected()) {
++      const bool array = source_rt.textureType == MTLTextureType2DArray;
++      static id<MTLRenderPipelineState> pipelines[2] = {};
++      static bool tried[2] = {};
++      if (!tried[array]) {
++        tried[array] = true;
++        NSError* error = nil;
++        id<MTLLibrary> library =
++            [mailbox.device newLibraryWithSource:kMetalGammaRampShader options:nil error:&error];
++        if (library) {
++          MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
++          desc.vertexFunction = [library newFunctionWithName:@"xe_gamma_vs"];
++          desc.fragmentFunction = [library newFunctionWithName:
++              (array ? @"xe_bgr_gamma_array" : @"xe_bgr_gamma_2d")];
++          desc.colorAttachments[0].pixelFormat = mailbox.pixelFormat;
++          pipelines[array] = [mailbox.device newRenderPipelineStateWithDescriptor:desc error:&error];
++        }
++        if (!pipelines[array]) {
++          REXLOG_WARN("Metal: combined gamma pipeline unavailable, using separate passes");
++        } else {
++          REXLOG_INFO("Metal: combined RGBA8 swap and gamma correction");
++        }
++      }
++      if (pipelines[array]) {
++        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
++        pass.colorAttachments[0].texture = mailbox;
++        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
++        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
++        id<MTLRenderCommandEncoder> enc =
++            [command_buffer renderCommandEncoderWithDescriptor:pass];
++        if (enc) {
++          [enc setRenderPipelineState:pipelines[array]];
++          [enc setFragmentTexture:source_rt atIndex:0];
++          [enc setFragmentBytes:GetGammaRamp256EntryTable() length:kGammaRampTableBytes atIndex:0];
++          [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
++          [enc endEncoding];
++          ++gamma_ramp_applications_;
++          fused = true;
++        }
++      }
++    }
++    if (swizzle_source && !fused) {
+       // Render the snapshot through the guest swap swizzle into a private
+       // copy of the same format; every path below (format conversion, gamma
+       // ramp, plain blit) then consumes the copy unchanged.
+@@ -22626,7 +22701,9 @@
+         }
+       }
+     }
+-    if (source_rt && source_rt.pixelFormat != mailbox.pixelFormat) {
++    if (fused) {
++      // The mailbox is ready for the same post-processing as the other paths.
++    } else if (source_rt && source_rt.pixelFormat != mailbox.pixelFormat) {
+       // Debug visualization (XE_METAL_PRESENT_BASE of a non-BGRA8 snapshot,
+       // e.g. an R32Float depth snapshot): a blit between different formats is
+       // invalid, render grayscale (.r) into the mailbox instead.
+diff --git a/include/rex/graphics/metal/metal_gamma_ramp_shader.h b/include/rex/graphics/metal/metal_gamma_ramp_shader.h
+--- a/include/rex/graphics/metal/metal_gamma_ramp_shader.h
++++ b/include/rex/graphics/metal/metal_gamma_ramp_shader.h
+@@ -49,10 +49,7 @@
+     o.pos = float4(t * 2.0 - 1.0, 0.0, 1.0);
+     return o;
+   }
+-  fragment float4 xe_gamma_fs(XeGammaVOut in [[stage_in]],
+-                              texture2d<float> src [[texture(0)]],
+-                              const device uint* ramp [[buffer(0)]]) {
+-    float4 c = src.read(uint2(in.pos.xy));
++  inline float4 xe_apply_gamma(float4 c, const device uint* ramp) {
+     uint ir = uint(c.r * 255.0 + 0.5);
+     uint ig = uint(c.g * 255.0 + 0.5);
+     uint ib = uint(c.b * 255.0 + 0.5);
+@@ -61,6 +58,25 @@
+                   float( ramp[ib]        & 0x3FFu) / 1023.0,
+                   1.0);
+   }
++  fragment float4 xe_gamma_fs(XeGammaVOut in [[stage_in]],
++                              texture2d<float> src [[texture(0)]],
++                              const device uint* ramp [[buffer(0)]]) {
++    float4 c = src.read(uint2(in.pos.xy));
++    return xe_apply_gamma(c, ramp);
++  }
++
++  // RinkSide's RGBA8 swap reads B, G, R, 1 (guest swizzle 0xA0A).
++  // The ramp always emits opaque alpha.
++  fragment float4 xe_bgr_gamma_2d(XeGammaVOut in [[stage_in]],
++                                  texture2d<float> src [[texture(0)]],
++                                  const device uint* ramp [[buffer(0)]]) {
++    return xe_apply_gamma(src.read(uint2(in.pos.xy)).bgra, ramp);
++  }
++  fragment float4 xe_bgr_gamma_array(XeGammaVOut in [[stage_in]],
++                                     texture2d_array<float> src [[texture(0)]],
++                                     const device uint* ramp [[buffer(0)]]) {
++    return xe_apply_gamma(src.read(uint2(in.pos.xy), 0, 0).bgra, ramp);
++  }
+ )METAL";
+
+ }  // namespace metal

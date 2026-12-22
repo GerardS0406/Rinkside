@@ -29,6 +29,8 @@ struct DigestSummary {
   uint64_t ticks = 0, chain = 0;  // chain: hash over every tick's digest, in order
   uint32_t last_index = 0;
 };
+// Pointer-free state at the current simulation step, without writing probe files.
+uint64_t SimulationHash(uint8_t* base);
 void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bool live);
 DigestSummary TakeDigestSummary();
 

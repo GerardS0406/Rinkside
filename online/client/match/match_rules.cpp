@@ -89,7 +89,7 @@ void SetOwnClubRules(uint8_t *base, int session) {
   const uint8_t seen = session == 1 ? 1 : 0;
   if (!REX_LOAD_U8(kSetupClubRules) && REX_LOAD_U8(kSetupClubRulesSeen) == seen) return;
   REXLOG_INFO("[match-rules] OTP Club Rules: the game's own setting {}/{} becomes 0/{} (lobby session, Club Rules {})",
-              REX_LOAD_U8(kSetupClubRules), REX_LOAD_U8(kSetupClubRulesSeen), seen, session ? "on" : "off");
+              uint32_t(REX_LOAD_U8(kSetupClubRules)), uint32_t(REX_LOAD_U8(kSetupClubRulesSeen)), seen, session ? "on" : "off");
   REX_STORE_U8(kSetupClubRules, 0);
   REX_STORE_U8(kSetupClubRulesSeen, seen);
 }

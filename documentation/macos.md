@@ -1,0 +1,802 @@
+# RinkSide for Apple Silicon
+
+This experimental build translates the supported NHL Legacy Xbox 360 executable to
+ARM64 and renders through Metal. It uses a small Finder launcher and the same
+RinkSide offline league, player type, career, language, mod and camera code as
+the PC client. The port is intended for local builds.
+
+The Mac bundle carries the same numbered logo resources as the Windows client.
+Core Graphics decodes and scales the artwork. RinkSide's shared frontend code
+generates the boot splash, PRESS START title, menu and broadcast graphics and
+hides the EA intro. The game uses a local cache under `cache/generated` in
+its profile. Source files in the installation stay unchanged. The shared
+arena code redraws board, ice and other arena textures as the game opens them.
+
+The Mac target uses the same hybrid icing decision and goalie interference
+rule as the PC build. CMake runs the shared goalie interference generator on
+the Metal SDK output, which uses different register and SIMD helpers. The
+generator checks the original instruction before inserting the rule. Keep the
+Windows generated file intact when rebuilding on Mac.
+
+## Friends and invitations
+
+Sign in through **Play Online**. Both players need to be friends on RinkSide
+and signed into the game. Open **Online Versus → Play a Friend**, create a
+session, then press **Command-I** or **F5**.
+Click the left stick at team selection to open the same list. Choose a
+friend and press A to invite. X refreshes the list. The recipient presses
+A to accept or B to decline. During a match, use F3 or F4 so gameplay
+buttons cannot answer a request. See [all social controls](../launcher/macos/README.md#in-game-friends-and-chat).
+Invitation delivery and joining use the same game tunnel as on Windows.
+
+To reproduce locally, use the two-account private setup below. Add the
+accounts as friends on that server first. Leave player two at the main
+menu. Expect one friend in each `XFriendsCreateEnumerator` trace, then
+`delivered` on the host and `XInviteGetAcceptedInfo` on the guest after
+acceptance. Verify both players on the same team selection screen and
+two mesh connections for the same game in Blaze. These steps passed
+on two Mac clients. A public Windows opponent is still unverified.
+
+For a repeatable controller check with no network connection, run this
+from the repository root. The rig uses the in-memory echo mode, creates
+a fresh profile under `out/evidence` and verifies the edited message,
+its reply and the overlay closing.
+
+```sh
+python3 tools/e2e/macos_social.py --app out/macos/RinkSide.app --game out/game
+```
+
+## Launcher integration
+
+The [Rust launcher in this checkout](../launcher/macos/README.md)
+packages a matching local build of this app as a helper. It supplies
+`RINKSIDE_GAME` and starts the helper with `--launcher-session`. Standard
+input is empty for offline play or carries a JSON object containing the
+release, community URL, profile identifiers, game ticket and account
+token. Keep that pipe private. The token stays in the Swift helper. It opens
+an anonymous socket pair for the game's standard input. Only typed chat
+requests, chat pages and the lobby summary cross this connection. The
+helper fixes the request routes and uses the existing account service.
+The game gets the short-lived game ticket. The helper validates the disc
+and release and uses the same profile roots as a standalone launch.
+
+## Build
+
+Use a dedicated checkout on Apple Silicon with Xcode, CMake 3.25 or newer, Ninja,
+Git, Python 3 and Rust 1.92 or newer. The deployment target is macOS 15. The SDK and compiler must
+support C++23. The SDK builds its own SDL and audio dependencies.
+
+1. Use your own supported disc and an existing extracted RinkSide installation.
+   Its game folder should contain `default.xex`, the original archives and
+   `_compiled/db/nhlng.db`. Keep game data outside the checkout. From the repository
+   root, link that folder into the ignored build directory.
+
+   ```bash
+   mkdir -p out
+   ln -s "/absolute/path/to/game" out/game
+   ```
+
+2. Set `METAL_TOOLS` to a directory with these local build dependencies. Use ARM64
+   or universal libraries. The converter's headers and library should match.
+
+   | Path under METAL_TOOLS | Source |
+   |---|---|
+   | `converter/include/metal_irconverter.h` and companion headers | Apple Metal Shader Converter |
+   | `converter/lib/libmetalirconverter.dylib` | Apple Metal Shader Converter |
+   | `dxc/dxc/Support/WinAdapter.h` | DirectXShaderCompiler include tree |
+   | `lib/libdxilconv.dylib` | DirectXShaderCompiler's macOS dxilconv target |
+
+3. Pick an empty path for the SDK. The setup script checks out the
+   [Metal revision](https://github.com/rexglue/rexglue-sdk/commit/f5a34069d3f0daeb2c7fa5a075a1e0a361ede149)
+   from [ReXGlue PR 634](https://github.com/rexglue/rexglue-sdk/pull/634),
+   initializes its submodules and applies the Mac patches. Keep the checkout
+   separate from the Windows SDK.
+
+   ```bash
+   export METAL_TOOLS="/absolute/path/to/metal"
+   export REXSDK_DIR="$PWD/out/rexglue-metal"
+   tools/build/macos/prepare-sdk.sh
+   tools/build/macos/build.sh
+   # Open the RinkSide Launcher.app printed by the build.
+   ```
+
+   The first build generates hundreds of C++ files, then configures CMake again to include them. Use `NHL_BUILD_JOBS=4` to
+   limit compiler parallelism. Subsequent builds reuse the SDK and generated
+   sources. The app is signed locally with an ad hoc signature. Never upload
+   the app, a disc image, generated sources, converter libraries or player data.
+
+## Fork checks
+
+The **Mac checks** workflow runs on Apple Silicon without signing credentials
+or game files. It compiles the launcher and installer, runs Rust tests and
+rehearses a whole-app update. It does not launch the programs or upload artifacts.
+To repeat the packaging check locally in a clean checkout from the repository root:
+
+```bash
+export RINKSIDE_SPARKLE_DIR="$PWD/out/sparkle"
+bash tools/release/macos/sparkle.sh
+(cd launcher && cargo build --locked -p rinkside -p nhl-legacy-builder)
+bash tools/e2e/macos_release_guards.sh
+bash tools/e2e/macos_release.sh "${CARGO_TARGET_DIR:-$PWD/launcher/target}/debug"
+unset RINKSIDE_SPARKLE_DIR
+```
+
+The rehearsal stamps a temporary copy, bundles a tiny stand-in game, creates a
+throwaway key and checks a signed XML feed and ZIP on disk. It verifies the
+restored bundle and rejects a key mismatch and changed bytes. The only update
+host in the fixture is `updates.invalid`. An optional second argument is an
+absolute path to a local game app to copy in place of the stand-in. Never
+supply private inputs to pull request jobs. See the [Mac release handoff](macos-release.md) for upstream setup.
+
+## Play
+
+Choose **Install** in RinkSide Launcher to install from a supported ISO,
+or select a completed installation. **Play** starts the bundled Mac game.
+The launcher and native installer are built from the same checkout as the
+game. Use `RINKSIDE_GAME_ONLY=1` for a standalone development build.
+
+### In-game performance
+
+Press **F1** (Fn-F1 on some Mac keyboards), **Command-comma**, or hold
+**View/Back** and press **RB**. This opens a panel over the game in both
+offline and RinkSide online play. The match continues while the panel is
+open. The counter measures submitted game frames. The thermal state is a
+system-wide indication from macOS, not a temperature or GPU utilization reading.
+
+Use the D-pad, left stick, arrow keys or mouse. Press **A** or **Return**
+to cycle the crowd between Full, Empty seats and Off. Empty seats keeps the
+seats visible. Off hides the seats too. Toggle post-processing, ice and glass
+reflections, shadows, coaches, camera flashes and particles independently.
+**Restore full quality** brings back the full crowd and all seven effects.
+Close with **B**, **Esc**, **F1** or **Done**.
+
+All effects start on. The [shared draw hooks](../shared/performance/perf_mode.cpp)
+apply changes while playing and leave the simulation running. The app saves
+`crowd` and `perf_hide` in
+`~/Library/Application Support/RinkSide Mac/nhl_enhancements.ini` across
+offline and online sessions. An explicit `RINKSIDE_PROFILE` isolates these
+settings for testing. Resolution, frame cap and V-Sync stay in the launcher.
+
+### Graphics
+
+After installation, open **Settings → Graphics** in RinkSide Launcher.
+Choices are stored in `nhl_enhancements.ini` in the install directory and
+apply to the next game started from that launcher. Starting the standalone
+app directly still uses its own defaults.
+
+| Control | Mac behavior |
+|---|---|
+| Frame rate | Mac default preserves the original Mac timing. Offline and RinkSide online games support 30, 60, 90, 120, 144, 165 and 240 FPS caps, plus Uncapped. Direct Play retains its own timing. |
+| V-Sync | Synchronizes Metal presentation with the display. Enabled by default, independent of the guest clock and frame cap. |
+| Display | Windowed is resizable. Borderless fills the current desktop. Fullscreen opens a macOS Space and is the default. |
+| Window size | Sets the initial size in points. On a 2× Retina display, 640 × 360 points gives a 1280 × 720 window. At 1280 × 720 points the window has 2560 × 1440 pixels. Resizing leaves the render resolution unchanged. |
+| Render resolution | 720p by default or 1440p with a 2× draw scale on both axes. Higher resolution increases memory and GPU load. The PC 1.5× Vulkan path for rendering at exactly 1080p is unavailable on Metal. |
+| Upscaling | System fit (default) lets macOS scale the finished frame. Bilinear and MetalFX Spatial draw into a full display resolution buffer. MetalFX adds a sharpening and scaling pass that can lower FPS. 1:1 centers the original pixels in larger windows. All modes shrink the image to fit smaller windows. |
+
+For higher frame rates, start with **720p** and **System fit**. Metal
+draws the picture and any letterboxing into a buffer sized for the render
+resolution. Core Animation scales that buffer to the window. A taller screen
+keeps narrow bars above and below the 16:9 picture. Previously saved choices
+stay in effect, including **Off (native size)**, now labeled **1:1 (borders)**.
+
+For pixel-for-pixel 1440p, select **1440p** and **1:1 (borders)** on
+a display with at least 2560 × 1440 available pixels. A 1080p window with
+the same settings downsamples the higher-resolution image. Source textures
+and UI artwork keep their original detail.
+
+The Mac limiter waits on the game thread at D3D Swap. With Uncapped,
+menu frames that request the longer presentation interval wait seven
+ticks of the fast 1000 Hz guest clock, about 143 FPS as on PC. A cap is a
+ceiling. The display refresh rate and rendering cost can lower visible FPS.
+
+### Player profiles
+
+The launcher and standalone app share the same saves. The game stores your
+favorite team, controller preset and changes from **Customize → Settings**
+in the player profile. Back out of settings and wait for the save indicator
+to disappear before quitting. Offline play and each online account have
+separate saves. Use the same account and mode to resume a profile.
+
+Existing saves stay in place. If an earlier Mac build created duplicate
+profiles, the game can now see them. Check the loaded settings before
+changing them. There is no automatic merge or sync between computers.
+
+### Standalone game
+
+Place the app next to `game/` or `RinkSide Library/NHL Legacy/game/`, or pick
+the game directory when prompted. Hold Option during launch to choose a different
+installation. The launcher verifies the same executable hash as the build script.
+It stores saves, logs, settings and shader caches under
+`~/Library/Application Support/RinkSide Mac/`. Deleting just `user/language.txt`
+brings back the language picker.
+
+Choose **Play Offline** for regular play. The window title shows the guest
+frame submissions per second over the last second. It counts completed
+`VdSwap` calls. The display can show fewer distinct frames. The simulation
+tick rate and the FPS counter measure different things.
+
+The Mac uses the [PC controller settings](../shared/input/pad_tuning.h) in
+`nhl_enhancements.ini` in the current profile. That includes stick curves,
+sensitivity, remapping and vibration strength. SDL uses connected gamepads first. With no controller attached, focus the game
+window and use the keyboard.
+
+| Keys | Controller |
+|---|---|
+| WASD and IJKL | Left and right sticks |
+| C and M | Left and right stick clicks |
+| Arrow keys | D-pad |
+| Space, F or Escape, Shift, R or Y | A, B, X, Y respectively |
+| Q and E | Left and right bumpers |
+| 1 and 3 | Left and right triggers |
+| Return and Tab | Start and Back |
+
+## RinkSide matchmaking
+
+Choose **Live Lobbies** to see the current public rooms, member names,
+search queues and matches at [RinkSide](https://zamboni.gg/rinkside/#lobbies).
+Room membership can overlap with a match. A room count is not a count of
+players waiting for a game.
+
+Choose **Play Online** and sign in with an existing RinkSide username and
+password. The launcher connects to `https://play.zamboni.gg` over HTTPS.
+It checks the release and downloads the latest roster when necessary.
+It verifies the pack, original files and reconstructed files with SHA-256
+and stages the result under `RinkSide Mac/Rosters/<digest>`. The game mounts
+this roster ahead of the installed pack and skips optional mod folders.
+Offline saves and the original files stay in place. The Mac version follows
+the upstream gameplay release used to build this port. The server may require
+an update when that release changes.
+
+For moderation the launcher sends a truncated hash of the Mac platform UUID
+to the official service on sign-in and game ticket requests. The standalone app
+keeps the token in memory. The Rust launcher persists its own session in
+`~/Library/Application Support/RinkSide Launcher`. Both pass the game a
+short-lived ticket. Online saves go
+under `RinkSide Mac/Online/<account>`. Press F2 for live lobbies or Return to
+open chat in the game window. Global is public to signed-in players.
+Game reaches players in the same online session.
+
+Use **Play → Online → Online Versus Play → Ranked Quick Match** in the game.
+Public Windows interoperability still needs a live test with two accounts.
+The public release check alone does not guarantee admission to matchmaking.
+
+## Online Versus on a private server
+
+This path uses the same login, game ticket, UDP tunnel, Blaze matchmaking
+and in-game Versus protocol as the Windows client. Use an existing account
+on a trusted development server that accepts Mac builds. Both players need
+distinct accounts, the same game data and online roster, and no optional
+mods. The server needs the [match server](../online/matchserver/) and
+[Blaze](servers/blaze.md). The private peer-to-peer test used the Python
+match server and Rust Blaze with local storage for the test accounts.
+
+1. Choose **Private Server**. Enter the account API base URL (HTTPS), player
+   name, password, game server IPv4 address and UDP tunnel port (default
+   47801). Use a dedicated test password. Plain HTTP works only with
+   `127.0.0.1` for both addresses. The launcher sends the password to
+   `/api/login`, requests `/api/game-ticket` as macOS, then launches the
+   game with the ticket. It does not save the password or login token.
+2. The other player signs in to the same server. A Windows development
+   client needs to target that server too. The Windows launcher expects
+   the tunnel on UDP 47801. Leave Direct Play off on both clients.
+3. After initial setup choose **Play → Online → Online Versus Play →
+   Ranked Quick Match**. Search on both clients, pick teams, confirm
+   jerseys and advance. Check that both players can control their teams
+   after puck drop and that the game clocks and scores agree.
+4. The Mac stores this profile under `RinkSide Mac/Private Servers/`,
+   by server IP and original account name. To diagnose a stall, verify
+   two distinct verified players on the tunnel and a matching roster
+   in both Blaze search entries. Blaze should log a match and both mesh
+   connections. An unverified tunnel can leave team selection waiting.
+
+For development, launch the executable directly with `NHL_ONLINE=1`,
+`NHL_ONLINE_SERVER` (game host), `NHL_ONLINE_TUNNEL` (host:port),
+`NHL_PROFILE_NAME`, `NHL_PROFILE_ID` (original account name) and the
+server-issued `NHL_ONLINE_TICKET`. Use an isolated `RINKSIDE_PROFILE`.
+Leave `NHL_NETPLAY` unset. `NHL_ONLINE_TRACE=1` logs UDP counts and
+roster checks. Keep accounts, tickets and logs private.
+
+### Diagnosing an online match
+
+The Mac client reads the current Blaze game on the network pump, using the
+same registry lookup as the Windows client. It applies the shared Club Rules,
+input queue, relay input handling, script clock, simulation seed, camera
+and pre-faceoff readiness logic. This is separate from Direct Play. Keep both
+clients on the same release and roster.
+
+For a failed join, use the newest `nhllegacy_*.log` in the online profile's
+`logs` directory. Compare by game ID and input record, since wall clocks and
+render frame numbers can differ between machines.
+
+- `[match]` and `[match-rules]` identify the session, mode and Club Rules.
+- `[match-load]` records each loading stage and repeats long waits. Stage 27
+  passing means loading finished. `[story-barrier]` and `[waiting]` then
+  show which pre-faceoff transition is pending.
+- `[match] ... reached live play` confirms gameplay on that client. The
+  checker logs `[sync-check]` at the first comparison and every hundred.
+  Check for differences and `[sync-vote]` warnings. A missing comparison
+  on a non-checker or a disconnect before puck drop cannot establish drift.
+
+The regular log is enough for these checks. Keep verbose network traces
+private, as they can include player and connection information.
+
+### Team Play lineups and strength
+
+The Mac target uses the shared [lobby code](../online/client/lobby/lobby_positions.cpp)
+for position picks, starting goalies and EASHL CPU players. The game ID,
+team and roster slot determine each CPU player's seed. A different player
+in a slot can change skating attributes at the opening faceoff. The Mac
+also runs the shared [line changes](../online/client/match/team_play_lines.cpp)
+after each simulation A tick for Team Play with Club Rules off.
+
+In a Club Rules lobby with `Skaters=3`, the [strength hooks](../shared/gameplay/overtime.cpp)
+select three skaters per side from the opening faceoff and apply the
+[3-on-3 penalty rules](online/eashl-3v3.md). Loading the outdoor rink alone
+does not establish that the on-ice lineups agree. The same code also handles
+NHL regular-season overtime. The Mac target calls the original game penalty
+routines where Windows uses its offline PWHL variants.
+
+For an offline check, launch the packaged game with `NHL_3V3=1` and
+`NHL_3V3_TRACE=1` and play a CPU vs CPU Play Now game. Check the first
+faceoff for three skaters and one goalie per side and inspect the
+`[3v3] ice` lines. Repeat without the overrides for normal five-on-five.
+Keep these flags out of online sessions.
+
+### Testing a Team Play lobby with EASHL players
+
+Enable the dedicated game server provider and relay on the private Blaze
+server. Start two clients as above with `NHL_ONLINE_TRACE=1`. From **Lobby →
+Team Play Lobby**, have one player create a session with **Use EASHL Player**
+set to **On**. The second player selects the host and **Join Game Session**.
+Choose opposite sides, lock positions and ready both teams.
+
+Check for `ClubRules=1` on the dedicated server, a `CONNECTED` mesh event for
+each player and both `[udp] send` and `[udp] recv` for the allocated relay
+port in each client log. Stay connected through puck drop. The pre-fix
+Mac client could list the lobby and send to the relay but time out after
+ten seconds because it waited for all socket events. The Mac target also
+includes the shared tunnel reset for a dedicated game after a peer game.
+To exercise that path, enter and leave a Versus session before joining
+Team Play without restarting the client.
+
+For cross-platform verification, test both three and five skaters per side
+with a Windows peer on the same build version and roster. Check the
+`[match-rules]` attributes, `[lineup]` and `[cpu-fill]` entries on both
+machines. Compare the game ID and input index at the first divergent
+`[sync-check]` on the checker. Verify continued live play through a
+stoppage and the next faceoff. The offline check cannot establish network
+synchronization.
+
+### Testing a Windows opponent
+
+Use a separate development installation with matching rosters. The
+[Windows launcher](../launcher/core/src/paths.rs) accepts an isolated
+configuration directory. Close any running Windows launcher. In a new
+PowerShell window substitute the private HTTPS API and installation paths.
+The API hostname should resolve to the same game server used on the Mac.
+
+```powershell
+$env:RINKSIDE_CONFIG_DIR = Join-Path $env:LOCALAPPDATA 'RinkSide-PrivateTest'
+$config = Join-Path $env:RINKSIDE_CONFIG_DIR 'launcher.json'
+if (Test-Path $config) { throw 'Choose an unused test directory to preserve existing settings.' }
+New-Item -Type Directory -Force $env:RINKSIDE_CONFIG_DIR | Out-Null
+@{
+    server = 'https://private.example'
+    install_dir = 'D:\RinkSideTest'
+    auto_update = $false
+} | ConvertTo-Json | Set-Content -Encoding UTF8 $config
+& 'D:\RinkSideTest\RinkSide.exe'
+```
+
+The installation folder must contain `nhllegacy.exe`. Check the server
+address before signing in with a dedicated test account. The launcher saves
+its session in this test directory. Keep it private. The Windows setup is
+based on the launcher's [settings](../launcher/core/src/config.rs) and
+[online launch code](../launcher/app/src/app.rs) and has not been run here.
+
+## Direct Play (experimental)
+
+Use this for a two-player test on a trusted LAN or private network. The host
+accepts the first peer to connect. The protocol has no authentication or
+encryption. Keep the port private. Each computer needs the same branch, game
+data, rosters, language and gameplay settings. Disable optional mods and use
+new profiles on both computers. Keep the two first-run setup screens aligned.
+
+1. On the Mac choose **Direct Play**. To host, leave the address blank and
+   select **Host**. Give your opponent the IPv4 address shown for your shared
+   network and the UDP port (default 47700). To join instead, enter the
+   host's address and port, then select **Join**. Allow local network access
+   if macOS prompts. A connection attempt times out after 90 seconds.
+2. For a Windows peer, build the Vulkan client from this same branch using
+   the [PC build instructions](../tools/build/) and start one player in
+   PowerShell from the repository root. Substitute the actual paths and
+   the Mac's IP. Use `-Listen` instead of `-Join 192.168.1.5` to host.
+   Use `-Exe` for a custom executable and `-Port` for a custom port.
+
+   ```powershell
+   .\tools\e2e\direct_play.ps1 -GameRoot 'D:\RinkSide\game' -Join 192.168.1.5
+   ```
+
+3. The host is P1 and the guest is P2. At **PRESS START**, let P1 advance
+   through **Play → Play Now**. At the team screen move the controllers to
+   opposite sides. Allow the picker to settle between presses. Verify that
+   the same teams appear on both screens before confirming jerseys. P1 advances to the game.
+   Check that the clock, puck and play agree on both screens.
+4. Quit and reopen to switch modes. The Mac stores direct games in
+   `~/Library/Application Support/RinkSide Mac/Direct Play`. Windows uses
+   `%LOCALAPPDATA%\RinkSide\Direct Play`. A fresh direct profile should
+   face another fresh profile so that the initial questions match.
+
+Direct Play uses RinkSide's UDP input transport. The two builds negotiate
+an extension to v3 for simulation input. Look for `simulation pad sync on`
+in both logs. The host repeats recent game controller records and both games
+apply them with a delay of 12 live simulation steps. Original v3 peers lack
+this extension. Do not rely on them to stay in sync. Loading speeds, guest
+timing, network jitter and different processors can still cause differences
+or disconnects. The two peers also compare live simulation hashes at
+puck drop and every 120 live steps. A mismatch ends the Mac session with
+a warning. One local run loaded different away players after rapid menu
+input. Restart both clients if this happens. Windows interoperability
+remains unverified.
+
+## Data and feature coverage
+
+The game opens files through read-only host mounts. Enabled local mod folders
+take priority offline in reverse load order, then the installed `_mods` pack, then
+`_compiled`. Directory contents merge by filename. The guest cache has its
+own writable directory. The league switch uses `_mods/db/teams32.txt` and
+`_mods/db/nhlng.db`. Use a matched roster and art pack. A stock installation
+leaves the game in its 30-team mode.
+
+Two native Mac processes reached live gameplay through private Ranked
+Quick Match on loopback. Both used the same roster reconstructed from
+the public service. The test exercised login, roster checks, the verified
+UDP tunnel, matchmaking and team selection. Two Mac clients exchanged
+invitations and game messages using virtual controllers, including
+declining, resending, accepting and joining the same session. A read-only
+check verified Global history, lobby retrieval and unsent keyboard input
+against the community service.
+Two Mac clients also joined a private Team Play session with EASHL
+players through the dedicated relay and played past puck drop.
+These tests did not exercise remote
+latency, a Windows peer, a complete match or persistent results. Servers
+that enforce a supported release or machine ID may decline this experimental
+build. Public matchmaking, cross-platform invites, voice, spectating, GM Connected, HUT
+and full club play are unverified or incomplete.
+The Mac F1 menu covers the Windows performance controls. The other Windows
+overlay pages, save migration and arbitrary mod writes to guest memory are
+unavailable. Local builds do not
+update executables. See [distribution builds](macos-release.md).
+Online options may still appear in the original menus. Leave existing saves
+in their original profile. Test franchise play with a new save.
+
+## Verification
+
+To check the public service without signing in, run the following from the
+checkout. This reads the release, reconstructs and rechecks the roster in a
+temporary folder and prints live room counts. It does not post chat or join
+a queue.
+
+```sh
+swiftc -target arm64-apple-macos15.0 launcher/macos/Online.swift \
+  launcher/macos/Community.swift tools/e2e/macos_online.swift -o out/check-online
+out/check-online "$PWD/out/game"
+```
+
+
+Run `python3 tools/e2e/macos_smoke.py` from the checkout. It checks code signing
+and ARM64 slices, launches the packaged client, presses A through an SDL virtual
+controller, checks the saved language and distinct 720p Metal frames, then exits.
+It also checks the generated splash, title and intro files for stock artwork.
+The script prints the directory under `out/` containing the log, PPM frames and
+isolated profile. To check another installation or app, pass `--game` or `--app`.
+The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.
+
+Run `python3 tools/e2e/macos_graphics.py` with the same optional paths for
+five isolated offline boots. It checks system fit in a window and fullscreen,
+the render target, Metal presentation options and submitted frame caps,
+including 1440p with enlargement disabled.
+The logs in `out/evidence/` record the draw scale and final output size.
+Check desktop and Space transitions visually and play through puck drop to
+measure gameplay separately from startup.
+
+Run `python3 tools/e2e/macos_performance.py out/macos/RinkSide.app out/game`
+with your app and game paths. This opens the panel via SDL F1, changes every
+row, restarts with the same disposable profile, opens via View + RB and
+restores full quality. Logs and settings snapshots go to `out/evidence/performance/`.
+
+Run `python3 tools/e2e/macos_profile.py` with the same optional paths to
+test two offline launches using a disposable named player. It changes the
+display name while keeping the account ID, checks for a single profile and
+its header, and writes logs and frames under `out/evidence/`. Inspect
+`reload-1800.ppm` for the Calgary matchup and `reload-2700.ppm` for Hybrid
+controls. To check later edits, switch vibration off, change shooting to
+Always Up, back out, quit after saving and reopen Controller Settings.
+
+Run `python3 tools/e2e/macos_netplay.py` for a two-process loopback check.
+It launches two fresh clients with independent controllers and profiles,
+checks that both acknowledge the peer, then compares the frame numbers and
+buttons for inputs from each side. Use `--live-ticks 600` to drive the English
+32-team Play Now menus and compare the puck, skaters, goalies, clock, seed
+and statistics from the first puck drop. Menu navigation is timed. For
+diagnosis compare the two `probe_digest_*.csv` files starting at the first
+row with `live=1`. The optional digest contains per-tick hashes only.
+A loopback pass alone cannot validate a full game against Windows.
+
+Visually check the RinkSide logo on the initial clouds and at PRESS START.
+For a gameplay check, open Play → Play Now. With the 32-team pack select Vegas
+away at Minnesota. Advance through jerseys, inspect the lineups and press Start.
+Confirm the faceoff, clock progression, team textures and audio. Press Return
+to test pause, then close the client and reopen the same profile.
+
+## Implementation
+
+The top-level CMake project selects [the Mac configuration](../tools/build/macos/configure.cmake)
+on Apple hosts. The Mac manifest shares the function map and adds Metal SDK
+switch-table and job/replay corrections. A registration table keeps the same
+call order without compiling a single function with thousands of call sites.
+The local compatibility headers adapt ReXGlue's newer hook and logging API.
+The Metal patch handles module staging, render target resolves, readback and
+audio buffering. It also gives the thread-stop exception a single type
+identity in rexbase so the kernel can catch shutdown requests thrown by
+the XAM input module. Rebuild the SDK libraries together when applying
+this change. A second SDK patch merges read-only host directories without
+copying the game tree. The third patch supplies the optional Direct Play clock.
+The Metal XMA patch ports the Windows output-ring fix to the pinned SDK.
+An empty decoder pass leaves the output valid so the game cannot confuse
+a drained ring with a full one and replay old samples. Both decode and
+consume-only passes clear the flag when a write fills the ring.
+The profile patch exposes a typed XAM setter. After title load and before
+guest startup, `BindContentUser` assigns the same XUID used by the game's
+sign-in hooks to the storage profile. This lets enumeration and load find
+packages written under that account. Unnamed offline play keeps the SDK
+default. The display patch configures CAMetalLayer display sync and
+the final presentation rectangle independently of guest rendering.
+The shader patch reuses Metal libraries when the shader stage and translated
+DXBC match, even if the guest shader variants differ. Startup replay can
+still read the previous cache keys. For deferred draws the command processor
+prepares texture and sampler bindings, then the existing Metal workers finish
+conversion and pipeline creation. The encoder waits for the actual pipeline.
+Geometry emulation and memory exports keep their synchronous paths.
+Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
+
+### Gameplay frame pacing
+
+With an explicit FPS cap, the render thread requests macOS
+user-interactive scheduling priority at its first D3D swap. This helps it
+resume frame preparation on time. For waits longer than 2 ms the limiter
+sleeps for seven eighths of the wait, then sleeps until the original frame
+deadline. This reduces timer jitter without busy-waiting. Mac default and
+Uncapped skip both changes. The launcher passes the same FPS setting to
+signed-in and offline games. Direct Play uses a separate lockstep clock
+that advances on each swap, so it bypasses the cap and fast guest clock.
+
+The Mac render thread calls the original D3D completion check. If the GPU
+is still busy after 50 microseconds of polling, the thread sleeps for
+100 microseconds between checks. This follows the PC wait policy and saves
+CPU time in long waits. A successful check returns immediately.
+When a fence is still pending, the render thread checks for an SDK
+stop request. This lets it exit during shutdown even if the GPU has
+already stopped advancing the fence. The guest job poll also checks for a
+stop request in case the worker producing a render job has already exited.
+The simulation clock, controller input and frame cap remain unchanged.
+
+To compare against continuous polling, run the same offline Play Now
+matchup with `NHL_GPU_POLL_SLEEP=0` and again with the variable unset.
+Warm the shader cache first. Keep the window size, render resolution, frame
+cap, V-Sync and camera the same on both runs. For a timing trace, set
+`XE_FRAME_PACING_CENSUS=1`, `XE_FRAME_PACING_SLOW_WALL_MS=19` and
+`XE_FRAME_PACING_SLOW_AFTER` to a swap number near puck drop. Use
+`FramePacing` to compare equal groups of 128 submissions during live play.
+`FramePacingSlow` includes individual gaps and GPU waits for up to 400
+events. Stop counting individual gaps if the log hits that limit. These
+timings measure submissions, not when the display shows each frame.
+
+For short CPU traces, set `RINKSIDE_FRAME_TIMES=1`. Each `MacFrame` line
+reports microseconds between consecutive D3D swap returns. `prep` includes
+game work, thread scheduling and synchronization before entering the limiter.
+`limit` covers the limiter, `swap` covers the original D3D call and `total`
+covers all three. Per-frame logging adds overhead, so enable it on both
+sides of a comparison. `live=1` means the last simulation tick reported
+active play. Compare equal stretches of consecutive live frames, excluding
+the first 100 after puck drop and the last 30 before a stoppage. Check
+the 99th percentile and gaps over 20 ms alongside the mean FPS.
+
+### Replay callback on Apple Silicon
+
+At the end of `sub_8361D068`, the renderer tests the current match flag
+and calls slot +28 of the replay service it captured earlier in the frame.
+The flag alone does not guarantee that the callback is still available.
+A crash with `InvalidFunctionTrap` and guest address zero at this call
+corresponds to the PowerPC instruction at `0x8361D510`.
+
+The Mac build runs `tools/codegen/macos_replay_gen.py` on the recompiled
+game sources. The generator checks the original instruction sequence before
+emitting the override. If the saved service is missing or has changed,
+its table is null, or the loaded target is zero, the renderer takes the
+existing exit at `0x8361D514`. The first four skips log the cause. Normal
+updates still use the original target and frame delta. The match flag,
+simulation, replay recording and global invalid-call handler are unchanged.
+
+### Command reader on Apple Silicon
+
+A separate offline crash occurred in `sub_83235158` at the 32-bit command
+read at `0x832351E8`. The cursor was `0x6FFFFFFF`, one byte before a protected
+page. A later test reached the same instruction at the start of a
+protected page (`0x7FC80000`). The generator uses `mach_vm_read_overwrite`
+for the first word when entering a 4 KiB guest page and for any word
+straddling a page boundary. All four bytes must be readable before decoding
+in guest byte order. Other words on that page still use the original load.
+Each visitor tracks only its own most recently checked page.
+
+If the read fails, the visitor returns through its own epilogue so the
+caller still runs cleanup. The first four failures log
+`Stopped unreadable command stream` and the cursor. This prevents a fault
+at the observed read. The cause of the invalid cursors is still unknown.
+
+### Metal frame preparation and presentation
+
+The native Metal module runs in both offline and signed-in sessions.
+The GPU command worker requests user-interactive priority at its first swap
+so it can keep the encoder supplied with work, including at Uncapped.
+This is separate from the render thread priority described above.
+Updates entirely within the 32 texture fetch slots track changed slots once
+per packet. Mixed register packets still use the per-register path.
+
+Sequential type 0 packets with two or more draw or fetch register writes
+use the same reader as SET_CONSTANT, splitting at the command ring boundary.
+Metal checks draw register ranges against a table of consecutive valid
+addresses generated from `register_table.inc` at compile time. This lets
+the worker write ordinary draw state in order without looking up each
+register's metadata. Gaps retain the usual checks, repeated FIFO writes
+stay individual, and fetch writes still track changed texture slots.
+Scratch, coherency and color lookup table writes keep their side effects.
+
+During replays the game frequently overwrites data still in use by the GPU.
+Metal stages uploads up to 1 MiB in the existing 128 MiB ring, including
+400, 528 and 816 KiB transfers that previously needed separate buffers.
+The limit for unsubmitted data stays at one eighth of the ring. If a slice
+is unavailable, a dedicated buffer keeps the transfer ordered without
+waiting for free space.
+
+When a completion check retires multiple Metal submissions, the command
+processor compacts the shared memory range index once for the group. It
+still processes each submission’s resource releases in order. For a
+multi-page upload, each overlapping range is tested on the first page it
+shares with the upload. This avoids copying and sorting duplicate entries
+while preserving the distinction between open and submitted work. Neither
+path bypasses the fence that protects an in-flight upload.
+
+For texture dependencies the command processor skips empty producer
+queues and visits only occupied bits in the existing 64 KiB page index.
+The precise overlap and producer type still decide whether a draw must
+wait. There is no change to texture data, shading or draw count.
+
+A single vertex or index range goes straight to the shared memory page
+scan after validation. Batches still sort and merge their ranges. Both
+paths use the same allocation, lock, invalidation flags and upload logic.
+
+When all requested texture slots are current and no memory watch has
+reported an invalidation, the cache can reuse its bindings. A watch
+notification still forces a reset. Metal checks base and mip flags in
+one atomic read at preparation and checks them again when binding.
+For a new render pass, the encoder looks up each active attachment
+descriptor once. It reads texture sizes for traffic statistics only
+when the pass census is enabled. Load, clear, store and resolve actions
+remain unchanged.
+
+To measure replay cost without an idle human skater, start Play Now with
+the controller in the middle on Select Teams. Confirm Yes when asked
+to continue without choosing a side. Use the same teams, difficulty,
+display settings and period length in each run. Start measuring at the
+first live frame and record goal replays separately from live play.
+For diagnostic runs, `XE_METAL_DRAW_PHASE_TIMING=1` logs the time
+through vertex fetch, texture routing and encoder setup in
+`MetalDrawPhases`. Compare these with the draw counts in
+`MetalFrameStats` for the same 128 swaps. Turn detailed timing off
+for a final gameplay check. CPU games do not follow a fixed script.
+
+The Mac app publishes batches of 4096 bytes to the encoder and lets it
+poll up to 512 times before sleeping. Drains with outstanding published work wake the
+encoder immediately. To compare with the previous scheduling, set
+`XE_METAL_ENCODE_PUBLISH_BYTES=2048` and `XE_METAL_ENCODE_SPINS=4096`.
+At a drain, the command processor can encode up to 4096 bytes of its
+own unpublished commands if the Metal worker has finished all published
+work. This avoids waking the worker just to wait for it. The shared
+positions stay unchanged. The next publication transfers encoder state
+back to the worker. With work outstanding the original wait still applies.
+Set `RINKSIDE_METAL_INLINE_TAIL=0` to disable this optimization for comparison.
+The `waited` and `ms/frame` fields in `MetalEncodeStream` measure blocking
+on the worker. They exclude encoding on the command processor, so also
+compare total frame times and GPU busy time.
+
+For sustained tests, keep the game running through multiple stoppages
+and compare the 128-swap `MetalFrameStats` windows with
+`XE_METAL_GPU_BUSY=1`. After the first puck drop, `live=0` also includes
+cutscenes and faceoffs. It does not identify a goal on its own.
+
+For matching RGBA8 textures with the game's BGR swap and 256-entry gamma
+table, Metal applies both operations in one pass into the mailbox. This
+eliminates an intermediate render and copy. Other formats, different sizes,
+piecewise gamma and unavailable pipelines keep the existing path. To compare,
+set `RINKSIDE_LEGACY_PRESENT=1` before launching the game. Look for
+`Metal: combined RGBA8 swap and gamma correction` in a normal launch.
+These changes leave the simulation clock, netplay and Direct Play pacing
+unchanged. Re-run `prepare-sdk.sh` and rebuild the Metal module when updating
+an existing SDK.
+
+### Metal shader warmup
+
+Before the first frame, the Mac replays the profile’s stored pipelines and
+adds missing states from [the warmup list](../shared/gpu/macos/metal_warmup.inc).
+The 424 recorded pipeline states cover menus, arena presentation, the
+opening face-off, gameplay and CPU vs. CPU goal replays. First launch
+can take a few extra seconds. Later launches reuse
+the Metal libraries and archive. Unseen materials and effects can still
+compile during play.
+
+The app passes the selected installation’s `_compiled/shaders` folder to
+the Metal module. The list describes ranges in local FXO files, vertex
+layouts, unused outputs in depth passes and Metal pipeline settings. It
+contains no shader programs. The module checks reconstructed programs and
+pipeline descriptions against their SDK content IDs. A missing or modified
+file skips the affected entries. The warmup augments the in-memory replay
+without replacing the profile’s shader files. It requires title 454109EC and
+the pinned SDK’s Metal pipeline format 20261027.
+
+To refresh coverage, play the desired modes in disposable profiles with
+`RINKSIDE_METAL_WARMUP=0` and exit cleanly. Include the existing coverage
+when recording because the generator replaces the list. From the repo root
+run the following with the extracted game directory and one or more profile
+roots containing `cache/shaders/shareable`.
+
+```sh
+python3 tools/build/macos/shader_warmup.py "$GAME" "$FIRST_PROFILE" "$SECOND_PROFILE"
+```
+
+Only commit the generated metadata. Keep the game files, raw shader caches
+and device libraries local. Rebuild the Metal module and launch a fresh
+profile. Check `RinkSide Metal warmup` and `shader storage rebuilt` before
+`IssueSwap #0`. A subsequent launch should report library hits. To compare
+with ordinary startup replay, set `RINKSIDE_METAL_WARMUP=0` on a separate
+clean profile.
+
+To check a camera cut, compare the same Play Now matchup and presentation
+settings in a fresh offline profile and again in that profile after a clean
+exit. Let the intro play through the opening face-off. Check the timestamps of
+`IssueSwap` groups across the switch to the player camera. At a 60 FPS cap,
+60 submissions take about one second. Compare `msc_dup`, `stall_build_ms`,
+`deferred_wait_ms` and `async_skips` in `MetalShaderCensus`. The build counters
+alone do not measure the time between displayed frames.
+
+### Audio buffering
+
+The Mac app requests 256 sample frames per SDL buffer, one guest mix period
+at 48 kHz. Pulling four periods together could leave isolated silent blocks
+in the intro music even with a full guest queue. This default applies to
+windowed, borderless and fullscreen play. For comparison, set
+`SDL_AUDIO_DEVICE_SAMPLE_FRAMES=1024` in the test process.
+
+The first bus effect on the guest mixer thread requests user-interactive
+priority to keep up with the Metal workers during a replay. The mixer still
+runs the game's original code. The Mac game wrapper lets the mixer queue
+32 periods of 256 samples at 48 kHz, about 171 ms when full. This gives
+playback about 43 ms more protection against a stalled producer and adds
+the same amount of potential audio delay. To compare with the prior
+128 ms queue, launch with `RINKSIDE_AUDIO_QUEUE_FRAMES=24`. The SDL
+device buffer still requests one period per pull.
+
+Every two seconds the app checks the cumulative underrun counter. A change adds
+an `NHL audio:` entry to the normal session log with the most recent swap
+number. This marks the reporting interval, not the exact frame of the gap.
+
+For continuous audio checks, set `NHL_AUDIO_STATS=1` in a local test process. Inspect
+`NHL audio:` during menus and gameplay, then `SDL playback pulls` after
+a clean exit. Those counters measure queue underruns and device timing.
+CoreAudio can request two short buffers together. An interval above the
+threshold alone does not prove audio was lost. Listen to the intro and the
+arena audio, and check for isolated silent 256-frame blocks in a test capture
+if needed. A full queue cannot detect silence already present in the mix.
+
+The read-only rendering mount can supply same-size
+replacements to both file reads and mapped views for the arena art.

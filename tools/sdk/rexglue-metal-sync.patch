@@ -1,0 +1,88 @@
+diff --git a/src/gpu/xenos/metal/metal_command_processor.mm b/src/gpu/xenos/metal/metal_command_processor.mm
+--- a/src/gpu/xenos/metal/metal_command_processor.mm
++++ b/src/gpu/xenos/metal/metal_command_processor.mm
+@@ -5463,11 +5463,19 @@
+   // published counter crosses threads.
+   DrainFaultedCommandBuffers();
+   uint64_t completed = completed_submission_.load(std::memory_order_acquire);
++  uint64_t retired = 0;
+   while (!completion_actions_.empty() &&
+          completion_actions_.front().first <= completed) {
++    retired = completion_actions_.front().first;
+     auto action = std::move(completion_actions_.front().second);
+     completion_actions_.pop_front();
+     action();
++  }
++  // Replay passes may finish several submissions between pumps. Compact
++  // the shared-memory hazard index once up to the last action we ran.
++  // Never retire the open buffer or anything still queued on the GPU.
++  if (retired && shared_memory_) {
++    shared_memory_->ReleaseConsumedRanges(retired);
+   }
+   // Query slots are submission-gated the same way: a visibility counter is
+   // only readable once the command buffer that wrote it has completed.
+@@ -6707,9 +6715,6 @@
+     }
+     if (texture_cache_) {
+       texture_cache_->ReclaimStaleSlots(submission);
+-    }
+-    if (shared_memory_) {
+-      shared_memory_->ReleaseConsumedRanges(submission);
+     }
+   });
+   PumpCompletedActions();
+diff --git a/src/gpu/xenos/metal/metal_shared_memory.mm b/src/gpu/xenos/metal/metal_shared_memory.mm
+--- a/src/gpu/xenos/metal/metal_shared_memory.mm
++++ b/src/gpu/xenos/metal/metal_shared_memory.mm
+@@ -1062,27 +1062,36 @@
+       return false;
+     };
+     if (ConsumedPageIndexEnabled()) {
+-      // Candidates from the pages the upload covers, visited in ascending
+-      // range order like the scan (first-hazard bookkeeping is identical).
+       if (!consumed_pages_.empty() && range_end > range_start) {
+-        upload_candidates_.clear();
+         const uint32_t first = range_start >> kConsumedPageShift;
+         const uint32_t last = std::min(uint32_t((range_end - 1) >> kConsumedPageShift),
+                                        uint32_t(consumed_pages_.size() - 1));
++        // A range is indexed on every page it touches. Visit it only
++        // on its first page in this upload, without gathering or sorting
++        // duplicate indices. Keep the oldest overlap for diagnostics.
++        uint32_t earliest = UINT32_MAX;
++        const bool need_first = !hazard;
+         for (uint32_t page = first; page <= last; ++page) {
+-          const std::vector<uint32_t>& list = consumed_pages_[page];
+-          upload_candidates_.insert(upload_candidates_.end(), list.begin(), list.end());
+-        }
+-        if (first != last) {
+-          std::sort(upload_candidates_.begin(), upload_candidates_.end());
+-          upload_candidates_.erase(
+-              std::unique(upload_candidates_.begin(), upload_candidates_.end()),
+-              upload_candidates_.end());
+-        }
+-        for (uint32_t c : upload_candidates_) {
+-          if (test(consumed_ranges_[c])) {
+-            break;
++          for (uint32_t index : consumed_pages_[page]) {
++            if (hazard_in_open_buffer && (!need_first || index >= earliest)) {
++              break;  // Each page list is ordered by index.
++            }
++            const auto& range = consumed_ranges_[index];
++            if (page != first && (range.first >> kConsumedPageShift) < page) {
++              continue;
++            }
++            if (range_start >= range.second || range_end <= range.first) {
++              continue;
++            }
++            earliest = std::min(earliest, index);
++            if (!open_submission || range.submission >= open_submission) {
++              hazard_in_open_buffer = true;
++              break;
++            }
+           }
++        }
++        if (earliest != UINT32_MAX) {
++          test(consumed_ranges_[earliest]);
+         }
+       }
+     } else {

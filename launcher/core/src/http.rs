@@ -100,6 +100,12 @@ fn read_response(response: ureq::Response) -> HttpResult {
 fn send(method: &str, base: &str, path: &str, body: Body, token: &str) -> Result<ureq::Response, HttpResult> {
     let url = format!("{}{}", base.trim_end_matches('/'), path);
     let mut req = agent().request(method, &url);
+    #[cfg(target_os = "macos")]
+    if base.trim_end_matches('/') == crate::config::DEFAULT_SERVER && matches!(path, "/api/login" | "/api/game-ticket") {
+        if let Some(header) = crate::macos::device_header() {
+            req = req.set("X-RinkSide-Hwid", header);
+        }
+    }
     if !token.is_empty() {
         req = req.set("Authorization", &format!("Bearer {token}"));
     }

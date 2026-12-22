@@ -1,7 +1,7 @@
 # RinkSide in Rust
 
 The RinkSide launcher, its setup program and the game installer, written in
-Rust, for **Windows and Linux**. The launcher and setup are
+Rust, for **Windows and Linux**, with an **Apple Silicon** launcher and installer. The launcher and setup are
 [Tauri 2](https://tauri.app) apps whose windows are HTML/CSS/JS, drawn like the
 website's poster wall. The installer has no window. They replaced the C++
 versions, which were removed on 2026-12-06.
@@ -11,6 +11,9 @@ versions, which were removed on 2026-12-06.
 | `rinkside-setup` (`RinkSide-Setup.exe`) | The one file players download: downloads RinkSide into a folder they choose, adds shortcuts, opens it |
 | `rinkside` (`RinkSide.exe`) | The launcher: install the game from your own disc, play online, profile, friends, settings, self-updates |
 | `nhl-legacy-builder` | The installer the launcher runs behind its Install page: checks the disc image, copies the game off it, lays down the port, unpacks the archives. Same commands and output as the old C++ one |
+
+On Apple Silicon, see the [Mac guide](macos/README.md) for the native build,
+ISO installation through **Install**, online sessions and release checks.
 
 ## Layout
 

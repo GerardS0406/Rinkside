@@ -3,8 +3,8 @@
 How RinkSide is built: the toolchain, `CMakeLists.txt`, the scripts under `tools/`, the pinned and
 patched ReXGlue SDK (`sdk/*.patch`, `tools/build/setup_sdk.ps1`), the code generator that turns the
 game's `default.xex` into `generated/`, and the build caches. The whole-system picture is in
-[architecture.md](architecture.md). Windows only for the game (clang + Ninja + MSVC libraries);
-Linux runs the Windows build through Proton or wine.
+[architecture.md](architecture.md). This page covers the Windows game (Clang, Ninja and MSVC libraries).
+Linux runs that build through Proton or Wine. See [Apple Silicon](macos.md) for the native offline build.
 
 The build has three stages, in this order:
 

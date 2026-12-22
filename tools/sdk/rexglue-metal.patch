@@ -1,0 +1,2658 @@
+diff --git a/cmake/rexglue_target.cmake b/cmake/rexglue_target.cmake
+index b613ea4..84f086b 100644
+--- a/cmake/rexglue_target.cmake
++++ b/cmake/rexglue_target.cmake
+@@ -354,2 +354,3 @@ function (_rexglue_get_staged_modules out_targets out_aliases)
+       rexgpu-xenos-vulkan
++      rexgpu-xenos-metal
+       rexgpu-xenos-d3d12
+@@ -371,2 +372,3 @@ function (_rexglue_get_staged_modules out_targets out_aliases)
+       rex::gpu-xenos-vulkan
++      rex::gpu-xenos-metal
+       rex::gpu-xenos-d3d12
+diff --git a/include/rex/graphics/metal/metal_command_processor.h b/include/rex/graphics/metal/metal_command_processor.h
+index ab7cd50..476aea8 100644
+--- a/include/rex/graphics/metal/metal_command_processor.h
++++ b/include/rex/graphics/metal/metal_command_processor.h
+@@ -65,3 +65,2 @@ struct hash<::ReportHandle> {
+ }  // namespace std
+-enum class MetalPhysicalAccess { kRead, kWrite, kDiscard, kReadNoWait, kWriteUnlocked, kWriteNoWait };
+
+@@ -72,2 +71,3 @@ namespace metal {
+ class MetalEncodeStream;
++class MetalLazyPublication;
+ class MetalPipelineCache;
+@@ -680,2 +680,3 @@ class MetalCommandProcessor : public ::rex::gpu::CommandProcessor {
+   void WriteRegister(uint32_t index, uint32_t value) override;
++  void WriteRegistersFromMem(uint32_t start, uint32_t* words, uint32_t count) override;
+   void OnRegistersRestoredRaw(uint32_t first_register,
+@@ -1119,2 +1120,3 @@ class MetalCommandProcessor : public ::rex::gpu::CommandProcessor {
+   void ServiceLazyCommitRequest();
++  void OnWaitForGuestWork() override { ServiceLazyCommitRequest(); }
+   void OnIdlePoll() { ServiceLazyCommitRequest(); }
+@@ -1631,3 +1633,6 @@ class MetalCommandProcessor : public ::rex::gpu::CommandProcessor {
+   // Applies metal_eager_publish_title at a title boundary.
+-  void* lazy_read_callback_handle_ = nullptr;
++  std::optional<::rex::ScopeGuard> lazy_read_callback_handle_;
++  std::unique_ptr<metal::MetalLazyPublication> lazy_publication_;
++  std::atomic<uint64_t> lazy_committed_submission_{0};
++  bool lazy_watch_failed_ = false;
+   std::atomic<bool> lazy_rearm_needed_{false};
+@@ -1662,4 +1667,5 @@ class MetalCommandProcessor : public ::rex::gpu::CommandProcessor {
+   void RearmLazyPublications();
+-  void OnLazyRead(uint32_t physical_address_start, uint32_t length,
+-                  MetalPhysicalAccess access);
++  bool FetchPendingGpuData(::rex::PhysicalRange range);
++  void ArmResolveReadWatch();
++  bool CanDeferSwapPublication();
+   // Same-frame consumer visibility (v1) is handled by the stage-3 lazy flush
+@@ -1775,10 +1781,4 @@ class MetalCommandProcessor : public ::rex::gpu::CommandProcessor {
+
+-  // Upstream's IPhysicalMemory hands out spans rather than host pointers, and this backend wants a pointer at the point of
+-  // use in about thirty places. The CPU-side view of guest RAM is the Metal shared memory buffer, so translation is one
+-  // addition here instead of a cast at every call site. Delete it when upstream offers a host pointer again.
+   template <typename T = const void*>
+-  T TranslateGuest(uint32_t address) const {
+-    return reinterpret_cast<T>(
+-        const_cast<uint8_t*>(static_cast<const uint8_t*>(shared_memory_->GetCpuBuffer())) + address);
+-  }
++  T TranslateGuest(uint32_t address) const;
+
+diff --git a/include/rex/graphics/metal/metal_edram_msl.h b/include/rex/graphics/metal/metal_edram_msl.h
+index 035a2ed..ac06a8f 100644
+--- a/include/rex/graphics/metal/metal_edram_msl.h
++++ b/include/rex/graphics/metal/metal_edram_msl.h
+@@ -2026,2 +2026,101 @@ kernel void resolve_canonical_depth_raw_fwd(
+ }
++
++// The source is a single host depth attachment that owns the whole resolve.
++// The normal pack and both direct consumers use the same guest depth rounding.
++inline float xe_direct_depth_1x(depth2d<float, access::read> source,
++                                uint2 pos, uint guest_msaa) {
++  return source.read(pos);
++}
++inline float xe_direct_depth_ms(depth2d_ms<float, access::read> source,
++                                uint2 pos, uint guest_msaa) {
++  return source.read(pos, xe_metal_sample_to_guest(guest_msaa, 0u));
++}
++inline uint xe_direct_stencil_1x(texture2d<uint, access::read> source,
++                                 uint2 pos, uint guest_msaa) {
++  return source.read(pos).r & 0xffu;
++}
++inline uint xe_direct_stencil_ms(texture2d_ms<uint, access::read> source,
++                                 uint2 pos, uint guest_msaa) {
++  return source.read(pos, xe_metal_sample_to_guest(guest_msaa, 0u)).r & 0xffu;
++}
++inline uint xe_store_direct_depth_scatter(
++    device uint* destination, uint2 texel, uint word,
++    constant CanonicalResolveParams& p, thread bool& stored) {
++  uint offset = xe_tiled2d_offset(texel.x, texel.y, p.dest_pitch_aligned, 2u);
++  stored = p.dest_extent_bytes == 0u || offset + 4u <= p.dest_extent_bytes;
++  uint guest = xe_resolve_endian32(word, p.dest_endian);
++  if (stored) {
++    device uchar* bytes = reinterpret_cast<device uchar*>(destination);
++    *reinterpret_cast<device uint*>(bytes + p.dest_base + offset) = guest;
++  }
++  return guest;
++}
++#define XE_DIRECT_DEPTH_KERNELS(SUFFIX, DEPTH, STENCIL)                       \
++  kernel void resolve_direct_depth_snapshot_##SUFFIX(                        \
++      DEPTH source [[texture(1)]],                                            \
++      texture2d_array<float, access::write> snapshot [[texture(0)]],          \
++      constant CanonicalResolveParams& p [[buffer(1)]],                       \
++      constant uint2& origin [[buffer(2)]],                                   \
++      uint2 gid [[thread_position_in_grid]]) {                                \
++    uint2 dest = origin + gid;                                                 \
++    if (dest.x >= p.width || dest.y < p.dest_y ||                              \
++        dest.y - p.dest_y >= p.height) {                                       \
++      return;                                                                 \
++    }                                                                         \
++    uint2 pos = xe_resolve_snapshot_source(p, dest, dest);                    \
++    float d = xe_direct_depth_##SUFFIX(source, pos, p.surface.msaa);          \
++    uint word = xe_pack_depth_stencil(xe_host_to_depth_d24(d, 1u), 0u);        \
++    snapshot.write(float4(xe_depth_word_to_guest(word, 1u), 0, 0, 0),         \
++                   dest, 0u);                                                 \
++  }                                                                           \
++  inline uint xe_direct_depth_word_##SUFFIX(                                  \
++      DEPTH source, STENCIL stencil, uint2 pos, uint msaa) {                 \
++    float d = xe_direct_depth_##SUFFIX(source, pos, msaa);                     \
++    uint s = xe_direct_stencil_##SUFFIX(stencil, pos, msaa);                   \
++    return xe_pack_depth_stencil(xe_host_to_depth_d24(d, 1u), s);               \
++  }                                                                           \
++  kernel void resolve_direct_depth_raw_##SUFFIX(                             \
++      DEPTH source [[texture(0)]], STENCIL stencil [[texture(1)]],           \
++      device uint* destination [[buffer(1)]],                                 \
++      constant CanonicalResolveParams& p [[buffer(2)]],                       \
++      uint2 gid [[thread_position_in_grid]]) {                                \
++    if (gid.x >= p.width || gid.y >= p.height) return;                         \
++    uint2 pos = uint2(p.source_x, p.source_y) + gid;                           \
++    uint word = xe_direct_depth_word_##SUFFIX(source, stencil, pos,            \
++                                             p.surface.msaa);                \
++    if (p.scatter_enable) {                                                   \
++      bool stored;                                                            \
++      xe_store_direct_depth_scatter(destination,                              \
++          uint2(p.dest_offset_x, p.dest_offset_y) + gid, word, p, stored);    \
++    } else {                                                                  \
++      destination[gid.y * p.width + gid.x] = word;                             \
++    }                                                                         \
++  }                                                                           \
++  kernel void resolve_direct_depth_forward_##SUFFIX(                         \
++      DEPTH source [[texture(0)]], STENCIL stencil [[texture(1)]],           \
++      device uint* destination [[buffer(1)]],                                 \
++      constant CanonicalResolveParams& p [[buffer(2)]],                       \
++      constant XeResolveForward& f [[buffer(5)]],                             \
++      texture2d<uint, access::write> forward [[texture(2)]],                 \
++      uint2 gid [[thread_position_in_grid]]) {                                \
++    if (gid.x >= p.width || gid.y >= p.height) return;                         \
++    uint2 pos = uint2(p.source_x, p.source_y) + gid;                           \
++    uint word = xe_direct_depth_word_##SUFFIX(source, stencil, pos,            \
++                                             p.surface.msaa);                \
++    uint2 texel = uint2(p.dest_offset_x, p.dest_offset_y) + gid;                \
++    bool stored;                                                              \
++    uint guest = xe_store_direct_depth_scatter(destination, texel, word,      \
++                                               p, stored);                    \
++    if (stored) {                                                             \
++      xe_resolve_forward_store(forward, f, texel, uint2(guest, 0u));            \
++    }                                                                         \
++  }
++using XeDepthRead = depth2d<float, access::read>;
++using XeStencilRead = texture2d<uint, access::read>;
++using XeDepthMsRead = depth2d_ms<float, access::read>;
++using XeStencilMsRead = texture2d_ms<uint, access::read>;
++XE_DIRECT_DEPTH_KERNELS(1x, XeDepthRead, XeStencilRead)
++XE_DIRECT_DEPTH_KERNELS(ms, XeDepthMsRead, XeStencilMsRead)
++#undef XE_DIRECT_DEPTH_KERNELS
++
+ #define XE_COMMA ,
+@@ -2045,63 +2144,81 @@ inline uint2 xe_direct_slot(constant CanonicalResolveParams& p, uint2 pixel,
+ }
+-inline uint xe_direct_word_1x(texture2d<float, access::read> t,
+-                              constant CanonicalResolveParams& p,
+-                              uint rt_format, uint2 pixel, uint sample) {
++inline float4 xe_direct_fetch_1x(texture2d<float, access::read> t,
++                                constant CanonicalResolveParams& p,
++                                uint2 pixel, uint sample) {
+   uint guest_sample;
+-  uint2 px = xe_direct_slot(p, pixel, sample, guest_sample);
+-  return xe_pack_color32_working(t.read(px), rt_format);
++  return t.read(xe_direct_slot(p, pixel, sample, guest_sample));
+ }
+-inline uint xe_direct_word_ms(texture2d_ms<float, access::read> t,
+-                              constant CanonicalResolveParams& p,
+-                              uint rt_format, uint2 pixel, uint sample) {
++inline float4 xe_direct_fetch_ms(texture2d_ms<float, access::read> t,
++                                constant CanonicalResolveParams& p,
++                                uint2 pixel, uint sample) {
+   uint guest_sample;
+   uint2 px = xe_direct_slot(p, pixel, sample, guest_sample);
+-  return xe_pack_color32_working(
+-      t.read(px, xe_metal_sample_to_guest(p.surface.msaa, guest_sample)),
+-      rt_format);
+-}
+-#define XE_DIRECT_COLOR_KERNELS(SUFFIX, TEX_T)                                 \
+-  inline float4 xe_direct_read_color_##SUFFIX(                                 \
+-      TEX_T t, constant CanonicalResolveParams& p, uint rt_format,             \
+-      uint2 pixel, uint sample) {                                              \
+-    return xe_unpack_color32(                                                  \
+-        xe_direct_word_##SUFFIX(t, p, rt_format, pixel, sample),               \
+-        p.color_format);                                                       \
+-  }                                                                            \
+-  inline float4 xe_direct_color_value_##SUFFIX(                                \
+-      TEX_T t, constant CanonicalResolveParams& p, uint rt_format,             \
+-      uint2 source) {                                                          \
+-    float4 value;                                                              \
+-    switch (p.sample_select) {                                                 \
+-      case 1u:                                                                 \
+-      case 2u:                                                                 \
+-      case 3u:                                                                 \
+-        value = xe_direct_read_color_##SUFFIX(t, p, rt_format, source,         \
+-                                              p.sample_select);                \
+-        break;                                                                 \
+-      case 4u: \
+-        value = xe_resolve_sample_mean( \
+-            xe_resolve_sample_term(xe_direct_read_color_##SUFFIX(t, p, rt_format, source, 0u), p.color_format) + \
+-            xe_resolve_sample_term(xe_direct_read_color_##SUFFIX(t, p, rt_format, source, 1u), p.color_format), \
+-            2.0, p.color_format); \
+-        break; \
+-      case 5u: \
+-        value = xe_resolve_sample_mean( \
+-            xe_resolve_sample_term(xe_direct_read_color_##SUFFIX(t, p, rt_format, source, 2u), p.color_format) + \
+-            xe_resolve_sample_term(xe_direct_read_color_##SUFFIX(t, p, rt_format, source, 3u), p.color_format), \
+-            2.0, p.color_format); \
+-        break; \
+-      case 6u: \
+-        value = xe_resolve_sample_mean( \
+-            xe_resolve_sample_term(xe_direct_read_color_##SUFFIX(t, p, rt_format, source, 0u), p.color_format) + \
+-            xe_resolve_sample_term(xe_direct_read_color_##SUFFIX(t, p, rt_format, source, 1u), p.color_format) + \
+-            xe_resolve_sample_term(xe_direct_read_color_##SUFFIX(t, p, rt_format, source, 2u), p.color_format) + \
+-            xe_resolve_sample_term(xe_direct_read_color_##SUFFIX(t, p, rt_format, source, 3u), p.color_format), \
+-            4.0, p.color_format); \
+-        break; \
+-      default:                                                                 \
+-        value = xe_direct_read_color_##SUFFIX(t, p, rt_format, source, 0u);    \
+-        break;                                                                 \
+-    }                                                                          \
+-    return xe_resolve_color_finish(value, p);                                  \
+-  }                                                                            \
++  return t.read(px, xe_metal_sample_to_guest(p.surface.msaa, guest_sample));
++}
++#ifndef XE_DIRECT_RGBA8_FAST
++#define XE_DIRECT_RGBA8_FAST 1
++#endif
++// The RGBA8Unorm view already stores the four channels as guest bytes.
++// Recover those bytes directly, preserving both single-sample normalization
++// and the 8-to-10-bit expansion used for the guest's integer MSAA average.
++#define XE_DIRECT_COLOR_KERNELS(SUFFIX, TEX_T)                                    \
++  inline uint xe_direct_word_##SUFFIX(                                            \
++      TEX_T t, constant CanonicalResolveParams& p, uint rt_format,                \
++      uint2 pixel, uint sample) {                                                 \
++    return xe_pack_color32_working(                                               \
++        xe_direct_fetch_##SUFFIX(t, p, pixel, sample), rt_format);                \
++  }                                                                               \
++  template <bool ForAverage>                                                      \
++  inline float4 xe_direct_read_color_##SUFFIX(                                    \
++      TEX_T t, constant CanonicalResolveParams& p, uint rt_format,                \
++      uint2 pixel, uint sample) {                                                 \
++    float4 texel = xe_direct_fetch_##SUFFIX(t, p, pixel, sample);                 \
++    if (XE_DIRECT_RGBA8_FAST && rt_format == 0u && p.color_format == 0u) {        \
++      float4 bytes = round(texel * 255.0);                                        \
++      if (ForAverage && XE_RESOLVE_AVERAGE_FLOAT == 0) {                          \
++        return bytes * 4.0 + floor(bytes * (1.0 / 64.0));                         \
++      }                                                                           \
++      return bytes * (1.0 / 255.0);                                               \
++    }                                                                             \
++    float4 color = xe_unpack_color32(xe_pack_color32_working(texel, rt_format),   \
++                                     p.color_format);                             \
++    return ForAverage ? xe_resolve_sample_term(color, p.color_format) : color;    \
++  }                                                                               \
++  inline float4 xe_direct_color_value_##SUFFIX(                                   \
++      TEX_T t, constant CanonicalResolveParams& p, uint rt_format,                \
++      uint2 source) {                                                             \
++    float4 value;                                                                 \
++    switch (p.sample_select) {                                                    \
++      case 1u:                                                                    \
++      case 2u:                                                                    \
++      case 3u:                                                                    \
++        value = xe_direct_read_color_##SUFFIX<false>(t, p, rt_format, source,     \
++                                              p.sample_select);                   \
++        break;                                                                    \
++      case 4u:                                                                    \
++        value = xe_resolve_sample_mean(                                           \
++            xe_direct_read_color_##SUFFIX<true>(t, p, rt_format, source, 0u) +    \
++            xe_direct_read_color_##SUFFIX<true>(t, p, rt_format, source, 1u),     \
++            2.0, p.color_format);                                                 \
++        break;                                                                    \
++      case 5u:                                                                    \
++        value = xe_resolve_sample_mean(                                           \
++            xe_direct_read_color_##SUFFIX<true>(t, p, rt_format, source, 2u) +    \
++            xe_direct_read_color_##SUFFIX<true>(t, p, rt_format, source, 3u),     \
++            2.0, p.color_format);                                                 \
++        break;                                                                    \
++      case 6u:                                                                    \
++        value = xe_resolve_sample_mean(                                           \
++            xe_direct_read_color_##SUFFIX<true>(t, p, rt_format, source, 0u) +    \
++            xe_direct_read_color_##SUFFIX<true>(t, p, rt_format, source, 1u) +    \
++            xe_direct_read_color_##SUFFIX<true>(t, p, rt_format, source, 2u) +    \
++            xe_direct_read_color_##SUFFIX<true>(t, p, rt_format, source, 3u),     \
++            4.0, p.color_format);                                                 \
++        break;                                                                    \
++      default:                                                                    \
++        value = xe_direct_read_color_##SUFFIX<false>(t, p, rt_format, source, 0u);\
++        break;                                                                    \
++    }                                                                             \
++    return xe_resolve_color_finish(value, p);                                     \
++  }                                                                               \
+   kernel void resolve_direct_color_cs_##SUFFIX(                                \
+@@ -2212,2 +2329,5 @@ struct CanonicalClearParams {
+   uint clear_hi;
++  uint whole_tile_base;
++  uint whole_tile_columns;
++  uint whole_tile_rows;
+ };
+@@ -2245,2 +2365,19 @@ kernel void resolve_canonical_clear(
+     uint3 gid [[thread_position_in_grid]]) {
++  if (p.whole_tile_columns != 0u) {
++    // Every word in the tile is overwritten. Dispatch four consecutive
++    // words per lane without reconstructing pixel or sample addresses.
++    constexpr uint quads_per_tile =
++        XE_EDRAM_TILE_WIDTH_SAMPLES * XE_EDRAM_TILE_HEIGHT_SAMPLES / 4u;
++    uint column = gid.x / quads_per_tile;
++    if (column >= p.whole_tile_columns || gid.y >= p.whole_tile_rows) {
++      return;
++    }
++    uint tile = p.whole_tile_base + gid.y * p.surface.pitch + column;
++    uint quads = p.surface.words / 4u;
++    uint index = (tile * quads_per_tile + gid.x % quads_per_tile) % quads;
++    uint high = p.surface.fmt_log2 != 0u ? p.clear_hi : p.clear_lo;
++    reinterpret_cast<device uint4*>(canonical)[index] =
++        uint4(p.clear_lo, high, p.clear_lo, high);
++    return;
++  }
+   uint2 scale = xe_resolution_scale();
+diff --git a/include/rex/graphics/metal/metal_render_target_cache.h b/include/rex/graphics/metal/metal_render_target_cache.h
+index 8082a71..2988a0c 100644
+--- a/include/rex/graphics/metal/metal_render_target_cache.h
++++ b/include/rex/graphics/metal/metal_render_target_cache.h
+@@ -307,2 +307,12 @@ class MetalRenderTargetCache final : public ::rex::gpu::RenderTargetCache {
+   void EndDirectColorResolve() { direct_color_source_ = nullptr; }
++
++  bool BeginDirectDepthResolve(uint32_t base_tiles, uint32_t pitch_tiles,
++                               uint32_t msaa_samples, uint32_t format,
++                               uint32_t span_base, uint32_t span_row_length,
++                               uint32_t span_rows, uint32_t span_pitch,
++                               uint32_t source_x, uint32_t source_y,
++                               uint32_t width, uint32_t height,
++                               uint32_t sample_select, const void* snapshot);
++  void EndDirectDepthResolve();
++
+   // XE_METAL_DIRECT_COLOR_VERIFY: run the pack-first resolve of the same
+@@ -601,2 +611,3 @@ class MetalRenderTargetCache final : public ::rex::gpu::RenderTargetCache {
+   std::unique_ptr<RenderTarget> CreateRenderTarget(RenderTargetKey key) override;
++  bool AreScissorRangeStartsSupported() const override;
+   // The fork's window-offset decision, which the command processor asks for once per draw. The frame number it takes is the
+@@ -1198,2 +1209,10 @@ class MetalRenderTargetCache final : public ::rex::gpu::RenderTargetCache {
+   void* canonical_depth_raw_fwd_pipeline_ = nullptr;
++
++  void* direct_depth_texture_ = nullptr;
++  void* direct_depth_stencil_ = nullptr;
++  uint32_t direct_depth_ms_ = 0;
++  void* direct_depth_snapshot_pipelines_[2] = {};
++  void* direct_depth_raw_pipelines_[2] = {};
++  void* direct_depth_forward_pipelines_[2] = {};
++
+   void* canonical_resolve_clear_pipeline_ = nullptr;
+diff --git a/include/rex/graphics/metal/metal_shared_memory.h b/include/rex/graphics/metal/metal_shared_memory.h
+index 615cb9f..175f32b 100644
+--- a/include/rex/graphics/metal/metal_shared_memory.h
++++ b/include/rex/graphics/metal/metal_shared_memory.h
+@@ -18,2 +18,3 @@
+ #include <mutex>
++#include <type_traits>
+ #include <unordered_set>
+@@ -72,11 +73,2 @@ class MetalSharedMemory : public ::rex::gpu::SharedMemory {
+
+-  // TODO(migration): the old base exposed "was this page written by the GPU" directly; the new base keeps that state
+-  // private and offers only InvalidateAllPages()/SetSystemPageFlagsValidWithGPUDataWritten(). Answering false here is
+-  // the conservative choice (treat pages as not GPU-written, so they are uploaded), but it must be re-derived from the
+-  // new watch/validity API before this backend is trusted - it changes upload behaviour, not just compilation.
+-  bool IsPageGpuWrittenByBackend(uint32_t page) const {
+-    (void)page;
+-    return false;
+-  }
+-
+   bool Initialize();
+@@ -102,7 +94,16 @@ class MetalSharedMemory : public ::rex::gpu::SharedMemory {
+
+-  // The guest's bytes at a physical address, through the shared buffer this class owns. Upstream's memory interface hands out
+-  // spans rather than host pointers, and every translation in this backend goes through this buffer anyway.
++  // Access title RAM. The Metal buffer mirrors this memory unless zero-copy is active.
+   template <typename T = const void*>
+   T TranslateGuestAddress(uint32_t address) const {
+-    return reinterpret_cast<T>(const_cast<uint8_t*>(buffer_contents_) + address);
++    if (address >= kBufferSize) {
++      return nullptr;
++    }
++    const ::rex::PhysicalRange range{address, kBufferSize - address};
++    if constexpr (std::is_const_v<std::remove_pointer_t<T>>) {
++      const auto span = GetMemory().GetReadOnlyPhysicalSpan(range);
++      return span ? reinterpret_cast<T>(span->data()) : nullptr;
++    } else {
++      const auto span = GetMemory().GetWritablePhysicalSpan(range);
++      return span ? reinterpret_cast<T>(span->data()) : nullptr;
++    }
+   }
+@@ -292,22 +293,2 @@ class MetalSharedMemory : public ::rex::gpu::SharedMemory {
+
+-  // True when any system page of [start, start + length) holds GPU-written
+-  // content the buffer has that RAM does not (valid + gpu_written). A CPU
+-  // read of RAM over such a range is stale by definition; the shared texture
+-  // cache's hash revalidation must reload instead of comparing. CP thread
+-  // only, like every other validity user.
+-  bool AnyPageGpuWritten(uint32_t start, uint32_t length) const {
+-    if (!length || start >= kBufferSize) {
+-      return false;
+-    }
+-    const uint32_t shift = GetPageSizeLog2();
+-    const uint32_t last = std::min<uint32_t>(uint64_t(start) + length - 1,
+-                                             kBufferSize - 1);
+-    for (uint32_t page = start >> shift; page <= (last >> shift); ++page) {
+-      if (IsPageGpuWrittenByBackend(page)) {
+-        return true;
+-      }
+-    }
+-    return false;
+-  }
+-
+   // True when a pending GPU producer (an unpublished resolve writeback or a
+@@ -348,12 +329,2 @@ class MetalSharedMemory : public ::rex::gpu::SharedMemory {
+
+-  // Public forwarder of the base per-range watch fire (no global fan-out, no
+-  // validity change) — the content-change signal for watching textures when
+-  // a GPU-current producer registers; see the base declaration.
+-  // TODO(migration): the old base had FireRangeWatchesOnly(start, length, invalidated_by_gpu); the new one exposes
+-  // RangeWrittenByGPU(start, length), which fires the same watches without the invalidated_by_gpu hint. The hint is
+-  // dropped here deliberately rather than guessed at.
+-  void FireRangeWatchesBackend(uint32_t start, uint32_t length, bool invalidated_by_gpu) {
+-    (void)invalidated_by_gpu;
+-    RangeWrittenByGPU(start, length);
+-  }
+
+diff --git a/include/rex/graphics/metal/metal_shared_texture_cache.h b/include/rex/graphics/metal/metal_shared_texture_cache.h
+index bfdaa5f..8df2efd 100644
+--- a/include/rex/graphics/metal/metal_shared_texture_cache.h
++++ b/include/rex/graphics/metal/metal_shared_texture_cache.h
+@@ -61,4 +61,2 @@ class MetalSharedTextureCache : public TextureCache {
+   }
+-  // Loads this cache began for a range the guest wrote before the copy completed.
+-  uint32_t loads_raced_by_guest_write() const { return loads_raced_by_guest_write_; }
+   // Bumped by every change that can alter GetServedSlot's answer for an
+@@ -222,3 +220,3 @@ class MetalSharedTextureCache : public TextureCache {
+   // why this override exists. The base clear resets the bindings and calls
+-  // UpdateTextureBindingsBackend, whose implementation PARKS rather than releases
++  // UpdateHostTextureBindings, whose implementation parks rather than releases
+   // a binding whose texture is gone -- correct for the per-swap BeginFrame
+@@ -286,3 +284,3 @@ class MetalSharedTextureCache : public TextureCache {
+   }
+-  void UpdateTextureBindingsBackend(uint32_t fetch_constant_mask);
++  void UpdateHostTextureBindings(uint32_t fetch_constant_mask) override;
+
+@@ -291,3 +289,2 @@ class MetalSharedTextureCache : public TextureCache {
+   uint32_t host_memory_limit_hard_mb_ = 0;
+-  uint32_t loads_raced_by_guest_write_ = 0;
+   // Dedicated-VRAM GPUs: texture memory limits sized from the working set.
+diff --git a/include/rex/graphics/metal/metal_texture_cache.h b/include/rex/graphics/metal/metal_texture_cache.h
+index 1f71b16..c45e0ee 100644
+--- a/include/rex/graphics/metal/metal_texture_cache.h
++++ b/include/rex/graphics/metal/metal_texture_cache.h
+@@ -13,2 +13,3 @@
+ #include <atomic>
++#include <bitset>
+ #include <cstdint>
+@@ -73,3 +74,8 @@ class MetalTextureCache {
+   ResolvedFetchService ClassifyFetchService(
+-      const xenos::TextureFetch& fetch, bool is_signed) const;
++      const xenos::TextureFetch& fetch, bool is_signed) const {
++    if (!MayHaveResolvedTarget(fetch.base_address << 12)) {
++      return ResolvedFetchService::kNotResolveBacked;
++    }
++    return ClassifyRegisteredFetch(fetch, is_signed);
++  }
+
+@@ -153,3 +159,7 @@ class MetalTextureCache {
+   void PrepareSnapshotFit(const xenos::TextureFetch& fetch,
+-                          bool is_signed);
++                          bool is_signed) {
++    if (MayHaveResolvedTarget(fetch.base_address << 12)) {
++      PrepareRegisteredSnapshotFit(fetch, is_signed);
++    }
++  }
+
+@@ -163,3 +173,5 @@ class MetalTextureCache {
+   bool BridgeServes(uint32_t base, uint32_t width, uint32_t height,
+-                    uint32_t pitch = 0) const;
++                    uint32_t pitch = 0) const {
++    return MayHaveResolvedTarget(base) && RegisteredBridgeServes(base, width, height, pitch);
++  }
+
+@@ -784,2 +796,18 @@ class MetalTextureCache {
+   std::unordered_map<uint32_t, ResolvedTarget> resolved_targets_;
++  // Reject ordinary textures before probing the snapshot map. One bit per
++  // 4 KiB page modulo 512 MiB. Aliases and retired entries can only add
++  // probes, never authorize a hit. Only a full map clear resets the bits.
++  static constexpr uint32_t kResolvePageCount = 1u << 17;
++  std::bitset<kResolvePageCount> resolve_pages_;
++  static constexpr uint32_t ResolvePage(uint32_t base) {
++    return (base >> 12) & (kResolvePageCount - 1);
++  }
++  bool MayHaveResolvedTarget(uint32_t base) const {
++    return resolve_pages_[ResolvePage(base)];
++  }
++  ResolvedFetchService ClassifyRegisteredFetch(const xenos::TextureFetch& fetch,
++                                               bool is_signed) const;
++  void PrepareRegisteredSnapshotFit(const xenos::TextureFetch& fetch, bool is_signed);
++  bool RegisteredBridgeServes(uint32_t base, uint32_t width, uint32_t height,
++                              uint32_t pitch) const;
+   uint64_t registry_epoch_ = 0;
+diff --git a/include/rex/graphics/metal/metal_upstream_compat.h b/include/rex/graphics/metal/metal_upstream_compat.h
+index 5aaa465..f8534e4 100644
+--- a/include/rex/graphics/metal/metal_upstream_compat.h
++++ b/include/rex/graphics/metal/metal_upstream_compat.h
+@@ -22,4 +22,6 @@
+ #include <cstdint>
++#include <cstdlib>
+ #include <filesystem>
+ #include <string>
++#include <utility>
+
+@@ -282,10 +284,22 @@ namespace rex {
+
+-// TODO(migration): the old base answered "does this guest range overlap a watched range"; the new one keeps watch state
+-// private. Answering yes is conservative - the caller flushes rather than assuming the range is unwatched - so it costs
+-// bandwidth, not correctness, until the new watch API grows a query.
+ namespace rex::graphics::metal {
++
++// Range filter for optional diagnostic messages.
+ inline bool GuestRamWatchOverlaps(uint32_t base, uint32_t length) {
+-  (void)base;
+-  (void)length;
+-  return true;
++  static const auto watch = [] {
++    const char* spec = std::getenv("XE_GPU_RAM_WATCH");
++    if (!spec) {
++      return std::pair{uint32_t{0}, uint32_t{0}};
++    }
++    char* separator = nullptr;
++    const auto watch_base = uint32_t(std::strtoul(spec, &separator, 16));
++    if (separator == spec) {
++      return std::pair{uint32_t{0}, uint32_t{0}};
++    }
++    const auto watch_length = *separator == ':'
++        ? uint32_t(std::strtoul(separator + 1, nullptr, 16)) : uint32_t{0x1000};
++    return std::pair{watch_base, watch_length};
++  }();
++  return watch.second && length && uint64_t(base) + length > watch.first &&
++         base < uint64_t(watch.first) + watch.second;
+ }
+diff --git a/include/rex/guest.h b/include/rex/guest.h
+index 1d64bcf..317dd7d 100644
+--- a/include/rex/guest.h
++++ b/include/rex/guest.h
+@@ -14,2 +14,3 @@
+ #include <cstddef>
++#include <optional>
+ #include <span>
+@@ -102,2 +103,5 @@ class IPhysicalWriteWatch {
+  public:
++  /** Supplies the latest bytes to a protected guest page before an alias access resumes. */
++  using DataProvider = bool (*)(void* context, PhysicalRange range);
++
+   virtual ~IPhysicalWriteWatch() = default;
+@@ -123,2 +127,11 @@ class IPhysicalWriteWatch {
+   [[nodiscard]] virtual ScopeGuard LockWriteWatches() = 0;
++
++  /** Adds the provider for ranges armed through WatchPhysicalAccess. */
++  [[nodiscard]] virtual std::optional<ScopeGuard> AddDataProvider(
++      [[maybe_unused]] DataProvider provider, [[maybe_unused]] void* context) {
++    return std::nullopt;
++  }
++
++  /** Protects all guest aliases until the provider has supplied their bytes. */
++  virtual bool WatchPhysicalAccess([[maybe_unused]] PhysicalRange range) { return false; }
+ };
+diff --git a/include/rex/kernel/heap.h b/include/rex/kernel/heap.h
+index f4897dd..b879e25 100644
+--- a/include/rex/kernel/heap.h
++++ b/include/rex/kernel/heap.h
+@@ -21,2 +21,3 @@
+ #include <mutex>
++#include <shared_mutex>
+ #include <string>
+@@ -27,2 +28,3 @@
+ #include <rex/platform.h>
++#include <rex/guest.h>
+ #include <rex/memory/mapped_ptr.h>
+@@ -397,2 +399,3 @@ class REX_KERNEL_API BaseHeap {
+   virtual bool IsHostPageWriteWatched([[maybe_unused]] u32 host_page_number) const { return false; }
++  virtual bool IsHostPageDataWatched([[maybe_unused]] u32 host_page_number) const { return false; }
+
+@@ -547,2 +550,7 @@ class REX_KERNEL_API PhysicalHeap : public BaseHeap {
+
++  bool WatchData(PhysicalRange physical_range);
++  bool ProvideWatchedDataLocked(u32 virtual_address, u32 length,
++                               std::unique_lock<rex::platform::RankedMutex>& lock);
++  void ClearDataWatchesLocked();
++
+   /**
+@@ -556,2 +564,3 @@ class REX_KERNEL_API PhysicalHeap : public BaseHeap {
+   bool IsHostPageWriteWatched(u32 host_page_number) const override;
++  bool IsHostPageDataWatched(u32 host_page_number) const override;
+
+@@ -575,2 +584,3 @@ class REX_KERNEL_API PhysicalHeap : public BaseHeap {
+     u64 notify_on_invalidation;
++    u64 notify_on_access;
+   };
+@@ -578,2 +588,4 @@ class REX_KERNEL_API PhysicalHeap : public BaseHeap {
+   std::vector<SystemPageFlagsBlock> system_page_flags_;
++
++  void RestoreDataPageLocked(u32 system_page);
+ };
+@@ -726,2 +738,7 @@ class REX_KERNEL_API GuestAddressSpace : public ISystemHeap {
+
++  bool AddPhysicalDataProvider(IPhysicalWriteWatch::DataProvider provider, void* context);
++  void RemovePhysicalDataProvider();
++  bool WatchPhysicalAccess(PhysicalRange range);
++  bool ProvidePhysicalData(PhysicalRange range);
++
+   /**
+@@ -886,3 +903,10 @@ class REX_KERNEL_API GuestAddressSpace : public ISystemHeap {
+   friend class PhysicalHeap;
++  bool FetchPhysicalDataLocked(PhysicalRange range,
++                              std::unique_lock<rex::platform::RankedMutex>& lock);
+   rex::platform::RankedMutex watch_mutex_{rex::platform::LockRank::kLeaf};
++  std::shared_mutex physical_data_calls_mutex_;
++  IPhysicalWriteWatch::DataProvider physical_data_provider_ = nullptr;
++  std::atomic<bool> physical_data_provider_registered_{false};
++  void* physical_data_context_ = nullptr;
++  u64 physical_data_watch_epoch_ = 0;
+   std::vector<std::unique_ptr<std::pair<PhysicalMemoryInvalidationCallback, void*>>>
+diff --git a/src/apu/audio_system.cpp b/src/apu/audio_system.cpp
+index d0b4de2..2dcfc90 100644
+--- a/src/apu/audio_system.cpp
++++ b/src/apu/audio_system.cpp
+@@ -7,5 +7,5 @@
+ #include <condition_variable>
+-#include <deque>
+ #include <mutex>
+ #include <thread>
++#include <vector>
+
+@@ -27,2 +27,4 @@ constexpr u32 kReopenPeriods = 188;
+ constexpr auto kDeviceWatch = std::chrono::milliseconds(20);
++constexpr size_t kPrimeFrames = 4;
++constexpr u32 kDiscontinuityRampSamples = 64;
+
+@@ -35,4 +37,9 @@ struct Slot {
+   bool open = false;
++  bool primed = false;
+   u32 generation = 0;
+-  std::deque<QueuedFrame> queue;
++  // The maximum queue depth is fixed at launch. Allocate at stream open,
++  // so consuming a 256-sample block never frees a deque page on the mixer.
++  std::vector<QueuedFrame> frames;
++  size_t head = 0;
++  size_t queued = 0;
+   MoveOnlyFunction<void()> on_frame_played;
+@@ -43,2 +50,4 @@ struct MixSlot {
+   StreamGuard guard;
++  bool playing = false;
++  std::array<f32, rex::apu::kAudioFrameChannels> tail{};
+ };
+@@ -70,3 +79,2 @@ struct AudioSystem::State {
+   u32 out_channels = 0;
+-  bool pad = false;
+   MoveOnlyFunction<void(u32)> mix_period;
+@@ -103,4 +111,6 @@ Result<rex::apu::AudioStreamID> AudioSystem::OpenStream(MoveOnlyFunction<void()>
+     slot.open = true;
++    slot.primed = false;
+     slot.generation = state_->next_generation++;
+-    slot.queue.clear();
++    slot.frames.resize(settings_.max_queued_frames.Get());
++    slot.head = slot.queued = 0;
+     slot.on_frame_played = std::move(on_frame_played);
+@@ -119,3 +129,3 @@ void AudioSystem::CloseStream(rex::apu::AudioStreamID stream) {
+   slot.open = false;
+-  slot.queue.clear();
++  slot.head = slot.queued = 0;
+   slot.on_frame_played = nullptr;
+@@ -133,9 +143,9 @@ Result<void> AudioSystem::Submit(rex::apu::AudioStreamID stream, rex::apu::Audio
+   }
+-  if (slot.queue.size() >= settings_.max_queued_frames.Get()) {
++  if (slot.queued >= slot.frames.size()) {
+     return Err(ErrorCategory::kRuntime, "audio stream queue is full");
+   }
+-  QueuedFrame queued;
++  QueuedFrame& queued = slot.frames[(slot.head + slot.queued) % slot.frames.size()];
+   std::ranges::copy(frame, queued.samples.begin());
+   queued.submitted = Clock::now();
+-  slot.queue.push_back(queued);
++  ++slot.queued;
+   return Ok();
+@@ -156,3 +166,3 @@ rex::apu::AudioStats AudioSystem::GetStats() const {
+       ++stats.open_streams;
+-      stats.queued_frames += static_cast<u32>(slot.queue.size());
++      stats.queued_frames += static_cast<u32>(slot.queued);
+     }
+@@ -193,9 +203,16 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
+         generations[i] = slot.generation;
+-        if (slot.queue.empty()) {
++        if (!slot.queued) {
+           s.underruns.fetch_add(1);
+-          s.pad = true;
++          slot.primed = false;
+           continue;
+         }
+-        taken[i] = slot.queue.front();
+-        slot.queue.pop_front();
++        // Refill after a discontinuity so an isolated frame does not play
++        // between two gaps. Continuous playback keeps its usual queue depth.
++        if (!slot.primed && slot.queued < kPrimeFrames) {
++          continue;
++        }
++        slot.primed = true;
++        taken[i] = slot.frames[slot.head];
++        slot.head = (slot.head + 1) % slot.frames.size();
++        --slot.queued;
+         have[i] = true;
+@@ -230,2 +247,12 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
+       if (!have[i]) {
++        if (slot.playing) {
++          for (u32 channel = 0; channel < rex::apu::kAudioFrameChannels; ++channel) {
++            f32* out = s.planar.data() + channel * rex::apu::kAudioChannelSamples;
++            for (u32 n = 0; n < kDiscontinuityRampSamples; ++n) {
++              const f32 gain = 1.0f - static_cast<f32>(n) / kDiscontinuityRampSamples;
++              out[n] += gain * slot.tail[channel];
++            }
++          }
++        }
++        slot.playing = false;
+         continue;
+@@ -233,2 +260,12 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
+       slot.guard.Apply(taken[i].samples, limit);
++      for (u32 channel = 0; channel < rex::apu::kAudioFrameChannels; ++channel) {
++        f32* in = taken[i].samples.data() + channel * rex::apu::kAudioChannelSamples;
++        if (!slot.playing) {
++          for (u32 n = 0; n < kDiscontinuityRampSamples; ++n) {
++            in[n] *= static_cast<f32>(n) / kDiscontinuityRampSamples;
++          }
++        }
++        slot.tail[channel] = in[rex::apu::kAudioChannelSamples - 1];
++      }
++      slot.playing = true;
+       for (u32 k = 0; k < rex::apu::kAudioFrameSamples; ++k) {
+@@ -267,3 +304,2 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
+       std::lock_guard lock(s.mix_mutex);
+-      s.pad = false;
+       size_t done = 0;
+diff --git a/src/apu/sdl3/sdl3_audio_driver.cpp b/src/apu/sdl3/sdl3_audio_driver.cpp
+index 966bb15..1afd8f9 100644
+--- a/src/apu/sdl3/sdl3_audio_driver.cpp
++++ b/src/apu/sdl3/sdl3_audio_driver.cpp
+@@ -4,2 +4,3 @@
+ #include <array>
++#include <cstdlib>
+ #include <format>
+@@ -69,4 +70,9 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
+   spec.format = SDL_AUDIO_F32;
+-  spec.channels = static_cast<int>(channels);
+-  channels_ = channels;
++  // Query the endpoint before giving SDL a stream spec. Opening with six
++  // channels can make CoreAudio report six even on the built-in speakers.
++  SDL_AudioSpec device = {};
++  const bool has_device_spec =
++      SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, nullptr);
++  channels_ = (has_device_spec && device.channels <= 2 && channels > 2) ? 2 : channels;
++  spec.channels = static_cast<int>(channels_);
+   stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &OnPull, this);
+@@ -77,5 +83,4 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
+   }
+-  SDL_AudioSpec device = {};
+-  if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, nullptr) &&
+-      device.channels <= 2 && channels > 2) {
++  if (channels_ > 2 && SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, nullptr) &&
++      device.channels <= 2) {
+     SDL_DestroyAudioStream(stream_);
+@@ -90,2 +95,15 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
+   }
++  int sample_frames = 0;
++  const bool has_open_spec =
++      SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, &sample_frames);
++  // The device normally requests one buffer. Reserve space before the first
++  // pull, with extra room for rate conversion and a larger request.
++  scratch_.reserve(std::max(sample_frames * 2, 4096) * channels_);
++  measure_pulls_ = std::getenv("NHL_AUDIO_STATS") != nullptr;
++  last_pull_ns_ = longest_gap_ns_ = longest_pull_ns_ = pulls_ = rejected_pulls_ = 0;
++  delayed_count_ = 0;
++  gap_threshold_ns_ = has_open_spec && sample_frames > 0 && device.freq > 0
++      ? 1'500'000'000ull * u64(sample_frames) / u64(device.freq)
++      : 32'000'000ull;
++  opened_ns_ = measure_pulls_ ? SDL_GetTicksNS() : 0;
+   if (!SDL_ResumeAudioStreamDevice(stream_)) {
+@@ -96,2 +114,6 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
+   }
++  if (has_open_spec) {
++    REXAPU_INFO("SDL audio output: {} Hz, {} channels, {} frames per device buffer; mixing {} channels",
++                device.freq, device.channels, sample_frames, channels_);
++  }
+   return channels_;
+@@ -103,2 +125,12 @@ void SDL3AudioDriver::CloseDevice() {
+     stream_ = nullptr;
++    if (measure_pulls_ && pulls_) {
++      REXAPU_INFO("SDL playback pulls: calls={}, worst interval={:.2f} ms, worst fill={:.2f} ms, rejected={}",
++                  pulls_, longest_gap_ns_ / 1.0e6, longest_pull_ns_ / 1.0e6, rejected_pulls_);
++      REXAPU_INFO("SDL request intervals above {:.2f} ms: {}", gap_threshold_ns_ / 1.0e6,
++                  delayed_count_);
++      for (size_t i = 0; i < std::min<size_t>(delayed_count_, delayed_.size()); ++i) {
++        REXAPU_INFO("SDL request gap at +{:.3f} s from open: {:.2f} ms",
++                    delayed_[i].offset_ns / 1.0e9, delayed_[i].duration_ns / 1.0e6);
++      }
++    }
+   }
+@@ -118,5 +150,25 @@ void SDL3AudioDriver::Pull(SDL_AudioStream* stream, int additional_amount) {
+   }
++  const u64 began = measure_pulls_ ? SDL_GetTicksNS() : 0;
+   scratch_.resize(count);
+   fill_(std::span<f32>(scratch_.data(), count), channels_);
+-  SDL_PutAudioStreamData(stream, scratch_.data(), static_cast<int>(count * sizeof(f32)));
++  const bool submitted =
++      SDL_PutAudioStreamData(stream, scratch_.data(), static_cast<int>(count * sizeof(f32)));
++  if (measure_pulls_) {
++    if (last_pull_ns_) {
++      const u64 interval = began - last_pull_ns_;
++      longest_gap_ns_ = std::max(longest_gap_ns_, interval);
++      // Record on the audio thread without allocating or logging. Inspect
++      // only after the stream has joined its callbacks on shutdown.
++      if (interval > gap_threshold_ns_) {
++        if (delayed_count_ < delayed_.size()) {
++          delayed_[delayed_count_] = {last_pull_ns_ - opened_ns_, interval};
++        }
++        ++delayed_count_;
++      }
++    }
++    last_pull_ns_ = began;
++    longest_pull_ns_ = std::max(longest_pull_ns_, SDL_GetTicksNS() - began);
++    ++pulls_;
++    rejected_pulls_ += !submitted;
++  }
+ }
+diff --git a/src/apu/sdl3/sdl3_audio_driver.h b/src/apu/sdl3/sdl3_audio_driver.h
+index c81a1bf..cca8110 100644
+--- a/src/apu/sdl3/sdl3_audio_driver.h
++++ b/src/apu/sdl3/sdl3_audio_driver.h
+@@ -45,2 +45,13 @@ class SDL3AudioDriver final : public IAudioDriver {
+   std::vector<f32> scratch_;
++  bool measure_pulls_ = false;
++  u64 last_pull_ns_ = 0;
++  u64 opened_ns_ = 0;
++  u64 gap_threshold_ns_ = 0;
++  u64 delayed_count_ = 0;
++  struct PullGap { u64 offset_ns, duration_ns; };
++  std::array<PullGap, 16> delayed_{};
++  u64 longest_gap_ns_ = 0;
++  u64 longest_pull_ns_ = 0;
++  u64 pulls_ = 0;
++  u64 rejected_pulls_ = 0;
+ };
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 5e58c53..f698dc6 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -16,2 +16,3 @@
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+@@ -25,2 +26,3 @@
+ #include <rex/chrono.h>
++#include <rex/graphics/metal/frame_pacing_census.h>
+ #include "gpu/xenos/command_processor.h"
+@@ -278,2 +280,4 @@ void CommandProcessor::WorkerThreadMain() {
+       REX_PROFILE_SCOPE_TEXT("gpu", "rex::gpu::CommandProcessor::Stall");
++      const bool measure_idle = graphics::FramePacingCensusEnabled();
++      const auto idle_start = measure_idle ? graphics::FramePacingNowNs() : 0;
+       PrepareForWait();
+@@ -287,2 +291,6 @@ void CommandProcessor::WorkerThreadMain() {
+       ReturnFromWait();
++      if (measure_idle) {
++        graphics::GetFramePacingClock().ring_idle_ns.fetch_add(
++            graphics::FramePacingNowNs() - idle_start, std::memory_order_relaxed);
++      }
+       if (!worker_running_ || HasPendingFns()) {
+@@ -679,2 +687,10 @@ bool CommandProcessor::ExecutePacketType0(memory::RingBuffer* reader, u32 packet
+   u32 write_one_reg = (packet >> 15) & 0x1;
++  // Type 0 can carry the same contiguous shader constants as SET_CONSTANT.
++  // Keep FIFO writes and mixed register ranges on the per-word path.
++  if (!write_one_reg && count >= 4 &&
++      base_index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X) &&
++      base_index + count - 1 <= std::to_underlying(xenos::Register::SHADER_CONSTANT_511_W)) {
++    WriteRegisterRangeFromRing(reader, base_index, count);
++    return true;
++  }
+   for (u32 m = 0; m < count; m++) {
+@@ -951,4 +967,19 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+
++  // A guest fence may be signaled just after a poll. Keep vblank timing and
++  // the packet's interval bound, but check sooner during the host wait.
++  // XE_CP_WAIT_POLL_US=0 uses the full packet interval.
++  static const u64 poll_limit_us = []() -> u64 {
++    const char* value = std::getenv("XE_CP_WAIT_POLL_US");
++    if (!value || !value[0]) {
++      return 100;
++    }
++    char* end = nullptr;
++    const auto interval = std::strtoul(value, &end, 10);
++    return *end == '\0' && value[0] != '-' ? interval : 100;
++  }();
++
+   bool matched = false;
+   u32 attempts = 0;
++  const bool measure_wait = graphics::FramePacingCensusEnabled();
++  i64 first_miss_ns = 0;
+   const auto back_off = [&attempts] {
+@@ -1008,2 +1039,6 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+     if (!matched) {
++      OnWaitForGuestWork();
++      if (measure_wait && !first_miss_ns) {
++        first_miss_ns = graphics::FramePacingNowNs();
++      }
+       if (wait >= 0x100) {
+@@ -1013,3 +1048,6 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+         } else {
+-          rex::platform::SleepFor(std::chrono::milliseconds(wait / 0x100));
++          const u64 packet_interval_us = u64(wait / 0x100) * 1000;
++          const u64 interval_us = poll_limit_us ? std::min(packet_interval_us, poll_limit_us)
++                                                : packet_interval_us;
++          rex::platform::SleepFor(std::chrono::microseconds(interval_us));
+         }
+@@ -1030,2 +1068,6 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+
++  if (first_miss_ns) {
++    graphics::GetFramePacingClock().cp_waited_ns.fetch_add(
++        graphics::FramePacingNowNs() - first_miss_ns, std::memory_order_relaxed);
++  }
+   return true;
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index 49e5819..e9f72a4 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -266,2 +266,3 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   virtual void ReturnFromWait();
++  virtual void OnWaitForGuestWork() {}
+
+diff --git a/src/gpu/xenos/metal/metal_command_processor.mm b/src/gpu/xenos/metal/metal_command_processor.mm
+index ca3afa7..cc32a64 100644
+--- a/src/gpu/xenos/metal/metal_command_processor.mm
++++ b/src/gpu/xenos/metal/metal_command_processor.mm
+@@ -18,2 +18,3 @@
+ #include "rex/graphics/metal/metal_gamma_ramp_shader.h"
++#include "rex/graphics/metal/metal_lazy_publication.h"
+ #include "rex/graphics/metal/metal_pwl_gamma.h"
+@@ -58,2 +59,3 @@
+ #include "rex/math.h"
++#include "rex/memory/endian.h"
+ #include <rex/string/text.h>
+@@ -113,11 +115,2 @@
+ namespace rex {
+-// TODO(migration): the old base answered "does this guest range overlap a watched range" directly; the new one keeps
+-// watch state private and offers no such query. Answering yes is the conservative choice - the caller then flushes the
+-// range instead of assuming it is unwatched - so this costs bandwidth, not correctness, until the new watch API grows a
+-// query to answer it exactly.
+-static bool GuestRamWatchOverlaps(uint32_t base, uint32_t length) {
+-  (void)base;
+-  (void)length;
+-  return true;
+-}
+
+@@ -127,2 +120,7 @@ static bool GuestRamWatchOverlaps(uint32_t base, uint32_t length) {
+
++template <typename T>
++T MetalCommandProcessor::TranslateGuest(uint32_t address) const {
++  return shared_memory_->TranslateGuestAddress<T>(address);
++}
++
+ namespace {
+@@ -599,2 +597,10 @@ MetalMemexportRasterFault MemexportRasterFault() {
+
++bool UseScopedResolveWatches() {
++  static const bool enabled = [] {
++    const char* value = std::getenv("XE_METAL_RESOLVE_WATCH_SCOPE");
++    return value && std::strcmp(value, "range") == 0;
++  }();
++  return enabled;
++}
++
+ // Concrete task-3.1 RamWritePublicationTarget: forwards the seam's two
+@@ -627,6 +633,2 @@ bool InvalidateSharedPages(uint32_t base, uint32_t length,
+     // duplicate global-watch fan-out for this self-publication.
+-    bool fire_global_watches =
+-        texture_invalidation_scope_ == metal::MetalTextureCache::
+-                                           InvalidationScope::
+-                                               kAllRepresentations;
+     // Clobber hunt (reopen 3.1): see MarkRangeWrittenByGpu.
+@@ -641,7 +643,12 @@ bool InvalidateSharedPages(uint32_t base, uint32_t length,
+     }
+-    // Upstream reports the direction instead of fanning out itself: the range was written by the GPU, so its CPU-side
+-    // copies are the ones that go stale. fire_global_watches had no upstream counterpart and its only caller set it from
+-    // the invalidation scope, which the texture cache now owns.
+-    (void)fire_global_watches;
+-    shared_memory_->RangeWrittenByGPU(base, length);
++    if (UseScopedResolveWatches()) {
++      using WatchScope = ::rex::gpu::SharedMemory::WatchScope;
++      const auto scope = texture_invalidation_scope_ ==
++                                 metal::MetalTextureCache::InvalidationScope::kRamUploadsOnly
++                             ? WatchScope::kRangeOnly
++                             : WatchScope::kAll;
++      shared_memory_->InvalidateByHostWrite({base, length}, exact_range, scope);
++    } else {
++      shared_memory_->RangeWrittenByGPU(base, length);
++    }
+     return true;
+@@ -1374,3 +1381,3 @@ MetalRamWritePublicationTarget target(shared_memory_.get(),
+     shared_memory_->EnsureCpuCurrent(uint32_t(s0), uint32_t(s1 - s0));
+-    uint8_t* ram = static_cast<uint8_t*>(shared_memory_->GetCpuBuffer()) + uint32_t(s0);
++    uint8_t* ram = TranslateGuest<uint8_t*>(uint32_t(s0));
+     if (!ram) {
+@@ -2122,3 +2129,3 @@ static bool MemexportMergeEnabled() {
+   }
+-  const void* source = static_cast<const void*>(static_cast<const uint8_t*>(shared_memory_->GetCpuBuffer()) + offset);
++  const void* source = TranslateGuest<const void*>(offset);
+   if (!source) {
+@@ -2132,6 +2139,18 @@ static bool MemexportMergeEnabled() {
+   id<MTLCommandBuffer> command_buffer = (__bridge id<MTLCommandBuffer>)cb_ptr;
+-  id<MTLBuffer> staging =
+-      [shared.device newBufferWithBytes:source
+-                                 length:length
+-                                options:MTLResourceStorageModeShared];
++  // Small overwrites are common in replay cameras. Reuse a slice of the
++  // submission-tracked upload ring instead of asking Metal for a buffer each
++  // time. Leave room for draw constants, and never wait for ring space here.
++  constexpr uint32_t kLargestArenaUpload = 256 * 1024;
++  MetalUploadAllocation upload{};
++  id<MTLBuffer> staging;
++  if (upload_arena_ && length <= kLargestArenaUpload &&
++      upload_arena_->open_bytes() + length <= upload_arena_->size() / 8 &&
++      upload_arena_->Allocate(length, 4, &upload)) {
++    std::memcpy(upload.cpu_ptr, source, length);
++    staging = (__bridge id<MTLBuffer>)upload.buffer;
++  } else {
++    staging = [shared.device newBufferWithBytes:source
++                                         length:length
++                                        options:MTLResourceStorageModeShared];
++  }
+   if (!staging) {
+@@ -2145,3 +2164,3 @@ static bool MemexportMergeEnabled() {
+   [blit copyFromBuffer:staging
+-          sourceOffset:0
++          sourceOffset:upload.offset
+               toBuffer:shared
+@@ -2150,7 +2169,10 @@ static bool MemexportMergeEnabled() {
+   [blit endEncoding];
+-  // The staging buffer lives until the blit has executed.
+-  [command_buffer addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+-    (void)cb;
+-    (void)staging;
+-  }];
++  if (!upload.buffer) {
++    // The command buffer owns the dedicated staging buffer until the blit
++    // has executed. The upload ring tracks its own slices by submission.
++    [command_buffer addCompletedHandler:^(id<MTLCommandBuffer> cb) {
++      (void)cb;
++      (void)staging;
++    }];
++  }
+   if (MemexportMergeEnabled() && false) {
+@@ -2334,2 +2356,15 @@ static inline void AlignBlitRange(uint32_t& offset, uint32_t& length,
+
++void MetalCommandProcessor::WriteRegistersFromMem(uint32_t start, uint32_t* words,
++                                                   uint32_t count) {
++  // Metal packs float constants from the register file at draw time. Unlike
++  // fetch constants these have no side effects or cached dirty bits.
++  constexpr uint32_t first = std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X);
++  constexpr uint32_t last = std::to_underlying(xenos::Register::SHADER_CONSTANT_511_W);
++  if (count && start >= first && start <= last && count <= last - start + 1) {
++    rex::memory::copy_and_swap(register_file_->values + start, words, count);
++    return;
++  }
++  CommandProcessor::WriteRegistersFromMem(start, words, count);
++}
++
+ void MetalCommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
+@@ -2348,2 +2383,11 @@ static inline void AlignBlitRange(uint32_t& offset, uint32_t& length,
+   }
++  // Every word in these contiguous constant banks is a defined register.
++  // The fetch bookkeeping above is the only special handling they need.
++  if ((index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X) &&
++       index < kFetchEnd) ||
++      (index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_BOOL_000_031) &&
++       index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_LOOP_31))) {
++    const_cast<volatile uint32_t&>(register_file_->values[index]) = value;
++    return;
++  }
+   CommandProcessor::WriteRegister(index, value);
+@@ -2828,2 +2872,16 @@ void InstallValidationOffHooks(id<MTLDevice> device) {
+   discrete_mirror_ = shared_memory_->is_discrete_mirror();
++  if (metal::ParseMetalEnvironmentFlag(std::getenv("XE_METAL_DEFER_RESOLVE_READBACK"), false) &&
++      !discrete_mirror_ && !shared_memory_->is_zero_copy() && AsyncSubmissionEnabled()) {
++    lazy_publication_ = std::make_unique<metal::MetalLazyPublication>();
++    lazy_read_callback_handle_ = write_watch_.AddDataProvider(
++        [](void* context, ::rex::PhysicalRange range) {
++          return static_cast<MetalCommandProcessor*>(context)->FetchPendingGpuData(range);
++        },
++        this);
++    if (lazy_read_callback_handle_) {
++      REXLOG_INFO("Metal: deferred resolve publication enabled");
++    } else {
++      lazy_publication_.reset();
++    }
++  }
+   // Intra-frame rewrite hazard: commit + wait the open frame so already-
+@@ -2914,3 +2972,7 @@ void InstallValidationOffHooks(id<MTLDevice> device) {
+           if (wb.guest_addr < end && uint64_t(wb.guest_addr) + wb_len > start) {
+-            out->emplace_back(wb.guest_addr, wb_len);
++            if (wb.lazy_armed) {
++              lazy_publication_->OwnedRangesOf(wb.authority_sequence, out);
++            } else {
++              out->emplace_back(wb.guest_addr, wb_len);
++            }
+           }
+@@ -2923,26 +2985,2 @@ void InstallValidationOffHooks(id<MTLDevice> device) {
+         }
+-        // Only bytes the lazy table still OWNS are the GPU's newest. A page
+-        // it has published holds the same bytes in RAM, and a CPU write after
+-        // that publication makes RAM newer: skipping the upload there fed
+-        // Child of Eden's video copy (a vertex buffer the game placed over a
+-        // retired 832x624 resolve) the resolve's bytes instead of the decoded
+-        // frame. XE_METAL_GPU_CURRENT_OWNED_ONLY=0 restores whole-span skips.
+-        // Not in trace playback: a trace restore replays capture-time RAM, not
+-        // a newer guest write, and the frame's GPU output must survive it
+-        // (e63bb82d4); the whole-span skip is what keeps playback exact.
+-        static const bool s_owned_only = metal::ParseMetalEnvironmentFlag(
+-            std::getenv("XE_METAL_GPU_CURRENT_OWNED_ONLY"), true);
+-        if (s_owned_only && true &&
+-            lazy_read_callback_handle_ && !out->empty()) {
+-          std::vector<std::pair<uint32_t, uint32_t>> owned;
+-          for (const auto& span : *out) {
+-            uint32_t s0 = std::max(span.first, start);
+-            uint64_t s1 =
+-                std::min<uint64_t>(uint64_t(span.first) + span.second, end);
+-            if (s0 < s1) {
+-              // (lazy publication removed)
+-            }
+-          }
+-          out->swap(owned);
+-        }
+         // Ordering census (XE_METAL_LAZY_ORDER_CENSUS): a pending span the
+@@ -3605,2 +3643,7 @@ void InstallValidationOffHooks(id<MTLDevice> device) {
+   }
++  if (lazy_read_callback_handle_) {
++    EndFrameEncoderAndWait(metal::SeamBoundaryReason::kShutdown);
++    FetchPendingGpuData({0, ::rex::gpu::SharedMemory::kBufferSize});
++    lazy_read_callback_handle_.reset();
++  }
+   PumpCompletedActions();
+@@ -4579,148 +4622,108 @@ static bool FenceCommitEnabled() {
+   NoteDiscreteProducedResolve(base, extent_bytes);
+-  // Mark the destination GPU-written so the shared-memory
+-  // validity model does not upload guest RAM over the freshly
+-  // scattered bytes. LEAN marking (validity bits only), NOT the
+-  // memexport-style RangeWrittenByGpu: that fires the global
+-  // watch, whose queued invalidation applies the DEFAULT
+-  // kAllRepresentations scope and ERASES the resolve's own
+-  // just-registered bridge — probe #5 measured 143k vs 13.5k
+-  // slot re-registrations per arm from exactly this. The CPU
+-  // path's publication deliberately suppresses the same global
+-  // fan-out for self-publications; cached-texture refresh is
+-  // owed (and delivered) by the drain-side invalidation, and
+-  // mid-frame consumers reach it through the corridor exactly
+-  // as on the default path.
+   if (shared_memory_) {
+-    shared_memory_->ReassertGpuWritten(
+-        base, extent_bytes);
+-    // The content-change signal for WATCHING textures (the
+-    // shared-route entries reload from the buffer, GPU-ordered)
+-    // — per-range only, so the global fan-out's default-scope
+-    // invalidation cannot retire this resolve's own bridge
+-    // (the probe #5/#6 churn). Without this, an
+-    // ordering-served consumer reads the PREVIOUS generation's
+-    // route entry (SF4 10581: 125k px when ordering first
+-    // fired in replay).
+-    shared_memory_->FireRangeWatchesBackend(
+-        base, extent_bytes,
+-        /*invalidated_by_gpu=*/true);
+-  }
+-  if (lazy_read_callback_handle_ && true &&
+-      true) {
+-    // Stage 2: arm now (page ownership + read watch), and retire
+-    // older armed GPU-current records this one fully covers --
+-    // their bytes are superseded in the buffer, RAM will get the
+-    // newest on demand, and an unbounded pending list would make
+-    // every consumer decision O(records).
+-    const uint32_t new_start = pending_writebacks_.back().guest_addr;
+-    const uint32_t new_end =
+-        new_start + pending_writebacks_.back().range_bytes();
+-    const uint64_t newest_sequence =
+-        pending_writebacks_.back().authority_sequence;
+-    for (auto it = pending_writebacks_.begin();
+-         it != pending_writebacks_.end();) {
+-      if (it->authority_sequence != newest_sequence &&
+-          it->gpu_current && it->lazy_armed && !it->staging &&
+-          it->guest_addr >= new_start &&
+-          it->guest_addr + it->range_bytes() <= new_end) {
+-        // Ordering census (XE_METAL_LAZY_ORDER_CENSUS): byte-range nesting
+-        // does not imply the newer rectangle rewrote the older one's texels
+-        // (sub-rectangles at one base, different offsets). Count retires the
+-        // geometry cannot prove superseded.
+-        static const bool s_retire_census =
+-            std::getenv("XE_METAL_LAZY_ORDER_CENSUS") != nullptr;
+-        // Strict covered retire (XE_METAL_LAZY_RETIRE_STRICT=1, default OFF:
+-        // 2026-10-25 RotTR A/B made the flash MORE frequent, 56/409 vs
+-        // 7/135, so retention is not the answer there; kept as a lever):
+-        // a byte-range nesting is only a retirement when the newer rectangle
+-        // provably rewrites every texel of the older one. Otherwise the older
+-        // record stays pending: its bytes are still the GPU's newest for the
+-        // texels the newer resolve did not touch, uploads must keep skipping
+-        // its span and lazy publication must still own it. Rise of the Tomb
+-        // Raider 2026-10-25: its transient ring interleaves CPU scratch with
+-        // 32x32 colour-LUT slab resolves; an 8x8 resolve landing on a slab's
+-        // base retired the slab "covered", the slab was never published, and
+-        // the page's next CPU upload copied stale RAM over the slab while the
+-        // frame's LUT load (and the previous frame's, in flight) still read
+-        // it: one psychedelic frame (~8% of gameplay seconds).
+-        static const bool s_retire_strict = metal::ParseMetalEnvironmentFlag(
+-            std::getenv("XE_METAL_LAZY_RETIRE_STRICT"), false);
+-        if (s_retire_census || s_retire_strict) {
+-          const PendingWriteback& nw = pending_writebacks_.back();
+-          auto pitch = [](const PendingWriteback& w) {
+-            return w.dest_pitch_aligned ? w.dest_pitch_aligned
+-                                        : ((w.width + 31u) & ~31u);
+-          };
+-          // A tiled resolve whose rectangle is its whole pitch from row 0 in
+-          // whole 32-row bands writes every byte of its extent.
+-          bool newer_whole_extent =
+-              nw.dest_offset_x == 0 && nw.dest_offset_y == 0 &&
+-              nw.width == pitch(nw) && (nw.height & 31u) == 0;
+-          // Otherwise same pitch and bpp with a base offset of whole 32x32
+-          // tiles: tiled addresses are linear in the tile index and the
+-          // bank/pipe bits only see (x >> 3) & 3 and y & 24, which whole-tile
+-          // shifts leave unchanged, so the older rectangle sits at
+-          // (+shift_x, +shift_y) in the newer record's frame.
+-          bool contained = newer_whole_extent;
+-          const uint32_t tile_bytes = 32u * 32u * nw.bpp;
+-          const uint32_t tiles_per_row = pitch(nw) / 32u;
+-          if (!contained && it->bpp == nw.bpp && pitch(*it) == pitch(nw) &&
+-              tile_bytes && tiles_per_row && it->guest_addr >= nw.guest_addr &&
+-              (it->guest_addr - nw.guest_addr) % tile_bytes == 0) {
+-            uint32_t tiles = (it->guest_addr - nw.guest_addr) / tile_bytes;
+-            uint32_t shift_x = tiles % tiles_per_row * 32u;
+-            uint32_t shift_y = tiles / tiles_per_row * 32u;
+-            contained =
+-                it->dest_offset_x + shift_x >= nw.dest_offset_x &&
+-                it->dest_offset_x + shift_x + it->width <=
+-                    nw.dest_offset_x + nw.width &&
+-                it->dest_offset_y + shift_y >= nw.dest_offset_y &&
+-                it->dest_offset_y + shift_y + it->height <=
+-                    nw.dest_offset_y + nw.height;
+-          }
+-          static uint64_t s_retires = 0, s_unproven = 0;
+-          ++s_retires;
+-          if (!contained && s_retire_strict) {
+-            ++s_unproven;
+-            if (s_retire_census && s_unproven <= 100) {
+-              REXLOG_WARN(
+-                  "MetalLazyRetireCensus #{} swap#{}: KEPT {:08X} {}x{} "
+-                  "off=({},{}) bpp={} pitch={} under {:08X} {}x{} off=({},{}) "
+-                  "bpp={} pitch={} (not provably superseded)",
+-                  s_unproven, swap_count_, it->guest_addr, it->width,
+-                  it->height, it->dest_offset_x, it->dest_offset_y, it->bpp,
+-                  pitch(*it), nw.guest_addr, nw.width, nw.height,
+-                  nw.dest_offset_x, nw.dest_offset_y, nw.bpp, pitch(nw));
+-            }
+-            ++it;
+-            continue;
+-          }
+-          if (!contained) {
+-            ++s_unproven;
+-            if (s_unproven <= 100) {
+-              REXLOG_WARN(
+-                  "MetalLazyRetireCensus #{} swap#{}: retired {:08X} {}x{} "
+-                  "off=({},{}) bpp={} pitch={} under {:08X} {}x{} off=({},{}) "
+-                  "bpp={} pitch={}",
+-                  s_unproven, swap_count_, it->guest_addr, it->width,
+-                  it->height, it->dest_offset_x, it->dest_offset_y, it->bpp,
+-                  pitch(*it), nw.guest_addr, nw.width, nw.height,
+-                  nw.dest_offset_x, nw.dest_offset_y, nw.bpp, pitch(nw));
+-            }
+-          }
+-          if ((s_retires & 1023) == 1) {
+-            REXLOG_INFO(
+-                "MetalLazyRetireCensus summary: {} covered retires, {} not "
+-                "provably superseded",
+-                s_retires, s_unproven);
+-          }
+-        }
+-              // (lazy publication removed)
+-        it = pending_writebacks_.erase(it);
+-      } else {
+-        ++it;
+-      }
++    if (UseScopedResolveWatches()) {
++      // The GPU resolve has already registered its own snapshot. Refresh
++      // the other cache's overlapping views without retiring that snapshot.
++      shared_memory_->RangeWrittenByGPU(base, extent_bytes,
++                                        ::rex::gpu::SharedMemory::WatchScope::kRangeOnly);
++    } else {
++      shared_memory_->ReassertGpuWritten(base, extent_bytes);
++      shared_memory_->RangeWrittenByGPU(base, extent_bytes);
+     }
+-    // Lazy publication is gone: every writeback publishes eagerly.
+   }
++  ArmResolveReadWatch();
++}
++
++bool MetalCommandProcessor::FetchPendingGpuData(::rex::PhysicalRange range) {
++  if (!lazy_publication_ || !lazy_publication_->OwnsAny(range.address, range.length)) {
++    return true;
++  }
++  id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)shared_memory_->GetCpuBuffer();
++  const auto* contents = static_cast<const uint8_t*>(buffer.contents);
++  if (!contents) {
++    return false;
++  }
++  return lazy_publication_->OnAccess(
++             range.address, range.length,
++             [this](uint64_t submission) {
++               if (submission > lazy_committed_submission_.load(std::memory_order_acquire)) {
++                 uint64_t requested = lazy_commit_request_.load(std::memory_order_relaxed);
++                 while (requested < submission &&
++                        !lazy_commit_request_.compare_exchange_weak(
++                            requested, submission, std::memory_order_release,
++                            std::memory_order_relaxed)) {
++                 }
++                 if (IsWorkerThread()) {
++                   ServiceLazyCommitRequest();
++                 } else if (requested < submission) {
++                   CallInThread([this] { ServiceLazyCommitRequest(); });
++                 }
++               }
++               return WaitForSubmission(submission, 4000, nullptr);
++             },
++             contents, [this](uint32_t address) { return TranslateGuest<uint8_t*>(address); }) == 0;
++}
++
++void MetalCommandProcessor::ArmResolveReadWatch() {
++  if (!lazy_read_callback_handle_ || lazy_watch_failed_) {
++    return;
++  }
++  PendingWriteback& writeback = pending_writebacks_.back();
++  if (!writeback.submission || writeback.staging || writeback.dest_is_3d ||
++      !writeback.bpp || !writeback.range_bytes() ||
++      uint64_t(writeback.guest_addr) + writeback.range_bytes() >
++          ::rex::gpu::SharedMemory::kBufferSize) {
++    return;
++  }
++  metal::MetalLazyPublication::Owner owner;
++  owner.authority_sequence = writeback.authority_sequence;
++  owner.submission = writeback.submission;
++  owner.guest_addr = writeback.guest_addr;
++  owner.width = writeback.width;
++  owner.height = writeback.height;
++  owner.bpp = writeback.bpp;
++  owner.dest_pitch_aligned = writeback.dest_pitch_aligned;
++  owner.dest_offset_x = writeback.dest_offset_x;
++  owner.dest_offset_y = writeback.dest_offset_y;
++  owner.dest_extent_bytes = writeback.dest_extent_bytes;
++  owner.range_bytes = writeback.range_bytes();
++  lazy_publication_->Arm(owner, nullptr, nullptr);
++  writeback.lazy_armed = 1u;
++  if (!write_watch_.WatchPhysicalAccess({owner.guest_addr, owner.range_bytes})) {
++    REXLOG_WARN("Metal: guest page protection failed, using eager resolve publication");
++    lazy_watch_failed_ = true;
++    return;
++  }
++
++  // Only retire an older record when this write covers exactly the same
++  // pixels. A tiled extent can enclose pixels the new rectangle never wrote.
++  const auto superseded = std::find_if(
++      pending_writebacks_.begin(), std::prev(pending_writebacks_.end()),
++      [&](const PendingWriteback& older) {
++        return older.lazy_armed && older.guest_addr == owner.guest_addr &&
++               older.range_bytes() == owner.range_bytes && older.width == owner.width &&
++               older.height == owner.height && older.bpp == owner.bpp &&
++               older.dest_pitch_aligned == owner.dest_pitch_aligned &&
++               older.dest_offset_x == owner.dest_offset_x &&
++               older.dest_offset_y == owner.dest_offset_y;
++      });
++  if (superseded != std::prev(pending_writebacks_.end())) {
++    lazy_publication_->Retire(superseded->authority_sequence);
++    pending_writebacks_.erase(superseded);
++  }
++}
++
++bool MetalCommandProcessor::CanDeferSwapPublication() {
++  if (!lazy_read_callback_handle_ || lazy_watch_failed_ || cache_clear_requested_ ||
++      !pending_memexports_.empty()) {
++    return false;
++  }
++  std::erase_if(pending_writebacks_, [&](const PendingWriteback& writeback) {
++    return writeback.lazy_armed && !lazy_publication_->Owns(writeback.authority_sequence);
++  });
++  // Keep pending producer queries bounded even in a scene with many unique
++  // destinations. An eager swap will retire the entire backlog.
++  return pending_writebacks_.size() <= 128 &&
++         std::all_of(pending_writebacks_.begin(), pending_writebacks_.end(),
++                     [](const PendingWriteback& writeback) { return writeback.lazy_armed; });
+ }
+@@ -6579,2 +6582,5 @@ inline uint64_t SeamNowNs() {
+   [command_buffer commit];
++  if (lazy_read_callback_handle_) {
++    lazy_committed_submission_.store(submission, std::memory_order_release);
++  }
+   if (lazy_rearm_needed_.exchange(false, std::memory_order_acq_rel)) {
+@@ -6993,3 +6999,3 @@ static MetalAutoTraceConfig ParseAutoTraceConfigFromEnv() {
+   const uint64_t requested =
+-      lazy_commit_request_.load(std::memory_order_acquire);
++      lazy_commit_request_.exchange(0, std::memory_order_acq_rel);
+   if (!requested) {
+@@ -7003,3 +7009,2 @@ static MetalAutoTraceConfig ParseAutoTraceConfigFromEnv() {
+   }
+-  lazy_commit_request_.store(0, std::memory_order_release);
+ }
+@@ -8861,2 +8866,3 @@ void Export(xenos::ucode::ExportRegister export_register, const float* value,
+     const bool gpu_ordered_destinations = s_memexport_ordering &&
++                                          !lazy_read_callback_handle_ &&
+                                           true &&
+@@ -12517,3 +12523,4 @@ void Export(xenos::ucode::ExportRegister export_register, const float* value,
+                    pixel_shader->GetUcodeDataHash() == s_vp_ps_hash) ||
+-                  (vp_draw_index >= s_vp_range.first &&
++                  (vp_draw_index >= 0 && s_vp_range.first >= 0 &&
++                   vp_draw_index >= s_vp_range.first &&
+                    vp_draw_index <= s_vp_range.second);
+@@ -12620,3 +12627,4 @@ void Export(xenos::ucode::ExportRegister export_register, const float* value,
+                                    vp.height,  vp.znear,   vp.zfar};
+-      if (std::getenv("XE_GPU_DELTA_CENSUS") != nullptr) {
++      static const bool log_viewports = std::getenv("XE_GPU_DELTA_CENSUS") != nullptr;
++      if (log_viewports) {
+         // What the draw actually rasterises with, next to the tile offset the guest asked for: the pair has to agree
+@@ -13195,7 +13203,9 @@ void Export(xenos::ucode::ExportRegister export_register, const float* value,
+           // byte-exact legacy path (see FetchOverlapsPendingGpuCurrent).
++          const bool route_candidate = shared_texture_cache_ &&
++                                       (draw_shared_route_mask_ & (1u << binding.fetch_constant));
+           bool serve_corridor_required = false;
+-          SharedRouteEligible(fetch, binding.is_signed, fetch_width_serve(fetch),
+-                              fetch_height_serve(fetch),
+-                              fetch_pitch_serve(fetch),
+-                              &serve_corridor_required);
++          if (route_candidate && binding.is_signed && s_serve_signed) {
++            SharedRouteEligible(fetch, true, fetch_width_serve(fetch), fetch_height_serve(fetch),
++                                fetch_pitch_serve(fetch), &serve_corridor_required);
++          }
+           // Draw resolution scaling: the route mask is per fetch constant, so
+@@ -13207,3 +13217,3 @@ void Export(xenos::ucode::ExportRegister export_register, const float* value,
+           bool snapshot_binding_at_scale = false;
+-          if ((draw_resolution_scale_x_ > 1 || draw_resolution_scale_y_ > 1) &&
++          if (route_candidate && (draw_resolution_scale_x_ > 1 || draw_resolution_scale_y_ > 1) &&
+               texture_cache_) {
+@@ -13217,7 +13227,6 @@ void Export(xenos::ucode::ExportRegister export_register, const float* value,
+           const bool route_masked =
+-              shared_texture_cache_ && !snapshot_binding_at_scale &&
++              route_candidate && !snapshot_binding_at_scale &&
+               (!binding.is_signed ||
+                (s_serve_signed && (!serve_corridor_required ||
+-                                   FetchOverlapsPendingGpuCurrent(fetch)))) &&
+-              (draw_shared_route_mask_ & (1u << binding.fetch_constant));
++                                   FetchOverlapsPendingGpuCurrent(fetch))));
+           if (route_masked) {
+@@ -13446,5 +13455,4 @@ void Export(xenos::ucode::ExportRegister export_register, const float* value,
+               std::getenv("XE_GPU_DELTA_CENSUS") != nullptr;
+-          const ::rex::xenos::FormatInfo* biased_format =
+-              s_biased_census ? ::rex::xenos::FormatInfo::Get(f.format) : nullptr;
+-          if (texture_integer_scale::ComponentBits(f.format, 3) != 0 && !f.num_format) {
++          if (s_biased_census && texture_integer_scale::ComponentBits(f.format, 3) != 0 &&
++              !f.num_format) {
+             uint32_t biased_bits = 0;
+@@ -16926,4 +16934,15 @@ static bool IssueCopyCanonicalSyncLog() {
+       if (snap && render_target_cache_->sample_edram_raster_enabled()) {
+-        resolved = render_target_cache_->PrepareCanonicalEdramForResolve(
+-                       span_base, span_row_length, span_rows, span_pitch) &&
++        const bool direct_depth = render_target_cache_->BeginDirectDepthResolve(
++            uint32_t(resolve_info.depth_edram_info.base_tiles),
++            uint32_t(resolve_info.depth_edram_info.pitch_tiles),
++            uint32_t(resolve_info.depth_edram_info.msaa_samples),
++            resolve_info.depth_edram_info.format, span_base,
++            span_row_length, span_rows, span_pitch,
++            uint32_t(resolve_info.coordinate_info.edram_offset_x_div_8) << 3,
++            uint32_t(resolve_info.coordinate_info.edram_offset_y_div_8) << 3,
++            rw, rh, uint32_t(resolve_info.copy_dest_coordinate_info.copy_sample_select),
++            snap);
++        resolved = (direct_depth ||
++                    render_target_cache_->PrepareCanonicalEdramForResolve(
++                        span_base, span_row_length, span_rows, span_pitch)) &&
+                    render_target_cache_->ResolveCanonicalToSnapshot(
+@@ -17200,2 +17219,3 @@ static bool IssueCopyCanonicalSyncLog() {
+       }
++      render_target_cache_->EndDirectDepthResolve();
+     }
+@@ -19391,2 +19411,20 @@ MetalMemexportConvergenceTarget convergence_target(
+     }
++    if (wb.lazy_armed) {
++      if (!FetchPendingGpuData({wb.guest_addr, wb.range_bytes()})) {
++        if (!exact_sequence) {
++          still_pending.push_back(wb);
++        }
++        continue;
++      }
++      if (texture_cache_) {
++        outcome.invalidated_entries += texture_cache_->InvalidateRange(
++            wb.guest_addr, wb.range_bytes(),
++            metal::MetalTextureCache::InvalidationScope::kRamUploadsOnly,
++            "resolve-read-watch");
++      }
++      ++outcome.drained_records;
++      ++outcome.resolve_records;
++      retire_exact_writeback = exact_sequence;
++      continue;
++    }
+     uint32_t invalidated_entries = 0;
+@@ -19441,3 +19479,7 @@ MetalMemexportConvergenceTarget convergence_target(
+       // cross-loop carrier returns with the route ON (Sonic 1762/2090).
+-      shared_memory_->RangeWrittenByGPU(wb.guest_addr, wb.range_bytes());
++      if (UseScopedResolveWatches()) {
++        shared_memory_->ReassertGpuWritten(wb.guest_addr, wb.range_bytes());
++      } else {
++        shared_memory_->RangeWrittenByGPU(wb.guest_addr, wb.range_bytes());
++      }
+       static const bool s_ram_write_census_gc =
+@@ -21377,3 +21419,3 @@ MetalRamWritePublicationTarget target(
+   lazy_full_domain_request_ = true;
+-  const bool swap_publication_ok = ResolveRamConsumerDependencies(
++  const bool swap_publication_ok = CanDeferSwapPublication() || ResolveRamConsumerDependencies(
+       metal::ConsumerKind::kHostCpuRead, swap_publication_domain);
+@@ -21826,3 +21868,7 @@ MetalRamWritePublicationTarget target(
+       if (lazy_read_callback_handle_) {
+-              // (lazy publication removed)
++        const auto lazy_stats = lazy_publication_->stats();
++        REXLOG_INFO("MetalResolveReadWatch swap#{}: armed {} records, faults {}, copied {} KiB, "
++                    "pending {} records",
++                    count, lazy_stats.armed_records, lazy_stats.faults,
++                    lazy_stats.fault_bytes_copied >> 10, pending_writebacks_.size());
+         uint32_t armed_pending = 0, staging_depth = 0, staging_color = 0,
+diff --git a/src/gpu/xenos/metal/metal_render_target_cache.mm b/src/gpu/xenos/metal/metal_render_target_cache.mm
+index e597a63..a439ad8 100644
+--- a/src/gpu/xenos/metal/metal_render_target_cache.mm
++++ b/src/gpu/xenos/metal/metal_render_target_cache.mm
+@@ -166,3 +166,6 @@ NSUInteger GetCanonicalRangeTextureRowStart(
+   }();
++  static const bool direct_rgba8_fast = ParseMetalEnvironmentFlag(
++      std::getenv("XE_METAL_DIRECT_RGBA8_FAST"), true);
+   options.preprocessorMacros = @{
++    @"XE_DIRECT_RGBA8_FAST" : direct_rgba8_fast ? @"1" : @"0",
+     @"XE_EDRAM_TILE_WIDTH_SAMPLES" :
+@@ -565,2 +568,8 @@ MTLPixelFormat CanonicalColorSyncPixelFormat(
+   release_compute_pipeline(canonical_depth_raw_resolve_pipeline_);
++  for (uint32_t ms = 0; ms < 2; ++ms) {
++    release_compute_pipeline(direct_depth_snapshot_pipelines_[ms]);
++    release_compute_pipeline(direct_depth_raw_pipelines_[ms]);
++    release_compute_pipeline(direct_depth_forward_pipelines_[ms]);
++  }
++
+   release_compute_pipeline(canonical_color_packed_resolve_pipeline_);
+@@ -699,2 +708,8 @@ new MetalRenderTarget(key, *this, (__bridge_retained void*)texture,
+
++bool MetalRenderTargetCache::AreScissorRangeStartsSupported() const {
++  static const bool enabled =
++      IsMetalEnvironmentFlagEnabled("XE_METAL_SCISSOR_RANGE_START", true);
++  return enabled;
++}
++
+ void* MetalRenderTargetCache::NewRenderTargetTexture(RenderTargetKey key,
+@@ -5929,4 +5944,6 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+       (destination.usage & MTLTextureUsageShaderWrite)) {
+-    void*& cs_slot = is_depth ? canonical_depth_snapshot_cs_pipeline_
+-                              : canonical_color_snapshot_cs_pipeline_;
++    const bool direct_depth = is_depth && direct_depth_texture_;
++    void*& cs_slot = direct_depth ? direct_depth_snapshot_pipelines_[direct_depth_ms_]
++        : is_depth ? canonical_depth_snapshot_cs_pipeline_
++                   : canonical_color_snapshot_cs_pipeline_;
+     if (!cs_slot) {
+@@ -5967,3 +5984,6 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+       [compute setComputePipelineState:cs];
+-      if (direct) {
++      if (direct_depth) {
++        [compute setTexture:(__bridge id<MTLTexture>)direct_depth_texture_
++                    atIndex:1];
++      } else if (direct) {
+         [compute setTexture:(__bridge id<MTLTexture>)direct_color_texture_
+@@ -5991,3 +6011,3 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+   }
+-  if (!is_depth && direct_color_source_) {
++  if ((is_depth && direct_depth_texture_) || (!is_depth && direct_color_source_)) {
+     // Canonical was not packed for a direct resolve; the render pass would
+@@ -6054,2 +6074,93 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+
++bool MetalRenderTargetCache::BeginDirectDepthResolve(
++    uint32_t base_tiles, uint32_t pitch_tiles, uint32_t msaa_samples,
++    uint32_t format, uint32_t span_base, uint32_t span_row_length,
++    uint32_t span_rows, uint32_t span_pitch, uint32_t source_x,
++    uint32_t source_y, uint32_t width, uint32_t height,
++    uint32_t sample_select, const void* snapshot) {
++  static const bool enabled =
++      IsMetalEnvironmentFlagEnabled("XE_METAL_DIRECT_DEPTH_RESOLVE", true);
++  if (!enabled || !sample_edram_raster_enabled_ || !snapshot ||
++      !SnapshotComputeEnabled() || !span_row_length || !span_rows ||
++      span_base >= ::rex::xenos::kEDRAMTileCount || !width || !height ||
++      sample_select != 0 ||
++      format != uint32_t(xenos::DepthRenderTargetFormat::kD24S8) ||
++      GetDrawResolutionScaleX() != 1 || GetDrawResolutionScaleY() != 1 ||
++      !(((__bridge id<MTLTexture>)snapshot).usage & MTLTextureUsageShaderWrite)) {
++    return false;
++  }
++  using Location = MetalEdramAuthorityTracker::Location;
++  const auto& first = canonical_authority_.tile(span_base);
++  if (first.location != Location::kAttachment) {
++    return false;
++  }
++  auto* source = FindCanonicalAttachment(first.authority_attachment);
++  if (!source) {
++    return false;
++  }
++  const RenderTargetKey& key = source->GetKey();
++  if (!key.is_depth || uint32_t(key.GetDepthFormat()) != format ||
++      uint32_t(key.msaa_samples) != msaa_samples ||
++      key.base_tiles != base_tiles || key.GetPitchTiles() != pitch_tiles) {
++    return false;
++  }
++  const uint32_t ms = msaa_samples != uint32_t(xenos::MSAASamples::k1X);
++  auto* target = static_cast<MetalRenderTarget*>(source);
++  id<MTLTexture> depth = (__bridge id<MTLTexture>)(
++      ms ? target->msaa_texture() : target->texture());
++  if (!depth || uint64_t(source_x) + width > depth.width ||
++      uint64_t(source_y) + height > depth.height ||
++      (ms && MsaaStencilExtract(depth.device))) {
++    return false;
++  }
++  // Keep the actual owner in place. Any mixed ownership, wrap, or layout
++  // change still goes through the canonical tile buffer.
++  for (uint32_t row = 0; row < span_rows; ++row) {
++    const uint64_t start = uint64_t(span_base) + uint64_t(row) * span_pitch;
++    const uint64_t end = start + span_row_length;
++    if (end > ::rex::xenos::kEDRAMTileCount) {
++      return false;
++    }
++    for (uint32_t tile = uint32_t(start); tile < end; ++tile) {
++      const auto& state = canonical_authority_.tile(tile);
++      if (state.location != Location::kAttachment ||
++          state.authority_attachment != first.authority_attachment) {
++        return false;
++      }
++    }
++  }
++  if (!EnsureCanonicalMaterializePipeline() ||
++      !EnsureResolveForwardPipeline(direct_depth_snapshot_pipelines_[ms],
++          ms ? "resolve_direct_depth_snapshot_ms" : "resolve_direct_depth_snapshot_1x") ||
++      !EnsureResolveForwardPipeline(direct_depth_raw_pipelines_[ms],
++          ms ? "resolve_direct_depth_raw_ms" : "resolve_direct_depth_raw_1x")) {
++    return false;
++  }
++  id<MTLTexture> stencil =
++      [depth newTextureViewWithPixelFormat:MTLPixelFormatX32_Stencil8];
++  if (!stencil) {
++    return false;
++  }
++  direct_depth_texture_ = (__bridge void*)depth;
++  direct_depth_stencil_ = (__bridge_retained void*)stencil;
++  direct_depth_ms_ = ms;
++  static uint64_t taken = 0;
++  ++taken;
++  if ((taken & (taken - 1)) == 0) {
++    REXLOG_INFO("MetalDirectDepthResolve: {} resolves bypassed canonical packing", taken);
++  }
++  return true;
++}
++
++void MetalRenderTargetCache::EndDirectDepthResolve() {
++  if (direct_depth_stencil_) {
++    deferred_texture_releases_.emplace_back(
++        MetalCommandProcessor::S7TagsOff()
++            ? 0 : command_processor_.CurrentEncodingSubmission(),
++        direct_depth_stencil_);
++    direct_depth_stencil_ = nullptr;
++  }
++  direct_depth_texture_ = nullptr;
++}
++
+ bool MetalRenderTargetCache::ResolveCanonicalDepthToBuffer(
+@@ -6066,3 +6177,6 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+   id<MTLDevice> device = (__bridge id<MTLDevice>)device_;
+-  if (!canonical_depth_raw_resolve_pipeline_) {
++  const bool direct = direct_depth_texture_ != nullptr;
++  void*& raw_pipeline = direct ? direct_depth_raw_pipelines_[direct_depth_ms_]
++                               : canonical_depth_raw_resolve_pipeline_;
++  if (!raw_pipeline) {
+     id<MTLLibrary> library =
+@@ -6081,3 +6195,3 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+     }
+-    canonical_depth_raw_resolve_pipeline_ =
++    raw_pipeline =
+         (__bridge_retained void*)pipeline;
+@@ -6131,16 +6245,22 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+                           : @"rtcache:canonical-depth-raw-resolve";
+-  id<MTLComputePipelineState> pipeline =
+-      (__bridge id<MTLComputePipelineState>)
+-          canonical_depth_raw_resolve_pipeline_;
+-  if (scatter && forward &&
+-      EnsureResolveForwardPipeline(canonical_depth_raw_fwd_pipeline_,
+-                                   "resolve_canonical_depth_raw_fwd")) {
+-    pipeline =
+-        (__bridge id<MTLComputePipelineState>)canonical_depth_raw_fwd_pipeline_;
+-    BindResolveForward((__bridge void*)encoder, *forward);
++  id<MTLComputePipelineState> pipeline = (__bridge id<MTLComputePipelineState>)raw_pipeline;
++  if (scatter && forward) {
++    void*& forward_pipeline = direct ? direct_depth_forward_pipelines_[direct_depth_ms_]
++                                     : canonical_depth_raw_fwd_pipeline_;
++    const char* name = direct
++        ? (direct_depth_ms_ ? "resolve_direct_depth_forward_ms"
++                            : "resolve_direct_depth_forward_1x")
++        : "resolve_canonical_depth_raw_fwd";
++    if (EnsureResolveForwardPipeline(forward_pipeline, name)) {
++      pipeline = (__bridge id<MTLComputePipelineState>)forward_pipeline;
++      BindResolveForward((__bridge void*)encoder, *forward);
++    }
+   }
+   [encoder setComputePipelineState:pipeline];
+-  [encoder setBuffer:(__bridge id<MTLBuffer>)canonical_edram_
+-              offset:0
+-             atIndex:0];
++  if (direct) {
++    [encoder setTexture:(__bridge id<MTLTexture>)direct_depth_texture_ atIndex:0];
++    [encoder setTexture:(__bridge id<MTLTexture>)direct_depth_stencil_ atIndex:1];
++  } else {
++    [encoder setBuffer:(__bridge id<MTLBuffer>)canonical_edram_ offset:0 atIndex:0];
++  }
+   [encoder setBuffer:(__bridge id<MTLBuffer>)destination_buffer
+@@ -6314,3 +6434,22 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+   }
+-  if (!PrepareCanonicalEdramForResolve(span_base, row_length_used, rows,
++  static const bool whole_tile_clear_enabled = IsMetalEnvironmentFlagEnabled(
++      "XE_METAL_WHOLE_TILE_CLEAR", true);
++  const bool wide_color = !is_depth && is_64bpp;
++  uint32_t x_shift, y_shift;
++  GetMsaaShifts(msaa_samples, x_shift, y_shift);
++  const uint32_t tile_width =
++      ::rex::xenos::kEDRAMTileWidthSamples >> (x_shift + uint32_t(wide_color));
++  const uint32_t tile_height = ::rex::xenos::kEDRAMTileHeightSamples >> y_shift;
++  const uint32_t expected_base = base_tiles +
++      (source_y / tile_height) * surface_pitch_tiles + source_x / tile_width;
++  // Only skip preservation when the clear exactly overwrites every word in
++  // the authoritative tile span. A partial tile still needs the old data.
++  const bool whole_tile_clear =
++      whole_tile_clear_enabled && span_base == expected_base &&
++      span_pitch == surface_pitch_tiles && row_length_used <= span_pitch &&
++      source_x % tile_width == 0 && width % tile_width == 0 &&
++      source_y % tile_height == 0 && height % tile_height == 0 &&
++      row_length_used == width / tile_width && rows == height / tile_height;
++  if (!whole_tile_clear &&
++      !PrepareCanonicalEdramForResolve(span_base, row_length_used, rows,
+                                        span_pitch)) {
+@@ -6320,3 +6459,3 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+       base_tiles, surface_pitch_tiles, msaa_samples, uint32_t(is_depth),
+-      uint32_t(!is_depth && is_64bpp),
++      uint32_t(wide_color),
+       canonical_edram_size() / uint32_t(sizeof(uint32_t))};
+@@ -6325,4 +6464,6 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+     uint32_t source_x, source_y, width, height, clear_lo, clear_hi;
+-  } params{surface, source_x, source_y, width, height, clear_lo, clear_hi};
+-  static_assert(sizeof(ClearParams) == 12u * sizeof(uint32_t));
++    uint32_t whole_tile_base, whole_tile_columns, whole_tile_rows;
++  } params{surface, source_x, source_y, width, height, clear_lo, clear_hi,
++           span_base, whole_tile_clear ? row_length_used : 0u, rows};
++  static_assert(sizeof(ClearParams) == 15u * sizeof(uint32_t));
+   id<MTLCommandBuffer> command =
+@@ -6343,6 +6484,15 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+   uint32_t host_height = height * GetDrawResolutionScaleY();
+-  MTLSize threads = MTLSizeMake(8, 8, 1);
+-  MTLSize groups = MTLSizeMake((host_width + 7u) / 8u,
+-                               (host_height + 7u) / 8u, 1u << msaa_samples);
+-  [encoder dispatchThreadgroups:groups threadsPerThreadgroup:threads];
++  if (whole_tile_clear) {
++    const uint32_t quads_per_tile =
++        ::rex::xenos::kEDRAMTileWidthSamples * GetDrawResolutionScaleX() *
++        ::rex::xenos::kEDRAMTileHeightSamples * GetDrawResolutionScaleY() / 4u;
++    const NSUInteger groups_x = (row_length_used * quads_per_tile + 63u) / 64u;
++    [encoder dispatchThreadgroups:MTLSizeMake(groups_x, rows, 1)
++            threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
++  } else {
++    MTLSize threads = MTLSizeMake(8, 8, 1);
++    MTLSize groups = MTLSizeMake((host_width + 7u) / 8u,
++                                 (host_height + 7u) / 8u, 1u << msaa_samples);
++    [encoder dispatchThreadgroups:groups threadsPerThreadgroup:threads];
++  }
+   [encoder endEncoding];
+@@ -6410,11 +6560,17 @@ fragment float4 xe_rcp_fs(VOut in [[stage_in]],
+   }
+-  for (uint32_t row = 0; row < rows; ++row) {
+-    uint32_t start =
++  // A contiguous clear is one producer, including when it wraps. Padded
++  // rows remain separate to preserve ownership of the gaps.
++  const bool contiguous = row_length_used == span_pitch &&
++      uint64_t(rows) * span_pitch <= ::rex::xenos::kEDRAMTileCount;
++  const uint32_t run_length = contiguous ? rows * span_pitch : row_length_used;
++  const uint32_t runs = contiguous ? 1u : rows;
++  for (uint32_t row = 0; row < runs; ++row) {
++    const uint32_t start =
+         (span_base + row * span_pitch) & (::rex::xenos::kEDRAMTileCount - 1u);
+-    uint32_t first_length =
+-        std::min(row_length_used, ::rex::xenos::kEDRAMTileCount - start);
++    const uint32_t first_length =
++        std::min(run_length, ::rex::xenos::kEDRAMTileCount - start);
+     canonical_authority_.MarkCanonical(start, start + first_length,
+                                        ++canonical_authority_order_);
+-    if (first_length < row_length_used) {
+-      canonical_authority_.MarkCanonical(0u, row_length_used - first_length,
++    if (first_length < run_length) {
++      canonical_authority_.MarkCanonical(0u, run_length - first_length,
+                                          ++canonical_authority_order_);
+diff --git a/src/gpu/xenos/metal/metal_shared_memory.mm b/src/gpu/xenos/metal/metal_shared_memory.mm
+index 8dbf60d..0b08f2a 100644
+--- a/src/gpu/xenos/metal/metal_shared_memory.mm
++++ b/src/gpu/xenos/metal/metal_shared_memory.mm
+@@ -1233,3 +1233,3 @@ ZeroCopyAliasAttempt TryCreateZeroCopyAliasBuffer(void* device_handle,
+             upload_start, upload_length, uint64_t(s_upload_watch), wpage,
+-            IsPageGpuWrittenByBackend(wpage));
++            AnyPageGpuWritten(uint32_t(s_upload_watch), 1));
+       }
+diff --git a/src/gpu/xenos/metal/metal_shared_texture_cache.mm b/src/gpu/xenos/metal/metal_shared_texture_cache.mm
+index cf1f4e9..3394cbc 100644
+--- a/src/gpu/xenos/metal/metal_shared_texture_cache.mm
++++ b/src/gpu/xenos/metal/metal_shared_texture_cache.mm
+@@ -1239,3 +1239,3 @@ bool SideLoadEnabled() {
+         double(census_revalidate_ns_) / 1e6 / f,
+-        double(census_forwarded_) / f, loads_raced_by_guest_write(), top);
++        double(census_forwarded_) / f, GetLoadsRacedByGuestWrite(), top);
+   }
+@@ -1662,3 +1662,3 @@ bool SideLoadEnabled() {
+
+-void MetalSharedTextureCache::UpdateTextureBindingsBackend(
++void MetalSharedTextureCache::UpdateHostTextureBindings(
+     uint32_t fetch_constant_mask) {
+@@ -1785,3 +1785,3 @@ bool SideLoadEnabled() {
+   // alive. The base clear below resets the bindings, and this cache's
+-  // UpdateTextureBindingsBackend deliberately parks a texture-less binding
++  // UpdateHostTextureBindings deliberately parks a texture-less binding
+   // instead of releasing it, so nothing else would ever retire these.
+@@ -2194,6 +2194,6 @@ bool SideLoadEnabled() {
+   }
+-  // A page of it left invalid (a guest write the resolve did not cover) still
+-  // needs the load.
+-  if (!live ||
+-      !(uint64_t(base) + uint64_t(base + texture->GetGuestBaseSize() <= ::rex::gpu::SharedMemory::kBufferSize))) {
++  // A guest write the resolve did not cover still needs a load. Keep the lock
++  // through the validity check and watch registration.
++  auto watch_guard = GetSharedMemory().AcquireLock();
++  if (!live || !GetSharedMemory().IsRangeValid(watch_guard, base, texture->GetGuestBaseSize())) {
+     if (ResolveForwardTraced(base)) {
+@@ -2206,4 +2206,2 @@ bool SideLoadEnabled() {
+   // memory's again, so it is current and watched again like a loaded texture.
+-  // The watch guard is the shared memory's own lock, which is what the base's UpdateAndWatch expects.
+-  auto watch_guard = GetSharedMemory().AcquireLock();
+   texture->UpdateAndWatch(watch_guard);
+diff --git a/src/gpu/xenos/metal/metal_texture_cache.mm b/src/gpu/xenos/metal/metal_texture_cache.mm
+index 26b3947..b9ec265 100644
+--- a/src/gpu/xenos/metal/metal_texture_cache.mm
++++ b/src/gpu/xenos/metal/metal_texture_cache.mm
+@@ -553,2 +553,3 @@ void SwapEndian(uint8_t* data, uint32_t bytes, xenos::Endian endian) {
+   resolved_targets_.clear();
++  resolve_pages_.reset();
+   for (auto& pair : scaled_assemblies_) {
+@@ -619,2 +620,3 @@ void SwapEndian(uint8_t* data, uint32_t bytes, xenos::Endian endian) {
+   resolved_targets_.clear();
++  resolve_pages_.reset();
+   for (auto& pair : scaled_assemblies_) {
+@@ -1097,3 +1099,3 @@ static uint64_t MakeTextureKey(const xenos::TextureFetch& fetch,
+
+-ResolvedFetchService MetalTextureCache::ClassifyFetchService(
++ResolvedFetchService MetalTextureCache::ClassifyRegisteredFetch(
+     const xenos::TextureFetch& fetch, bool is_signed) const {
+@@ -1411,3 +1413,3 @@ bool SnapshotFitEnabled() {
+
+-void MetalTextureCache::PrepareSnapshotFit(
++void MetalTextureCache::PrepareRegisteredSnapshotFit(
+     const xenos::TextureFetch& fetch, bool is_signed) {
+@@ -3190,2 +3192,3 @@ bool SnapshotFitEnabled() {
+       guest_extent_start, guest_extent_length);
++  resolve_pages_[ResolvePage(base)] = true;
+   resolved_targets_[base] = ResolvedTarget{
+@@ -3206,4 +3209,4 @@ bool SnapshotFitEnabled() {
+   }
+-  REXLOG_INFO("MetalTex: resolved RT registered base={:08X} {}x{} -> slot {}", base,
+-         width, height, slot);
++  REXLOG_DEBUG("MetalTex: resolved RT registered base={:08X} {}x{} -> slot {}", base,
++               width, height, slot);
+ }
+@@ -3244,4 +3247,4 @@ bool SnapshotFitEnabled() {
+
+-bool MetalTextureCache::BridgeServes(uint32_t base, uint32_t width,
+-                                     uint32_t height, uint32_t pitch) const {
++bool MetalTextureCache::RegisteredBridgeServes(uint32_t base, uint32_t width,
++                                               uint32_t height, uint32_t pitch) const {
+   auto it = resolved_targets_.find(base);
+@@ -3306,4 +3309,3 @@ bool SnapshotFitEnabled() {
+     it->second.ram_backed = true;
+-    REXLOG_INFO("MetalTex: resolved RT base={:08X} now RAM-backed (bridge retired)",
+-           base);
++    REXLOG_DEBUG("MetalTex: resolved RT base={:08X} now RAM-backed (bridge retired)", base);
+   }
+diff --git a/src/gpu/xenos/metal/metal_xenos_provider.cpp b/src/gpu/xenos/metal/metal_xenos_provider.cpp
+index e476b3b..0cb0b07 100644
+--- a/src/gpu/xenos/metal/metal_xenos_provider.cpp
++++ b/src/gpu/xenos/metal/metal_xenos_provider.cpp
+@@ -19,2 +19,4 @@
+ #include <rex/gpu/graphics_system.h>
++#include <rex/graphics/metal/metal_settings.h>
++#include <rex/settings_registry.h>
+ #include <rex/ui/metal/metal_provider.h>
+@@ -47,2 +49,6 @@ class MetalXenosProvider final : public IModule, public IDriverModule {
+   [[nodiscard]] Result<void> Connect(IInterfaceFactory& factory) override {
++    if (auto registered = REX_SETTINGS().Register(rex::graphics::metal::GetMetalSettings());
++        !registered) {
++      return registered;
++    }
+     rex::memory::SetTagName(rex::gpu::kGPU, "GPU");
+@@ -62,2 +68,3 @@ class MetalXenosProvider final : public IModule, public IDriverModule {
+     XenosGraphicsDriverBase::SetGraphicsSettings(nullptr);
++    REX_SETTINGS().Unregister(rex::graphics::metal::GetMetalSettings());
+   }
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 823ce96..a57073e 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -447,2 +447,4 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+     }
++    std::ranges::fill(last_update_used_render_target_lengths_tiles_, 0);
++    std::ranges::fill(last_update_used_render_target_starts_tiles_, 0);
+   }
+@@ -476,3 +478,3 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+                        : true,
+-                   vertex_shader));
++                   vertex_shader) * draw_extent_y_scale_);
+
+@@ -506,6 +508,18 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+   u32 rt_lengths_tiles[1 + xenos::kMaxColorRenderTargets];
++  u32 rt_starts_tiles[1 + xenos::kMaxColorRenderTargets];
++  const u32 sample_y_shift = static_cast<u32>(msaa_samples >= xenos::MSAASamples::k2X);
+   u32 length_used_tiles_at_32bpp =
+-      ((height_used << static_cast<u32>(msaa_samples >= xenos::MSAASamples::k2X)) +
+-       (xenos::kEDRAMTileHeightSamples - 1)) /
++      ((height_used << sample_y_shift) + (xenos::kEDRAMTileHeightSamples - 1)) /
+       xenos::kEDRAMTileHeightSamples * pitch_tiles_at_32bpp;
++  u32 scissor_start_tiles_at_32bpp = 0;
++  if (!interlock_barrier_only && draw_extent_y_scale_ == 1 &&
++      AreScissorRangeStartsSupported()) {
++    draw_state::Scissor scissor;
++    draw_state::GetScissor(regs, scissor, true);
++    const u32 first_tile = (scissor.offset[1] << sample_y_shift) /
++                           xenos::kEDRAMTileHeightSamples * pitch_tiles_at_32bpp;
++    if (first_tile < length_used_tiles_at_32bpp) {
++      scissor_start_tiles_at_32bpp = first_tile;
++    }
++  }
+   for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
+@@ -528,4 +542,6 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+     u32 rt_is_64bpp = (rts_are_64bpp >> rt_bit_index) & 1;
++    rt_starts_tiles[i] = scissor_start_tiles_at_32bpp << rt_is_64bpp;
+     // The last target can extend to the first one's base (itself if alone), wrapping in EDRAM.
+-    rt_lengths_tiles[i] = std::min(std::min(length_used_tiles_at_32bpp << rt_is_64bpp,
++    rt_lengths_tiles[i] = std::min(std::min((length_used_tiles_at_32bpp -
++                                             scissor_start_tiles_at_32bpp) << rt_is_64bpp,
+                                             rt_max_distance_tiles_at_64bpp >> (rt_is_64bpp ^ 1)),
+@@ -558,3 +574,3 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+     u32 rt_bit_index = rt_base_index.second;
+-    ChangeOwnership(rt_keys[rt_bit_index], 0, rt_lengths_tiles[i],
++    ChangeOwnership(rt_keys[rt_bit_index], rt_starts_tiles[i], rt_lengths_tiles[i],
+                     interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
+@@ -570,2 +586,8 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+   }
++  // Expose the same tile ranges used by ChangeOwnership to the Metal backend.
++  for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
++    const u32 rt_bit_index = edram_bases_sorted[i].second;
++    last_update_used_render_target_lengths_tiles_[rt_bit_index] = rt_lengths_tiles[i];
++    last_update_used_render_target_starts_tiles_[rt_bit_index] = rt_starts_tiles[i];
++  }
+   if (are_accumulated_render_targets_valid_) {
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index 42c3659..b1fef57 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -415,2 +415,3 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+   virtual u32 GetMaxRenderTargetHeight() const = 0;
++  virtual bool AreScissorRangeStartsSupported() const { return false; }
+
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 1afb4bc..c9dee3c 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -478,18 +478,22 @@ void TextureCache::Texture::UpdateAndWatch(const ScopeGuard& watch_lock) {
+   SharedMemory& shared_memory = GetTextureCache().GetSharedMemory();
+-  if (base_outdated_) {
+-    REX_ASSERT(GetGuestBaseSize() != 0);
+-    base_outdated_ = false;
+-    base_watch_handle_ =
+-        shared_memory.WatchMemoryRange(watch_lock, GetKey().base_page << 12, GetGuestBaseSize(),
+-                                       TextureCache::WatchCallback, this, nullptr, 0);
+-    outdated_mask_.fetch_and(~kOutdatedBitBase, std::memory_order_release);
+-  }
+-  if (mips_outdated_) {
+-    REX_ASSERT(GetGuestMipsSize() != 0);
+-    mips_outdated_ = false;
+-    mips_watch_handle_ =
+-        shared_memory.WatchMemoryRange(watch_lock, GetKey().mip_page << 12, GetGuestMipsSize(),
+-                                       TextureCache::WatchCallback, this, nullptr, 1);
+-    outdated_mask_.fetch_and(~kOutdatedBitMips, std::memory_order_release);
+-  }
++  auto update = [&](bool& outdated, SharedMemory::WatchHandle& watch, u32 address,
++                    u32 length, bool mips) {
++    if (!outdated) {
++      return;
++    }
++    REX_ASSERT(length != 0);
++    // A CPU write between the upload and watch registration invalidated the
++    // shared copy. Leave this region dirty so the next bind reloads it.
++    if (!shared_memory.IsRangeValid(watch_lock, address, length)) {
++      ++texture_cache_.loads_raced_by_guest_write_;
++      return;
++    }
++    watch = shared_memory.WatchMemoryRange(watch_lock, address, length,
++                                           TextureCache::WatchCallback, this, nullptr, mips);
++    outdated = false;
++    outdated_mask_.fetch_and(~(mips ? kOutdatedBitMips : kOutdatedBitBase),
++                             std::memory_order_release);
++  };
++  update(base_outdated_, base_watch_handle_, GetKey().base_page << 12, GetGuestBaseSize(), false);
++  update(mips_outdated_, mips_watch_handle_, GetKey().mip_page << 12, GetGuestMipsSize(), true);
+ }
+diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
+index 57ed41f..c9b66ae 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.h
++++ b/src/gpu/xenos/pipeline/texture/cache.h
+@@ -68,2 +68,3 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   u32 GetDrawResolutionScaleX() const { return draw_resolution_scale_x_; }
++  u64 GetLoadsRacedByGuestWrite() const { return loads_raced_by_guest_write_; }
+   u32 GetDrawResolutionScaleY() const { return draw_resolution_scale_y_; }
+@@ -556,2 +557,3 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   u64 textures_total_host_memory_usage_ = 0;
++  u64 loads_raced_by_guest_write_ = 0;
+
+diff --git a/src/gpu/xenos/shared_memory.cpp b/src/gpu/xenos/shared_memory.cpp
+index 7db4abe..38591d1 100644
+--- a/src/gpu/xenos/shared_memory.cpp
++++ b/src/gpu/xenos/shared_memory.cpp
+@@ -26,2 +26,12 @@ namespace rex::gpu {
+
++namespace {
++
++u64 PageBlockMask(u32 block, u32 first_page, u32 last_page) {
++  const u64 first_mask = block == (first_page >> 6) ? UINT64_MAX << (first_page & 63) : UINT64_MAX;
++  const u64 last_mask = block == (last_page >> 6) ? UINT64_MAX >> (63 - (last_page & 63)) : UINT64_MAX;
++  return first_mask & last_mask;
++}
++
++}  // namespace
++
+ SharedMemory::SharedMemory(IPhysicalMemory& memory, IPhysicalWriteWatch& watch)
+@@ -173,4 +183,4 @@ SharedMemory::WatchHandle SharedMemory::WatchMemoryRange(const ScopeGuard&, u32
+   range->callback_argument = callback_argument;
+-  range->page_first = watch_page_first;
+-  range->page_last = watch_page_last;
++  range->address_first = start;
++  range->address_last = start + length - 1;
+
+@@ -215,8 +225,8 @@ void SharedMemory::FireWatches(u32 page_first, u32 page_last, bool invalidated_b
+   auto lock = AcquireLock();
+-  FireWatchesLocked(page_first, page_last, invalidated_by_gpu);
++  FireWatchesLocked(page_first << page_size_log2_, ((page_last + 1) << page_size_log2_) - 1,
++                    invalidated_by_gpu, WatchScope::kAll);
+ }
+
+-void SharedMemory::FireWatchesLocked(u32 page_first, u32 page_last, bool invalidated_by_gpu) {
+-  u32 address_first = page_first << page_size_log2_;
+-  u32 address_last = (page_last << page_size_log2_) + ((1 << page_size_log2_) - 1);
++void SharedMemory::FireWatchesLocked(u32 address_first, u32 address_last, bool invalidated_by_gpu,
++                                     WatchScope scope) {
+   u32 bucket_first = address_first >> kWatchBucketSizeLog2;
+@@ -224,5 +234,7 @@ void SharedMemory::FireWatchesLocked(u32 page_first, u32 page_last, bool invalid
+
+-  for (const auto& global_watch : global_watches_) {
+-    global_watch->callback(global_watch->callback_context, address_first, address_last,
+-                           invalidated_by_gpu);
++  if (scope == WatchScope::kAll) {
++    for (const auto& global_watch : global_watches_) {
++      global_watch->callback(global_watch->callback_context, address_first, address_last,
++                             invalidated_by_gpu);
++    }
+   }
+@@ -235,3 +247,3 @@ void SharedMemory::FireWatchesLocked(u32 page_first, u32 page_last, bool invalid
+       node = node->bucket_node_next;
+-      if (page_first <= range->page_last && page_last >= range->page_first) {
++      if (address_first <= range->address_last && address_last >= range->address_first) {
+         range->callback(range->callback_context, range->callback_data, range->callback_argument,
+@@ -244,3 +256,3 @@ void SharedMemory::FireWatchesLocked(u32 page_first, u32 page_last, bool invalid
+
+-void SharedMemory::RangeWrittenByGPU(u32 start, u32 length) {
++void SharedMemory::RangeWrittenByGPU(u32 start, u32 length, WatchScope scope) {
+   if (length == 0 || start >= kBufferSize) {
+@@ -253,3 +265,10 @@ void SharedMemory::RangeWrittenByGPU(u32 start, u32 length) {
+
+-  FireWatches(page_first, page_last, true);
++  if (scope == WatchScope::kRangeOnly) {
++    // The resolve has an exact destination. Nearby watches sharing a host
++    // page still describe valid texture bytes.
++    auto lock = AcquireLock();
++    FireWatchesLocked(start, end, true, scope);
++  } else {
++    FireWatches(page_first, page_last, true);
++  }
+
+@@ -258,2 +277,32 @@ void SharedMemory::RangeWrittenByGPU(u32 start, u32 length) {
+
++bool SharedMemory::IsRangeValid(const ScopeGuard&, u32 start, u32 length) const {
++  if (start >= kBufferSize || length == 0 || length > kBufferSize - start) {
++    return false;
++  }
++  const u32 first_page = start >> page_size_log2_;
++  const u32 last_page = (start + length - 1) >> page_size_log2_;
++  for (u32 block = first_page >> 6; block <= (last_page >> 6); ++block) {
++    const u64 mask = PageBlockMask(block, first_page, last_page);
++    if ((system_page_flags_valid_[block] & mask) != mask) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool SharedMemory::AnyPageGpuWritten(u32 start, u32 length) const {
++  if (start >= kBufferSize || length == 0) {
++    return false;
++  }
++  const u32 first_page = start >> page_size_log2_;
++  const u32 last_page = (start + std::min(length, kBufferSize - start) - 1) >> page_size_log2_;
++  auto lock = AcquireLock();
++  for (u32 block = first_page >> 6; block <= (last_page >> 6); ++block) {
++    if (system_page_flags_valid_and_gpu_written_[block] & PageBlockMask(block, first_page, last_page)) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ bool SharedMemory::AllocateSparseHostGPUMemoryRange([[maybe_unused]] u32 offset_allocations,
+@@ -281,9 +330,3 @@ void SharedMemory::MarkRangeValid(u32 start, u32 length, bool written_by_gpu) {
+     for (u32 i = valid_block_first; i <= valid_block_last; ++i) {
+-      u64 valid_bits = UINT64_MAX;
+-      if (i == valid_block_first) {
+-        valid_bits &= ~((static_cast<u64>(1) << (valid_page_first & 63)) - 1);
+-      }
+-      if (i == valid_block_last && (valid_page_last & 63) != 63) {
+-        valid_bits &= (static_cast<u64>(1) << ((valid_page_last & 63) + 1)) - 1;
+-      }
++      const u64 valid_bits = PageBlockMask(i, valid_page_first, valid_page_last);
+       system_page_flags_valid_[i] |= valid_bits;
+@@ -301,3 +344,3 @@ void SharedMemory::MarkRangeValid(u32 start, u32 length, bool written_by_gpu) {
+ void SharedMemory::UnlinkWatchRange(WatchRange* range) {
+-  u32 bucket = range->page_first << page_size_log2_ >> kWatchBucketSizeLog2;
++  u32 bucket = range->address_first >> kWatchBucketSizeLog2;
+   WatchNode* node = range->node_first;
+@@ -453,2 +496,12 @@ bool SharedMemory::RequestRange(u32 start, u32 length) {
+ PhysicalRange SharedMemory::OnPhysicalWrite(PhysicalRange range, bool exact_range) {
++  return InvalidatePagesLocked(range, exact_range, WatchScope::kAll);
++}
++
++void SharedMemory::InvalidateByHostWrite(PhysicalRange range, bool exact_range, WatchScope scope) {
++  auto lock = AcquireLock();
++  InvalidatePagesLocked(range, exact_range, scope);
++}
++
++PhysicalRange SharedMemory::InvalidatePagesLocked(PhysicalRange range, bool exact_range,
++                                                 WatchScope scope) {
+   u32 physical_address_start = range.address;
+@@ -492,3 +545,4 @@ PhysicalRange SharedMemory::OnPhysicalWrite(PhysicalRange range, bool exact_rang
+
+-  FireWatchesLocked(page_first, page_last, false);
++  FireWatchesLocked(page_first << page_size_log2_, ((page_last + 1) << page_size_log2_) - 1,
++                    false, scope);
+
+diff --git a/src/gpu/xenos/shared_memory.h b/src/gpu/xenos/shared_memory.h
+index 83d912a..5aa1eeb 100644
+--- a/src/gpu/xenos/shared_memory.h
++++ b/src/gpu/xenos/shared_memory.h
+@@ -103,2 +103,7 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
+
++  enum class WatchScope { kAll, kRangeOnly };
++
++  /** Invalidates the GPU mirror after a write through the host physical mapping. */
++  void InvalidateByHostWrite(PhysicalRange range, bool exact_range, WatchScope scope);
++
+   /**
+@@ -109,3 +114,9 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
+    */
+-  void RangeWrittenByGPU(u32 start, u32 length);
++  void RangeWrittenByGPU(u32 start, u32 length, WatchScope scope = WatchScope::kAll);
++
++  /** Checks that every page in the range is current, with the memory watch lock held. */
++  bool IsRangeValid(const ScopeGuard& lock, u32 start, u32 length) const;
++
++  /** Checks whether any current page in the range contains GPU-generated data. */
++  bool AnyPageGpuWritten(u32 start, u32 length) const;
+
+@@ -192,4 +203,4 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
+         WatchNode* node_first;
+-        u32 page_first;
+-        u32 page_last;
++        u32 address_first;
++        u32 address_last;
+       };
+@@ -227,5 +238,7 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
+   WatchNode* watch_node_first_free_ = nullptr;
+-  /** Triggers the global and per range watches, removing the triggered range watches. */
++  PhysicalRange InvalidatePagesLocked(PhysicalRange range, bool exact_range, WatchScope scope);
++  /** Triggers one-shot range watches and, when requested, the global watches. */
+   void FireWatches(u32 page_first, u32 page_last, bool invalidated_by_gpu);
+-  void FireWatchesLocked(u32 page_first, u32 page_last, bool invalidated_by_gpu);
++  void FireWatchesLocked(u32 address_first, u32 address_last, bool invalidated_by_gpu,
++                         WatchScope scope);
+   /** Unlinks and frees the range and its nodes. Requires the lock from AcquireLock. */
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index 6fe403e..4fed6f9 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -28,2 +28,3 @@
+ #include <rex/chrono.h>
++#include <rex/graphics/metal/frame_pacing_census.h>
+ #include <rex/logging/log_category.h>
+@@ -296,2 +297,7 @@ void XenosGraphicsDriverBase::DispatchInterruptCallback(u32 source, u32 cpu) {
+ void XenosGraphicsDriverBase::MarkVblank() {
++  if (graphics::FramePacingCensusEnabled()) {
++    auto& clock = graphics::GetFramePacingClock();
++    clock.last_vblank_ns.store(graphics::FramePacingNowNs(), std::memory_order_relaxed);
++    clock.vblank_index.fetch_add(1, std::memory_order_release);
++  }
+   if (command_processor_) {
+diff --git a/src/kernel/apu.cpp b/src/kernel/apu.cpp
+index 10a2c35..2fa0ba9 100644
+--- a/src/kernel/apu.cpp
++++ b/src/kernel/apu.cpp
+@@ -87,3 +87,2 @@ void APU::WorkerMain() {
+
+-    bool pumped = false;
+     if (result.first == platform::WaitResult::kSuccess) {
+@@ -104,12 +103,2 @@ void APU::WorkerMain() {
+       }
+-      pumped = true;
+-    }
+-
+-    if (!worker_running_) {
+-      break;
+-    }
+-
+-    if (!pumped) {
+-      REX_PROFILE_SCOPE_TEXT("apu", "Sleep");
+-      platform::SleepFor(std::chrono::milliseconds(500));
+     }
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index 4ca5049..6c7d9d0 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -583,2 +583,8 @@ bool GuestAddressSpace::AccessViolationCallback(void* host_address, bool is_writ
+
++  const bool physical = heap->GetHeapType() == kernel::HeapType::kGuestPhysical;
++  if (physical &&
++      !static_cast<PhysicalHeap*>(heap)->ProvideWatchedDataLocked(virtual_address, 1, lock)) {
++    return false;
++  }
++
+   // The heap decides the host access. A page it allows has stale host protection.
+@@ -590,3 +596,3 @@ bool GuestAddressSpace::AccessViolationCallback(void* host_address, bool is_writ
+
+-  if (heap->GetHeapType() != kernel::HeapType::kGuestPhysical) {
++  if (!physical) {
+     t_guest_fault = GuestFault{
+@@ -598,3 +604,3 @@ bool GuestAddressSpace::AccessViolationCallback(void* host_address, bool is_writ
+   auto physical_heap = static_cast<PhysicalHeap*>(heap);
+-  if (physical_heap->TriggerCallbacksLocked(virtual_address, 1, is_write, false)) {
++  if (is_write && physical_heap->TriggerCallbacksLocked(virtual_address, 1, true, false)) {
+     return true;
+@@ -659,2 +665,58 @@ void GuestAddressSpace::EnablePhysicalMemoryAccessCallbacks(u32 physical_address
+
++bool GuestAddressSpace::AddPhysicalDataProvider(IPhysicalWriteWatch::DataProvider provider,
++                                                void* context) {
++  std::lock_guard lock(watch_mutex_);
++  if (!provider || physical_data_provider_) {
++    return false;
++  }
++  physical_data_provider_ = provider;
++  physical_data_context_ = context;
++  physical_data_provider_registered_.store(true, std::memory_order_release);
++  return true;
++}
++
++void GuestAddressSpace::RemovePhysicalDataProvider() {
++  {
++    std::lock_guard lock(watch_mutex_);
++    physical_data_provider_ = nullptr;
++    physical_data_context_ = nullptr;
++    physical_data_provider_registered_.store(false, std::memory_order_release);
++    heaps_.va0000000.ClearDataWatchesLocked();
++    heaps_.vc0000000.ClearDataWatchesLocked();
++    heaps_.ve0000000.ClearDataWatchesLocked();
++    ++physical_data_watch_epoch_;
++  }
++  // A fault copies the provider and invokes it with the watch lock released.
++  // Wait for those calls before the renderer destroys the provider context.
++  std::unique_lock calls_lock(physical_data_calls_mutex_);
++}
++
++bool GuestAddressSpace::WatchPhysicalAccess(PhysicalRange range) {
++  return heaps_.va0000000.WatchData(range) && heaps_.vc0000000.WatchData(range) &&
++         heaps_.ve0000000.WatchData(range);
++}
++
++bool GuestAddressSpace::ProvidePhysicalData(PhysicalRange range) {
++  if (!range.length || !physical_data_provider_registered_.load(std::memory_order_acquire)) {
++    return true;
++  }
++  std::unique_lock lock(watch_mutex_);
++  return FetchPhysicalDataLocked(range, lock);
++}
++
++bool GuestAddressSpace::FetchPhysicalDataLocked(
++    PhysicalRange range, std::unique_lock<rex::platform::RankedMutex>& lock) {
++  if (!physical_data_provider_) {
++    return true;
++  }
++  std::shared_lock calls_lock(physical_data_calls_mutex_);
++  const auto provider = physical_data_provider_;
++  void* const context = physical_data_context_;
++  lock.unlock();
++  const bool supplied = provider(context, range);
++  calls_lock.unlock();
++  lock.lock();
++  return supplied;
++}
++
+ u32 GuestAddressSpace::SystemHeapAlloc(u32 size, u32 alignment, u32 system_heap_flags) {
+@@ -952,2 +1014,5 @@ rex::memory::PageAccess BaseHeap::GetHostPageAccess(u32 host_page_number) const
+   rex::memory::PageAccess access = GetHostPageGuestAccess(host_page_number);
++  if (IsHostPageDataWatched(host_page_number)) {
++    return rex::memory::PageAccess::kNoAccess;
++  }
+   // A write watched page stays read only so the watch can fire.
+@@ -1907,3 +1972,6 @@ bool PhysicalHeap::AllocSystemHeap(u32 size, u32 alignment, u32 allocation_type,
+ bool PhysicalHeap::Decommit(u32 address, u32 size) {
+-  std::lock_guard lock(memory_->watch_mutex_);
++  std::unique_lock lock(memory_->watch_mutex_);
++  if (!ProvideWatchedDataLocked(address, size, lock)) {
++    return false;
++  }
+
+@@ -1920,3 +1988,8 @@ bool PhysicalHeap::Decommit(u32 address, u32 size) {
+ bool PhysicalHeap::Release(u32 base_address, u32* out_region_size) {
+-  std::lock_guard lock(memory_->watch_mutex_);
++  std::unique_lock lock(memory_->watch_mutex_);
++  u32 region_size = 0;
++  const bool valid_region = QuerySize(base_address, &region_size);
++  if (valid_region && !ProvideWatchedDataLocked(base_address, region_size, lock)) {
++    return false;
++  }
+
+@@ -1928,4 +2001,3 @@ bool PhysicalHeap::Release(u32 base_address, u32* out_region_size) {
+   // Invalidate here because Alloc cannot see callbacks enabled in other heaps mapping the memory.
+-  u32 region_size;
+-  if (QuerySize(base_address, &region_size)) {
++  if (valid_region) {
+     TriggerCallbacksLocked(base_address, region_size, true, true);
+@@ -1937,3 +2009,3 @@ bool PhysicalHeap::Release(u32 base_address, u32* out_region_size) {
+ bool PhysicalHeap::Protect(u32 address, u32 size, u32 protect, u32* old_protect) {
+-  std::lock_guard lock(memory_->watch_mutex_);
++  std::unique_lock lock(memory_->watch_mutex_);
+
+@@ -1956,2 +2028,5 @@ bool PhysicalHeap::Protect(u32 address, u32 size, u32 protect, u32* old_protect)
+   // Only invalidate when making writable again, not when marking a range immutable.
++  if (!ProvideWatchedDataLocked(address, size, lock)) {
++    return false;
++  }
+   if (protect & kernel::kMemoryProtectWrite) {
+@@ -2027,3 +2102,3 @@ void PhysicalHeap::EnableAccessCallbacks(u32 physical_address, u32 length,
+         page_size_ < system_page_size_
+-            ? GetHostPageAccess(i)
++            ? GetHostPageGuestAccess(i)
+             : ToPageAccess(page_table_[guest_page_number].current_protect);
+@@ -2034,3 +2109,3 @@ void PhysicalHeap::EnableAccessCallbacks(u32 physical_address, u32 length,
+             (page_flags_block.notify_on_invalidation & page_flags_bit) == 0) {
+-          protect_system_page = true;
++          protect_system_page = !IsHostPageDataWatched(i);
+           page_flags_block.notify_on_invalidation |= page_flags_bit;
+@@ -2175,3 +2250,3 @@ bool PhysicalHeap::TriggerCallbacksLocked(u32 virtual_address, u32 length, bool
+                 : ToPageAccess(page_table_[guest_page_number].current_protect);
+-        if (guest_access != rex::memory::PageAccess::kReadWrite) {
++        if (guest_access != rex::memory::PageAccess::kReadWrite || IsHostPageDataWatched(i)) {
+           unprotect_page = false;
+@@ -2234,2 +2309,104 @@ bool PhysicalHeap::IsHostPageWriteWatched(u32 host_page_number) const {
+
++bool PhysicalHeap::IsHostPageDataWatched(u32 host_page_number) const {
++  return host_page_number < system_page_count_ &&
++         (system_page_flags_[host_page_number >> 6].notify_on_access &
++          (u64(1) << (host_page_number & 63))) != 0;
++}
++
++bool PhysicalHeap::WatchData(PhysicalRange physical_range) {
++  const u32 physical_base = GetPhysicalAddress(heap_base_);
++  const u32 first = std::max(physical_range.address, physical_base);
++  const u32 end = std::min(physical_range.address + physical_range.length,
++                           physical_base + heap_size_);
++  if (first >= end) {
++    return true;
++  }
++  const u32 first_page = (first - physical_base + GetHostAddressOffset()) / system_page_size_;
++  const u32 last_page = (end - 1 - physical_base + GetHostAddressOffset()) / system_page_size_;
++  std::lock_guard lock(memory_->watch_mutex_);
++  if (!memory_->physical_data_provider_) {
++    return false;
++  }
++  std::lock_guard heap_lock(heap_mutex_);
++  ++memory_->physical_data_watch_epoch_;
++  for (u32 page = first_page; page <= last_page;) {
++    if (IsHostPageDataWatched(page) ||
++        GetHostPageGuestAccess(page) == rex::memory::PageAccess::kNoAccess) {
++      ++page;
++      continue;
++    }
++    const u32 run_first = page++;
++    while (page <= last_page && !IsHostPageDataWatched(page) &&
++           GetHostPageGuestAccess(page) != rex::memory::PageAccess::kNoAccess) {
++      ++page;
++    }
++    if (!rex::memory::Protect(membase_ + heap_base_ + size_t(run_first) * system_page_size_,
++                              size_t(page - run_first) * system_page_size_,
++                              rex::memory::PageAccess::kNoAccess)) {
++      return false;
++    }
++    for (u32 watched = run_first; watched < page; ++watched) {
++      system_page_flags_[watched >> 6].notify_on_access |= u64(1) << (watched & 63);
++    }
++  }
++  return true;
++}
++
++bool PhysicalHeap::ProvideWatchedDataLocked(
++    u32 virtual_address, u32 length, std::unique_lock<rex::platform::RankedMutex>& lock) {
++  if (!length || virtual_address < heap_base_ || virtual_address - heap_base_ >= heap_size_) {
++    return true;
++  }
++  const u32 relative = virtual_address - heap_base_;
++  const u32 offset = GetHostAddressOffset();
++  const u32 first_page = (relative + offset) / system_page_size_;
++  const u32 last_page = (relative + std::min(length, heap_size_ - relative) - 1 + offset) /
++                        system_page_size_;
++  for (;;) {
++    u32 first_watched = first_page;
++    while (first_watched <= last_page && !IsHostPageDataWatched(first_watched)) {
++      ++first_watched;
++    }
++    if (first_watched > last_page) {
++      return true;
++    }
++    u32 last_watched = last_page;
++    while (!IsHostPageDataWatched(last_watched)) {
++      --last_watched;
++    }
++    const u32 base = GetPhysicalAddress(heap_base_);
++    const u32 start = rex::SatSub(first_watched * system_page_size_, offset);
++    const u32 end = std::min(rex::SatSub((last_watched + 1) * system_page_size_, offset), heap_size_);
++    const u64 epoch = memory_->physical_data_watch_epoch_;
++    if (!memory_->FetchPhysicalDataLocked({base + start, end - start}, lock)) {
++      return false;
++    }
++    if (epoch != memory_->physical_data_watch_epoch_) {
++      continue;
++    }
++    std::lock_guard heap_lock(heap_mutex_);
++    for (u32 page = first_watched; page <= last_watched; ++page) {
++      if (IsHostPageDataWatched(page)) {
++        RestoreDataPageLocked(page);
++      }
++    }
++    return true;
++  }
++}
++
++void PhysicalHeap::RestoreDataPageLocked(u32 system_page) {
++  system_page_flags_[system_page >> 6].notify_on_access &= ~(u64(1) << (system_page & 63));
++  rex::memory::Protect(membase_ + heap_base_ + size_t(system_page) * system_page_size_,
++                       system_page_size_, GetHostPageAccess(system_page));
++}
++
++void PhysicalHeap::ClearDataWatchesLocked() {
++  std::lock_guard heap_lock(heap_mutex_);
++  for (u32 page = 0; page < system_page_count_; ++page) {
++    if (IsHostPageDataWatched(page)) {
++      RestoreDataPageLocked(page);
++    }
++  }
++}
++
+ u32 PhysicalHeap::GetPhysicalAddress(u32 address) const {
+diff --git a/src/kernel/title_context.cpp b/src/kernel/title_context.cpp
+index d0268a3..7874ada 100644
+--- a/src/kernel/title_context.cpp
++++ b/src/kernel/title_context.cpp
+@@ -88,5 +88,7 @@ Result<void> TitleContext::CopyFromPhysical(u32 address, std::span<std::byte> ou
+   }
+-  std::memcpy(out.data(),
+-              StateOf(runtime_).GetAddressSpace()->TranslatePhysical<const u8*>(address),
+-              out.size());
++  auto& memory = *StateOf(runtime_).GetAddressSpace();
++  if (!memory.ProvidePhysicalData({address, static_cast<u32>(out.size())})) {
++    return std::unexpected(Error(ErrorCategory::kRuntime, "Physical data provider did not complete"));
++  }
++  std::memcpy(out.data(), memory.TranslatePhysical<const u8*>(address), out.size());
+   return {};
+@@ -99,2 +101,5 @@ Result<void> TitleContext::CopyToPhysical(u32 address, std::span<const std::byte
+   kernel::GuestAddressSpace& memory = *StateOf(runtime_).GetAddressSpace();
++  if (!memory.ProvidePhysicalData({address, static_cast<u32>(data.size())})) {
++    return std::unexpected(Error(ErrorCategory::kRuntime, "Physical data provider did not complete"));
++  }
+   std::memcpy(memory.TranslatePhysical<u8*>(address), data.data(), data.size());
+@@ -181,2 +186,19 @@ ScopeGuard TitleContext::LockWriteWatches() {
+
++std::optional<ScopeGuard> TitleContext::AddDataProvider(DataProvider provider, void* context) {
++  auto* memory = StateOf(runtime_).GetAddressSpace();
++  if (!memory->AddPhysicalDataProvider(provider, context)) {
++    return std::nullopt;
++  }
++  AddHandle();
++  return ScopeGuard([this, memory] {
++    memory->RemovePhysicalDataProvider();
++    ReleaseHandle();
++  });
++}
++
++bool TitleContext::WatchPhysicalAccess(PhysicalRange range) {
++  return InPhysical(range.address, range.length) &&
++         StateOf(runtime_).GetAddressSpace()->WatchPhysicalAccess(range);
++}
++
+ Result<void> TitleContext::RaiseGraphicsInterrupt(u32 source, u32 cpu) {
+diff --git a/src/kernel/title_context.h b/src/kernel/title_context.h
+index cf11c17..5a7327a 100644
+--- a/src/kernel/title_context.h
++++ b/src/kernel/title_context.h
+@@ -50,2 +50,5 @@ class TitleContext final : public IPhysicalMemory,
+   [[nodiscard]] ScopeGuard LockWriteWatches() override;
++  [[nodiscard]] std::optional<ScopeGuard> AddDataProvider(DataProvider provider,
++                                                          void* context) override;
++  bool WatchPhysicalAccess(PhysicalRange range) override;
+   [[nodiscard]] Result<void> RaiseGraphicsInterrupt(u32 source, u32 cpu) override;
+diff --git a/src/kernel/title_state.cpp b/src/kernel/title_state.cpp
+index 916aeb6..d36d689 100644
+--- a/src/kernel/title_state.cpp
++++ b/src/kernel/title_state.cpp
+@@ -527,2 +527,13 @@ WorkspaceHeap& TitleState::GetWorkspace() {
+
++Result<u32> TitleState::Allocate(u32 size, bool zero) {
++  if (!workspace_) {
++    return Err<u32>(ErrorCategory::kRuntime, "The title workspace is unavailable");
++  }
++  return workspace_->Allocate(size, zero);
++}
++
++void TitleState::Free(u32 address) {
++  if (workspace_) workspace_->Free(address);
++}
++
+ IModuleRegistry& TitleState::GetModuleRegistry() {
+@@ -794,3 +805,4 @@ Result<void> TitleState::CreateXAM() {
+           .heap = *memory_,
+-          .workspace = *workspace_,
++          // Loading the XEX may replace the initial workspace. Keep the interface stable.
++          .workspace = *this,
+           .file_system = *file_system_,
+diff --git a/src/kernel/title_state.h b/src/kernel/title_state.h
+index b765563..bcd4a58 100644
+--- a/src/kernel/title_state.h
++++ b/src/kernel/title_state.h
+@@ -42,2 +42,3 @@
+ #include <rex/filesystem/xdbf.h>
++#include <rex/kernel/guest_allocator.h>
+ #include <rex/kernel/guest_memory.h>
+@@ -109,3 +110,4 @@ namespace kernel {
+  */
+-class TitleState : public ITitleExit, public ITitleDebugOutput, public rex::NonCopyable {
++class TitleState : public ITitleExit, public ITitleDebugOutput, public ITitleWorkspace,
++                   public rex::NonCopyable {
+  public:
+@@ -292,2 +294,4 @@ class TitleState : public ITitleExit, public ITitleDebugOutput, public rex::NonC
+   kernel::WorkspaceHeap& GetWorkspace();
++  [[nodiscard]] Result<u32> Allocate(u32 size, bool zero) override;
++  void Free(u32 address) override;
+
+diff --git a/src/ui/metal/metal_presenter.mm b/src/ui/metal/metal_presenter.mm
+index 5c898c2..330e877 100644
+--- a/src/ui/metal/metal_presenter.mm
++++ b/src/ui/metal/metal_presenter.mm
+@@ -779,6 +779,5 @@ MetalUIDrawContext ui_draw_context(
+           std::find(screenshot_frames.begin(), screenshot_frames.end(), presented_count) != screenshot_frames.end()) {
+-        // Capture the texture the paint actually samples: with MetalFX in the chain that is its
+-        // output, and in the presentable fallback there is no mailbox copy to capture at all.
+-        id<MTLTexture> shot_texture =
+-            effect_source ? (__bridge id<MTLTexture>)effect_source : guest_output_texture;
++        // Save the RGBA8 guest image at its original resolution. The optional MetalFX output
++        // uses packed 10-bit channels, which ReadbackTextureToImage cannot read as bytes.
++        id<MTLTexture> shot_texture = guest_output_texture;
+         RawImage image;
+@@ -792,6 +791,12 @@ MetalUIDrawContext ui_draw_context(
+             std::fprintf(file, "P6\n%u %u\n255\n", image.width, image.height);
+-            for (size_t i = 0; i + 3 < image.data.size(); i += 4) {
+-              const unsigned char rgb[3] = {image.data[i], image.data[i + 1], image.data[i + 2]};
+-              std::fwrite(rgb, 1, 3, file);
++            const size_t pixels = size_t(image.width) * image.height;
++            for (size_t i = 0; i < pixels; ++i) {
++              const auto red = image.data[4 * i];
++              const auto green = image.data[4 * i + 1];
++              const auto blue = image.data[4 * i + 2];
++              image.data[3 * i] = red;
++              image.data[3 * i + 1] = green;
++              image.data[3 * i + 2] = blue;
+             }
++            std::fwrite(image.data.data(), 3, pixels, file);
+             std::fclose(file);
+diff --git a/include/rex/platform/thread.h b/include/rex/platform/thread.h
+index 6cc87a4..87c6ea5 100644
+--- a/include/rex/platform/thread.h
++++ b/include/rex/platform/thread.h
+@@ -355,4 +355,7 @@ namespace rex {
+ /** Unwinds a thread that runs recompiled code to its entry when it stops or exits. */
+-struct ThreadStop {
+-  i32 exit_code = 0;
++struct REX_API ThreadStop {
++  explicit ThreadStop(i32 code = 0) : exit_code(code) {}
++  // Anchor RTTI in rexbase so the kernel can catch a stop thrown in XAM on macOS.
++  virtual ~ThreadStop();
++  i32 exit_code;
+ };
+diff --git a/src/base/threading.cpp b/src/base/threading.cpp
+index 9fcc807..ce6cc65 100644
+--- a/src/base/threading.cpp
++++ b/src/base/threading.cpp
+@@ -19,3 +19,5 @@
+ #include <rex/platform/thread.h>
+-
++
++rex::ThreadStop::~ThreadStop() = default;
++
+ namespace rex::platform {

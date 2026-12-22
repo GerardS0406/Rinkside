@@ -1,5 +1,7 @@
 # Client online stack (online/client/, non-spectating, non-GM Connected)
 
+For Apple Silicon, see [macOS matchmaking and tested features](../macos.md#rinkside-matchmaking). The Mac build shares the Versus transport, roster and profile code. Direct Play uses a separate, experimental two-controller protocol.
+
 This is the game-side code that makes NHL Legacy's own EA online mode (DirtySock + Blaze client + NetGameDist
 lockstep) run against RinkSide's servers: Xbox Live emulation, redirecting every `*.ea.com` lookup to our Blaze server,
 the UDP game tunnel, friends/invites, roster checks, and every hook that changes how Online Versus, Online Team Play,
@@ -215,8 +217,11 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
   If a bind of the game's fixed UDP port fails while tunneled (Linux Proton: port 1000 is privileged; or another program holds
   it), it re-binds to any port and remembers the asked port as the socket's *tunnel port* (`SetTunnelPort`); `getsockname`
   (`NetDll_getsockname`, an SDK stub otherwise) and the tunnel packets report the asked port.
-- `NetDll_getsockname`, `NetDll_closesocket`, `NetDll_WSAWaitForMultipleEvents` (fixes the SDK's wait-all/any inversion and
-  absolute timeouts): hooked because the SDK versions are stubs or wrong.
+- `NetDll_getsockname` and `NetDll_closesocket` expose the logical port and release pending receives.
+- `NetDll_WSAWaitForMultipleEvents` maps Winsock's wait-all flag to the kernel wait type (0 for all, 1 for any).
+  On Mac the pinned Metal SDK already converts relative timeouts, so the online hook translates only the flag.
+  Without this translation a single relay reply can sit unread while DirtySock waits for every event, and
+  Team Play disconnects after about ten seconds. The Windows hook also converts timeouts.
 - `XMsgStartIORequest(Ex)`: calls `OnSessionRequest` for XGI (0xFB) requests; before the SDK answers XGI
   `XSessionArbitrationRegister` (0xB001A, which it completes without writing results), zeroes the results header (count,
   registrants pointer: request +24, size at +20 >= 3592) so the game reads 0 registrants, not heap garbage, and retries as on
@@ -268,6 +273,12 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
 - Adapted from 3on3ArcadeRecomp's `nhl3on3_net.cpp` (MIT) per the file comment.
 
 ## 1.4 Friends, invites, sessions
+
+On Apple Silicon, `shared/app/macos/invites.mm` presents the picker and
+incoming invitations on the AppKit main thread. The Metal SDK uses
+`StaticItemList` for friends and the title runtime notification broadcaster
+for accepted invites. The tunnel packet formats and session data are
+shared with Windows. See [Mac testing](../macos.md#friends-and-invitations).
 
 - `XFriendsCreateEnumerator` = `XMsgInProcessCall(0xFC, 0x58020)`: the first call waits in `FriendList()` (sends kind 5, waits
   1.5 s for kind 6); once a list has arrived, later calls return it at once and send kind 5 for the next one; entries

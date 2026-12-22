@@ -1,5 +1,13 @@
 // Lockstep netplay transport + frame sync. See netplay.h for the model.
 
+#ifdef __APPLE__
+#include "shared/app/macos/netplay.h"
+#include "shared/app/macos/social.h"
+#include <rex/logging.h>
+using SOCKET = int;
+constexpr int INVALID_SOCKET = -1;
+static uint32_t GetCurrentThreadId() { return pthread_mach_thread_np(pthread_self()); }
+#else
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -10,8 +18,10 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#endif
 #include "online/client/netplay/netplay.h"
 #include "shared/input/pad_tuning.h"
+#include "online/client/diagnostics/probe.h"
 
 #include <algorithm>
 #include <array>
@@ -29,6 +39,7 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
+#ifndef __APPLE__
 #include <rex/chrono/clock.h>
 #include <rex/graphics/graphics_system.h>
 #include <rex/ui/presenter.h>
@@ -40,6 +51,7 @@
 
 #include "tools/replay/src/image_dump.h"
 
+#endif
 namespace nhl::netplay {
 namespace {
 
@@ -59,6 +71,8 @@ enum PacketType : uint8_t {
   kInput = 3,     // {u32 first_frame, u8 count, u32 ack, Pad[count]}
   kHash = 4,      // {u32 frame, u64 hash}
   kBye = 5,
+  kSimHash = 7,  // live tick and pointer-free state hash, repeated until the next sample
+  kSimPad = 6,   // optional v3 extension: slot, count, first tick, 12 bytes per tick
 };
 
 // Host-endian pad; the guest X_INPUT_GAMEPAD is big-endian.
@@ -101,8 +115,9 @@ struct State {
   SOCKET sock = INVALID_SOCKET;
   sockaddr_in peer{};
   bool peer_known = false;
+  bool simulation_pads = false;
   bool connected = false;
-  bool peer_gone = false;
+  std::atomic<bool> peer_gone{false};
 
   uint32_t delay = 3;
   uint32_t hash_every = 60;
@@ -139,6 +154,7 @@ struct State {
 };
 
 State g;
+static std::atomic<bool> stopping{false};
 std::once_flag g_init_once;
 // Guards everything in g except `frame`; GetState only reads input slots for
 // frames that OnFrame already finalized (published via the release store).
@@ -170,6 +186,102 @@ void SendRaw(uint8_t type, const void* payload, size_t len) {
          reinterpret_cast<const sockaddr*>(&g.peer), sizeof(g.peer));
 }
 
+// Only the frame thread touches the socket. The simulation publishes each
+// active slot to a short rolling window. Send previous records again to
+// cover packet loss. Both machines consume the same delayed host record.
+constexpr uint32_t kLead = 12;
+constexpr uint32_t kHistory = 512;
+constexpr uint32_t kRepeat = 24;
+constexpr uint8_t kCapability[] = {'P','A','D','1'};
+struct GamePad {
+  uint32_t tick = 0;
+  uint8_t bytes[12]{};
+};
+struct SimSlot {
+  GamePad records[kHistory]{};
+  uint32_t newest = 0;
+  bool initialized = false;
+  uint8_t initial[12]{};
+};
+std::mutex sim_mutex;
+std::array<SimSlot, 12> sim_slots;
+uint32_t sim_tick = 0;
+bool live_tick = false;
+
+// A shared video frame can correspond to different simulation steps after
+// loading. Compare the first live step, then every 120 live steps, keyed
+// by the simulation rather than the window swap counter.
+constexpr uint32_t kSamplePeriod = 120;
+std::array<State::HashEntry, 4> samples;
+std::atomic_bool diverged{false};
+uint32_t latest_sample = 0;
+
+void RecordSample(uint32_t tick, uint64_t hash, bool local) {
+  auto& entry = samples[(tick / kSamplePeriod) % samples.size()];
+  if (entry.frame > tick) return;
+  if (entry.frame != tick) entry = State::HashEntry{tick};
+  if (local) {
+    entry.have_local = true;
+    entry.local = hash;
+    latest_sample = tick;
+  } else {
+    entry.have_remote = true;
+    entry.remote = hash;
+  }
+  if (!entry.have_local || !entry.have_remote || entry.reported) return;
+  entry.reported = true;
+  if (entry.local != entry.remote) {
+    REXLOG_ERROR("[netplay] DESYNC at live tick {}: local={:016x} peer={:016x}", tick, entry.local, entry.remote);
+    diverged.store(true);
+  } else {
+    REXLOG_INFO("[netplay] live tick {} confirmed ({:016x})", tick, hash);
+  }
+}
+
+void SendSimulationPads() {
+  if (!g.simulation_pads) return;
+  std::lock_guard lock(sim_mutex);
+  if (latest_sample) {
+    const auto& sample = samples[(latest_sample / kSamplePeriod) % samples.size()];
+    uint8_t packet[12];
+    std::memcpy(packet, &latest_sample, 4);
+    std::memcpy(packet + 4, &sample.local, 8);
+    SendRaw(kSimHash, packet, sizeof(packet));
+  }
+  if (g.role != Role::kHost) return;
+  for (size_t i = 0; i < sim_slots.size(); ++i) {
+    const auto& slot = sim_slots[i];
+    if (!slot.newest || slot.newest + kRepeat < sim_tick) continue;
+    uint8_t packet[6 + kRepeat * 12];
+    packet[0] = uint8_t(i);
+    uint32_t first = slot.newest;
+    while (first > 1 && slot.newest - first + 1 < kRepeat &&
+           slot.records[(first - 1) % kHistory].tick == first - 1) --first;
+    packet[1] = uint8_t(slot.newest - first + 1);
+    std::memcpy(packet + 2, &first, 4);
+    for (unsigned j = 0; j < packet[1]; ++j)
+      std::memcpy(packet + 6 + j * 12, slot.records[(first + j) % kHistory].bytes, 12);
+    SendRaw(kSimPad, packet, 6 + packet[1] * 12);
+  }
+}
+
+void ReceiveSimulationPads(const uint8_t* data, int size) {
+  if (g.role != Role::kGuest || !g.simulation_pads || size < 6 ||
+      data[0] >= sim_slots.size() || data[1] > kRepeat || size != 6 + data[1] * 12) return;
+  uint32_t first;
+  std::memcpy(&first, data + 2, 4);
+  std::lock_guard lock(sim_mutex);
+  auto& slot = sim_slots[data[0]];
+  for (unsigned j = 0; j < data[1]; ++j) {
+    const uint32_t tick = first + j;
+    if (!tick || (tick < sim_tick && sim_tick - tick > kLead) || tick > sim_tick + kHistory / 2) continue;
+    auto& pad = slot.records[tick % kHistory];
+    if (pad.tick == tick) continue;
+    pad.tick = tick;
+    std::memcpy(pad.bytes, data + 6 + j * 12, 12);
+  }
+}
+
 // Highest frame F such that we hold every remote frame < F.
 uint32_t RemoteContiguous() {
   uint32_t f = g.frame.load(std::memory_order_relaxed);
@@ -178,7 +290,7 @@ uint32_t RemoteContiguous() {
 }
 
 void SendInputs(uint32_t newest) {
-  uint32_t first = g.peer_ack;
+  uint32_t first = std::min(g.peer_ack, newest + 1);
   if (newest + 1 - first > kMaxWindow) first = newest + 1 - kMaxWindow;
   uint8_t count = static_cast<uint8_t>(newest + 1 - first);
   uint8_t payload[9 + kMaxWindow * sizeof(Pad)];
@@ -191,6 +303,7 @@ void SendInputs(uint32_t newest) {
                 sizeof(Pad));
   }
   SendRaw(kInput, payload, 9 + count * sizeof(Pad));
+  SendSimulationPads();
 }
 
 void CheckHash(State::HashEntry& e) {
@@ -216,10 +329,11 @@ void HandlePacket(const uint8_t* buf, int len, const sockaddr_in& from) {
     return;
   }
   // Only the established peer may talk to us once connected.
-  if (g.connected && (from.sin_addr.s_addr != g.peer.sin_addr.s_addr ||
+  if ((g.connected || g.role == Role::kGuest) && (from.sin_addr.s_addr != g.peer.sin_addr.s_addr ||
                       from.sin_port != g.peer.sin_port)) {
     return;
   }
+  if (!g.connected && h.type != kHello && h.type != kHelloAck) return;
   const uint8_t* p = buf + sizeof(Header);
   int n = len - int(sizeof(Header));
 
@@ -229,6 +343,7 @@ void HandlePacket(const uint8_t* buf, int len, const sockaddr_in& from) {
       g.peer = from;
       g.peer_known = true;
       if (!g.connected) {
+        g.simulation_pads = n >= 12 && !std::memcmp(p + 8, kCapability, 4);
         uint64_t guest_ticks;
         std::memcpy(&guest_ticks, p, 8);
         g.clock_base = std::max(rex::chrono::Clock::QueryGuestTickCount(), guest_ticks) +
@@ -239,18 +354,20 @@ void HandlePacket(const uint8_t* buf, int len, const sockaddr_in& from) {
       }
       g.connected = true;
       {
-        uint8_t ack[21];
+        uint8_t ack[25];
         ack[0] = static_cast<uint8_t>(g.delay);
         std::memcpy(ack + 1, &g.hash_every, 4);
         uint64_t base = rex::chrono::Clock::guest_system_time_base();
         std::memcpy(ack + 5, &base, 8);
         std::memcpy(ack + 13, &g.clock_base, 8);
-        SendRaw(kHelloAck, ack, sizeof(ack));
+        std::memcpy(ack + 21, kCapability, 4);
+        SendRaw(kHelloAck, ack, g.simulation_pads ? 25 : 21);
       }
       break;
     case kHelloAck:
-      if (g.role != Role::kGuest || n < 21) return;
+      if (g.role != Role::kGuest || n < 21 || p[0] >= kRing / 4) return;
       if (!g.connected) {
+        g.simulation_pads = n >= 25 && !std::memcmp(p + 21, kCapability, 4);
         g.delay = p[0];
         std::memcpy(&g.hash_every, p + 1, 4);
         // Same wall-clock base as the host, so guest dates/times match too.
@@ -263,14 +380,26 @@ void HandlePacket(const uint8_t* buf, int len, const sockaddr_in& from) {
       }
       g.connected = true;
       break;
+    case kSimHash: {
+      if (!g.simulation_pads || n != 12) return;
+      uint32_t tick;
+      uint64_t hash;
+      std::memcpy(&tick, p, 4);
+      std::memcpy(&hash, p + 4, 8);
+      std::lock_guard lock(sim_mutex);
+      if (tick % kSamplePeriod == 1 && tick <= sim_tick + kSamplePeriod)
+        RecordSample(tick, hash, false);
+      break;
+    }
+    case kSimPad: return ReceiveSimulationPads(p, n);
     case kInput: {
       if (n < 9) return;
       uint32_t first, ack;
       std::memcpy(&first, p, 4);
       uint8_t count = p[4];
       std::memcpy(&ack, p + 5, 4);
-      if (n < int(9 + count * sizeof(Pad))) return;
-      if (ack > g.peer_ack) g.peer_ack = ack;
+      if (count > kMaxWindow || n < int(9 + count * sizeof(Pad))) return;
+      if (ack > g.peer_ack && ack <= g.frame.load() + g.delay + 2) g.peer_ack = ack;
       uint32_t now = g.frame.load(std::memory_order_relaxed);
       for (uint32_t i = 0; i < count; ++i) {
         uint32_t f = first + i;
@@ -283,7 +412,7 @@ void HandlePacket(const uint8_t* buf, int len, const sockaddr_in& from) {
       break;
     }
     case kHash: {
-      if (n < 12) return;
+      if (n < 12 || !g.hash_every) return;
       uint32_t f;
       uint64_t hv;
       std::memcpy(&f, p, 4);
@@ -308,18 +437,34 @@ void Pump(int timeout_ms) {
   FD_ZERO(&rs);
   FD_SET(g.sock, &rs);
   timeval tv{0, timeout_ms * 1000};
+#ifdef __APPLE__
+  if (select(g.sock + 1, &rs, nullptr, nullptr, &tv) <= 0) return;
+#else
   if (select(0, &rs, nullptr, nullptr, &tv) <= 0) return;
-  for (;;) {
+#endif
+  // Give input and shutdown a turn even on a continuously busy socket.
+  for (int budget = 128; budget > 0; --budget) {
     uint8_t buf[1500];
     sockaddr_in from{};
+#ifdef __APPLE__
+    socklen_t fl = sizeof(from);
+#else
     int fl = sizeof(from);
+#endif
     int len = recvfrom(g.sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
                        reinterpret_cast<sockaddr*>(&from), &fl);
+#ifdef __APPLE__
+    if (len < 0) {
+      if (errno == EINTR) continue;
+      return;
+    }
+#else
     if (len == SOCKET_ERROR) {
       // WSAECONNRESET = ICMP port-unreachable from a previous send; harmless.
       if (WSAGetLastError() == WSAECONNRESET) continue;
       return;
     }
+#endif
     HandlePacket(buf, len, from);
   }
 }
@@ -366,6 +511,17 @@ const std::vector<Range>& HashRanges() {
 // dumps per-64KiB hashes so two sides' dumps can be diffed to locate
 // divergence.
 void HashRange(XXH3_state_t* st, uint64_t begin, uint64_t end, FILE* dump) {
+#ifdef __APPLE__
+  constexpr uint32_t chunk = 64 * 1024;
+  auto* memory = REX_GUEST_MEMORY();
+  for (uint64_t addr = begin; addr < end && addr < (1ull << 32); addr += chunk) {
+    auto bytes = memory->GetReadOnlySpan(uint32_t(addr), uint32_t(std::min<uint64_t>(end - addr, chunk)));
+    if (!bytes) continue;
+    XXH3_64bits_update(st, bytes->data(), bytes->size());
+    if (dump) std::fprintf(dump, "%08llx %016llx\n", (unsigned long long)addr,
+                          (unsigned long long)XXH3_64bits(bytes->data(), bytes->size()));
+  }
+#else
   auto* mem = REX_KERNEL_STATE()->memory();
   uint8_t* base = mem->virtual_membase();
   constexpr uint32_t kChunk = 64 * 1024;
@@ -393,6 +549,8 @@ void HashRange(XXH3_state_t* st, uint64_t begin, uint64_t end, FILE* dump) {
     }
     addr = region_end;
   }
+#endif
+
 }
 
 uint64_t HashGuestMemory(FILE* dump) {
@@ -418,7 +576,11 @@ void DumpRaw(uint32_t frame) {
                 g.role == Role::kHost ? "host" : "guest");
   FILE* f = std::fopen(name, "wb");
   if (!f) return;
+#ifdef __APPLE__
+  uint8_t* base = membase;
+#else
   uint8_t* base = REX_KERNEL_STATE()->memory()->virtual_membase();
+#endif
   for (const Range& r : ranges) std::fwrite(base + r.begin, 1, size_t(r.end - r.begin), f);
   std::fclose(f);
 }
@@ -460,6 +622,7 @@ Pad SampleController();
 // (not the desktop) to netplay_shot_<frame>_<side>.png, so the two peers'
 // pictures can be compared at the same lockstep frame.
 void MaybeCaptureFrame(uint32_t frame) {
+#ifndef __APPLE__
   static const uint32_t every = EnvU32("NHL_NETPLAY_SHOT_EVERY", 0);
   if (!every || frame % every) return;
   auto* gs = static_cast<rex::graphics::GraphicsSystem*>(
@@ -482,6 +645,8 @@ void MaybeCaptureFrame(uint32_t frame) {
   std::snprintf(name, sizeof(name), "netplay_shot_%06u_%s.png", frame,
                 g.role == Role::kHost ? "host" : "guest");
   nhl::replay::WritePng(name, img.width, img.height, rgba.data());
+#endif
+
 }
 
 // Input recording / replay, so a play session can be re-run on both peers
@@ -548,6 +713,26 @@ Pad SampleLocalPad(uint32_t frame) {
 
 Pad SampleController() {
   Pad pad{};
+#ifdef __APPLE__
+  // Neutralize only the local pad before lockstep sends it to both players.
+  if (input && !nhl::social::Capturing()) {
+    if (const auto reading = input->GetState(0)) {
+      const auto& s = reading->state;
+      rex::input::X_INPUT_STATE st{};
+      auto& gp = st.gamepad;
+      gp.buttons = s.buttons;
+      gp.left_trigger = s.left_trigger;
+      gp.right_trigger = s.right_trigger;
+      gp.thumb_lx = s.thumb_lx;
+      gp.thumb_ly = s.thumb_ly;
+      gp.thumb_rx = s.thumb_rx;
+      gp.thumb_ry = s.thumb_ry;
+      nhl::pad_tuning::Apply(0, &st);
+      pad = {gp.buttons, gp.left_trigger, gp.right_trigger, gp.thumb_lx, gp.thumb_ly,
+             gp.thumb_rx, gp.thumb_ry};
+    }
+  }
+#else
   auto* is = static_cast<rex::input::InputSystem*>(
       REX_KERNEL_STATE()->emulator()->input_system());
   rex::input::X_INPUT_STATE st{};
@@ -561,6 +746,7 @@ Pad SampleController() {
     pad.thumb_rx = st.gamepad.thumb_rx;
     pad.thumb_ry = st.gamepad.thumb_ry;
   }
+#endif
   return pad;
 }
 
@@ -582,7 +768,11 @@ constexpr GuestRng kGuestRngs[] = {
 };
 
 void ReseedGuestRngs(uint32_t seed, bool log = true) {
+#ifdef __APPLE__
+  uint8_t* base = membase;
+#else
   uint8_t* base = REX_KERNEL_STATE()->memory()->virtual_membase();
+#endif
   for (const GuestRng& rng : kGuestRngs) {
     for (uint32_t i = 0; i < 6; ++i) {
       uint32_t be = std::byteswap(seed + rng.seed_offsets[i]);
@@ -607,10 +797,19 @@ void Handshake() {
   ComputeClockConstants();
   REXLOG_INFO("[netplay] waiting for {}...", g.role == Role::kHost ? "a guest" : "the host");
   auto last_log = std::chrono::steady_clock::now();
-  while (!g.connected) {
+  const auto begin = last_log;
+  while (!g.connected && !stopping.load()) {
+    if (std::chrono::steady_clock::now() - begin > std::chrono::seconds(90)) {
+      REXLOG_ERROR("[netplay] connection timed out");
+      stopping.store(true);
+      return;
+    }
     if (g.role == Role::kGuest) {
       uint64_t ticks = rex::chrono::Clock::QueryGuestTickCount();
-      SendRaw(kHello, &ticks, sizeof(ticks));
+      uint8_t hello[12];
+      std::memcpy(hello, &ticks, 8);
+      std::memcpy(hello + 8, kCapability, 4);
+      SendRaw(kHello, hello, sizeof(hello));
     }
     Pump(100);
     auto now = std::chrono::steady_clock::now();
@@ -619,6 +818,7 @@ void Handshake() {
       last_log = now;
     }
   }
+  if (!g.connected) return;
   if (g.clock_mode != ClockMode::kOff) {
     g.frame_start_host_tick.store(rex::chrono::Clock::QueryHostTickCount());
     rex::chrono::Clock::set_guest_tick_source(&NetplayGuestTicks);
@@ -629,6 +829,7 @@ void Handshake() {
   }
   // clock_base is chosen by the host and identical on both sides.
   g.rng_seed = static_cast<uint32_t>(g.clock_base) ^ static_cast<uint32_t>(g.clock_base >> 32);
+  REXLOG_INFO("[netplay] simulation pad sync {}", g.simulation_pads ? "on" : "unavailable");
   g.synced.store(true, std::memory_order_release);
   ReseedGuestRngs(g.rng_seed);
   // Frames [0, delay] have no sampled input yet: both sides start neutral.
@@ -677,19 +878,31 @@ void InitImpl() {
   if (g.delay >= kRing / 4) g.delay = kRing / 4 - 1;
   g.hash_every = EnvU32("NHL_NETPLAY_HASH_EVERY", 60);
 
+#ifndef __APPLE__
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
     REXLOG_ERROR("[netplay] WSAStartup failed; netplay disabled");
     return;
   }
+#endif
   g.sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (g.sock == INVALID_SOCKET) {
     REXLOG_ERROR("[netplay] socket() failed; netplay disabled");
     return;
   }
+#ifdef __APPLE__
+  int nonblocking = 1;
+  if (g.sock >= FD_SETSIZE || ioctl(g.sock, FIONBIO, &nonblocking) != 0) {
+    close(g.sock);
+    g.sock = INVALID_SOCKET;
+    REXLOG_ERROR("[netplay] could not make the UDP socket nonblocking");
+    return;
+  }
+#else
   u_long nonblocking = 1;
   ioctlsocket(g.sock, FIONBIO, &nonblocking);
 
+#endif
   sockaddr_in local{};
   local.sin_family = AF_INET;
   local.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -739,6 +952,45 @@ void InitImpl() {
 
 }  // namespace
 
+void BeginSimulationTick(uint8_t* base, bool live) {
+  if (!g.synced.load() || !g.simulation_pads) return;
+  std::lock_guard lock(sim_mutex);
+  live_tick = live;
+  if (live && ++sim_tick % kSamplePeriod == 1)
+    RecordSample(sim_tick, nhl::probe::SimulationHash(base), true);
+}
+
+void ApplySimulationPad(uint32_t index, uint8_t* record) {
+  if (!g.synced.load() || !g.simulation_pads || index >= sim_slots.size()) return;
+  std::lock_guard lock(sim_mutex);
+  if (!live_tick || g.peer_gone.load()) return;
+  auto& slot = sim_slots[index];
+  if (!slot.initialized) {
+    std::memcpy(slot.initial, record, 12);
+    slot.initialized = true;
+    REXLOG_INFO("[netplay] simulation slot {} active from tick {}", index, sim_tick);
+  }
+  if (g.role == Role::kHost) {
+    auto& pad = slot.records[sim_tick % kHistory];
+    if (pad.tick != sim_tick) {
+      pad.tick = slot.newest = sim_tick;
+      std::memcpy(pad.bytes, record, 12);
+    }
+  }
+  if (sim_tick <= kLead) {
+    std::memcpy(record, slot.initial, 12);
+    return;
+  }
+  const uint32_t target = sim_tick - kLead;
+  const auto& pad = slot.records[target % kHistory];
+  if (pad.tick != target) {
+    REXLOG_ERROR("[netplay] missing simulation input for slot {} tick {}", index, target);
+    g.peer_gone.store(true);
+    return;
+  }
+  std::memcpy(record, pad.bytes, 12);
+}
+
 void Init() { std::call_once(g_init_once, InitImpl); }
 
 bool Active() { return g.role != Role::kOff; }
@@ -755,11 +1007,34 @@ bool OnFrameThread() {
   return ::GetCurrentThreadId() == g.frame_thread.load(std::memory_order_relaxed);
 }
 
-void OnFrame() {
+#ifdef __APPLE__
+Status ConnectionStatus() {
+  if (diverged.load()) return Status::Desynced;
+  if (g.peer_gone.load()) return Status::Disconnected;
+  if (stopping.load()) return Status::TimedOut;
+  return g.synced.load() ? Status::Connected : Status::Waiting;
+}
+
+uint32_t LocalSlot() { return g.local_slot; }
+
+void Stop() {
   if (!Active()) return;
+  stopping.store(true);
   std::lock_guard<std::mutex> lock(g_mu);
+  if (g.connected) SendRaw(kBye, nullptr, 0);
+  if (g.sock != INVALID_SOCKET) close(g.sock);
+  g.sock = INVALID_SOCKET;
+}
+#endif
+
+void OnFrame() {
+  if (!Active() || stopping.load()) return;
+  std::lock_guard<std::mutex> lock(g_mu);
+  if (stopping.load()) return;
   g.frame_thread.store(::GetCurrentThreadId(), std::memory_order_relaxed);
-  if (!g.connected) Handshake();
+  if (!g.connected && !stopping.load()) Handshake();
+  if (!g.connected) return;
+  if (stopping.load()) g.peer_gone = true;
   // Once the peer has left (BYE) the frame still advances, with its pad neutral (GetState),
   // so the frame-driven guest clock keeps running: returning here froze the game.
 
@@ -771,17 +1046,27 @@ void OnFrame() {
   auto start = std::chrono::steady_clock::now();
   auto last_send = start;
   bool warned = false;
-  while (!IsValid(g.remote_slot, next) && !g.peer_gone) {
+  while (!IsValid(g.remote_slot, next) && !g.peer_gone && !stopping.load()) {
     Pump(2);
     auto now = std::chrono::steady_clock::now();
     if (now - last_send > std::chrono::milliseconds(16)) {
       SendInputs(next + g.delay);
       last_send = now;
     }
+    if (now - start > std::chrono::seconds(20)) {
+      REXLOG_ERROR("[netplay] peer timed out at frame {}", next);
+      g.peer_gone = true;
+    }
     if (!warned && now - start > std::chrono::seconds(3)) {
       REXLOG_WARN("[netplay] stalled waiting for peer input (frame {})", next);
       warned = true;
     }
+  }
+  static const bool trace_input = EnvU32("NHL_NETPLAY_TRACE_INPUT", 0) != 0;
+  if (trace_input && IsValid(g.remote_slot, next)) {
+    const auto a = g.inputs[0][next % kRing].buttons;
+    const auto b = g.inputs[1][next % kRing].buttons;
+    if (a || b) REXLOG_INFO("[netplay] frame {} pads {:04x}/{:04x}", next, a, b);
   }
   // NHL_NETPLAY_HASH_FROM / _TO limit checks (and their dumps) to a frame window.
   static const uint32_t hash_from = EnvU32("NHL_NETPLAY_HASH_FROM", 0);
@@ -789,6 +1074,7 @@ void OnFrame() {
   if (g.hash_every && f && f % g.hash_every == 0 && f >= hash_from && f <= hash_to) {
     DoHashCheck(f);
   }
+  if (f % 300 == 0) REXLOG_INFO("[netplay] frame {} peer ack {}", f, g.peer_ack);
   MaybeCaptureFrame(f);
   g.frame_start_host_tick.store(rex::chrono::Clock::QueryHostTickCount(),
                                 std::memory_order_relaxed);
