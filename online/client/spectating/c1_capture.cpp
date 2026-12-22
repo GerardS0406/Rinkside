@@ -300,13 +300,39 @@ uint64_t Fnv(const uint8_t* p, size_t n) {
 
 // A valid address range is not enough: an allocated guest page can still be unmapped in the
 // host view. Match the guarded diagnostic reads used by shared/diagnostics/guest_read.h before using REX_LOAD.
+//
+// VirtualQuery walks the pages from the address to the end of its region: 0.1 ms in 16 MB, 3 ms in
+// 128 MB. A faceoff makes hundreds of these checks on the sim thread, which held the game (and its
+// inputs) for 0.1-0.3 s, so the regions found readable are kept while a ReadableScope is open.
+struct ReadableRegions {
+  struct Region { uintptr_t begin, end; };
+  std::array<Region, 16> found{};
+  size_t count = 0;
+  int depth = 0;
+};
+thread_local ReadableRegions g_readable;
+
+struct ReadableScope {
+  ReadableScope() { if (g_readable.depth++ == 0) g_readable.count = 0; }
+  ~ReadableScope() { --g_readable.depth; }
+  ReadableScope(const ReadableScope&) = delete;
+  ReadableScope& operator=(const ReadableScope&) = delete;
+};
+
 bool GuestReadable(uint8_t* base, uint32_t address, size_t size) {
   if (!address || address < 0x40000000u || uint64_t(address) + size > 0xFFFF0000ull) return false;
-  MEMORY_BASIC_INFORMATION mbi{};
   const auto* host = base + address + REX_PHYS_HOST_OFFSET(address);
+  const auto at = reinterpret_cast<uintptr_t>(host);
+  auto& known = g_readable;
+  if (known.depth)
+    for (size_t i = 0; i < known.count; ++i)
+      if (at >= known.found[i].begin && at + size <= known.found[i].end) return true;
+  MEMORY_BASIC_INFORMATION mbi{};
   if (!VirtualQuery(host, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
       (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-  return reinterpret_cast<uintptr_t>(host) + size <= reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+  const auto begin = reinterpret_cast<uintptr_t>(mbi.BaseAddress), end = begin + mbi.RegionSize;
+  if (known.depth && known.count < known.found.size()) known.found[known.count++] = {begin, end};
+  return at + size <= end;
 }
 
 bool ReadU32(uint8_t* base, uint32_t address, uint32_t& value) {
@@ -680,13 +706,16 @@ extern "C" REX_FUNC(sub_8341C8C8) {
   }
   g_agreed_scales = {};
   std::string heights;
-  for (uint32_t i = 0; i < 40; ++i) {
-    uint32_t player = 0, bits = 0;
-    if (!ReadU32(base, kObjects + 4 * i, player) || !HeightScale(ctx, base, player, i, bits)) continue;
-    c.scales.emplace_back(i, bits);
-    float scale = 0;
-    std::memcpy(&scale, &bits, 4);
-    heights += fmt::format(" {}:{:.4f}", i, scale);
+  {
+    const ReadableScope readable;
+    for (uint32_t i = 0; i < 40; ++i) {
+      uint32_t player = 0, bits = 0;
+      if (!ReadU32(base, kObjects + 4 * i, player) || !HeightScale(ctx, base, player, i, bits)) continue;
+      c.scales.emplace_back(i, bits);
+      float scale = 0;
+      std::memcpy(&scale, &bits, 4);
+      heights += fmt::format(" {}:{:.4f}", i, scale);
+    }
   }
   REXLOG_INFO("[faceoff-state] kind=height X={} scales from height:{}", c.x, heights);
 
@@ -863,6 +892,7 @@ void CanonicalScales(PPCContext& ctx, uint8_t* base, uint32_t stream_index) {
 
 extern "C" REX_FUNC(sub_833DEAE0) {
   uint32_t phase = 0;
+  const ReadableScope readable;
   const bool relay_player = nhl::observer::RelayPort() != 0 && !nhl::observer::On();
   const bool phase1 = relay_player && ReadU32(base, kAD + 0x48, phase) && phase == 1;
   const uint32_t stream_index = nhl::probe::StreamIndex();
