@@ -390,6 +390,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE shared/runtime/heap_overflow.cpp)
     # The collision engine's 256-record contact stack never overflows into the heap behind it.
     target_sources(nhllegacy PRIVATE shared/runtime/contact_stack_guard.cpp)
+    # An event's listener never waits for good for the menus' script engine.
+    target_sources(nhllegacy PRIVATE shared/runtime/menu_lock_order.cpp)
     target_sources(nhllegacy PRIVATE shared/runtime/ai_tuning_guard.cpp)
     target_sources(nhllegacy PRIVATE shared/media/movie_shutdown.cpp)
     # Job scheduler watchdog: no report (it crashed walking guest stacks), the wait goes on (shared/diagnostics/job_watchdog.cpp).
