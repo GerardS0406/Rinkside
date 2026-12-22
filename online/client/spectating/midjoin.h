@@ -86,6 +86,8 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot, int32_t re
 // slot's first input. Any thread. Cleared when a stream opens.
 void NoteOwner(uint8_t relay_slot, const std::string& join);
 void ClearOwners();
+// A Team Play match ended here within the last minute because the other side has no humans left (midjoin_leave.cpp).
+bool OpponentsLeft();
 // A game index dropped (its human left).
 void FeedForget(int32_t index);
 
@@ -104,6 +106,8 @@ struct SeatView {
 enum class PickInput { kBack, kLeft, kRight, kConfirm, kCancel, kUp, kDown };
 // The humans each team has in the match now (this copy's lineups), home first.
 std::array<int, 2> TeamHumans();
+// Who plays where in it, by position as in SeatView ("" nobody).
+std::array<std::string, 12> SeatNames();
 void PickButton(PickInput input);
 // The game attributes RSOPEN, RSWAIT and RSJOIN, from the network pump (match_rules.cpp).
 void OnSeats(const std::string& rsopen, const std::string& rswait, const std::string& rsjoin);

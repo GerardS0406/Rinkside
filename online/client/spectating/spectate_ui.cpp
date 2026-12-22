@@ -224,6 +224,8 @@ bool JoinCardNow(JoinCard* out) {
     c.open = seats.open;
     c.pick = seats.pick;
     c.humans = nhl::midjoin::TeamHumans();
+    c.names = nhl::midjoin::SeatNames();
+    c.self = nhl::account::Username();
     // The score: the players' boards from the match server while this copy still replays the match behind
     // them, then this copy's own board. That one is off the screen in an intermission (run t1: no logos,
     // no score), where the server's serves, else the last one shown.

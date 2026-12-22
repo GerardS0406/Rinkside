@@ -123,6 +123,8 @@ int32_t g_unowned = -1;  // the last slot this copy admitted without knowing who
 bool g_given = false;     // the lineup entry is the slot's
 std::atomic<bool> g_any_joined{false};
 std::atomic<int> g_team_humans[2] = {0, 0};  // TeamHumans, from the feed (sim thread)
+std::mutex g_names_mutex;
+std::array<std::string, 12> g_seat_names;  // SeatNames, under g_names_mutex
 // The joiner's copy took its position at this steady-clock ms.
 std::atomic<int64_t> g_given_ms{0};
 bool g_leftover_cleared = false;  // sim thread
@@ -551,6 +553,8 @@ bool Announced(const std::string& join) {
 
 void SeatAsked() { g_seat_asked = true; }
 
+std::vector<nhl::c1::HumanEntry> HumanEntries(uint8_t* base);
+
 void OnFeed(PPCContext& ctx, uint8_t* base, bool live) {
   Adopt(base);
   if (g_seat_asked.exchange(false)) g_ready_sent = false;
@@ -562,6 +566,13 @@ void OnFeed(PPCContext& ctx, uint8_t* base, bool live) {
       for (uint32_t e = 0; lineup && e < 6; ++e) n += REX_LOAD_U32(lineup + kEntry * e) != 0xFFFFFFFF;
       g_team_humans[team] = n;
     }
+  if (Seats().pick >= 0) {  // for the chooser on screen
+    constexpr uint8_t kSeat[6] = {4, 5, 3, 2, 1, 0};  // by lineup entry (C, RW, LW, RD, LD, G)
+    std::array<std::string, 12> names;
+    for (const auto& h : HumanEntries(base)) names[h.team * 6 + kSeat[h.entry]] = h.name;
+    std::lock_guard lock(g_names_mutex);
+    g_seat_names = std::move(names);
+  }
   // NHL_TEST_SEAT_ASK=<position> (rigs): the spectator asks for it as the pause menu's Join Match
   // does, once it plays live and Blaze lists the position open.
   static const char* const ask = std::getenv("NHL_TEST_SEAT_ASK");
@@ -732,6 +743,11 @@ void InputSettings(uint8_t* base) {
 }
 
 int OwnTeam() { return g_playing ? g_own_team.load() : -1; }
+
+std::array<std::string, 12> SeatNames() {
+  std::lock_guard lock(g_names_mutex);
+  return g_seat_names;
+}
 
 std::array<int, 2> TeamHumans() { return {g_team_humans[0].load(), g_team_humans[1].load()}; }
 bool AnyJoined() { return g_any_joined; }

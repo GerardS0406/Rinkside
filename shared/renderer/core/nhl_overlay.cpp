@@ -509,13 +509,20 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
 // window has focus).
 #include "shared/renderer/core/nhl_frontend.inc"
 
-std::string TeamLogoPath(std::string_view abbreviation) {
+static int ScorebugClub(std::string_view abbreviation) {
   // The scorebug's short forms of the clubs list's abbreviations.
   static constexpr std::pair<std::string_view, std::string_view> kShort[] = {
       {"LA", "LAK"}, {"SJ", "SJS"}, {"TB", "TBL"}, {"NJ", "NJD"}, {"ARI", "UTA"}, {"PHX", "UTA"}, {"VEG", "VGK"}};
   for (const auto& [short_form, full] : kShort)
     if (abbreviation == short_form) abbreviation = full;
-  return ClubLogo(ClubIndex(abbreviation));
+  return ClubIndex(abbreviation);
+}
+
+std::string TeamLogoPath(std::string_view abbreviation) { return ClubLogo(ScorebugClub(abbreviation)); }
+
+std::string TeamNickname(std::string_view abbreviation) {
+  const int club = ScorebugClub(abbreviation);
+  return club < 0 ? std::string() : std::string(kClubNames[club]);
 }
 
 // Set each frame before FeedMenuKeys: a controller button or stick is in use.

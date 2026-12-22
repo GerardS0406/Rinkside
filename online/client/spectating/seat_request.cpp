@@ -73,8 +73,8 @@ std::string SeatText(int index) {
 
 namespace {
 int g_pick = -1;  // the position shown while choosing, -1 not choosing
-// A team's positions top to bottom as the chooser lists them: C, LW, RW, LD, RD, G.
-constexpr int kListed[6] = {4, 3, 5, 1, 2, 0};
+// A team's positions top to bottom as the chooser lists them: C, RW, LW, RD, LD, G.
+constexpr int kListed[6] = {4, 5, 3, 2, 1, 0};
 int ListedAt(int seat) {
   for (int k = 0; k < 6; ++k)
     if (kListed[k] == seat) return k;
