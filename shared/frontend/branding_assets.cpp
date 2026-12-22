@@ -2,8 +2,11 @@
 #include "shared/frontend/branding.h"
 #include "offline/rosters/roster_upgrade.h"
 #include "offline/mods/mods.h"
+#ifndef NHL_OFFLINE_ONLY
 #include "online/client/profile/name_tags.h"
+#endif
 #include "online/client/spectating/spectate_ui_assets.h"
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -20,8 +23,12 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#ifdef __APPLE__
+#include <rex/xenos/texture.h>
+#else
 #include <rex/graphics/pipeline/texture/util.h>
 #include <rex/graphics/xenos.h>
+#endif
 #include <rex/logging.h>
 #include <span>
 #include <stdexcept>
@@ -32,13 +39,22 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#ifdef __APPLE__
+#include <CoreGraphics/CoreGraphics.h>
+#include <mach-o/dyld.h>
+#include <sys/file.h>
+#include <unistd.h>
+#else
 #include <windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#endif
 namespace nhl::branding {
 namespace {
 using Bytes = std::vector<uint8_t>;
+#ifndef __APPLE__
 using Microsoft::WRL::ComPtr;
+#endif
 
 uint32_t Word(std::span<const uint8_t> b, size_t p) {
   if (p > b.size() || b.size() - p < 4)
@@ -82,6 +98,13 @@ Bytes Source(const std::filesystem::path &root, const std::filesystem::path &rel
       g_inputs->push_back(mod_root / rel);
   if (const auto mod = nhl::mods::Find(RelText(rel)))
     return Read(*mod);
+#ifdef __APPLE__
+  if (const auto* roster = std::getenv("RINKSIDE_ROSTER_ROOT"); roster && *roster) {
+    const auto file = std::filesystem::path(roster) / rel;
+    if (g_inputs) g_inputs->push_back(file);
+    if (std::filesystem::is_regular_file(file)) return Read(file);
+  }
+#endif
   const auto mod = root.parent_path() / "_mods" / rel;
   if (g_inputs)
     g_inputs->push_back(mod); // a mod added later changes the source too
@@ -187,6 +210,15 @@ std::vector<Entry> Parse(const Bytes &input) {
   return entries;
 }
 Bytes Resource(unsigned id) {
+#ifdef __APPLE__
+  uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  std::vector<char> path(size);
+  if (_NSGetExecutablePath(path.data(), &size))
+    throw std::runtime_error("Cannot locate RinkSide resources");
+  auto dir = std::filesystem::path(path.data()).parent_path().parent_path() / "Resources/branding";
+  return Read(dir / std::to_string(id));
+#else
   auto module = GetModuleHandleW(nullptr);
   auto resource =
       FindResourceW(module, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
@@ -198,6 +230,7 @@ Bytes Resource(unsigned id) {
   if (!data || (size != 512 * 512 && size != 512 * 256))
     throw std::runtime_error("Rinkside BC3 resource size invalid");
   return Bytes(data, data + size);
+#endif
 }
 // Byte offset of element (x, y) in an Xbox 360 tiled 2D texture: pitch in
 // elements (blocks for DXT), 2^log2_bytes bytes per element. Same equation as
@@ -544,7 +577,9 @@ private:
   std::vector<Literal> literals_;
 };
 
+#ifndef NHL_OFFLINE_ONLY
 #include "online/client/profile/ranked_names.inc"
+#endif
 
 void Write(const std::filesystem::path &output, const Bytes &bytes);
 
@@ -554,7 +589,9 @@ void Write(const std::filesystem::path &output, const Bytes &bytes);
 
 #include "shared/frontend/arena_branding.inc"
 
+#ifndef NHL_OFFLINE_ONLY
 #include "online/client/profile/player_card_assets.inc"
+#endif
 
 // The team logo template movie (teamlogos/t0.big, entry "2": 256x256 ARGB) with the
 // RinkSide art `resource` centred in it as its picture.
@@ -580,6 +617,7 @@ Bytes LogoMovie(const Bytes &logo, unsigned resource) {
   return Repack(logo, entries);
 }
 
+#ifndef NHL_OFFLINE_ONLY
 // The rank badges the player card loads: fe/ion/artassets/ranks/<rank>.big, a
 // team logo's art movie (256 x 256 ARGB) with the badge as its picture; the
 // RinkSide emblem for players still in placement.
@@ -603,37 +641,51 @@ void WriteMarkMovie(const std::filesystem::path &root, const std::filesystem::pa
   Write(cache / "fe/ion/artassets/rinkside/mark.big",
         LogoMovie(Source(root, "fe/ion/artassets/teamlogos/t0.big"), 10211));
 }
+#endif
 
 void Write(const std::filesystem::path &output, const Bytes &bytes) {
   if (g_inputs)
     g_inputs->push_back(output); // stamped too: a deleted or changed one is remade
   std::filesystem::create_directories(output.parent_path());
   auto temp = output;
+#ifdef __APPLE__
+  temp += "." + std::to_string(getpid()) + ".tmp";
+#else
   temp += "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+#endif
   std::ofstream file(temp, std::ios::binary | std::ios::trunc);
   file.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
   file.close();
+#ifdef __APPLE__
+  if (!file || std::rename(temp.c_str(), output.c_str()) != 0) {
+#else
   if (!file || !MoveFileExW(temp.c_str(), output.c_str(),
                             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+#endif
     std::error_code ec;
     std::filesystem::remove(temp, ec);
     throw std::runtime_error("title overlay write failed");
   }
 }
 
+// Broadcast artwork also uses the AptFile and Script helpers.
 #include "online/client/spectating/spectate_ui_assets.inc"
 #include "shared/frontend/menu_speed_assets.inc"
 #include "shared/frontend/native_menu_theme.inc"
 #include "online/client/lobby/coop_versus_assets.inc"
 #include "shared/frontend/broadcast_art.inc"
+#ifndef NHL_OFFLINE_ONLY
 #include "shared/frontend/welcome_screen_assets.inc"
 
 #include "online/client/lobby/lobby_menu_assets.inc"
+#endif
 
 
 } // namespace
 
+#ifndef NHL_OFFLINE_ONLY
 #include "online/client/spectating/spectate_state_assets.inc"
+#endif
 
 bool NativeMenuThemeEnabled() { return native_menu::Enabled(); }
 
@@ -678,10 +730,18 @@ std::string InputsStamp(const std::vector<std::filesystem::path> &inputs) {
     if (ec)
       return name + "\t-\n";
     const auto time = std::filesystem::last_write_time(p, ec).time_since_epoch().count();
-    return name + "\t" + std::to_string(size) + "\t" + std::to_string(time) + "\n";
+    return name + "\t" + std::to_string(size) + "\t" + std::to_string(int64_t(time)) + "\n";
   };
+#ifdef __APPLE__
+  uint32_t length = 0;
+  _NSGetExecutablePath(nullptr, &length);
+  std::vector<char> path(length);
+  _NSGetExecutablePath(path.data(), &length);
+  const std::filesystem::path exe(path.data());
+#else
   wchar_t exe[MAX_PATH];
   GetModuleFileNameW(nullptr, exe, MAX_PATH);
+#endif
   const char *skip = std::getenv("NHL_BRANDING_SKIP");
   const char *spectate = std::getenv("NHL_SPECTATE_UI");
   const char *menu_speed = std::getenv("NHL_MENU_SPEED");
@@ -720,9 +780,11 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
         "fe/ion/game/screens/bootflow/03_pressstart.big";
     const std::filesystem::path secondary =
         "fe/ion/artassets/pressstart/pressstartlogo.big";
+#ifndef __APPLE__
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(com) && com != RPC_E_CHANGED_MODE)
       throw std::runtime_error("COM unavailable");
+#endif
     // PRESS START's title and logo: a mod's own are served as the mod made them.
     if (nhl::mods::Provides(RelText(title)))
       REXLOG_INFO("[branding] {} left to a mod", RelText(title));
@@ -764,8 +826,11 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
   if (!native_menu::Prepare(root, cache)) complete = false;
   if (!broadcast::Prepare(root, cache)) complete = false;
   // After the menu logos: the scorebugs' logos were redrawn into the generated copies.
+#ifndef NHL_OFFLINE_ONLY
   PrepareSpectateAssets(root, cache);
+#endif
   PrepareMenuSpeedAssets(root, cache);
+#ifndef NHL_OFFLINE_ONLY
   PrepareCoopVersusAssets(root, cache);
   try {
     // After the menu logos: the card's emblem was redrawn into the generated copy.
@@ -848,11 +913,13 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
       REXLOG_WARN("[branding] login welcome screen unchanged: {}", e.what());
     }
   }
+#endif
   // Dev: NHL_BRANDING_SKIP=teamselect,autosave leaves those archives unpatched.
   const auto skipped = [](std::string_view name) {
     const char *skip = std::getenv("NHL_BRANDING_SKIP");
     return skip && std::string_view(skip).find(name) != std::string_view::npos;
   };
+#ifndef NHL_OFFLINE_ONLY
   try {
     const std::filesystem::path team_select =
         "fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big";
@@ -867,6 +934,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     complete = false;
     REXLOG_WARN("[branding] ranked team-select display unavailable: {}", e.what());
   }
+#endif
   try {
     const std::filesystem::path save_load =
         "fe/ion/external/fesaveload/main/saveloadmain.big";
@@ -913,6 +981,7 @@ void WriteNotification(const std::filesystem::path &root, const std::filesystem:
 
 } // namespace
 void StartWelcomeFetch() {
+#ifndef NHL_OFFLINE_ONLY
   const char *name = std::getenv("NHL_PROFILE_NAME");
   if (!name || !*name)
     return;
@@ -920,6 +989,7 @@ void StartWelcomeFetch() {
       [user = std::string(name)] { return nhl::name_tags::LastRankedMessage(user); });
   g_ranked_message = task.get_future();
   std::thread(std::move(task)).detach();
+#endif
 }
 void PrepareAssets(const std::filesystem::path &root,
                    const std::filesystem::path &cache) {
@@ -936,12 +1006,28 @@ void PrepareAssets(const std::filesystem::path &root,
   // sizes, so they are left as they are. The mutex lives as long as the process (its
   // handle is never closed) and is owned while the files are made: a copy started
   // meanwhile waits for them.
+#ifdef __APPLE__
+  std::filesystem::create_directories(cache.parent_path(), ec);
+  const int instance = open((cache.string() + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  if (instance < 0) {
+    REXLOG_WARN("[branding] could not open cache lock");
+    return;
+  }
+  // Keep a shared lock until exit so mounted files cannot change underneath the guest.
+  const bool other_copy = flock(instance, LOCK_EX | LOCK_NB) != 0;
+  if (other_copy) {
+    if (flock(instance, LOCK_SH) != 0) {
+      close(instance);
+      return;
+    }
+#else
   const auto key = std::hash<std::wstring>{}(std::filesystem::absolute(cache, ec).wstring());
   const HANDLE instance =
       CreateMutexW(nullptr, TRUE, (L"Local\\RinkSide-generated-" + std::to_wstring(key)).c_str());
   const bool other_copy = instance && GetLastError() == ERROR_ALREADY_EXISTS;
   if (other_copy) {
     WaitForSingleObject(instance, 60000);
+#endif
     REXLOG_INFO("[branding] another copy of the game is running: its generated files are used");
   } else if (!stored.empty() && std::filesystem::is_directory(cache, ec) &&
              InputsStamp(StampInputs(stored)) == stored) {
@@ -997,9 +1083,13 @@ void PrepareAssets(const std::filesystem::path &root,
   }
   if (!other_copy)
     WriteNotification(root, cache);
+#ifdef __APPLE__
+  if (!other_copy) flock(instance, LOCK_SH);
+#else
   if (instance)
     ReleaseMutex(instance); // fails harmlessly when the wait above timed out
   LoadSpectateStateBase(root);
+#endif
   // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve
   // redrawn (see PatchArenaTextures) under <dir>, for inspection.
   if (const char *dump = std::getenv("NHL_BRANDING_DUMP"); dump && *dump) {
@@ -1092,6 +1182,7 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
     return nullptr;
   }
 }
+#ifndef NHL_OFFLINE_ONLY
 #include "shared/input/ps_button_art.inc"
 
 #include "shared/frontend/menu_images.inc"
@@ -1180,6 +1271,7 @@ std::shared_ptr<const std::vector<uint8_t>> ControllerButton(const std::vector<u
   }
 }
 
+#endif
 std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uint8_t> &rx2) {
   // The ice white of the ice decals' see-through texels (ice_hotspot_*, centerlogo_*).
   constexpr uint8_t kIce[3] = {231, 233, 231};

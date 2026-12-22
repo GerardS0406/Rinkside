@@ -74,7 +74,7 @@ impl Runner {
 /// Everything usable on this machine, best first. `proton_dir` is the
 /// "Proton folder" setting: one Proton, or a folder of them ("" for none).
 pub fn detect_all(proton_dir: &str) -> Vec<Runner> {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         return vec![Runner::Native];
     }
     let mut found = proton_installs(proton_dir);
@@ -88,7 +88,7 @@ pub fn detect_all(proton_dir: &str) -> Vec<Runner> {
 /// installed; a path picks that Proton (folder or script) or wine program.
 /// None when nothing can run Windows programs here.
 pub fn resolve(setting: &str, proton_dir: &str) -> Option<Runner> {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         return Some(Runner::Native);
     }
     let setting = setting.trim();

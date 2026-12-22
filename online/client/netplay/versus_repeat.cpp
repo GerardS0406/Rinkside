@@ -350,7 +350,7 @@ extern "C" REX_FUNC(sub_831454F8) {
       static std::atomic<int> logged{0};
       if (logged.fetch_add(1) < 20)
         REXLOG_WARN("[input] {}-byte input, {} bytes before its tail at {}: tail dropped", len, used,
-                    REX_LOAD_U8(wire));
+                    uint32_t(REX_LOAD_U8(wire)));
       ctx.r5.u64 = used;
     }
   }

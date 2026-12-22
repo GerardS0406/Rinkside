@@ -1,7 +1,11 @@
+#if defined(__APPLE__)
+#include <rex/memory/virtual_memory.h>
+#else
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#endif
 
 #include <atomic>
 #include <cstdlib>
@@ -37,12 +41,23 @@ extern "C" REX_FUNC(sub_827992A8) {
   auto readable = [&](uint32_t guest) {
     const uintptr_t host = uintptr_t(base + guest + REX_PHYS_HOST_OFFSET(guest));
     if (host >= lo && host + 4 <= hi) return true;
+#if defined(__APPLE__)
+    // On Darwin the SDK reports the bytes remaining from the queried address.
+    size_t remaining = 0;
+    rex::memory::PageAccess access{};
+    if (!rex::memory::QueryProtect(reinterpret_cast<void*>(host), remaining, access) ||
+        access == rex::memory::PageAccess::kNoAccess)
+      return false;
+    lo = host;
+    hi = host + remaining;
+#else
     MEMORY_BASIC_INFORMATION mbi{};
     if (!VirtualQuery(reinterpret_cast<void*>(host), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
         (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
       return false;
     lo = uintptr_t(mbi.BaseAddress);
     hi = lo + mbi.RegionSize;
+#endif
     return host + 4 <= hi;
   };
   const uint32_t list = ctx.r3.u32;

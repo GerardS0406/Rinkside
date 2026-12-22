@@ -7,6 +7,8 @@
 
 mod errors;
 mod install;
+#[cfg(target_os = "macos")]
+mod mac_archives;
 mod manifest;
 mod progress;
 mod source;
@@ -94,7 +96,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 }
 
 fn default_payload() -> PathBuf {
-    rinkside_core::paths::exe_dir().join("payload")
+    rinkside_core::paths::payload_dir(&rinkside_core::paths::exe_dir())
 }
 
 /// The launcher's runner setting, so installs from the launcher and by hand

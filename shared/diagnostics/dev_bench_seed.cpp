@@ -11,6 +11,7 @@
 // tick, with the probe on (it calls this).
 
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -33,7 +34,11 @@ const Seed& BenchSeed() {
   static const Seed s = [] {
     Seed out;
     const char* e = std::getenv("NHL_DEV_BENCHSEED");
-    if (!e || !*e) return out;
+    if (!e || !*e) {
+      // Direct games have no relay StartMatch. Use the seed agreed at handshake.
+      if (nhl::netplay::Active()) out.on = nhl::netplay::SharedRngSeed(&out.value);
+      return out;
+    }
     char* end = nullptr;
     const unsigned long long v = std::strtoull(e, &end, 0);
     if (end == e || *end || v > 0xFFFFFFFFull) {
@@ -55,10 +60,21 @@ void nhl::dev::BenchSeedBeforeATick(uint8_t* base) {
   const Seed& seed = BenchSeed();
   if (!seed.on) return;
   const uint32_t n = g_ticks.load(std::memory_order_relaxed);
-  nhl::netplay::ReseedRngs(seed.value + n * 0x9E3779B9u, false);
+  // A loader can run a different number of AI updates before the puck is
+  // ready. In direct play use the game's simulation tick, restored at each
+  // faceoff, instead of counting all Module::Update calls since load.
+  uint32_t tick = n;
+  if (nhl::netplay::Active()) {
+    std::memcpy(&tick, base + kGameplaySeed - 4, sizeof(tick));
+    tick = std::byteswap(tick);
+    // The opening faceoff restores a milestone during the first few ticks.
+    // The time spent getting to that restore varies with asset loading.
+    if (tick < 8) tick = 0;
+  }
+  nhl::netplay::ReseedRngs(seed.value + tick * 0x9E3779B9u, false);
   g_ticks.store(n + 1);
   if (n == 0) {
-    const uint32_t be = _byteswap_ulong(seed.value);
+    const uint32_t be = std::byteswap(seed.value);
     std::memcpy(base + kGameplaySeed, &be, 4);
     REXLOG_INFO("[dev-bench] first A tick: gameplay seed {:08X}, main RNG re-seeded every A tick", seed.value);
   }

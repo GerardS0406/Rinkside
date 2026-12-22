@@ -3,10 +3,14 @@
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 
 use crate::config::Config;
+#[cfg(not(target_os = "macos"))]
+use std::process::Stdio;
+#[cfg(not(target_os = "macos"))]
 use crate::paths;
+#[cfg(not(target_os = "macos"))]
 use crate::runner;
 
 /// Windows: no console window for a console program started from the launcher.
@@ -46,6 +50,9 @@ pub fn game_env(cfg: &Config) -> BTreeMap<String, String> {
 
 /// Starts the installed game with `env` added: directly on Windows, through
 /// the configured Proton or Wine on Linux.
+#[cfg(target_os = "macos")]
+pub use crate::macos::start as start_game;
+#[cfg(not(target_os = "macos"))]
 pub fn start_game(cfg: &Config, env: &BTreeMap<String, String>) -> Result<Child, String> {
     if !crate::GAME_RUNS_HERE {
         return Err("NHL Legacy can't run on a Mac yet. Mac support is coming soon.".into());

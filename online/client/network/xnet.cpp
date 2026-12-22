@@ -1,8 +1,13 @@
 #include "online/client/network/live_imports.h"
 #include <random>
 #include <atomic>
+#include <mutex>
+#ifdef __APPLE__
+#include <xam/enumerator_object.h>
+#else
 #include <rex/system/xenumerator.h>
 #include "shared/diagnostics/dev_watch.h"
+#endif
 
 using nhl::online::detail::Cfg;
 using nhl::online::detail::IpStr;
@@ -82,10 +87,14 @@ void FindStringOnce(uint8_t* base) {
     if (!want || !*want) return;
     const size_t n = std::strlen(want);
     for (uint32_t page = 0x82000000u; page < 0x84000000u; page += 0x10000) {
+#ifdef __APPLE__
+      if (!REX_GUEST_MEMORY()->GetReadOnlySpan(page, 0x10000)) continue;
+#else
       MEMORY_BASIC_INFORMATION mbi{};
       if (!VirtualQuery(base + page, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
           (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
         continue;
+#endif
       const uint8_t* p = base + page;
       for (uint32_t i = 0; i + n <= 0x10000; ++i)
         if (p[i] == uint8_t(want[0]) && std::memcmp(p + i, want, n) == 0)
@@ -95,7 +104,7 @@ void FindStringOnce(uint8_t* base) {
   });
 }
 
-REX_HOOK_RAW(__imp__NetDll_XNetGetTitleXnAddr) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetGetTitleXnAddr) {
   TraceCaller("XNetGetTitleXnAddr", uint32_t(ctx.lr));
   NHL_SDK(NetDll_XNetGetTitleXnAddr);
   if (!Cfg().enabled) return CallSdk();
@@ -106,7 +115,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetGetTitleXnAddr) {
 }
 
 // int XNetXnAddrToInAddr(caller, const XNADDR*, const XNKID*, IN_ADDR*)
-REX_HOOK_RAW(__imp__NetDll_XNetXnAddrToInAddr) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetXnAddrToInAddr) {
   TraceCaller("XNetXnAddrToInAddr", uint32_t(ctx.lr));
   NHL_SDK(NetDll_XNetXnAddrToInAddr);
   if (!Cfg().enabled) return CallSdk();
@@ -136,7 +145,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetXnAddrToInAddr) {
 }
 
 // int XNetServerToInAddr(caller, IN_ADDR ina, DWORD service_id, IN_ADDR* out)
-REX_HOOK_RAW(__imp__NetDll_XNetServerToInAddr) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetServerToInAddr) {
   TraceCaller("XNetServerToInAddr", uint32_t(ctx.lr));
   if (!Cfg().enabled) {
     ctx.r3.u64 = 0x2726;
@@ -156,35 +165,39 @@ REX_HOOK_RAW(__imp__NetDll_XNetServerToInAddr) {
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__NetDll_XNetConnect) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetConnect) {
   TraceCaller("XNetConnect", uint32_t(ctx.lr));
+#ifdef __APPLE__
+  if (Cfg().trace) REXLOG_INFO("[online] XNetConnect from {:08X}", uint32_t(ctx.lr));
+#else
   if (Cfg().trace)
     REXLOG_INFO("[online] XNetConnect({}) from {}", IpStr(std::byteswap(ctx.r4.u32)),
                 nhl::dev::GuestCallers(16));
+#endif
   (void)base;
   ctx.r3.u64 = 0;
 }
 
 // XNET_CONNECT_STATUS_CONNECTED
-REX_HOOK_RAW(__imp__NetDll_XNetGetConnectStatus) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetGetConnectStatus) {
   TraceCaller("XNetGetConnectStatus", uint32_t(ctx.lr));
   if (Cfg().trace > 1) REXLOG_INFO("[online] XNetGetConnectStatus from {:08X}", uint32_t(ctx.lr));
   (void)base;
   ctx.r3.u64 = Cfg().enabled ? 2 : 0;
 }
 
-REX_HOOK_RAW(__imp__NetDll_XNetUnregisterInAddr) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetUnregisterInAddr) {
   (void)base;
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__NetDll_XNetGetEthernetLinkStatus) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetGetEthernetLinkStatus) {
   NHL_SDK(NetDll_XNetGetEthernetLinkStatus);
   if (!Cfg().enabled) return CallSdk();
   ctx.r3.u64 = 0x01 | 0x02 | 0x08;  // active, 100 Mbps, full duplex
 }
 
-REX_HOOK_RAW(__imp__NetDll_XNetRandom) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetRandom) {
   // The SDK fills a constant 0xBB, which makes both peers' nonces/keys equal.
   if (ctx.r4.u32 && ctx.r5.u32) {
     static std::mutex m;
@@ -197,7 +210,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetRandom) {
 }
 
 // int XNetCreateKey(caller, XNKID*, XNKEY*)
-REX_HOOK_RAW(__imp__NetDll_XNetCreateKey) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetCreateKey) {
   static std::mutex m;
   static std::mt19937_64 rng{std::random_device{}()};
   std::lock_guard lock(m);
@@ -214,13 +227,13 @@ REX_HOOK_RAW(__imp__NetDll_XNetCreateKey) {
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__NetDll_XNetRegisterKey) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetRegisterKey) {
   (void)base;
   if (Cfg().trace) REXLOG_INFO("[online] XNetRegisterKey");
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__NetDll_XNetUnregisterKey) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetUnregisterKey) {
   (void)base;
   if (Cfg().trace) REXLOG_INFO("[online] XNetUnregisterKey");
   ctx.r3.u64 = 0;
@@ -228,7 +241,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetUnregisterKey) {
 
 // int XNetDnsLookup(caller, const char* host, WSAEVENT, XNDNS** out)
 // XNDNS: be32 status @0, be32 cina @4, in_addr aina[8] @8.
-REX_HOOK_RAW(__imp__NetDll_XNetDnsLookup) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetDnsLookup) {
   NHL_SDK(NetDll_XNetDnsLookup);
   if (!Cfg().enabled) return CallSdk();
   const std::string host = ctx.r4.u32 ? reinterpret_cast<const char*>(base + ctx.r4.u32) : "";
@@ -291,7 +304,7 @@ uint32_t FakeQos(uint8_t* base, uint32_t count) {
 }  // namespace
 
 // int XNetQosServiceLookup(caller, DWORD flags, WSAEVENT, XNQOS** out)
-REX_HOOK_RAW(__imp__NetDll_XNetQosServiceLookup) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetQosServiceLookup) {
   NHL_SDK(NetDll_XNetQosServiceLookup);
   if (!Cfg().enabled) return CallSdk();
   const uint32_t event = ctx.r5.u32, out = ctx.r6.u32;
@@ -304,7 +317,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetQosServiceLookup) {
 // int XNetQosLookup(caller, UINT cxna, XNADDR*[], XNKID*[], XNKEY*[], UINT cina,
 //                   IN_ADDR[], DWORD[], UINT probes, UINT bps, DWORD flags,
 //                   WSAEVENT, XNQOS**)  -- args 9..13 on the stack.
-REX_HOOK_RAW(__imp__NetDll_XNetQosLookup) {
+NHL_SERVICE_HOOK(__imp__NetDll_XNetQosLookup) {
   TraceCaller("XNetQosLookup", uint32_t(ctx.lr));
   const uint32_t cxna = ctx.r4.u32, cina = ctx.r8.u32;
   const uint32_t event = StackArg(ctx, base, 11), out = StackArg(ctx, base, 12);
@@ -315,7 +328,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetQosLookup) {
 }
 
 // int XnpLogonGetStatus(caller, SGADDR*, DWORD*): 0 = logged on.
-REX_HOOK_RAW(__imp__NetDll_XnpLogonGetStatus) {
+NHL_SERVICE_HOOK(__imp__NetDll_XnpLogonGetStatus) {
   if (ctx.r4.u32) std::memset(base + ctx.r4.u32, 0, 32);
   if (ctx.r5.u32) StoreBE32(base + ctx.r5.u32, 0);
   ctx.r3.u64 = Cfg().enabled ? 0 : 0x80151000;  // XONLINE_E_LOGON_NOT_LOGGED_ON
@@ -323,7 +336,7 @@ REX_HOOK_RAW(__imp__NetDll_XnpLogonGetStatus) {
 }
 
 // DWORD XNetLogonGetMachineID(QWORD*)
-REX_HOOK_RAW(__imp__XNetLogonGetMachineID) {
+NHL_SERVICE_HOOK(__imp__XNetLogonGetMachineID) {
   if (ctx.r3.u32) {
     const uint64_t id = std::byteswap(0xFA00000000000000ull | (Identity() & 0xFFFFFFFFFFFFull));
     std::memcpy(base + ctx.r3.u32, &id, 8);
@@ -331,13 +344,17 @@ REX_HOOK_RAW(__imp__XNetLogonGetMachineID) {
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__XNetLogonGetTitleID) {
+NHL_SERVICE_HOOK(__imp__XNetLogonGetTitleID) {
   (void)base;
+#ifdef __APPLE__
+  ctx.r3.u64 = REX_RUNTIME()->GetTitleID();
+#else
   ctx.r3.u64 = REX_KERNEL_STATE()->title_id();
+#endif
 }
 
 // DWORD XamUserGetSigninState(user): 2 = signed in to Live.
-REX_HOOK_RAW(__imp__XamUserGetSigninState) {
+NHL_SERVICE_HOOK(__imp__XamUserGetSigninState) {
   FindStringOnce(base);
   NHL_SDK(XamUserGetSigninState);
   const uint32_t user = ctx.r3.u32;
@@ -347,7 +364,7 @@ REX_HOOK_RAW(__imp__XamUserGetSigninState) {
 
 // DWORD XamUserCheckPrivilege(user, XPRIVILEGE_TYPE, BOOL* result): online,
 // everything is allowed (the SDK denies everything).
-REX_HOOK_RAW(__imp__XamUserCheckPrivilege) {
+NHL_SERVICE_HOOK(__imp__XamUserCheckPrivilege) {
   NHL_SDK(XamUserCheckPrivilege);
   const uint32_t user = ctx.r3.u32, priv = ctx.r4.u32, out = ctx.r5.u32;
   CallSdk();
@@ -361,7 +378,7 @@ REX_HOOK_RAW(__imp__XamUserCheckPrivilege) {
 // (XLiveBase 0x58039) is how DirtySock finds EA's XLSP site: return one
 // XTITLE_SERVER_INFO {IN_ADDR, be32 flags, char info[200]} named after the
 // retail site ("gos-core"), pointing at the Blaze server.
-REX_HOOK_RAW(__imp__XamCreateEnumeratorHandle) {
+NHL_SERVICE_HOOK(__imp__XamCreateEnumeratorHandle) {
   NHL_SDK(XamCreateEnumeratorHandle);
   const uint32_t user = ctx.r3.u32, app = ctx.r4.u32, open = ctx.r5.u32, close = ctx.r6.u32;
   const uint32_t extra = ctx.r7.u32, count = ctx.r8.u32, flags = ctx.r9.u32, out = ctx.r10.u32;
@@ -370,6 +387,10 @@ REX_HOOK_RAW(__imp__XamCreateEnumeratorHandle) {
       REXLOG_INFO("[online] XamCreateEnumeratorHandle(app {:X}, msg {:X}) -> SDK", app, open);
     return CallSdk();
   }
+#ifdef __APPLE__
+  rex::xam::StaticItemList entries(1, 0xD0);
+  uint8_t* item = entries.Append();
+#else
   using namespace rex::system;
   auto e = make_object<XStaticUntypedEnumerator>(REX_KERNEL_STATE(), count ? count : 1, 0xD0);
   const rex::X_STATUS st = e->Initialize(user, app, open, close, flags, extra, nullptr);
@@ -378,10 +399,24 @@ REX_HOOK_RAW(__imp__XamCreateEnumeratorHandle) {
     return;
   }
   uint8_t* item = e->AppendItem();
+#endif
   std::memset(item, 0, 0xD0);
   std::memcpy(item, &Cfg().server, 4);
   std::strcpy(reinterpret_cast<char*>(item + 8), "gos-core");
+#ifdef __APPLE__
+  rex::kernel::X_HANDLE handle{};
+  rex::xam::EnumeratorObject list(1, 0xD0, [items = std::move(entries)](u32, u8* data, u32* written) mutable {
+    return items.Write(data, written);
+  });
+  auto status = rex::xam::CreateEnumerator(&handle, {user, app, open, close, flags}, std::move(list), extra);
+  if (rex::kernel::XFAILED(status)) {
+    ctx.r3.u64 = status;
+    return;
+  }
+  if (out) StoreBE32(base + out, handle);
+#else
   if (out) StoreBE32(base + out, e->handle());
+#endif
   if (Cfg().trace)
     REXLOG_INFO("[online] XTitleServerCreateEnumerator(user {}, count {}, extra {}) -> gos-core @ {}",
                 int32_t(user), count, extra, IpStr(Cfg().server));

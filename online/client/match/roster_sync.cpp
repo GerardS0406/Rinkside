@@ -1,4 +1,6 @@
 #include <atomic>
+#include <fstream>
+#include <filesystem>
 #include <vector>
 #include <string>
 
@@ -99,7 +101,9 @@ void UseOnlineRoster(PPCContext& ctx, uint8_t* base) {
 // Back at the main menu (on the game thread, between frames), out of every Blaze game:
 // the player's own roster again.
 void RestorePlayerRoster(PPCContext& ctx, uint8_t* base) {
+#ifndef __APPLE__
   if (nhl::online::detail::MatchActive()) return;  // still in an online game or lobby: wait
+#endif
   if (!g_has_player_roster || !g_main_menu.exchange(false)) return;
   std::vector<uint8_t> roster = std::move(g_player_roster);
   g_player_roster.clear();
@@ -134,6 +138,7 @@ REX_EXTERN(__imp__sub_82A14F40);
 extern "C" REX_FUNC(sub_82A14F40) {
   const uint32_t from = uint32_t(ctx.lr);
   __imp__sub_82A14F40(ctx, base);
+#ifndef __APPLE__
   static bool upgraded = false;
   if (!upgraded && from == 0x829CD73C) {
     upgraded = true;
@@ -141,6 +146,7 @@ extern "C" REX_FUNC(sub_82A14F40) {
     nhl::saves::ConvertSavesForPwhl(ctx, base);
     nhl::saves::RefitRosterSaves(ctx, base);
   }
+#endif
   static bool saved = false;
   if (saved || from != 0x829CD73C || !nhl::online::Enabled()) return;
   saved = true;

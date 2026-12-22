@@ -261,7 +261,7 @@ impl Config {
     }
 
     pub fn installed(&self) -> bool {
-        !self.install_dir.is_empty() && self.game_path().is_file()
+        paths::complete_install(std::path::Path::new(&self.install_dir))
     }
 
     /// The server's host name (the match server and the game's Blaze server

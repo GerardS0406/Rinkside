@@ -4,6 +4,7 @@
 
 use std::process::Command;
 
+#[cfg(windows)]
 use crate::launch::hide_console;
 
 /// The connected, enabled microphones' names ("Microphone (USB Audio)"), as Windows

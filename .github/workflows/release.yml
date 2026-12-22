@@ -115,3 +115,84 @@ jobs:
             sleep 60
           done
           gh release upload "v$v" rinkside-linux.tar.gz --clobber
+
+  # Off by default, even after merge. No Mac publishing from forks or PRs.
+  # See documentation/macos-release.md before enabling either switch.
+  macos:
+    if: >-
+      github.repository == 'rinkside15/Rinkside' &&
+      vars.MAC_BUILD_ENABLED == 'true' &&
+      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    needs: release
+    runs-on: macos-26
+    environment: mac-release
+    timeout-minutes: 350
+    permissions:
+      contents: write
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      NHL_BUILD_JOBS: "2"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      MAC_PUBLISH_ENABLED: ${{ vars.MAC_PUBLISH_ENABLED }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare native toolchain and stamp the matching release
+        id: stamp
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          test "$(uname -m)" = arm64
+          echo "REXSDK_DIR=$RUNNER_TEMP/rexglue" >> "$GITHUB_ENV"
+          echo "METAL_TOOLS=$RUNNER_TEMP/metal" >> "$GITHUB_ENV"
+          echo "RINKSIDE_SPARKLE_DIR=$RUNNER_TEMP/sparkle" >> "$GITHUB_ENV"
+          python3 tools/release/macos/version.py
+          command -v ninja || brew install ninja
+          cmake --version
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Prepare approved private inputs
+        env:
+          MAC_INPUTS_URL: ${{ secrets.MAC_INPUTS_URL }}
+          MAC_INPUTS_SHA256: ${{ vars.MAC_INPUTS_SHA256 }}
+        run: python3 tools/release/macos/inputs.py
+      - name: Compile the game, launcher and installer
+        run: |
+          bash tools/release/macos/sparkle.sh
+          bash tools/build/macos/prepare-sdk.sh
+          RINKSIDE_GAME_ONLY=1 bash tools/build/macos/build.sh
+          (cd launcher && cargo build --locked --release -p rinkside -p nhl-legacy-builder)
+      - name: Rehearse with a temporary key and discard the output
+        if: env.MAC_PUBLISH_ENABLED != 'true'
+        run: bash tools/e2e/macos_release.sh launcher/target/release "$PWD/out/macos/RinkSide.app"
+      - name: Assemble the production bundle
+        if: env.MAC_PUBLISH_ENABLED == 'true'
+        env:
+          MAC_UPDATE_PUBLIC_KEY: ${{ vars.MAC_UPDATE_PUBLIC_KEY }}
+        run: |
+          app=$(bash launcher/package-macos.sh "$PWD/out/macos/RinkSide.app" "$PWD/launcher/target/release")
+          echo "MAC_APP=$app" >> "$GITHUB_ENV"
+      - name: Sign with Developer ID and notarize
+        if: env.MAC_PUBLISH_ENABLED == 'true'
+        env:
+          MAC_RUNNER: ${{ runner.environment }}
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          MAC_NOTARY_P8: ${{ secrets.MAC_NOTARY_P8 }}
+          MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER }}
+        run: bash tools/release/macos/notarize.sh "$MAC_APP"
+      - name: Create and verify the signed Mac update
+        if: env.MAC_PUBLISH_ENABLED == 'true'
+        env:
+          MAC_UPDATE_PRIVATE_KEY: ${{ secrets.MAC_UPDATE_PRIVATE_KEY }}
+        run: python3 tools/release/macos/archive.py "$MAC_APP" "$RUNNER_TEMP/mac-update"
+      - name: Attach only to the matching existing stable release
+        if: env.MAC_PUBLISH_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.stamp.outputs.version }}
+        run: bash tools/release/macos/attach.sh "$RUNNER_TEMP/mac-update"

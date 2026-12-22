@@ -51,6 +51,7 @@ void SetThreeOnThreeSession(bool on) {
 // In an Online Versus game reached through a friend invite it answers "co-op allowed"
 // (nhl::online::CoopVersus): the front end's co-op Play a Friend code (online/client/lobby/coop_versus_assets.inc)
 // asks it for a side's room and the side switch. The game's own reading at boot is outside any game.
+#if !defined(NHL_OFFLINE_ONLY) || defined(__APPLE__)
 REX_EXTERN(__imp__sub_832F0240);
 extern "C" REX_FUNC(sub_832F0240) {
   // Each room query pairs with one synchronous read on this Apt thread.
@@ -96,6 +97,7 @@ extern "C" REX_FUNC(sub_832F0240) {
   ctx.r3.u64 = on ? 1 : 0;
   sub_82464AA0(ctx, base);  // the bool as the scripts' value
 }
+#endif
 
 // Outdoors: the rink a game loads is its arena's stadium (sub_836110E8: the game's arena object, game
 // *0x83BFE99C + 44, its stadium id at +96; 254 in practice) and the center ice its presentation's logo

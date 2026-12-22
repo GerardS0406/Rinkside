@@ -78,8 +78,8 @@ void Report(uint8_t* base) {
   REXLOG_INFO(
       "[cam-probe] f{} dir +458 {} +459 {} +461 {} +8 {} +104 {} +440 {} | AD+424 {} | state +833 {} +834 {} +835 {} | "
       "readers:{}",
-      g_frames, now[0], now[1], now[2], int32_t(REX_LOAD_U32(dir + 8)), REX_LOAD_U8(dir + 104), int32_t(REX_LOAD_U32(dir + 440)),
-      REX_LOAD_U8(0x83C87508 + 424), now[3], now[4], now[5], readers.empty() ? " -" : readers);
+      g_frames, now[0], now[1], now[2], int32_t(REX_LOAD_U32(dir + 8)), uint8_t(REX_LOAD_U8(dir + 104)), int32_t(REX_LOAD_U32(dir + 440)),
+      uint8_t(REX_LOAD_U8(0x83C87508 + 424)), now[3], now[4], now[5], readers.empty() ? " -" : readers);
   for (int i = 0; i < 6; ++i) g_last[i] = now[i];
   g_last_report = readers;
   g_seen = 0;
@@ -94,7 +94,7 @@ extern "C" REX_FUNC(sub_83463060) {
   const uint32_t field = REX_LOAD_U8(ctx.r3.u32 + 461) ? 459 : 458;
   if (g_on && uint32_t(ctx.lr) != 0x834669C4 && REX_LOAD_U8(ctx.r3.u32 + field) != ctx.r4.u8)
     REXLOG_INFO("[cam-probe] set end orientation {} (461={}) from {:08X}", ctx.r4.u8,
-                REX_LOAD_U8(ctx.r3.u32 + 461), uint32_t(ctx.lr));
+                uint8_t(REX_LOAD_U8(ctx.r3.u32 + 461)), uint32_t(ctx.lr));
   __imp__sub_83463060(ctx, base);
 }
 
@@ -109,7 +109,7 @@ extern "C" REX_FUNC(sub_83434428) {
     if (key != last_key) {
       last_key = key;
       REXLOG_INFO("[cam-probe] situation {} -> +458 {} (was {}) focus {} AD+424 {} from {:08X}", situation,
-                  REX_LOAD_U8(self + 458), before, int32_t(REX_LOAD_U32(self + 8)), REX_LOAD_U8(0x83C87508 + 424), lr);
+                  uint8_t(REX_LOAD_U8(self + 458)), before, int32_t(REX_LOAD_U32(self + 8)), uint8_t(REX_LOAD_U8(0x83C87508 + 424)), lr);
     }
   }
 }
@@ -117,7 +117,7 @@ extern "C" REX_FUNC(sub_83434428) {
 // Game state byte +424 setter (read by vf84).
 extern "C" REX_FUNC(sub_833FB6E8) {
   if (g_on)
-    REXLOG_INFO("[cam-probe] AD+424 {} -> {} (obj {:08X}) from {:08X}", REX_LOAD_U8(ctx.r3.u32 + 424), ctx.r4.u8,
+    REXLOG_INFO("[cam-probe] AD+424 {} -> {} (obj {:08X}) from {:08X}", uint8_t(REX_LOAD_U8(ctx.r3.u32 + 424)), ctx.r4.u8,
                 ctx.r3.u32, uint32_t(ctx.lr));
   __imp__sub_833FB6E8(ctx, base);
 }
@@ -127,7 +127,7 @@ extern "C" REX_FUNC(sub_833FB6E8) {
 void CamProbeCutInOrientation(PPCContext& ctx, uint8_t* base) {
   if (g_on)
     REXLOG_INFO("[cam-probe] cut-in orient r4={} r5={:08X} flip={} +458={} from {:08X}", ctx.r4.u8, ctx.r5.u32,
-                ctx.r6.u8, REX_LOAD_U8(ctx.r3.u32 + 458), uint32_t(ctx.lr));
+                ctx.r6.u8, uint8_t(REX_LOAD_U8(ctx.r3.u32 + 458)), uint32_t(ctx.lr));
 }
 
 // vf+0xC4 sub_834677A0.

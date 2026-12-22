@@ -366,9 +366,11 @@ ArtSet &SharedArt() {
   static ArtSet set;
   static std::once_flag once;
   std::call_once(once, [] {
+#ifndef __APPLE__
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(com) && com != RPC_E_CHANGED_MODE)
       throw std::runtime_error("COM unavailable");
+#endif
     for (unsigned i = 0; i < 3; ++i)
       set.art[i] = std::make_unique<Art>(10203 + i);
     set.art[kZamboni] = std::make_unique<Art>(10215);
@@ -398,9 +400,11 @@ void PaintBoardStrip(Image &img, const ArtSet &set) {
 }
 unsigned RedrawMenuLogos(const std::filesystem::path &root,
                          const std::filesystem::path &cache) {
+#ifndef __APPLE__
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   if (FAILED(com) && com != RPC_E_CHANGED_MODE)
     throw std::runtime_error("COM unavailable");
+#endif
   const bool themed = NativeMenuThemeEnabled();
   const Art art[] = {Art(themed ? kWhiteEmblem : 10203), Art(themed ? kWhiteWordmark : 10204),
                      Art(themed ? kWhiteStacked : 10205)};

@@ -9,6 +9,11 @@ project(nhllegacy LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+if(APPLE)
+    include(tools/build/macos/configure.cmake)
+    return()
+endif()
+
 # HTTPS downloads (FetchContent: Opus): a CMake built with GnuTLS and no trust store
 # (WinLibs/MinGW) fails every certificate check ("no trust anchors configured") and
 # leaves an empty archive. Git for Windows ships Mozilla's CA bundle; use it unless

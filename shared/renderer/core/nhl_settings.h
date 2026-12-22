@@ -10,18 +10,28 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
 #include <system_error>
 
+#ifndef __APPLE__
 #include <rex/filesystem.h>  // rex::filesystem::GetExecutableFolder
+#endif
 
 namespace nhl {
 
 inline std::filesystem::path SettingsPath() {
+#ifdef __APPLE__
+  // The Mac wrapper keeps graphics preferences outside individual online saves.
+  if (const char* root = std::getenv("RINKSIDE_SETTINGS_ROOT"); root && *root)
+    return std::filesystem::path(root) / "nhl_enhancements.ini";
+  return std::filesystem::current_path() / "nhl_enhancements.ini";
+#else
   return rex::filesystem::GetExecutableFolder() / "nhl_enhancements.ini";
+#endif
 }
 
 // Read the whole ini into an ordered key->value map (last value wins on dupes).
