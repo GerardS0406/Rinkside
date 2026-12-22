@@ -500,8 +500,11 @@ of the league's key dates. `sub_8316E098` lists them as day number and kind; in 
 | 5 | 2 March, the trade deadline | 0 | 1 July |
 | 16 | 11 April, after the regular season | 1, 17 | 31 August, 2 October |
 
-Half Season and To Season End pass kinds 15 and 5 and no others, so the summer still goes date by date. Playoff periods
-are a round each, whatever the setting. `sub_8316F098` refuses a number above 2: the hook on its settings read
+Half Season and To Season End pass kinds 15 and 5 and no others. Playoff periods are a round each, whatever the setting.
+The added lengths count in the regular season only (the next key date is kind 15, 5 or 16); the summer goes date by date
+in steps of two weeks at most. The clubs sign the players they lost on 1 July a few with every advance: after one advance
+of 61 days (1 July to 31 August) some farm clubs had 11 players, the second season's first games ran with nobody on the
+ice (`[gmc] simulation: side 0 has nobody on the ice`) and the game crashed soon after. 0.33.16 with 2 Weeks refills them. `sub_8316F098` refuses a number above 2: the hook on its settings read
 (`sub_83113590`, lr `0x8316F0E0`) answers 2 with the table's third entry set to the choice's days, and for the last two
 passes a list without those two dates.
 

@@ -9,7 +9,9 @@
 // Three choices are added behind the game's own: 4 weeks, half a season and to the season's end. For them the settings
 // read answers "2" with the table's third entry set to the choice's days, so the game's own loop makes the period. Half
 // a season and to the season's end also pass the key dates in the middle of the season, which cut every period there;
-// those outside it (the summer's, the season's start and its end) always end one.
+// those outside it (the summer's, the season's start and its end) always end one. The summer keeps the game's two weeks
+// with all three: the clubs sign the players they lost on 1 July a few with every advance. After one advance of 61 days
+// some had 11 left, the next season's first games were played with nobody on the ice, and the game crashed.
 //
 // The setting itself is stored on the league service as 3, 4 or 5. A commissioner needs a game with this file to
 // advance such a league; an older one fails the advance, which leaves the league as it was.
@@ -45,7 +47,8 @@ constexpr uint32_t kGmBytes = 452;               // one of them: +0 club, +112 s
 constexpr uint32_t kSalaryLogic = 0x83BDC414;    // -> the clubs' salary records
 constexpr uint32_t kSalaryReady = 0x83BDC29D;    // u8, they are made
 constexpr uint32_t kGamesRequest = 0x82BF2AC4;   // where the list of games (sub_82BF2570) asks the league service
-constexpr uint32_t kTradeDeadline = 5, kSigningDeadline = 15;  // the kinds of key date that cut a season (March, 1 December)
+constexpr uint32_t kTradeDeadline = 5, kSigningDeadline = 15;  // the kinds of key date that cut a season (2 March, 30 November)
+constexpr uint32_t kSeasonEnd = 16;                            // the last day of the regular season
 
 struct Choice {
   const char* key;    // of its text: a text database may have it, else
@@ -113,6 +116,19 @@ uint32_t DatesOutsideSeason(uint8_t* base, uint32_t list) {
   REX_STORE_U32(g_dates + 4, to);
   return g_dates;
 }
+
+// Whether a period that starts on day $first is in the regular season: the next key date is one of the season's three.
+bool InSeason(uint8_t* base, uint32_t list, int32_t first) {
+  const uint32_t begin = REX_LOAD_U32(list), end = REX_LOAD_U32(list + 4);
+  if (!begin || end <= begin || (end - begin) / 8 > kMaxDates) return false;
+  int32_t next = INT32_MAX;
+  uint32_t kind = 0;
+  for (uint32_t at = begin; at < end; at += 8) {
+    const int32_t day = int32_t(REX_LOAD_U32(at));
+    if (day >= first && day < next) next = day, kind = REX_LOAD_U32(at + 4);
+  }
+  return kind == kSigningDeadline || kind == kTradeDeadline || kind == kSeasonEnd;
+}
 }  // namespace
 
 namespace nhl::online {
@@ -152,16 +168,18 @@ extern "C" REX_FUNC(sub_83113590) {
   const auto day = [&](uint32_t at) {
     return DayNumber(ctx, base, REX_LOAD_U32(info + at + 8), REX_LOAD_U32(info + at + 4), REX_LOAD_U32(info + at));
   };
-  g_played = day(88) - day(76) + 1;
+  const int32_t last = day(88);
+  g_played = last - day(76) + 1;
   const uint32_t setting = REX_LOAD_U32(settings + 8);
   const Choice* choice = Added(setting);
-  StoreImage(base, kDays + 4 * kLast, choice ? choice->days : 14);
+  const bool in_season = InSeason(base, ctx.r29.u32, last + 1);
+  StoreImage(base, kDays + 4 * kLast, choice && in_season ? choice->days : 14);
   if (!choice) return;
   REX_STORE_U32(settings + 8, kLast);
   uint32_t dates = 0;
-  if (choice->past_dates && (dates = DatesOutsideSeason(base, ctx.r29.u32))) ctx.r29.u64 = dates;
+  if (in_season && choice->past_dates && (dates = DatesOutsideSeason(base, ctx.r29.u32))) ctx.r29.u64 = dates;
   const uint32_t calendar = REX_LOAD_U32(kCalendar);
-  REXLOG_INFO("[gmc] period: the next one is \"{}\" (day {}, {} days played{})", choice->label,
+  REXLOG_INFO("[gmc] period: the next one is \"{}\" (day {}, {} days played{})", in_season ? choice->label : "2 Weeks, out of season",
               calendar ? int32_t(REX_LOAD_U32(calendar + 16)) : -1, g_played,
               dates ? ", past the season's key dates" : "");
 }
