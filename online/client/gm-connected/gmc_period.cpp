@@ -11,7 +11,7 @@
 // a season and to the season's end also pass the key dates in the middle of the season, which cut every period there;
 // those outside it (the summer's, the season's start and its end) always end one. The summer keeps the game's two weeks
 // with all three: the clubs sign the players they lost on 1 July a few with every advance. After one advance of 61 days
-// some had 11 left, the next season's first games were played with nobody on the ice, and the game crashed.
+// some had 11 left, too few for a simulated game (a side with nobody on the ice).
 //
 // The setting itself is stored on the league service as 3, 4 or 5. A commissioner needs a game with this file to
 // advance such a league; an older one fails the advance, which leaves the league as it was.
@@ -46,6 +46,7 @@ constexpr uint32_t kMoneyRead = 0x83134548;      // where sub_83134520 reads the
 constexpr uint32_t kGmBytes = 452;               // one of them: +0 club, +112 spent, +444 games, +448 payroll sum
 constexpr uint32_t kSalaryLogic = 0x83BDC414;    // -> the clubs' salary records
 constexpr uint32_t kSalaryReady = 0x83BDC29D;    // u8, they are made
+constexpr uint32_t kOwnRange = 28;               // days the game asks for rightly itself
 constexpr uint32_t kGamesRequest = 0x82BF2AC4;   // where the list of games (sub_82BF2570) asks the league service
 constexpr uint32_t kTradeDeadline = 5, kSigningDeadline = 15;  // the kinds of key date that cut a season (2 March, 30 November)
 constexpr uint32_t kSeasonEnd = 16;                            // the last day of the regular season
@@ -261,11 +262,12 @@ extern "C" REX_FUNC(sub_82C3EBA8) {
 // The task that plays an advance's games (r5 -> the first day, r6 -> the day after the last) asks the league service for
 // them by first day, first month and last day: the last month is the same one or the next. Longer periods lost every
 // game after that, so the request (sub_83114DC8, r4 = the range: +36 last day, +40 its month, +44 its year, days and
-// months from 0) gets the real end.
+// months from 0) gets the real end. Only for those: when the year turns the game asks for the same days a year ago, which
+// has no games, and with the real end it played the whole last season once more over the new one.
 REX_EXTERN(__imp__sub_82A26050);
 extern "C" REX_FUNC(sub_82A26050) {
-  g_games_end = REX_LOAD_U32(ctx.r6.u32);
-  if (g_games_end <= REX_LOAD_U32(ctx.r5.u32)) g_games_end = 0;
+  const uint32_t first = REX_LOAD_U32(ctx.r5.u32), end = REX_LOAD_U32(ctx.r6.u32);
+  g_games_end = end > first + kOwnRange ? end : 0;
   __imp__sub_82A26050(ctx, base);
   g_games_end = 0;
 }

@@ -503,8 +503,8 @@ of the league's key dates. `sub_8316E098` lists them as day number and kind; in 
 Half Season and To Season End pass kinds 15 and 5 and no others. Playoff periods are a round each, whatever the setting.
 The added lengths count in the regular season only (the next key date is kind 15, 5 or 16); the summer goes date by date
 in steps of two weeks at most. The clubs sign the players they lost on 1 July a few with every advance: after one advance
-of 61 days (1 July to 31 August) some farm clubs had 11 players, the second season's first games ran with nobody on the
-ice (`[gmc] simulation: side 0 has nobody on the ice`) and the game crashed soon after. 0.33.16 with 2 Weeks refills them. `sub_8316F098` refuses a number above 2: the hook on its settings read
+of 61 days (1 July to 31 August) some farm clubs still had 11 players, too few for a simulated game (`[gmc] simulation:
+side 0 has nobody on the ice`). In steps of two weeks they are filled up by the season's start. `sub_8316F098` refuses a number above 2: the hook on its settings read
 (`sub_83113590`, lr `0x8316F0E0`) answers 2 with the table's third entry set to the choice's days, and for the last two
 passes a list without those two dates.
 
@@ -512,7 +512,7 @@ The game's code counts on two weeks in more places, each fixed in `gmc_period.cp
 
 | Where | With a longer period | Now |
 |---|---|---|
-| `sub_82A26050`, the task that plays the games, through `sub_82BF2570` | asked for the games by first day, first month and last day, the last month being the same or the next: later games were left without a result, and the next advance failed | the request (`sub_83114DC8`, lr `0x82BF2AC4`) has the real end |
+| `sub_82A26050`, the task that plays the games, through `sub_82BF2570` | asked for the games by first day, first month and last day, the last month being the same or the next: later games were left without a result, and the next advance failed | with more than 28 days the request (`sub_83114DC8`, lr `0x82BF2AC4`) has the real end; never else: at the turn of the year the game asks for the same days a year ago, where no games are |
 | `sub_82BE3898`, adds to an advance's task list (two a day) | wrote past its 64 places: crash in `sub_82BE38B8` | the list grows |
 | `sub_831C1100`, the hub's last results | read past its own table of days (`0x82174C9C`): the hub stayed on "Preparing Hub Screen" | the last 28 days |
 | `sub_831723B8`, the computer clubs' trades and signings, a round per day of the setting, all on the last day | 92 rounds took 100 s | 14 rounds, the game's most |
