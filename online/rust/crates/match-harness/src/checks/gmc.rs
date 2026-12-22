@@ -451,7 +451,8 @@ fn players(c: &Ctx) -> R {
 
 /// The summer takes a year off the contracts of `fa/resign/list` (the game does it; sub_82B49E28). Ways it could fail:
 /// the list is empty, so no contract ever runs out; it names an unsigned player or a prospect, who would become a
-/// restricted free agent; it leaves out a tendered one; it takes a contract with no years below zero; a page before the
+/// restricted free agent; it leaves out a tendered one; it names an AHL club's own player,
+/// whom the game never lets go; it takes a contract with no years below zero; a page before the
 /// last is short, where the game stops, or a player is on two pages and loses two years; a player comes without his
 /// record.
 fn contract_year(c: &Ctx) -> R {
@@ -459,11 +460,12 @@ fn contract_year(c: &Ctx) -> R {
     let u = g.user("user_7")?;
     let l = g.create(&u, "L", 0)?;
     let all = [9, 1, 10, 11, 20, 21, 30, 31];
-    // status, years: signed 1 and 3 years; signed with none; unsigned; a prospect; tendered; restricted, not tendered
-    let set = [(0, 1), (0, 3), (0, 0), (-1, 2), (1, 0), (2, 0), (4, 0)];
+    // status, years: signed 1 and 3 years; signed with none; unsigned; a prospect; tendered; restricted, not tendered;
+    // the last is signed too, but of no NHL organisation
+    let set = [(0, 1), (0, 3), (0, 0), (-1, 2), (1, 0), (2, 0), (4, 0), (0, 2)];
     let bios: Vec<Value> = all.iter().enumerate().map(|(i, p)| {
         let (status, years) = set.get(i).copied().unwrap_or((-1, 0));
-        json!({"bio": {"playerId": p, "contStatus": status, "contCurrLen": years}})
+        json!({"bio": {"playerId": p, "contStatus": status, "contCurrLen": years, "proTeamID": if i == 7 { -1 } else { 0 }}})
     }).collect();
     g.lg(&u, l, "player/update/skaters", Some(json!({"players": bios})))?;
     let page = |first: usize, max: usize| -> R<Vec<Value>> {

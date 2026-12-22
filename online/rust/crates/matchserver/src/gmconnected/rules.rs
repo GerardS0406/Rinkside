@@ -510,10 +510,13 @@ pub fn signable(b: &J) -> bool {
 }
 
 /// fa/resign/list: whose contract the summer's advance takes a year off (sub_82B49E28), as the offline game's own query
-/// picks them (sub_82B383B0): every signed player with years left, and a tendered restricted free agent with none.
+/// picks them (sub_82B383B0): every signed player with years left, and a tendered restricted free agent with none. Not
+/// one of no NHL organisation (an AHL club's own player, the European leagues'): the game makes free agents of an
+/// organisation's players only, so he would be left neither signed nor free.
 pub fn contract_year(b: &J) -> bool {
     let (status, years) = (b.gd("contStatus", &J::Int(UNSIGNED)), b.gd("contCurrLen", &J::Int(0)));
-    eq_i(status, 0) && lt(&J::Int(0), years).unwrap_or(false) || eq_i(status, 2) && eq_i(years, 0)
+    let owned = lt(&neg1(), b.gd("proTeamID", &neg1())).unwrap_or(false);
+    owned && (eq_i(status, 0) && lt(&J::Int(0), years).unwrap_or(false) || eq_i(status, 2) && eq_i(years, 0))
 }
 
 fn neg1() -> J {

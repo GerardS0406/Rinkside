@@ -2838,9 +2838,11 @@ def contract_year(b):
     """fa/resign/list: whose contract the summer's advance takes a year off (sub_82B49E28), as the offline game's own
     query picks them (sub_82B383B0): every signed player with years left, and a tendered restricted free agent with
     none. The game starts an extension or makes a free agent of one who has no years left then. Unanswered, no
-    contract in GM Connected ever ran out."""
+    contract in GM Connected ever ran out. Not one of no NHL organisation (an AHL club's own player, the European
+    leagues'): the game makes free agents of an organisation's players only, so he would be left neither signed nor
+    free."""
     status, years = b.get("contStatus", UNSIGNED), b.get("contCurrLen", 0)
-    return status == 0 and years > 0 or status == 2 and years == 0
+    return b.get("proTeamID", -1) >= 0 and (status == 0 and years > 0 or status == 2 and years == 0)
 
 
 SENT_FIELDS = ("creationYear", "creationMonth", "creationDay", "creationHour", "creationMinute", "creationSecond")

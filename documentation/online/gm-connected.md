@@ -568,7 +568,8 @@ Service side:
 the game's side is `sub_82B49E28`, run by the league task of the draft's end). As the offline game's own query picks them
 (`sub_82B383B0`): `contStatus` 0 with `contCurrLen` above 0, or `contStatus` 2 with 0. The game posts the players back with
 a year less, starts the extension (`contEx*`) of one whose deal is over, and makes the others free agents (`contStatus` 4
-restricted, 5 unrestricted, until 1 July). A player on an entry-level deal with under ten NHL games keeps his year. Without
+restricted, 5 unrestricted, until 1 July). Players of no NHL organisation are left out (an AHL club's own, the European
+leagues'): the game frees an organisation's players only, so 148 of them were left neither signed nor free. A player on an entry-level deal with under ten NHL games keeps his year. Without
 this route no contract ever ran out: no re-signing, no restricted free agents and no offer sheets.
 
 `fa/list?ufa=-1&rfa=2&firstResult=&maxResults=`: players whose `bio.contStatus` is in the asked set (`-1` UFA, `2` RFA),
