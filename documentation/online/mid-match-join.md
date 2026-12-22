@@ -335,7 +335,7 @@ checkpoint's, which put a changed skater 0.2 off his faceoff spot; `TakeRatings`
 | `LFT1` | skaters whose human left | the leaver's skater kept his ratings on a later joiner's copy |
 | `PEN1` | each skater's part of the last penalty | he steered around it differently |
 | `GAU1` | the AI's second normal deviate, kept from the last pair (`0x83C87110`) | the next CPU decision used another number |
-| controllers | the sender's own under his slot's code, not 0 | nobody got the stick of the player whose copy sent it |
+| controllers | the sender's own under his slot's code, not 0, and one for each slot | nobody got the stick of the player whose copy sent it; with a slot given again, a newcomer could take its last player's (run fc3) |
 
 Every skater's height is set at the restore on every copy, not a tick later. And a copy that had played a match
 since it was started had lost the input system's per-slot settings (`0x002b` for `0x07EB`): with bit `+0x5C` off a

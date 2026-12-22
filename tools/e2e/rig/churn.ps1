@@ -47,7 +47,7 @@ function ChurnTick {
 # How long (ms) each copy the relay saw out of step stayed so: until it was back, else until now.
 function DesyncSpells([string]$log) {
     $open = @{}
-    foreach ($m in Select-String -Path $log -Pattern '"ts_ms":(\d+).*DESYNC .*\[slot (\d+)\]\] (out of step|back in step)' -ErrorAction SilentlyContinue) {
+    foreach ($m in Select-String -Path $log -Pattern '"ts_ms":(\d+).*DESYNC .*?slot (\d+)(?:\]\])? (out of step|back in step|left while)' -ErrorAction SilentlyContinue) {
         $g = $m.Matches[0].Groups
         if ($g[3].Value -eq "out of step") { if (-not $open[$g[2].Value]) { $open[$g[2].Value] = [long]$g[1].Value } }
         elseif ($open[$g[2].Value]) { [long]$g[1].Value - $open[$g[2].Value]; $open.Remove($g[2].Value) }
@@ -114,8 +114,8 @@ function ChurnLeave([int[]]$who) {
     }
     foreach ($n in $who) { $from[$n] = LogSize $n }
     # Yes is above the highlighted No; an UP while the prompt still slides in is lost, so again if need be.
-    foreach ($n in $who) { Send $n @("wait 1500", "UP", "wait 500", "A") }
-    $end = $clock.Elapsed.TotalSeconds + 5
+    foreach ($n in $who) { Send $n @("wait 2500", "UP", "wait 600", "A") }
+    $end = $clock.Elapsed.TotalSeconds + 7
     while ($clock.Elapsed.TotalSeconds -lt $end) { ChurnTick; Start-Sleep -Milliseconds 150 }
     # The UP lost all the same: he answered No and plays on.
     foreach ($n in $who) { if ((LogFrom $n $from[$n]) -match "Resume Game") { Say "Player$n answered No; again"; ChurnLeave $n } }
