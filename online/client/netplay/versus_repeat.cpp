@@ -38,6 +38,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
+#include "online/client/netplay/versus_phase.h"
 
 REX_EXTERN(__imp__sub_825831F0);
 REX_EXTERN(__imp__sub_8320F170);
@@ -203,6 +204,7 @@ extern "C" REX_FUNC(sub_8320F170) {
   g_loading_pending = true;
   g_loading_packets = 0;
   g_loading_queries = 0;
+  nhl::versus_phase::Reset();
   __imp__sub_8320F170(ctx, base);
   REXLOG_INFO("[versus-load] StartMatch reset complete; waiting for the first input query");
 }
@@ -263,6 +265,9 @@ extern "C" REX_FUNC(sub_825831F0) {
   const int32_t theirs_len = int32_t(size) - 1 - int32_t(HeaderBytes(base, dist, data, size));
   const bool bad_theirs = theirs_len < 0 || theirs_len > int32_t(kMaxInput);
   // Ours is the last of the own sends the packet answers: one, or on the relay its first byte.
+  const uint32_t next_mine = Mod64(REX_LOAD_U32(dist + kSendOffset) + head);
+  const bool under_way = next_mine != REX_LOAD_U32(dist + kSendNext);
+  const uint32_t consumed = REX_LOAD_U8(data);  // on the relay
   uint32_t mine_at = 0;
   uint16_t mine = 0;
   if (const uint32_t answered = REX_LOAD_U32(dist + kServerMode) ? REX_LOAD_U8(data) : 1) {
@@ -279,6 +284,9 @@ extern "C" REX_FUNC(sub_825831F0) {
   if (bad_theirs) REX_STORE_U16(size_at, size);
   if (bad_ours) REX_STORE_U16(mine_at, mine);
   ctx.r3.u64 = c.r3.u64;
+
+  if (int32_t(c.r3.u32) > 0 && REX_LOAD_U32(dist + kServerMode))
+    nhl::versus_phase::OnRound(consumed, consumed ? int(Mod64(next_mine + consumed - 1)) : under_way ? int(next_mine) : -1);
 
   uint8_t kind[2];
   uint32_t len[2];

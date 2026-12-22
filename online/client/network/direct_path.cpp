@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <random>
@@ -58,6 +59,7 @@ struct Peer {
 struct Settings {
   bool off = false, force = false;
   int cut_after_s = -1;
+  int lag_ms = 0, lag_jitter_ms = 0;  // rigs: NHL_DIRECT_LAG=<ms>[,<jitter ms>], added to every packet received
 };
 
 const Settings& Opts() {
@@ -68,6 +70,10 @@ const Settings& Opts() {
       s.force = std::strcmp(v, "force") == 0;
     }
     if (const char* v = std::getenv("NHL_DIRECT_CUT_AFTER"); v && *v) s.cut_after_s = std::atoi(v);
+    if (const char* v = std::getenv("NHL_DIRECT_LAG"); v && *v) {
+      s.lag_ms = std::atoi(v);
+      if (const char* comma = std::strchr(v, ',')) s.lag_jitter_ms = std::atoi(comma + 1);
+    }
     return s;
   }();
   return s;
@@ -182,9 +188,94 @@ Peer* Match(const char* p, const sockaddr_in& from, uint32_t& vip) {
   return &peer;
 }
 
+void Handle(const std::vector<char>& buf, int n, const sockaddr_in& from) {
+  if (n < 8 || std::memcmp(buf.data(), "NHLT", 4) != 0) return;
+  const uint8_t kind = uint8_t(buf[4]);
+  const char* p = buf.data();
+  if (kind == 16 && n >= 18) {
+    static bool told = false;  // one thread handles packets
+    if (!told) {
+      told = true;
+      sockaddr_in seen{};
+      std::memcpy(&seen.sin_addr, p + 12, 4);
+      seen.sin_port = htons(Get<uint16_t>(p + 16));
+      REXLOG_INFO("[direct] the tunnel sees this game's direct socket as {}", Ep(seen));
+    }
+    return;
+  }
+  const auto now = Clock::now();
+  if ((kind == 19 || kind == 20) && n >= 36) {
+    std::lock_guard lock(g_mutex);
+    uint32_t vip;
+    Peer* peer = Match(p, from, vip);
+    if (!peer) return;
+    peer->peer_server_ms = Get<int32_t>(p + 32);
+    if (kind == 19) {
+      std::vector<char> pong(buf.begin(), buf.begin() + 36);
+      pong[4] = 20;
+      const uint32_t mine = g_hooks.my_vip ? g_hooks.my_vip() : 0;
+      std::memcpy(pong.data() + 16, &mine, 4);
+      const int32_t ms = ServerMs();
+      std::memcpy(pong.data() + 32, &ms, 4);
+      SendTo(pong, peer->ep);
+    } else {
+      const int rtt = int((NowUs() - Get<uint64_t>(p + 24)) / 1000);
+      if (rtt < 0 || rtt > 5000) return;
+      if (!peer->pong) REXLOG_INFO("[direct] {} answers directly: {} ms", Ip(vip), rtt);
+      peer->pong = true;
+      peer->last_pong = now;
+      peer->rtt_ms = peer->rtt_ms < 0 ? rtt : (peer->rtt_ms * 3 + rtt + 2) / 4;
+      peer->min_rtt = peer->min_rtt < 0 ? rtt : (std::min)(peer->min_rtt, rtt);
+    }
+    return;
+  }
+  if (kind == 21 && n >= 24) {
+    uint32_t vip;
+    uint16_t sport, dport;
+    {
+      std::lock_guard lock(g_mutex);
+      Peer* peer = Match(p, from, vip);
+      if (!peer) return;
+      peer->last_data = now;
+      ++peer->received;
+      sport = Get<uint16_t>(p + 20);
+      dport = Get<uint16_t>(p + 22);
+    }
+    if (g_hooks.deliver) g_hooks.deliver(vip, sport, dport, p + 24, n - 24);
+  }
+}
+
+struct Held {
+  Clock::time_point due;
+  std::vector<char> data;
+  sockaddr_in from;
+};
+std::mutex g_held_mutex;
+std::deque<Held> g_held;  // NHL_DIRECT_LAG, in order
+
+void Release() {
+  for (;;) {
+    std::vector<Held> ready;
+    {
+      std::lock_guard lock(g_held_mutex);
+      while (!g_held.empty() && g_held.front().due <= Clock::now()) {
+        ready.push_back(std::move(g_held.front()));
+        g_held.pop_front();
+      }
+    }
+    for (const Held& h : ready) Handle(h.data, int(h.data.size()), h.from);
+    std::this_thread::sleep_for(milliseconds(1));
+  }
+}
+
 void Receive() {
+  const bool lag = Opts().lag_ms > 0 || Opts().lag_jitter_ms > 0;
+  if (lag) {
+    REXLOG_WARN("[direct] NHL_DIRECT_LAG: {} ms + up to {} ms on every packet received", Opts().lag_ms, Opts().lag_jitter_ms);
+    std::thread(Release).detach();
+  }
+  std::minstd_rand random(1);
   std::vector<char> buf(kMaxDatagram);
-  bool told = false;
   for (;;) {
     sockaddr_in from{};
     int len = sizeof(from);
@@ -193,59 +284,13 @@ void Receive() {
       std::this_thread::sleep_for(milliseconds(5));  // an ICMP reset from an earlier send: go on
       continue;
     }
-    if (n < 8 || std::memcmp(buf.data(), "NHLT", 4) != 0) continue;
-    const uint8_t kind = uint8_t(buf[4]);
-    const char* p = buf.data();
-    if (kind == 16 && n >= 18) {
-      if (!told) {
-        told = true;
-        sockaddr_in seen{};
-        std::memcpy(&seen.sin_addr, p + 12, 4);
-        seen.sin_port = htons(Get<uint16_t>(p + 16));
-        REXLOG_INFO("[direct] the tunnel sees this game's direct socket as {}", Ep(seen));
-      }
+    if (!lag) {
+      Handle(buf, n, from);
       continue;
     }
-    const auto now = Clock::now();
-    if ((kind == 19 || kind == 20) && n >= 36) {
-      std::lock_guard lock(g_mutex);
-      uint32_t vip;
-      Peer* peer = Match(p, from, vip);
-      if (!peer) continue;
-      peer->peer_server_ms = Get<int32_t>(p + 32);
-      if (kind == 19) {
-        std::vector<char> pong(buf.begin(), buf.begin() + 36);
-        pong[4] = 20;
-        const uint32_t mine = g_hooks.my_vip ? g_hooks.my_vip() : 0;
-        std::memcpy(pong.data() + 16, &mine, 4);
-        const int32_t ms = ServerMs();
-        std::memcpy(pong.data() + 32, &ms, 4);
-        SendTo(pong, peer->ep);
-      } else {
-        const int rtt = int((NowUs() - Get<uint64_t>(p + 24)) / 1000);
-        if (rtt < 0 || rtt > 5000) continue;
-        if (!peer->pong) REXLOG_INFO("[direct] {} answers directly: {} ms", Ip(vip), rtt);
-        peer->pong = true;
-        peer->last_pong = now;
-        peer->rtt_ms = peer->rtt_ms < 0 ? rtt : (peer->rtt_ms * 3 + rtt + 2) / 4;
-        peer->min_rtt = peer->min_rtt < 0 ? rtt : (std::min)(peer->min_rtt, rtt);
-      }
-      continue;
-    }
-    if (kind == 21 && n >= 24) {
-      uint32_t vip;
-      uint16_t sport, dport;
-      {
-        std::lock_guard lock(g_mutex);
-        Peer* peer = Match(p, from, vip);
-        if (!peer) continue;
-        peer->last_data = now;
-        ++peer->received;
-        sport = Get<uint16_t>(p + 20);
-        dport = Get<uint16_t>(p + 22);
-      }
-      if (g_hooks.deliver) g_hooks.deliver(vip, sport, dport, p + 24, n - 24);
-    }
+    const auto due = Clock::now() + milliseconds(Opts().lag_ms + int(random() % uint32_t(Opts().lag_jitter_ms + 1)));
+    std::lock_guard lock(g_held_mutex);
+    g_held.push_back({g_held.empty() ? due : (std::max)(due, g_held.back().due), {buf.begin(), buf.begin() + n}, from});
   }
 }
 

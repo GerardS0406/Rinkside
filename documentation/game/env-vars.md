@@ -228,6 +228,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_VERSUS_REPEAT` | `0` turns the Versus relay repeat off (on by default; read once, this copy's setting) | `online/client/spectating/observer_versus.cpp`, `versus_repeat.cpp` |
 | `NHL_VERSUS_PACE` | `0` turns the Versus/HUT relay send clock fix off (on by default; this copy's setting only, not Sim) | `online/client/netplay/versus_pace.cpp` |
 | `NHL_DIRECT` | `0`: no direct path to the other player (no direct socket; Blaze then keeps the game server); `force`: game traffic goes direct whenever the direct pings answer, faster or not (rigs on one PC) | `online/client/network/direct_path.cpp` |
+| `NHL_VERSUS_PHASE` | `0`: Versus/HUT inputs go out every 34 ms again instead of in step with the relay's tick (on by default; this copy's setting only, not Sim) | `online/client/netplay/versus_phase.cpp` |
+| `NHL_DIRECT_LAG` | Rigs: `<ms>[,<jitter ms>]` added to every packet the direct socket receives | `online/client/network/direct_path.cpp` |
 | `NHL_DIRECT_CUT_AFTER` | Rigs: `<s>` drops every direct packet both ways once direct game traffic has gone on for that long (the fallback to the tunnel) | `online/client/network/direct_path.cpp` |
 | `NHL_RINK_FEED` | Match server base URL: observer copy also posts the live rink (puck sampling) | `online/client/spectating/rink_feed.cpp`, `online/client/match/live_score.cpp` |
 | `NHL_RINK_FEED_KEY` | Key for the rink feed | `online/client/spectating/rink_feed.cpp` |

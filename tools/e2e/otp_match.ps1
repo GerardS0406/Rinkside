@@ -1109,7 +1109,7 @@ try {
     Say "on the ice: playing $what"
     # Each copy skates its player around (different patterns, so the inputs differ).
     $moves = @{ 1 = @("LX 24000 1500", "LY 24000 1500", "A", "LX -24000 1500", "LY -24000 1500", "X")
-                2 = @("LY -24000 1200", "LX -24000 1800", "X", "LY 24000 1200", "LX 24000 1800", "A") }
+                2 = @("LY -24000 1200", "LX -24000 1200", "X", "LX -24000 600", "LY 24000 1200", "LX 24000 1200", "A", "LX 24000 600") }  # never at P1's press: the probe times any pad's
     if ($ToEnd -or $SwitchAt -ge 0) {
         # 8 s of moves at a time, so little is left queued when the match ends (or the players
         # leave); the A presses take the intermissions too.

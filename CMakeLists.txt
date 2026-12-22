@@ -257,7 +257,9 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Versus/HUT on the relay: a late input repeats, nobody freezes (on by default; NHL_VERSUS_REPEAT=0 off).
     target_sources(nhllegacy PRIVATE online/client/netplay/versus_repeat.cpp)
     # Versus/HUT on the relay: the input send clock keeps to wall time (no stale burst, no 2x catch-up; NHL_VERSUS_PACE=0 off).
-    target_sources(nhllegacy PRIVATE online/client/netplay/versus_pace.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/versus_pace.cpp online/client/netplay/versus_phase.cpp)
+    # Online display lag (how far the picture trails the simulation).
+    target_sources(nhllegacy PRIVATE online/client/netplay/display_lag.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE online/client/diagnostics/desync_trace.cpp)
     # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; documentation/online/spectating-design.md).
