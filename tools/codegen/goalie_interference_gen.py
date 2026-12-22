@@ -56,7 +56,8 @@ def main():
     for _, lines in groups:
         text += lines
     text.append("}")
-    pathlib.Path(args.out).write_text("\n".join(text) + "\n", encoding="utf-8", newline="\n")
+    with pathlib.Path(args.out).open("w", encoding="utf-8", newline="\n") as output:
+        output.write("\n".join(text) + "\n")
     print(f"1 change in sub_{FUNC:08X} -> {args.out}")
 
 

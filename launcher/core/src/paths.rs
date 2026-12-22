@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-const CONFIG_FOLDER: &str = "NHLLegacyOnline";
+const CONFIG_FOLDER: &str = if cfg!(target_os = "macos") { "RinkSide Launcher" } else { "NHLLegacyOnline" };
 
 /// The launcher's settings folder (created if missing). RINKSIDE_CONFIG_DIR replaces it, so a
 /// test build runs with its own settings and session beside the installed launcher (Windows'
@@ -58,8 +58,27 @@ pub fn exe_dir() -> PathBuf {
     self_path().parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
-/// The game program's name (the game is a Windows program on every system).
+/// Mac keeps the executable in the signed app and checks the installed disc.
+#[cfg(target_os = "macos")]
+pub const GAME_EXE: &str = "game/default.xex";
+#[cfg(not(target_os = "macos"))]
 pub const GAME_EXE: &str = "nhllegacy.exe";
+
+/// A partially copied disc already contains default.xex. Only accept the
+/// complete data tree once the installer has removed its progress marker.
+pub fn complete_install(dir: &Path) -> bool {
+    if dir.as_os_str().is_empty() || !dir.join(GAME_EXE).is_file() {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    if dir.join(".nhl-legacy-install.incomplete").exists()
+        || !["game/boot.big", "game/cache.big", "game/_compiled/db/nhlng.db"]
+            .iter().all(|file| dir.join(file).is_file())
+    {
+        return false;
+    }
+    true
+}
 
 /// The installer's file name beside the launcher.
 pub fn builder_name() -> &'static str {
@@ -94,4 +113,13 @@ pub fn guest_path(path: &Path) -> String {
             .unwrap_or(text)
     };
     format!("Z:{}", absolute.replace('/', "\\"))
+}
+
+/// Data files belong in Resources, outside the signed MacOS code directory.
+pub fn payload_dir(bin: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        bin.join("../Resources/payload")
+    } else {
+        bin.join("payload")
+    }
 }

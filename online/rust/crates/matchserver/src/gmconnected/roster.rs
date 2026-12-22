@@ -105,7 +105,7 @@ fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
 
 fn free_agent(p: &mut J) -> R<()> {
     let b = p.get_mut("bio").filter(|b| b.as_obj().is_some()).ok_or_else(|| Fail("TypeError: bio".into()))?;
-    for (k, v) in [("teamID", -1), ("proTeamID", -1), ("contStatus", 0), ("contCurrVal", 0), ("contCurrLen", 0),
+    for (k, v) in [("teamID", -1), ("proTeamID", -1), ("contStatus", super::rules::UNSIGNED), ("contCurrVal", 0), ("contCurrLen", 0),
         ("contCurr2Way", 0), ("contExVal", 0), ("contExLen", 0), ("contEx2Way", 0)] {
         b.set(k, J::Int(v));
     }

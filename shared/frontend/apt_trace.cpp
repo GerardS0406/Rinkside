@@ -1,9 +1,11 @@
 // Dispatch guest menu events even when optional trace logging is off.
 #include "online/client/network/online.h"
+#include "generated/default/nhllegacy_init.h"
+#ifndef __APPLE__
 #include "online/client/profile/level_card.h"
 #include "online/client/spectating/midjoin.h"
-#include "generated/default/nhllegacy_init.h"
 #include "shared/input/menu_kbm.h"
+#endif
 #include <cstdlib>
 #include <cstring>
 #include <rex/hook.h>
@@ -24,9 +26,11 @@ REX_HOOK_RAW(sub_833FBEA0) {
   if (ctx.r3.u32 == 0x8232FA64 && ctx.r4.u32) {
     const char* t = reinterpret_cast<const char*>(base + ctx.r4.u32 + REX_PHYS_HOST_OFFSET(ctx.r4.u32));
     nhl::online::OnAptTrace(std::string_view(t, strnlen(t, 400)));
+#ifndef __APPLE__
     nhl::midjoin::OnAptTrace(std::string_view(t, strnlen(t, 400)));  // the screen a joiner has up
     nhl::level_card::OnAptTrace(std::string_view(t, strnlen(t, 400)));  // the post-match level card
     nhl::menu_kbm::OnJerseyTrace(std::string_view(t, strnlen(t, 400)));  // jersey pictures
+#endif
   }
   if (on && ctx.r3.u32 == 0x8232FA64 && ctx.r4.u32) {
     const uint8_t* s = base + ctx.r4.u32 + REX_PHYS_HOST_OFFSET(ctx.r4.u32);
@@ -35,7 +39,11 @@ REX_HOOK_RAW(sub_833FBEA0) {
       const uint8_t b = s[i];
       text += (b >= 32 && b < 127) ? char(b) : '.';
     }
+#ifdef __APPLE__
+    REXLOG_INFO("[apt] {}", text);
+#else
     REXKRNL_INFO("[apt] {}", text);
+#endif
   }
   __imp__sub_833FBEA0(ctx, base);
 }

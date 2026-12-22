@@ -9,6 +9,11 @@ project(nhllegacy LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+if(APPLE)
+    include(tools/build/macos/configure.cmake)
+    return()
+endif()
+
 # HTTPS downloads (FetchContent: Opus): a CMake built with GnuTLS and no trust store
 # (WinLibs/MinGW) fails every certificate check ("no trust anchors configured") and
 # leaves an empty archive. Git for Windows ships Mozilla's CA bundle; use it unless
@@ -66,6 +71,8 @@ set(NHLLEGACY_SOURCES
     offline/rosters/player_type_guard.cpp
     shared/runtime/guard_patches.cpp
     shared/runtime/guard_patched.gen.cpp
+    # A skater with no animation object at a faceoff placement gets the normal one.
+    shared/gameplay/anim_object_guard.cpp
     shared/media/vp6_bridge.cpp
     # Game-side present_grade_* cvar definitions: the SDK-side color-grade pass
     # was never captured in the title patch, so a from-public-source runtime
@@ -258,7 +265,9 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Versus/HUT on the relay: a late input repeats, nobody freezes (on by default; NHL_VERSUS_REPEAT=0 off).
     target_sources(nhllegacy PRIVATE online/client/netplay/versus_repeat.cpp)
     # Versus/HUT on the relay: the input send clock keeps to wall time (no stale burst, no 2x catch-up; NHL_VERSUS_PACE=0 off).
-    target_sources(nhllegacy PRIVATE online/client/netplay/versus_pace.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/versus_pace.cpp online/client/netplay/versus_phase.cpp)
+    # Online display lag (how far the picture trails the simulation).
+    target_sources(nhllegacy PRIVATE online/client/netplay/display_lag.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE online/client/diagnostics/desync_trace.cpp)
     # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; documentation/online/spectating-design.md).
@@ -296,6 +305,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_fixes.cpp)
     # GM Connected League Members: a commissioner's actions on another member (online/client/gm-connected/gmc_members.cpp).
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_members.cpp)
+    # GM Connected Team Select when joining: a team's panel loads 500 ms after the last LT/RT, or on A.
+    target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_team_select.cpp)
     # GM Connected with 32 teams: the league code's changed functions (tools/codegen/gmc32_gen.py,
     # documentation/online/gmc-32-teams.md) and the switch they read.
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc32.cpp online/client/gm-connected/gmc32_patched.gen.cpp
@@ -310,6 +321,10 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/hut/hut_boosts.cpp)
     # HUT: a new club's logo and jerseys are the favourite team's (online/client/hut/hut_favorite.cpp).
     target_sources(nhllegacy PRIVATE online/client/hut/hut_favorite.cpp)
+    # HUT: an online game's Game Awards show the online multiplier's amount (online/client/hut/hut_coins.cpp).
+    target_sources(nhllegacy PRIVATE online/client/hut/hut_coins.cpp)
+    # HUT: the Auction Assistant's prices of a card already seen this session (online/client/hut/auction_prices.cpp).
+    target_sources(nhllegacy PRIVATE online/client/hut/auction_prices.cpp)
     # A dedicated game after a peer game: the peer game's tunnel is left out (online/client/network/tunnel_reuse.cpp).
     target_sources(nhllegacy PRIVATE online/client/network/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.

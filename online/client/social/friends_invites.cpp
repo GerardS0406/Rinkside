@@ -8,9 +8,15 @@
 #include <optional>
 #include <random>
 #include <unordered_map>
+#ifdef __APPLE__
+#include <xam/enumerator_object.h>
+#include <rex/kernel/object/notification_broadcaster.h>
+#include "shared/app/macos/network_workers.h"
+#else
 #include <rex/system/xenumerator.h>
 #include "shared/performance/frame_pacing.h"
 #include "online/client/match/attention.h"
+#endif
 #include "online/client/match/session_state.h"
 
 using nhl::online::detail::Cfg;
@@ -233,7 +239,7 @@ uint32_t ArgAddress(uint8_t* base, uint32_t args, int index) {
   return uint32_t(LoadBE64(base + args + index * 16 + 8));
 }
 
-REX_HOOK_RAW(__imp__XMsgInProcessCall) {
+NHL_SERVICE_HOOK(__imp__XMsgInProcessCall) {
   NHL_SDK(XMsgInProcessCall);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   if (!Cfg().enabled || a[0] != kXLiveBase || a[1] != kFriendsEnumerate || !a[3]) {
@@ -263,6 +269,26 @@ REX_HOOK_RAW(__imp__XMsgInProcessCall) {
   } else {
     friends = FriendList();
   }
+#ifdef __APPLE__
+  const auto batch = std::clamp(count, 1u, 100u);
+  rex::xam::StaticItemList list(batch, kFriendSize);
+  for (size_t i = start; i < friends.size() && i - start < std::min(count, batch); ++i)
+    WriteFriend(list.Append(), friends[i]);
+  const size_t items = list.GetItemCount();
+  rex::xam::EnumeratorObject enumerator(batch, kFriendSize,
+      [list = std::move(list)](uint32_t, uint8_t* data, uint32_t* written) mutable {
+        return list.Write(data, written);
+      });
+  uint32_t handle = 0;
+  const auto status = rex::xam::CreateEnumerator(&handle, {user, kXLiveBase, kFriendsEnumerate, 0, 0},
+                                                  std::move(enumerator));
+  if (status) {
+    ctx.r3.u64 = status;
+    return;
+  }
+  if (size_out) StoreBE32(base + size_out, uint32_t(std::min(count, batch) * kFriendSize));
+  if (handle_out) StoreBE32(base + handle_out, handle);
+#else
   using namespace rex::system;
   auto e = make_object<XStaticUntypedEnumerator>(REX_KERNEL_STATE(), count ? count : 1, kFriendSize);
   const rex::X_STATUS st = e->Initialize(user, kXLiveBase, kFriendsEnumerate, 0, 0, 0, nullptr);
@@ -273,9 +299,11 @@ REX_HOOK_RAW(__imp__XMsgInProcessCall) {
   for (size_t i = start; i < friends.size() && i - start < count; ++i) WriteFriend(e->AppendItem(), friends[i]);
   if (size_out) StoreBE32(base + size_out, uint32_t(count * kFriendSize));
   if (handle_out) StoreBE32(base + handle_out, e->handle());
+  const size_t items = e->item_count();
+#endif
   if (Cfg().trace)
     REXLOG_INFO("[online] XFriendsCreateEnumerator(user {}, start {}, count {}) -> {} friends", user, start,
-                count, e->item_count());
+                count, items);
   ctx.r3.u64 = 0;
 }
 
@@ -334,6 +362,15 @@ void SetPickerInvite(uint64_t to, uint32_t id, int state) {
 }
 
 // Sends a friend an invite to this console's presence session through the server.
+template <typename Task>
+void InviteWorker(Task task) {
+#ifdef __APPLE__
+  StartWorker(std::move(task));
+#else
+  std::thread(std::move(task)).detach();
+#endif
+}
+
 void SendInvite(uint64_t to, uint32_t id = std::random_device{}()) {
   std::vector<uint8_t> info(kSessionInfoSize, 0);
   {
@@ -346,7 +383,7 @@ void SendInvite(uint64_t to, uint32_t id = std::random_device{}()) {
   body[12] = char(info.size());
   std::memcpy(body.data() + 13, info.data(), info.size());
   // Datagrams can be lost: repeat until the server answers.
-  std::thread([id, to, body = std::move(body)] {
+  InviteWorker([id, to, body = std::move(body)] {
     for (int attempt = 0; attempt < 5; ++attempt) {
       TunnelSend(7, body.data(), body.size());
       std::unique_lock lock(g_live_mutex);
@@ -361,7 +398,7 @@ void SendInvite(uint64_t to, uint32_t id = std::random_device{}()) {
     REXLOG_WARN("[online] invite to {:016X}: no answer from the server", to);
     std::lock_guard lock(g_live_mutex);
     SetPickerInvite(to, id, 4);
-  }).detach();
+  });
 }
 
 // Sends a friend a message through the server (tunnel kind 14), as the Guide's message
@@ -374,7 +411,7 @@ void SendMessageTo(uint64_t to, std::string text, uint32_t id = std::random_devi
   const uint16_t len = uint16_t(text.size());
   std::memcpy(body.data() + 12, &len, 2);
   std::memcpy(body.data() + 14, text.data(), text.size());
-  std::thread([id, to, body = std::move(body)] {
+  InviteWorker([id, to, body = std::move(body)] {
     for (int attempt = 0; attempt < 5; ++attempt) {
       TunnelSend(14, body.data(), body.size());
       std::unique_lock lock(g_live_mutex);
@@ -386,14 +423,14 @@ void SendMessageTo(uint64_t to, std::string text, uint32_t id = std::random_devi
       }
     }
     REXLOG_WARN("[online] message to {:016X}: no answer from the server", to);
-  }).detach();
+  });
 }
 
 // DWORD XamShowMessageComposeUI(user, const XUID* recipients, count, LPCWSTR text): the
 // Guide's message composer (an SDK stub). GM Connected's Invite Friends sends the chosen
 // friend "join my league" with it; the server delivers it (the friend's game shows it as a
 // GM Connected invite) and lets the friend into the league.
-REX_HOOK_RAW(__imp__XamShowMessageComposeUI) {
+NHL_SERVICE_HOOK(__imp__XamShowMessageComposeUI) {
   NHL_SDK(XamShowMessageComposeUI);
   const uint32_t count = ctx.r5.u32, xuids = ctx.r4.u32, wtext = ctx.r6.u32;
   if (Cfg().trace)
@@ -436,7 +473,11 @@ extern "C" REX_FUNC(sub_830D75F0) {
   if (count) MarkFriendGame();
   if (Cfg().trace) REXLOG_INFO("[online] XInviteSend({} players)", count);
   if (overlapped) {
+#ifdef __APPLE__
+    CompleteRequest(overlapped, 0, 0, 0);
+#else
     REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped, 0);
+#endif
     ctx.r3.u64 = 997;  // ERROR_IO_PENDING, as the wrapper returns
   } else {
     ctx.r3.u64 = 0;
@@ -489,17 +530,17 @@ void OpenInvitePicker() {
     }
     REXLOG_INFO("[online] invite friends");
     // FriendList waits for the server's answer: not on the guest's thread.
-    std::thread([] {
+    InviteWorker([] {
       std::vector<Friend> list = FriendList();
       std::stable_partition(list.begin(), list.end(), [](const Friend& f) { return f.online; });
       std::lock_guard lock(g_live_mutex);
       g_picker_friends = std::move(list);
       g_picker_loaded = true;
-    }).detach();
+    });
   }
 }
 
-REX_HOOK_RAW(__imp__XamShowFriendsUI) {
+NHL_SERVICE_HOOK(__imp__XamShowFriendsUI) {
   NHL_SDK(XamShowFriendsUI);
   CallSdk();  // a stub: nothing shows
   if (!Cfg().enabled || !Tunneled()) return;
@@ -524,6 +565,14 @@ bool PendingInvite(std::string* from, std::string* what, bool* league) {
   return true;
 }
 
+static void NotifyInviteAccepted() {
+#ifdef __APPLE__
+  REX_RUNTIME()->GetNotificationBroadcaster().BroadcastNotification(kNotifyInviteAccepted, 0);
+#else
+  REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
+#endif
+}
+
 void AnswerInvite(bool accept) {
   std::optional<Invite> chosen;
   {
@@ -536,7 +585,7 @@ void AnswerInvite(bool accept) {
   REXLOG_INFO("[online] invite from {} {}", chosen->name, accept ? "accepted" : "declined");
   if (accept && !chosen->league) {  // a league invite has no game to join
     MarkFriendGame();
-    REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
+    NotifyInviteAccepted();
   }
 }
 
@@ -557,7 +606,7 @@ void AcceptGameInvite(uint32_t game_id) {
     g_accepted = invite;
   }
   REXLOG_INFO("[online] joining game {:08X} from outside the game (accepted invite)", game_id);
-  REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
+  NotifyInviteAccepted();
 }
 
 bool InvitePickerOpen() { return g_picker_open.load(std::memory_order_relaxed); }
@@ -591,8 +640,12 @@ void CloseInvitePicker() { g_picker_open.store(false); }
 
 bool LeftStickInvites() {
   // Only on an online game-setup screen: not the menus, a loading screen or a match.
+#ifdef __APPLE__
+  return Cfg().enabled && Tunneled() && g_in_inviteable_game_setup.load();
+#else
   return Cfg().enabled && Tunneled() && g_in_inviteable_game_setup.load(std::memory_order_relaxed) &&
          !nhl::frame_pacing::InGameplay();
+#endif
 }
 
 bool HasInviteSession() {
@@ -625,11 +678,13 @@ void SetInGame(bool in_game) {
 // From the asset loader's thread, for every loose asset opened. Each screen and
 // background opens as it shows (loading too); a popup shows over the screen.
 void OnAssetOpen(std::string_view path) {
+#ifndef __APPLE__
   if (PathContains(path, "\\screens\\online\\gamesetup\\") && g_in_game.load() &&
       g_flash_on_setup.exchange(false))
     nhl::attention::Request("online match found");
   if (PathContains(path, "loadingscreenhub.big") && g_in_game.load())
     nhl::attention::Request("online game loading");
+#endif
   if (PathContains(path, "\\screens\\online\\gamesetup\\")) {
     g_in_inviteable_game_setup.store(true, std::memory_order_relaxed);
   } else if ((PathContains(path, "\\screens\\") && !PathContains(path, "popup")) ||
@@ -639,7 +694,9 @@ void OnAssetOpen(std::string_view path) {
   // The main menu is showing.
   if (PathContains(path, "nhlmainmenubackground.big")) {
     detail::MainMenuOpened();
+#ifndef __APPLE__
     GmcIceOpen(false);
+#endif
   }
 }
 

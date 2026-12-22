@@ -1,14 +1,12 @@
-// The live score of an online game, for the website's and launcher's game lists. The
-// in-game scoreboard is laid out with the menus' text fields (online/client/lobby/lobby_pictures.cpp
-// hooks them). The stock scorebug: six boxes 70.5 units wide in one row, left to right the away
-// team, its score, the home team, its score, the period and the clock. The Classic Broadcast
-// scorebug (documentation/game/broadcast-overlays.md) stacks them: the clock (91 wide) over the
-// period ("2ND", 84), then the away team (72) over the home team, each with its score (44) to
-// its right. While a signed-in
-// player's game shows it, the board goes to the match server (POST /api/live) every
-// few seconds; the server shows it on the game the player is in. With it goes the
-// player's own side (home / away) from the match setup, so the website and launcher can
-// list who plays on which team.
+// The live score of an online game, for the website's and launcher's game lists. It is read
+// from the game's own scorebug state, the values it hands the scorebug overlay (the hook of
+// sub_829B3D70 in online/client/lobby/lobby_pictures.cpp), not from what the overlay draws:
+// overlay packs and mods restyle that (Classic Broadcast, 0.33.12, silently broke the reader
+// of the stock overlay's text boxes). While a signed-in player's game shows it, the board
+// goes to the match server (POST /api/live) every few seconds; the server shows it on the
+// game the player is in. With it goes the player's own side (home / away) from the match
+// setup and their position from the match lineup, so the website and launcher can list who
+// plays where on which team.
 //
 // NHL_LIVE_SCORE_LOG=1 logs each new score or period (offline too).
 
@@ -28,12 +26,13 @@ bool Wanted();
 // (online/client/spectating/observer.cpp), sent with the scoreboard.
 void SetSide(int side);
 
-// Which scorebug box a text field is, by its layout's width (right edge); kNone for any other.
-enum class Kind { kNone, kStock, kTeam, kScore, kPeriod, kClock };
-Kind KindOf(float right);
+// This copy's player's position ("C", "RW", "LW", "RD", "LD", "G"; a string literal), from the
+// match lineup at a faceoff (online/client/lobby/lobby_positions.cpp). SetSide() forgets it.
+void SetPosition(const char* position);
+bool PositionKnown();
 
-// A scorebug box of `kind` drawn at screen position x, y.
-void OnBoxDrawn(Kind kind, const std::string& text, float x, float y);
+// The scorebug's state was updated: away team, its score, home team, its score, period, clock.
+void OnScorebug(const std::vector<std::string>& row);
 
 struct Board {
   std::string away, home;
@@ -42,10 +41,10 @@ struct Board {
   bool operator==(const Board&) const = default;
 };
 
-// A row of boxes, left to right, as the scoreboard (nothing when it isn't one).
+// Those texts as the scoreboard (nothing when they aren't one; the clock may be missing).
 std::optional<Board> Parse(const std::vector<std::string>& row);
 
-// The scoreboard on screen now, if one is (the live rink feed, online/client/spectating/rink_feed.cpp).
+// The scoreboard showing now, if one is (the live rink feed, online/client/spectating/rink_feed.cpp).
 std::optional<Board> Shown();
 
 }  // namespace nhl::live_score

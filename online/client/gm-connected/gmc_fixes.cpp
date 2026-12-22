@@ -207,6 +207,23 @@ extern "C" REX_FUNC(sub_83179A68) {
   __imp__sub_83179A68(ctx, base);
 }
 
+// A club without a salary cap record stays out of the salary cap table.
+//
+// sub_82B5F560(r3 = SalaryCapManager, *0x83BDC414; r4 = team) works out a club's record again after its roster changed.
+// The table has a record of 332 bytes for each NHL team. The roster clean-up sub_829A8808 asks for any club whose key is
+// below the number of NHL teams, and a club outside the NHL's system has a negative key (-1 to -24): when one of its
+// players retired at the season's end, the record was written in front of the table, over up to 8 KB of other objects.
+// One of them was the league's event list (*0x83BDCAB0), so the game crashed when the league was next loaded or left
+// (sub_82BB5D60, a call through its overwritten vtable). Offline franchises run the same code.
+REX_EXTERN(__imp__sub_82B5F560);
+extern "C" REX_FUNC(sub_82B5F560) {
+  if (ctx.r4.u32 < uint32_t(GMC32(30, 32))) return __imp__sub_82B5F560(ctx, base);
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 8)
+    REXLOG_INFO("[gmc] club {} has no salary cap record: nothing to work out (lr {:08X})", int32_t(ctx.r4.u32),
+                uint32_t(ctx.lr));
+}
+
 // gmc32_sub_831746E0: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
 REX_EXTERN(gmc32_sub_831746E0);
 void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after);  // gmc_trace.cpp
@@ -392,9 +409,61 @@ extern "C" REX_FUNC(sub_831D0FF8) {
 // currently not available": the game words them all alike; tools/content/roster_default.py adds the
 // cause). Logged with its caller, so a player's log says which request failed and why.
 REX_EXTERN(__imp__sub_8316D6B8);
+namespace {
+// Set while a request that is about to be made again runs (sub_82A30F58 below): its error is kept, not shown.
+thread_local bool g_hold_error = false;
+thread_local int32_t g_held_error = 0;
+// "You are leaving GM Connected for the game you accepted" (sub_8313C780): its OK leaves the league and joins.
+constexpr uint32_t kErrorAcceptedGame = 9;
+// When it was last shown (steady_clock ms), or long ago.
+std::atomic<int64_t> g_accepted_game_at{INT64_MIN / 2};
+int64_t SteadyMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+}  // namespace
 extern "C" REX_FUNC(sub_8316D6B8) {
+  if (g_hold_error) {
+    g_held_error = int32_t(ctx.r3.u32);
+    return;
+  }
+  if (ctx.r3.u32 == kErrorAcceptedGame) g_accepted_game_at = SteadyMs();
   REXLOG_WARN("[gmc] league service error {} shown (caller {:08X})", int32_t(ctx.r3.u32), uint32_t(ctx.lr));
   __imp__sub_8316D6B8(ctx, base);
+}
+
+// An invite accepted in one's own GM Connected lobby joins the game.
+//
+// Two GMs who both chose "Play against User team" each sat in a lobby of their own. Accepting the other's invite there
+// shows the message above, and leaves the lobby in the same frame; the lobby's own "Your opponent has left the match"
+// (PLAYER_LEFT, about this console's player) then closed the message, whose OK is what goes on. The invite waited for
+// ever behind an empty screen.
+//
+// The two senders of that alert are methods of the lobby's session listener: sub_82EA3680(r3, r4 = reason, 6 =
+// PLAYER_LEFT) and sub_82EA3A90(r3, r4, r5 = change, 1 = PLAYER_LEFT). It is dropped while the message is new.
+//
+// Ways this can go wrong, and what is done:
+// - The opponent really leaves just then: the message is up and this console is leaving too, so nothing is lost.
+// - The message is shown from the hub, with no lobby: no alert comes, and the window is over before one could be made.
+// - Any other mode: the message is GM Connected's alone, so the alert is as it was.
+REX_EXTERN(__imp__sub_82EA3680);
+REX_EXTERN(__imp__sub_82EA3A90);
+namespace {
+constexpr int64_t kLeavingForGameMs = 3000;  // the alert came 16 ms after the message
+bool DropPlayerLeft() {
+  const int64_t since = SteadyMs() - g_accepted_game_at.load();
+  if (since > kLeavingForGameMs) return false;
+  REXLOG_INFO("[gmc] own lobby left for an accepted invite: its player-left alert dropped ({} ms after)", since);
+  return true;
+}
+}  // namespace
+extern "C" REX_FUNC(sub_82EA3680) {
+  if (ctx.r4.u32 == 6 && DropPlayerLeft()) return;
+  __imp__sub_82EA3680(ctx, base);
+}
+extern "C" REX_FUNC(sub_82EA3A90) {
+  if (ctx.r5.u32 == 1 && DropPlayerLeft()) return;
+  __imp__sub_82EA3A90(ctx, base);
 }
 
 // The league service request itself: sub_83193BA0 sends one and waits for it (r3 -> 0 when a
@@ -414,6 +483,54 @@ extern "C" REX_FUNC(sub_83193BA0) {
   const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
   if (ctx.r3.u32 != 0 || ms >= 3000)
     REXLOG_WARN("[gmc] league request -> {} after {} ms (caller {:08X})", int32_t(ctx.r3.u32), ms, lr);
+}
+
+// A GM Connected game is made (sub_82A35DF0) with both teams' rosters read again from the league service
+// (sub_82A30F58(r3, r4 = team ids, r5 = the rosters), called at 0x82A365FC). The game does not look at the result:
+// after a failure it went on with the rosters this console had, which may be older than the league's. The request makes
+// three tries itself, then shows the error and leaves the service. For this one call a lost connection (error 2) now
+// gets up to two more rounds before the error is shown; none starts after kRosterRetryLimit, since the opponent waits.
+// A failed round leaves the caller's rosters as they were. In a head-to-head game that is no desync: each console sends
+// its own team's record to the other (sub_832148F0, sub_82C37508), so both play the same two teams.
+REX_EXTERN(__imp__sub_82A30F58);
+namespace {
+constexpr uint32_t kMakeGameRosters = 0x82A36600;  // the return address in sub_82A35DF0
+constexpr int kRosterRounds = 3;
+constexpr auto kRosterRetryLimit = std::chrono::seconds(20);
+constexpr int32_t kErrorConnection = 2;
+}  // namespace
+extern "C" REX_FUNC(sub_82A30F58) {
+  if (uint32_t(ctx.lr) != kMakeGameRosters) {
+    __imp__sub_82A30F58(ctx, base);
+    return;
+  }
+  const PPCRegister r3 = ctx.r3, r4 = ctx.r4, r5 = ctx.r5;
+  const auto started = std::chrono::steady_clock::now();
+  for (int round = 1;; ++round) {
+    const bool last = round == kRosterRounds;
+    ctx.r3 = r3;
+    ctx.r4 = r4;
+    ctx.r5 = r5;
+    ctx.lr = kMakeGameRosters;
+    g_held_error = 0;
+    g_hold_error = !last;
+    __imp__sub_82A30F58(ctx, base);
+    g_hold_error = false;
+    if (ctx.r3.u32 & 0xFF) return;
+    const bool again = !last && g_held_error == kErrorConnection &&
+                       std::chrono::steady_clock::now() - started < kRosterRetryLimit;
+    REXLOG_WARN("[gmc] the game's rosters were not read (round {}, error {}): {}", round, g_held_error,
+                again ? "asked again" : "the game goes on with the rosters this console has");
+    if (again) continue;
+    if (g_held_error) {  // held back above: show it now, as the request would have
+      const PPCRegister result = ctx.r3;
+      ctx.r3.s64 = g_held_error;
+      ctx.lr = kMakeGameRosters;
+      sub_8316D6B8(ctx, base);
+      ctx.r3 = result;
+    }
+    return;
+  }
 }
 
 // The two reply handlers' failure callbacks that say "not available (error: connection)" on

@@ -1,0 +1,89 @@
+--- a/src/base/clock.cpp
++++ b/src/base/clock.cpp
+@@ -10,6 +10,7 @@
+  */
+
+ #include <algorithm>
++#include <atomic>
+ #include <cstdio>
+ #include <limits>
+ #include <mutex>
+@@ -40,6 +41,7 @@
+
+ namespace {
+
++std::atomic<u64 (*)()> frame_clock{nullptr};
+ constexpr u64 kFileTimeTicksPerSecond = 10000000;
+
+ f64 g_guest_time_scalar = 1.0;
+@@ -101,6 +103,8 @@
+ }
+
+ u64 QueryGuestSystemTimeOffset() {
++  if (auto source = frame_clock.load(std::memory_order_acquire))
++    return mul_div(source(), kFileTimeTicksPerSecond, Clock::GetGuestTickFrequency());
+   if (GetClockSettings().no_scaling.Get()) {
+     const u64 host_system_time = Clock::QueryHostSystemTime();
+     std::lock_guard<std::mutex> lock(g_tick_mutex);
+@@ -153,9 +157,15 @@
+   g_guest_system_time_base = time_base;
+ }
+
+-u64 Clock::QueryGuestTickCount() {
+-  if (GetClockSettings().no_scaling.Get()) {
+-    const u64 host_tick_count = GetHostTickCount();
++// Optional deterministic clock for a title exchanging frame inputs with a peer.
++// The presentation thread must still receive vblank interrupts while waiting.
++REX_API void SetFrameClock(u64 (*source)()) {
++  frame_clock.store(source, std::memory_order_release);
++}
++
++REX_API u64 QueryRealGuestTickCount() {
++  if (GetClockSettings().no_scaling.Get()) {
++    const u64 host_tick_count = Clock::GetHostTickCount();
+     std::lock_guard<std::mutex> lock(g_tick_mutex);
+     return mul_div(host_tick_count, g_guest_tick_ratio.first, g_guest_tick_ratio.second);
+   }
+@@ -164,7 +174,14 @@
+   return g_last_guest_tick_count;
+ }
+
++u64 Clock::QueryGuestTickCount() {
++  if (auto source = frame_clock.load(std::memory_order_acquire)) return source();
++  return QueryRealGuestTickCount();
++}
++
+ u64 Clock::QueryGuestSystemTime() {
++  if (frame_clock.load(std::memory_order_acquire))
++    return GetGuestSystemTimeBase() + QueryGuestSystemTimeOffset();
+   if (GetClockSettings().no_scaling.Get()) {
+     return Clock::QueryHostSystemTime();
+   }
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -52,6 +52,8 @@
+ }
+ }  // namespace
+
++namespace rex { REX_API u64 QueryRealGuestTickCount(); }
++
+ namespace rex::gpu {
+
+ XenosGraphicsDriverBase::XenosGraphicsDriverBase() : vsync_worker_running_(false) {}
+@@ -164,13 +166,13 @@
+     u64 no_vsync_interval_ticks = std::max(static_cast<u64>(1), guest_tick_frequency / 1000);
+     const f64 nanoseconds_per_tick = 1e9 / static_cast<f64>(guest_tick_frequency);
+     constexpr std::chrono::milliseconds kLongestSleep{50};
+-    u64 last_frame_time = Clock::QueryGuestTickCount();
++    u64 last_frame_time = QueryRealGuestTickCount();
+     while (vsync_worker_running_) {
+       u64 interval_ticks = IsVSyncEnabled() ? vsync_interval_ticks : no_vsync_interval_ticks;
+       DeliverVblanks(
+-          Clock::QueryGuestTickCount(), last_frame_time, interval_ticks, kMaxVblankCatchUp,
++          QueryRealGuestTickCount(), last_frame_time, interval_ticks, kMaxVblankCatchUp,
+           [this] { MarkVblank(); }, [this] { return vsync_worker_running_.load(); });
+-      const u64 current_time = Clock::QueryGuestTickCount();
++      const u64 current_time = QueryRealGuestTickCount();
+       const u64 next_time = last_frame_time + interval_ticks;
+       const u64 remaining_ticks = next_time > current_time ? next_time - current_time : 0;
+       rex::platform::SleepFor(std::min<std::chrono::nanoseconds>(

@@ -102,11 +102,12 @@ production - passwords and tokens travel in request bodies/headers):
            ips/<name> (the
            addresses the account was seen from, Accounts.ip_report), POST restart {"minutes"} (warn the games of a server
            restart, 0 takes it back; also --announce-restart), log (what admins changed)
-    POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock", "side"?}
+    POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock", "side"?, "position"?}
            -> {}: the scoreboard of the game the player is in (online/client/match/live_score.cpp), every few
            seconds; /api/lobbies shows the newest one on a game being played as its "score".
            "side" ("home" / "away"): the player's own side; /api/lobbies groups a game's players
-           by it as its "sides"
+           by it as its "sides". "position" ("C", "RW", "LW", "RD", "LD" or "G"): what they play,
+           shown with the player there
     GET    /api/lobbies                                  -> {"rooms": [{"name", "kind", "locked", "capacity",
                                                             "host", "members": [{"username", "avatar",
                                                             "status"}]}], "games": [{"mode", "playing",
@@ -2444,7 +2445,7 @@ class Presence:
         self._slots: dict[str, dict] = {}
         # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when,
         # the player's own side "home" / "away" or None).
-        self._scores: dict[str, tuple[dict, float, str | None]] = {}
+        self._scores: dict[str, tuple[dict, float, str | None, str | None]] = {}
         self._activities: dict[str, tuple[str, float]] = {}
 
     def activity(self, username: str, b: dict) -> None:
@@ -2474,10 +2475,13 @@ class Presence:
         side = b.get("side")
         if side is not None and side not in ("home", "away"):
             raise ApiError(400, "side is home or away")
+        position = b.get("position")
+        if position is not None and position not in ("C", "RW", "LW", "RD", "LD", "G"):
+            raise ApiError(400, "position is C, RW, LW, RD, LD or G")
         now = time.time()
         with self._lock:
             self._scores = {k: v for k, v in self._scores.items() if now - v[1] <= FORFEIT_SCORE_TTL}
-            self._scores[username.lower()] = (board, now, side)
+            self._scores[username.lower()] = (board, now, side, position)
         return board
 
     def score_of(self, players) -> dict | None:
@@ -2503,6 +2507,12 @@ class Presence:
                     sides[s[2]].append(p)
         return sides if sides["away"] or sides["home"] else None
 
+    def position_of(self, player: str) -> str | None:
+        """The position this player's game last said they play."""
+        with self._lock:
+            s = self._scores.get(player.lower())
+        return s[3] if s else None
+
     def forfeit_score(self, stayer: str, quitter: str) -> tuple[int, int] | None:
         """The score a forfeit is saved with, (stayer's goals, quitter's goals), when both
         players' games sent a scoreboard lately, of the same two teams, each naming its own side
@@ -2513,7 +2523,7 @@ class Presence:
             got = [self._scores.get(n.lower()) for n in (stayer, quitter)]
         if not all(s and s[2] and now - s[1] <= FORFEIT_SCORE_TTL for s in got):
             return None
-        (sb, _, s_side), (qb, _, q_side) = got
+        (sb, _, s_side, _), (qb, _, q_side, _) = got
         if s_side == q_side or (sb["away"], sb["home"]) != (qb["away"], qb["home"]):
             return None
         goals = {side: min(sb[side + "_score"], qb[side + "_score"]) for side in ("away", "home")}
@@ -4596,7 +4606,8 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 g["rink"] = rink.live(g["id"])
             g["players"] = [person(p) for p in g["players"]]
             if "sides" in g:
-                g["sides"] = {k: [person(p) for p in v] for k, v in g["sides"].items()}
+                g["sides"] = {k: [dict(person(p), **({"position": at} if (at := presence.position_of(p)) else {}))
+                                  for p in v] for k, v in g["sides"].items()}
             for c in g["clubs"] or []:
                 c["players"] = [person(p) for p in c["players"]]
         # Being played first, longest first; then the ones being set up.
@@ -5632,7 +5643,12 @@ class MatchServer:
                 user = accounts.user_for_ticket(headers.get("X-RinkSide-Ticket") or "")
                 return accounts.xuid(user[1]) if user else None  # a renamed account's stays its first name's
 
-            self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
+            def name_of(headers):
+                user = accounts.user_for_ticket(headers.get("X-RinkSide-Ticket") or "")
+                return user[1] if user else ""
+
+            self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify,
+                                   name_of)
             # Leagues of a 30-team template start again on a 32-team one (GmConnected.restart_for_template).
             self.gmc.restart_for_template()
             if role != "api":

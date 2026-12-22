@@ -11,6 +11,8 @@ pub mod launch;
 #[cfg(windows)]
 pub mod launch_diagnosis;
 pub mod launcher_log;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod mods;
 pub mod music;
 pub mod roster_saves;
@@ -22,10 +24,9 @@ pub mod updater;
 
 use sha2::{Digest, Sha256};
 
-/// Whether NHL Legacy can be installed and played on this system. The launcher
-/// itself runs on macOS (sign-in, profile, friends), but the game doesn't yet:
-/// there's no Mac way to run it, so installs, game starts and updates are off.
-pub const GAME_RUNS_HERE: bool = !cfg!(target_os = "macos");
+/// The Metal game bundle requires Apple Silicon.
+pub const GAME_RUNS_HERE: bool = !cfg!(target_os = "macos") || cfg!(target_arch = "aarch64");
+pub const PLATFORM: &str = std::env::consts::OS;
 
 /// Lowercase hex SHA-256 of `data`.
 pub fn sha256_hex(data: &[u8]) -> String {

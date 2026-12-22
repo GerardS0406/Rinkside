@@ -117,7 +117,7 @@ pub fn start(state: &Arc<Mutex<InstallState>>, builder: PathBuf, iso: String, di
     std::thread::spawn(move || {
         let mut cmd = Command::new(&builder);
         cmd.args(["install", "--iso", &iso, "--out", &dir]);
-        if !cfg!(windows) {
+        if cfg!(target_os = "linux") {
             cmd.args(["--runner", &runner]);
         }
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());

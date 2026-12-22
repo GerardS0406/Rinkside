@@ -1,0 +1,14 @@
+diff --git a/src/gpu/xenos/metal/metal_command_processor.mm b/src/gpu/xenos/metal/metal_command_processor.mm
+--- a/src/gpu/xenos/metal/metal_command_processor.mm
++++ b/src/gpu/xenos/metal/metal_command_processor.mm
+@@ -2141,7 +2141,9 @@
+   // Small overwrites are common in replay cameras. Reuse a slice of the
+   // submission-tracked upload ring instead of asking Metal for a buffer each
+   // time. Leave room for draw constants, and never wait for ring space here.
+-  constexpr uint32_t kLargestArenaUpload = 256 * 1024;
++  // Replay uploads include 400, 528 and 816 KiB surfaces. Keep the same
++  // aggregate limit on unsubmitted data even for the larger slices.
++  constexpr uint32_t kLargestArenaUpload = 1024 * 1024;
+   MetalUploadAllocation upload{};
+   id<MTLBuffer> staging;
+   if (upload_arena_ && length <= kLargestArenaUpload &&

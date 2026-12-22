@@ -211,10 +211,30 @@ RinkSide, and the servers restart in N minutes. Game builds from before the
 notice had titles show a restart-only warning under "New update available", newer ones
 under "Server restart".
 
+## Restoring a database
+
+`nhl-backup.timer` (installed by `setup.sh`) copies `matchserver.db` and `gmconnected.db` to `/opt/nhl/backups` every day
+at 09:20 UTC (`backup_db.py`, installed as `nhl-backup-db`) and keeps the last 7 of each. The copies are on the same
+disk: fetch them to another machine as well. `systemctl start nhl-backup` makes one now, for example before a deploy;
+`journalctl -u nhl-backup` shows the result (the unit fails when a copy could not be made or is damaged). On a server set
+up before 2026-12-21, install it without `setup.sh`: copy the script and the two units it writes, then
+`systemctl enable --now nhl-backup.timer`.
+
+GM Connected's leagues from a copy (every league goes back to that day):
+
+```
+systemctl stop nhl-match
+cd /opt/nhl/match
+mkdir -p before && mv gmconnected.db* before/          # with its -wal and -shm files
+gunzip -c /opt/nhl/backups/gmconnected-<date>.db.gz > gmconnected.db
+chown nhl:nhl gmconnected.db && chmod 600 gmconnected.db
+systemctl start nhl-match
+```
+
 ## Updating the match server alone
 
 `setup.sh` restarts the match server (`nhl-match`), not Blaze or the game tunnel. When only
-the match server (or its website) changed, copy `online/matchserver/matchserver.py` and
+the match server (or its website) changed, copy the changed `online/matchserver/*.py` files (without tests and rigs) and
 `online/matchserver/web/` to `/opt/nhl/match/` and `systemctl restart nhl-match`; matches
 go on (the game tunnel is `nhl-tunnel`). Pages in `web/` alone need no restart at all.
 

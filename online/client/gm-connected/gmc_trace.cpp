@@ -147,18 +147,21 @@ extern "C" REX_FUNC(sub_83111F18) {
 // The advance's "all went well" flag (byte 0x83C18DF0): set by sub_831599A8, cleared by
 // sub_831596C8 / sub_8316EA08 (any failure); and its last steps, the GM data (sub_83134520) and
 // the states (sub_83114688).
-#define GMC_TRACE_CALL(fn, what)                                                                  \
-  REX_EXTERN(__imp__##fn);                                                                        \
+#define GMC_TRACE_ORIGINAL(fn, original, what)                                                    \
+  REX_EXTERN(original);                                                                           \
   extern "C" REX_FUNC(fn) {                                                                       \
     const uint32_t lr = uint32_t(ctx.lr);                                                         \
     const std::string chain = Tracing() ? nhl::dev::GuestCallers(8) : std::string();              \
-    __imp__##fn(ctx, base);                                                                       \
+    original(ctx, base);                                                                          \
     if (Tracing())                                                                                \
       REXLOG_INFO("[gmc] " what " -> {} (lr {:08X}) {}", int32_t(ctx.r3.u32), lr, chain);         \
   }
+#define GMC_TRACE_CALL(fn, what) GMC_TRACE_ORIGINAL(fn, __imp__##fn, what)
+// The same for a function with a 32-team change (tools/codegen/gmc32_gen.py): it calls the changed copy, gmc32_<fn>.
+#define GMC_TRACE_CALL32(fn, what) GMC_TRACE_ORIGINAL(fn, gmc32_##fn, what)
 GMC_TRACE_CALL(sub_831599A8, "advance flag set")
 GMC_TRACE_CALL(sub_831596C8, "advance flag cleared (1)")
-GMC_TRACE_CALL(sub_8316EA08, "advance flag cleared (2)")
+GMC_TRACE_CALL32(sub_8316EA08, "advance flag cleared (2)")
 GMC_TRACE_CALL(sub_83134520, "advance GM data")
 GMC_TRACE_CALL(sub_83114688, "advance states")
 
@@ -193,16 +196,8 @@ GMC_TRACE_CALL(sub_8316F048, "advance step 8316F048")
 GMC_TRACE_CALL(sub_83174458, "advance step 83174458")
 GMC_TRACE_CALL(sub_83171070, "advance step 83171070")
 GMC_TRACE_CALL(sub_83174250, "advance step 83174250")
-GMC_TRACE_CALL(sub_83171778, "advance step 83171778 (RFA offers)")
-// gmc32_sub_831726F8: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
-REX_EXTERN(gmc32_sub_831726F8);
-extern "C" REX_FUNC(sub_831726F8) {
-  const uint32_t lr = uint32_t(ctx.lr);
-  const std::string chain = Tracing() ? nhl::dev::GuestCallers(8) : std::string();
-  gmc32_sub_831726F8(ctx, base);
-  if (Tracing())
-    REXLOG_INFO("[gmc] advance step 831726F8 -> {} (lr {:08X}) {}", int32_t(ctx.r3.u32), lr, chain);
-}
+GMC_TRACE_CALL32(sub_83171778, "advance step 83171778 (RFA offers)")
+GMC_TRACE_CALL32(sub_831726F8, "advance step 831726F8")
 GMC_TRACE_CALL(sub_82A17038, "advance step 82A17038")
 GMC_TRACE_CALL(sub_83159710, "advance step 83159710")
 GMC_TRACE_CALL(sub_8316F7B0, "advance step 8316F7B0")
@@ -213,7 +208,7 @@ GMC_TRACE_CALL(sub_8316CF68, "cleanup 8316CF68")
 GMC_TRACE_CALL(sub_8315BC78, "cleanup 8315BC78")
 GMC_TRACE_CALL(sub_8315BE28, "cleanup 8315BE28")
 GMC_TRACE_CALL(sub_82AFD518, "cleanup 82AFD518")
-GMC_TRACE_CALL(sub_83159B20, "cleanup 83159B20")
+GMC_TRACE_CALL32(sub_83159B20, "cleanup 83159B20")
 GMC_TRACE_CALL(sub_83172068, "cleanup 83172068")
 GMC_TRACE_CALL(sub_8316F958, "cleanup team check A")
 GMC_TRACE_CALL(sub_82975100, "cleanup gate 82975100")

@@ -59,6 +59,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/match/live_score.h"
 #include "online/client/social/chat.h"
 #include "shared/input/ps_buttons.h"
 #include "shared/media/vp6_bridge.h"
@@ -253,10 +254,23 @@ int64_t BoardTime() {
       std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// Mac uses the stock Xbox prompts and does not have the VP6 broadcast overlay.
+bool SonyPrompts() {
+#ifdef __APPLE__
+  return false;
+#else
+  return nhl::ps_buttons::PlayStationPad();
+#endif
+}
+
 void RoomTrace(std::string_view line) {
+#ifdef __APPLE__
+  if (line == "?wipe") { g_reply = 0; return; }
+#else
   if (line.starts_with("recap ")) { BroadcastRecap(line.substr(6)); return; }
   if (line == "?wipe") { g_reply = BroadcastWipeActive(); return; }
-  if (line == "?sony") { g_reply = nhl::ps_buttons::PlayStationPad(); return; }
+#endif
+  if (line == "?sony") { g_reply = SonyPrompts(); return; }
   if (line.starts_with("board ")) {
     line.remove_prefix(6);
     int count = 0;
@@ -272,7 +286,7 @@ void RoomTrace(std::string_view line) {
     std::string label;
     if (OnlineTeamPlay() && LobbySessionClubRules() == 1 && NativeFormatPlayers()) {
       label = ThreeOnThree() ? "3v3" : "5v5";
-      if (FormatHost()) label += nhl::ps_buttons::PlayStationPad()
+      if (FormatHost()) label += SonyPrompts()
           ? "     CREATE / SHARE / F6    LOBBY SETUP" : "     VIEW / F6    LOBBY SETUP";
     }
     g_text = std::move(label);
@@ -573,6 +587,29 @@ void LogLineup(uint8_t *base, const char *why) {
     }
 }
 
+// This copy's player's position, for the live score. The lineup entry is not it with Club Rules on
+// (humans keep their join order there), so it is the first-line place of the player they are held
+// to; nobody is held in Versus, HUT or Ranked. Held players can move between lines later in Team
+// Play, so the first faceoff's answer stays for the match.
+void NotePosition(uint8_t *base) {
+  if (nhl::live_score::PositionKnown()) return;
+  const uint32_t gd = REX_LOAD_U32(kGameData), teams = REX_LOAD_U32(0x83C1D610);
+  if (!gd) return;
+  for (uint32_t team = 0; team < 2; ++team)
+    if (const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team))
+      for (uint32_t e = 0; e < kEntries; ++e) {
+        if (REX_LOAD_U32(lineup + e * kEntry) != 0) continue;  // 0: the local player
+        const int32_t held = int32_t(REX_LOAD_U32(lineup + e * kEntry + kHeld));
+        if (held < 0) return;
+        std::array<int32_t, kEntries> line;
+        for (uint32_t p = 0; p < kEntries; ++p)
+          line[p] = teams ? int8_t(REX_LOAD_U8(teams + team * kTeamBytes + kLineOne[p])) : -1;
+        for (uint32_t p = 0; p < kEntries; ++p)
+          if (PositionPlayer(line, p) == held) return nhl::live_score::SetPosition(kPositions[p]);
+        return;
+      }
+}
+
 // Logs both lineups when a human's entry, owner or held player changed since the last call (the
 // EASHL lobby exchange and CreatedPlayer apply, online/client/spectating/observer_alias.cpp, call it around the
 // game's own code): which native step holds whom.
@@ -666,7 +703,7 @@ extern "C" REX_FUNC(sub_83403378) {
   const uint32_t seed = ctx.r3.u32, lr = uint32_t(ctx.lr);
   __imp__sub_83403378(ctx, base);
   REXLOG_INFO("[cpu-fill] game seed {} (Blaze game {}, local slot {}, from {:08X})", seed, nhl::chat::GameId(),
-              REX_LOAD_U8(kLocalSlotByte), lr);
+              uint32_t(REX_LOAD_U8(kLocalSlotByte)), lr);
   static const char* skew = std::getenv("NHL_TEST_CPU_FILL_SKEW");
   if (skew && *skew && lr == 0x83217638 && std::atoi(skew) == int(REX_LOAD_U8(kLocalSlotByte))) {
     PPCContext c = ctx;

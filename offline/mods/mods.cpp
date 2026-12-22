@@ -1,7 +1,9 @@
 // Player mods: see offline/mods/mods.h and documentation/game/mods.md.
 #include "offline/mods/mods.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -420,11 +422,12 @@ std::string StampKey() {
   const auto laid = g_game / "_mods" / "modfiles.txt";
   if (const auto size = std::filesystem::file_size(laid, ec); !ec)
     key += "modfiles " + std::to_string(size) + " " +
-           std::to_string(std::filesystem::last_write_time(laid, ec).time_since_epoch().count());
+           std::to_string(int64_t(std::filesystem::last_write_time(laid, ec).time_since_epoch().count()));
   return key;
 }
 
 void ApplyDataPatches(uint8_t* base) {
+#ifdef _WIN32
   for (const auto& w : g_data) {
     uint8_t* at = base + w.address;
     MEMORY_BASIC_INFORMATION mbi{};
@@ -448,6 +451,9 @@ void ApplyDataPatches(uint8_t* base) {
     VirtualProtect(at, w.bytes.size(), old, &old);
     REXLOG_INFO("[mods] {}: wrote {} byte(s) at {:08X}", w.from, w.bytes.size(), w.address);
   }
+#else
+  if (!g_data.empty()) REXLOG_WARN("[mods] Guest memory patches are unsupported on this platform");
+#endif
 }
 
 bool RosterHasOwnColours(uint32_t team) {

@@ -10,18 +10,28 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
 #include <system_error>
 
+#ifndef __APPLE__
 #include <rex/filesystem.h>  // rex::filesystem::GetExecutableFolder
+#endif
 
 namespace nhl {
 
 inline std::filesystem::path SettingsPath() {
+#ifdef __APPLE__
+  // The Mac wrapper keeps graphics preferences outside individual online saves.
+  if (const char* root = std::getenv("RINKSIDE_SETTINGS_ROOT"); root && *root)
+    return std::filesystem::path(root) / "nhl_enhancements.ini";
+  return std::filesystem::current_path() / "nhl_enhancements.ini";
+#else
   return rex::filesystem::GetExecutableFolder() / "nhl_enhancements.ini";
+#endif
 }
 
 // Read the whole ini into an ordered key->value map (last value wins on dupes).
@@ -173,6 +183,10 @@ inline void SaveCrowdMode(int v) { SaveSetting("crowd", std::to_string(v)); }
 // Performance mode hidden items, bits of nhl::perf::kHide*. Live.
 inline uint32_t LoadPerfHide(uint32_t fallback) { return uint32_t(LoadInt("perf_hide", int(fallback), 0, 0xFFFF)); }
 inline void SavePerfHide(uint32_t v) { SaveSetting("perf_hide", std::to_string(v)); }
+// Two referees and two linesmen (nhl::perf::kHideExtraOfficials). Off unless chosen. Its own key, not a
+// perf_hide bit: v0.33.15 had it on by default, so a clear bit there does not mean the player chose it.
+inline bool LoadFourOfficials() { return LoadBool("four_officials", false); }
+inline void SaveFourOfficials(bool v) { SaveSetting("four_officials", v ? "1" : "0"); }
 
 // Shadow softness: extra depth-domain blur passes on guest depth/shadow maps
 // (SDK `shadow_softness` cvar), 0..4. 0 = off. Hot-reloadable; persisted.

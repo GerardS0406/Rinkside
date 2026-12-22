@@ -31,6 +31,15 @@
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
 
+#ifdef __APPLE__
+REX_EXTERN(__imp__sub_83462E58);
+REX_EXTERN(__imp__sub_834677A0);
+REX_EXTERN(__imp__sub_83467988);
+REX_EXTERN(__imp__sub_83454748);
+REX_EXTERN(__imp__sub_834C6C90);
+REX_EXTERN(__imp__sub_83462FE0);
+#endif
+
 namespace {
 
 constexpr uint32_t kStoppage = 0x83C87508 + 0xC9;  // AD byte: play stopped
@@ -189,7 +198,9 @@ extern "C" REX_FUNC(sub_834C6C90) {
 // vfn 0x1E8: the requested (profile) camera id. sub_834C6C90 only tests it against 5/0xB.
 extern "C" REX_FUNC(sub_83462FE0) {
   __imp__sub_83462FE0(ctx, base);
+#ifndef __APPLE__
   nhl::observer::NoteCamera(ctx.r3.u32, g_gate);
+#endif
   if (t_pre_faceoff && (ctx.r3.u32 == 5 || ctx.r3.u32 == 0xB)) ctx.r3.u64 = 1;
   // The observer's camera (online/client/spectating/observer_camera.cpp) keeps +0x1BC out of {5, 0xB}; this
   // covers a profile's broadcast id until its first frame rewrites the field.

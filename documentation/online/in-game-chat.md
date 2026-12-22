@@ -15,7 +15,15 @@ and the GAME tab moves to the match server's post-game room for that Blaze game
 closes, and its lines are dropped, when the player reaches the main menu or a
 mode's menus, searches again, loads a new match, or after 15 min.
 
-Enter (in the menus also T) opens a box in the lower-left corner, Enter sends,
+On Apple Silicon, [the in-game overlay](../../shared/app/macos/social.mm)
+attaches to the SDL window above the Metal view. It shares chat rooms,
+filters, Blaze messaging and the invitation queue with Windows. The
+background Swift helper keeps the bearer token and handles Global and
+post-game chat over an anonymous socket pair. It listens on no network
+port. See [Mac controls](../../launcher/macos/README.md#in-game-friends-and-chat)
+for keyboard, controller and invitation shortcuts.
+
+On Windows, Enter (in the menus also T) opens a box in the lower-left corner, Enter sends,
 Esc closes; the game ignores the controller while it's open. In an online game
 the box has GAME and GLOBAL tabs: GAME is selected when the session starts, Tab
 or a click switches, and the other tab counts lines that came meanwhile. Lines

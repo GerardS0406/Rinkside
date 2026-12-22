@@ -298,10 +298,34 @@ extern "C" REX_FUNC(sub_835443F8) {
   s.valid = true;
 }
 
+// Every online match, not only the traced team ones: a digest of the team data it is played with, in the log at its
+// second sync record. Two players' logs of one game show by it whether both consoles had the same two teams. The words
+// that differ between copies of a match in step are left out (tools/analysis/desync_compare.py TEAM_PER_COPY).
+static void LogMatchTeams(uint8_t* base) {
+  static uint64_t last_game = 0;
+  static uint32_t seen = 0;
+  const uint64_t game = nhl::chat::GameId();
+  if (!game) return;
+  if (game != last_game) last_game = game, seen = 0;
+  if (seen >= 2 || ++seen < 2) return;
+  const uint32_t teams = REX_LOAD_U32(kTeamData);
+  if (!GuestAddress(teams) || !GuestAddress(teams + 2 * kTeamBytes)) return;
+  uint64_t hash[2] = {};
+  for (uint32_t t = 0; t < 2; ++t) {
+    std::vector<uint8_t> data(kTeamBytes);
+    std::memcpy(data.data(), REX_RAW_ADDR(teams + t * kTeamBytes), kTeamBytes);
+    for (const size_t per_copy : {72, 1228, 38032, 38508}) std::memset(data.data() + per_copy, 0, 4);
+    hash[t] = Fnv(data.data(), data.size());
+  }
+  REXLOG_INFO("[match-teams] game id {} slot {} team data {:016x} {:016x}", game, REX_LOAD_U8(kLocalSlot), hash[0],
+              hash[1]);
+}
+
 // sub_8320EDB0(queue, record): a new sync record {u8 tag, u8 flag, 2 unused, u32 state, u32
 // game time} (big-endian, sub_83210970's stack). Keeps the snapshot of that state with it.
 extern "C" REX_FUNC(sub_8320EDB0) {
   const uint32_t record = ctx.r4.u32;
+  LogMatchTeams(base);
   if (GuestAddress(record)) nhl::observer::NoteOwnSync(base, record);  // the observer's self-check
   if (GuestAddress(record) && nhl::online::TeamPlayGame()) {
     const uint8_t tag = REX_LOAD_U8(record);

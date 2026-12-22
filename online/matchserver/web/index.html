@@ -240,6 +240,8 @@
   .rink .red { stroke: var(--red); } .rink .blue { stroke: var(--blue); }
   .rink .p0 { fill: var(--blue); } .rink .p1 { fill: var(--red); } .rink .puck { fill: var(--ink); }
   .room { display: flex; flex-direction: column; min-height: 168px; }
+  #games { align-items: start; }
+  #games .room { min-height: 0; }
   .room-head { display: flex; align-items: baseline; gap: 12px; }
   .room-head h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .room-count { font-size: 15px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -251,6 +253,13 @@
   .room .people { margin-top: 18px; gap: 10px 18px; }
   .room .people a { flex-direction: row; padding: 0; background: none; box-shadow: none; font-size: 15px; }
   .room .people a:hover { box-shadow: none; text-decoration: underline; text-underline-offset: .2em; }
+  .room .scoreboard .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 215px), 1fr)); margin-top: 6px; }
+  .scoreboard.teams:last-child { padding-bottom: 0; border-bottom: 0; }
+  .scoreboard.teams .people + .b-row, .scoreboard.teams .b-row + .b-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
+  .people li:has(.pos) { display: inline-flex; align-items: center; gap: 8px; }
+  .people .pos { box-sizing: border-box; width: 32px; padding: 4px 0; border-radius: 6px; background: var(--rule); font-size: 11px; font-weight: 800; line-height: 1; letter-spacing: .03em; text-align: center; color: var(--ink-2); }
+  .room .rest { margin: 16px 0 0; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+  .room .rest + .people { margin-top: 8px; }
   .room .people small { font-size: 12px; font-weight: 600; color: var(--ink-3); margin-left: 2px; }
   .room .people .busy { color: var(--good); }
   .room-empty { margin-top: auto; padding-top: 18px; font-size: 14px; color: var(--ink-3); }
@@ -997,8 +1006,8 @@
   const ROOM_KINDS = { versus: ["Versus", "var(--blue)"], team_play: ["Team Play", "var(--good)"], player: ["Player room", "var(--ink-2)"] };
   const GAME_MODES = { Ranked: "var(--red)", Versus: "var(--blue)", "Team Play": "var(--good)", "EASHL Drop-In": "var(--rank-3)",
     "EASHL Club": "var(--rank-3)", HUT: "var(--rank-4)" };
-  const chips = (list) => `<ul class="people">${list.map((p) =>
-    `<li><a href="#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></li>`).join("")}</ul>`;
+  const chips = (list, tag) => `<ul class="people">${list.map((p) =>
+    `<li>${tag ? tag(p) : ""}<a href="#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></li>`).join("")}</ul>`;
   // The game's own team abbreviations, as its scoreboard shows them, to their cities.
   const NHL_TEAMS = { ANA: "Anaheim", ARI: "Arizona", PHX: "Phoenix", BOS: "Boston", BUF: "Buffalo", CGY: "Calgary",
     CAR: "Carolina", CHI: "Chicago", COL: "Colorado", CBJ: "Columbus", DAL: "Dallas", DET: "Detroit", EDM: "Edmonton",
@@ -1008,22 +1017,40 @@
     TOR: "Toronto", UTA: "Utah", VAN: "Vancouver", VGK: "Vegas", WSH: "Washington", WPG: "Winnipeg" };
   const SIDES = ["away", "home"];
   const QUALITY = { good: ["Good", "var(--good)"], fair: ["Fair", "var(--rank-4)"], poor: ["Poor", "var(--bad)"] };
+  // Each player under their own team, in line order, with the position they play (a game that is
+  // too old to say its side leaves its player in "rest").
+  const LINE = ["LW", "C", "RW", "LD", "RD", "G"];
+  function teamsOf(g) {
+    if (!g.sides) return null;
+    const rank = (p) => { const i = LINE.indexOf(p.position); return i < 0 ? LINE.length : i; };
+    const [away, home] = ["away", "home"].map((s) => (g.sides[s] || []).slice().sort((a, b) => rank(a) - rank(b)));
+    const placed = new Set([...away, ...home].map((p) => p.username));
+    // One against one: the other player has the other team.
+    if (["Versus", "Ranked", "HUT"].includes(g.mode) && placed.size === 1 && (g.players || []).length === 2) {
+      const other = g.players.find((p) => !placed.has(p.username));
+      if (other) { (away.length ? home : away).push(other); placed.add(other.username); }
+    }
+    // An EASHL club game: the club all of a side's players are in.
+    const club = (list) => (g.clubs || []).filter((c) => c.name && list.length && list.every((p) => c.players.some((q) => q.username === p.username))).map((c) => c.name)[0];
+    return { away, home, rest: (g.players || []).filter((p) => !placed.has(p.username)), awayClub: club(away), homeClub: club(home) };
+  }
+  const posTag = (p) => LINE.includes(p.position) ? `<b class="pos">${p.position}</b>` : "";
   function gameCard(g) {
     const open = g.capacity > g.players.length && !g.playing ? g.capacity - g.players.length : 0;
     const sc = g.playing ? g.score : null;
-    // Live: the period and clock from the scoreboard; else how long it's been on.
     // The period and clock from the scoreboard; without one, how long ago it started (real time).
-    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ")
+    const when = sc ? [sc.period, sc.clock && `${sc.clock}${sc.clock.includes(".") ? " s" : ""} left`].filter(Boolean).map(esc).join(" &middot; ")
       : g.minutes ? `Started ${num(g.minutes)} min ago` : "Started just now";
     const state = g.playing ? `<span class="live"><span class="dot" aria-hidden="true"></span>${when || "Playing"}</span>`
       : open && g.mode.startsWith("EASHL Drop") ? `<span class="live">${num(open)} ${open === 1 ? "spot" : "spots"} open</span>`
       : "Setting up";
-    // The scoreboard: away on top, home below, the side that leads in full ink.
-    const board = sc ? `<div class="scoreboard" role="group" aria-label="Score">${[["away", sc.away, sc.away_score, sc.home_score],
+    // The scoreboard: away on top, home below, the side that leads in full ink, each with its players.
+    const teams = sc ? teamsOf(g) : null;
+    const board = sc ? `<div class="scoreboard${teams ? " teams" : ""}" role="group" aria-label="Score">${[["away", sc.away, sc.away_score, sc.home_score],
       ["home", sc.home, sc.home_score, sc.away_score]].map(([side, abbr, goals, other]) =>
         `<div class="b-row${goals < other ? " trail" : ""}"><span class="abbr">${esc(abbr)}</span>
-          <span class="team">${esc(NHL_TEAMS[abbr] || (side === "away" ? "Away" : "Home"))}</span>
-          <span class="goals">${num(goals)}</span></div>`).join("")}</div>` : "";
+          <span class="team">${esc(teams && teams[side + "Club"] || NHL_TEAMS[abbr] || (side === "away" ? "Away" : "Home"))}</span>
+          <span class="goals">${num(goals)}</span></div>${teams && teams[side].length ? chips(teams[side], posTag) : ""}`).join("")}</div>` : "";
     // Optional live extras from newer servers; an older one sends neither and nothing shows.
     const abbrOf = (team) => esc(sc && sc[team] || (team === "away" ? "Away" : "Home"));
     const goals = sc && Array.isArray(g.events) ? g.events.filter((e) => e && e.type === "goal" && SIDES.includes(e.team)
@@ -1042,7 +1069,9 @@
     let who;
     const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
       : g.players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [g.players[0]]], [null, [g.players[1]]]] : null;
-    if (sides) {
+    if (teams) {
+      who = teams.rest.length ? `<p class="rest">Team not known yet</p>${chips(teams.rest)}` : "";
+    } else if (sides) {
       who = `<div class="versus">${sides.map(([name, list], i) =>
         `<div class="side ${i ? "right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${chips(list)}</div>`).join('<span class="vs">VS</span>')}</div>`;
     } else {

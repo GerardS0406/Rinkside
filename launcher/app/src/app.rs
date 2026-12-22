@@ -47,11 +47,20 @@ const PAD_BUTTONS: [&str; 16] = [
     "DPAD_RIGHT",
 ];
 
+#[cfg(target_os = "macos")]
+use rinkside_core::macos::{Graphics, EFFECTS, FPS_CAPS, WINDOW_SIZES};
+#[cfg(target_os = "macos")]
+const EFFECT_NAMES: [&str; 4] = ["System fit (fast)", "Bilinear", "MetalFX Spatial", "1:1 (borders)"];
+
 // Frame rate (shared/performance/frame_pacing.cpp): 0 = the game's own 30/60, -1 = uncapped.
+#[cfg(not(target_os = "macos"))]
 const FPS_CAPS: [i32; 7] = [0, 60, 120, 144, 165, 240, -1];
+#[cfg(not(target_os = "macos"))]
 const WINDOW_SIZES: [(i32, i32); 5] = [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3840, 2160)];
 // Upscaling (ffx_effect, shared/app/nhllegacy_app.h).
+#[cfg(not(target_os = "macos"))]
 const EFFECTS: [&str; 3] = ["bilinear", "fsr", "cas"];
+#[cfg(not(target_os = "macos"))]
 const EFFECT_NAMES: [&str; 3] = ["Off (plain scaling)", "AMD FSR 1 (sharper upscale)", "AMD CAS (sharpen only)"];
 
 struct LaunchPrep {
@@ -272,7 +281,9 @@ pub type Shared = Arc<Mutex<App>>;
 impl App {
     pub fn new(cfg: Config, exe_dir: PathBuf) -> Self {
         let runners = runner::detect_all(&cfg.proton_dir);
-        let install_to = if cfg.install_dir.is_empty() {
+        let install_to = if cfg!(target_os = "macos") {
+            paths::config_dir().join("NHL Legacy").to_string_lossy().into_owned()
+        } else if cfg.install_dir.is_empty() {
             exe_dir.join("NHL Legacy").to_string_lossy().into_owned()
         } else {
             cfg.install_dir.clone()
@@ -292,12 +303,14 @@ impl App {
             packaged: updater::packaged_release(&exe_dir),
             auto_update: cfg.auto_update,
             game_supported: game_runs_here(),
-            show_runner: !cfg!(windows) && game_runs_here(),
+            apple_silicon: cfg!(target_os = "macos"),
+            bundle_updates: cfg!(rinkside_sparkle),
+            show_runner: cfg!(target_os = "linux") && game_runs_here(),
             proton_dir: cfg.proton_dir.clone(),
             iso_path: cfg.last_iso.clone(),
             install_to,
             window_sizes: WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect(),
-            upscale_names: App::upscale_names("bilinear"),
+            upscale_names: App::upscale_names(EFFECTS[0]),
             has_password: true,
             ..View::default()
         };
@@ -662,8 +675,14 @@ impl App {
 
     // ------------------------------------------------------------ updates --
 
+    #[cfg(rinkside_sparkle)]
+    pub fn can_replace_bundle(&mut self) -> bool {
+        !self.game_running() && !self.busy_with_game_files()
+            && self.install.try_lock().is_ok_and(|install| !install.running)
+    }
+
     pub fn start_update(&mut self) {
-        // No Mac releases yet: the update channels carry Windows and Linux files.
+        // A Mac bundle must stay intact. Never run the loose-file updater on it.
         if !rinkside_core::GAME_RUNS_HERE || !updater::packaged_release(&self.exe_dir) || self.update.busy() || self.game_running() {
             return;
         }
@@ -673,13 +692,22 @@ impl App {
             return;
         }
         self.update_progress.store(0, Ordering::Relaxed);
-        let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
-        let app_dir = self.exe_dir.clone();
-        let install = (!self.cfg.install_dir.is_empty()).then(|| self.install_path());
-        let progress = Arc::clone(&self.update_progress);
-        self.update.run(move || {
-            updater::run_update(&server, &app_dir, install.as_deref(), paths::config_dir().join("hashes.json"), &progress, &token)
-        });
+        #[cfg(target_os = "macos")]
+        {
+            let server = self.cfg.server.clone();
+            let app_dir = self.exe_dir.clone();
+            self.update.run(move || updater::check_mac_release(&server, &app_dir));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
+            let app_dir = self.exe_dir.clone();
+            let install = (!self.cfg.install_dir.is_empty()).then(|| self.install_path());
+            let progress = Arc::clone(&self.update_progress);
+            self.update.run(move || {
+                updater::run_update(&server, &app_dir, install.as_deref(), paths::config_dir().join("hashes.json"), &progress, &token)
+            });
+        }
     }
 
     fn finish_update(&mut self) {
@@ -691,6 +719,20 @@ impl App {
                 self.toast(note);
             }
             Ok(u) => {
+                if cfg!(target_os = "macos") {
+                    self.update_note = if u.version == updater::release_version(&self.exe_dir) {
+                        format!("Mac build matches RinkSide {}", u.version)
+                    } else {
+                        let notice = if cfg!(rinkside_sparkle) {
+                            format!("The server lists RinkSide {}. Check for a compatible Mac update.", u.version)
+                        } else {
+                            format!("RinkSide {} is available. A new Mac build is required.", u.version)
+                        };
+                        self.toast(notice.clone());
+                        notice
+                    };
+                    return;
+                }
                 self.update_note = if u.changed > 0 { format!("Updated to {}", u.version) } else { "Up to date".into() };
                 if u.changed > 0 {
                     let note = self.update_note.clone();
@@ -706,7 +748,7 @@ impl App {
     // ---------------------------------------------------- rosters and art --
 
     pub fn start_art_sync(&mut self) {
-        if self.cfg.install_dir.is_empty() || !self.cfg.wants_art() || self.art.busy() {
+        if (cfg!(target_os = "macos") && !self.cfg.installed()) || self.cfg.install_dir.is_empty() || !self.cfg.wants_art() || self.art.busy() {
             return;
         }
         let (server, install, options) = (self.cfg.server.clone(), self.install_path(), self.cfg.art_options());
@@ -730,7 +772,7 @@ impl App {
     /// The rosters are the server's (online, everyone needs the same ones),
     /// unless the player picked the game's own for offline play.
     pub fn sync_rosters_now(&mut self) {
-        if self.cfg.install_dir.is_empty() || self.cfg.classic_rosters || self.roster.busy() {
+        if (cfg!(target_os = "macos") && !self.cfg.installed()) || self.cfg.install_dir.is_empty() || self.cfg.classic_rosters || self.roster.busy() {
             return;
         }
         let (server, install) = (self.cfg.server.clone(), self.install_path());
@@ -1360,6 +1402,10 @@ impl App {
 
     /// Moves the game into the folder the player picked (mover::target_for).
     fn start_move(&mut self, chosen: &Path) {
+        if cfg!(target_os = "macos") {
+            self.toast("Select an existing installation in Install instead.");
+            return;
+        }
         if self.cfg.install_dir.is_empty() || self.game_running() || self.busy_with_game_files() {
             return;
         }
@@ -1376,6 +1422,10 @@ impl App {
     fn start_install(&mut self, iso: String, dir: String) {
         if !game_runs_here() {
             self.toast("Installing NHL Legacy on a Mac is coming soon");
+            return;
+        }
+        if cfg!(target_os = "macos") && (self.game_running() || self.busy_with_game_files()) {
+            self.toast("Close the game and wait for downloads to finish before installing");
             return;
         }
         if self.update.busy() {
@@ -1397,18 +1447,19 @@ impl App {
             return;
         }
         let install_to = self.view.install_to.clone();
-        let game = Path::new(&install_to).join(paths::GAME_EXE);
-        if code == 0 && game.is_file() {
+        if code == 0 && paths::complete_install(Path::new(&install_to)) {
             self.cfg.install_dir = install_to;
             self.cfg.last_iso = self.view.iso_path.clone();
             self.cfg.save();
-            self.toast("Installed - getting the latest rosters, logos and jerseys");
+            self.toast("Installed. Checking for the latest rosters…");
             self.view.page = "Play".into();
             self.sync_rosters_now();
             self.start_art_sync();
         } else {
             self.install_failure = if !error.is_empty() {
                 error
+            } else if code == 0 && cfg!(target_os = "macos") {
+                "The installation is incomplete. Choose a new empty folder and try again.".into()
             } else if code == 0 {
                 format!("the install finished but {} isn't in that folder", paths::GAME_EXE)
             } else {
@@ -1425,7 +1476,7 @@ impl App {
     /// the game starts either way.
     fn start_game(&mut self, online: bool) {
         if !game_runs_here() {
-            self.toast("NHL Legacy can't run on a Mac yet. Mac support is coming soon.");
+            self.toast("This Mac game requires Apple Silicon.");
             return;
         }
         if let Some(feature) = missing_cpu_feature() {
@@ -1469,7 +1520,7 @@ impl App {
             env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
             // The game shows when a newer release is out (online is only for the newest).
             env.insert("NHL_RINKSIDE_VERSION".into(), updater::release_version(&self.exe_dir));
-            env.insert("NHL_RINKSIDE_PLATFORM".into(), (if cfg!(windows) { "windows" } else { "linux" }).into());
+            env.insert("NHL_RINKSIDE_PLATFORM".into(), (rinkside_core::PLATFORM).into());
         }
         self.launch_env = env;
         self.launch_online = online;
@@ -1477,7 +1528,7 @@ impl App {
         let (art, options) = (self.cfg.wants_art(), self.cfg.art_options());
         // Online is only for the newest release (everyone in a game runs the same build).
         let version = updater::release_version(&self.exe_dir);
-        let platform = if cfg!(windows) { "windows" } else { "linux" };
+        let platform = rinkside_core::PLATFORM;
         let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
         done.store(0, Ordering::Relaxed);
         total.store(0, Ordering::Relaxed);
@@ -1637,7 +1688,7 @@ impl App {
         }
         if !prep.outdated.is_empty() {
             // Not started: the game couldn't sign in online. Bring the release up to date.
-            let note = if updater::packaged_release(&self.exe_dir) {
+            let note = if !cfg!(target_os = "macos") && updater::packaged_release(&self.exe_dir) {
                 format!("{} - updating now", prep.outdated)
             } else {
                 prep.outdated
@@ -1924,6 +1975,10 @@ impl App {
     }
 
     fn set_graphic(&mut self, key: &str, index: i32) {
+        #[cfg(target_os = "macos")]
+        if !self.cfg.installed() || !matches!(key, "fps" | "display" | "size" | "render" | "upscale" | "vsync") {
+            return;
+        }
         let i = index.max(0) as usize;
         let s = self.game_settings();
         match key {
@@ -1938,6 +1993,10 @@ impl App {
                 let (w, h) = WINDOW_SIZES[i.min(WINDOW_SIZES.len() - 1)];
                 s.set_int("window_width", w);
                 s.set_int("window_height", h);
+            }
+            // Metal supports integer draw scales only.
+            "render" if cfg!(target_os = "macos") => {
+                s.set_int("supersampling", if i == 1 { 2 } else { 1 });
             }
             // 0 = 720p, 1 = 1080p (1.5x, render_1080p), 2 = 1440p (2x
             // supersampling); same keys as nhl_settings.h SaveRenderResolutionIndex.
@@ -2079,7 +2138,11 @@ impl App {
             }
             "use_folder" => {
                 let dir = self.view.install_to.clone();
-                if Path::new(&dir).join(paths::GAME_EXE).is_file() {
+                if cfg!(target_os = "macos") && (self.game_running() || self.busy_with_game_files() || self.install.lock().unwrap().running) {
+                    self.toast("Wait for RinkSide to finish before changing folders");
+                    return;
+                }
+                if paths::complete_install(Path::new(&dir)) {
                     self.cfg.install_dir = dir.clone();
                     self.cfg.save();
                     self.view.page = "Play".into();
@@ -2089,7 +2152,11 @@ impl App {
                         self.start_update();
                     }
                 } else {
-                    self.toast(format!("No {} in that folder", paths::GAME_EXE));
+                    if cfg!(target_os = "macos") {
+                        self.toast("Choose a completed installation containing the game folder");
+                    } else {
+                        self.toast(format!("No {} in that folder", paths::GAME_EXE));
+                    }
                 }
             }
             "get_rosters" => {
@@ -2262,10 +2329,18 @@ impl App {
                 self.cfg.runner = setting;
                 self.cfg.save();
             }
-            "check_updates" => self.start_update(),
+            "check_updates" => {
+                #[cfg(rinkside_sparkle)]
+                if !self.game_running() {
+                    crate::mac_updates::check(self.cfg.auto_update, true);
+                }
+                self.start_update();
+            }
             "set_auto_update" => {
                 self.cfg.auto_update = flag("on");
                 self.view.auto_update = self.cfg.auto_update;
+                #[cfg(rinkside_sparkle)]
+                crate::mac_updates::check(self.cfg.auto_update, false);
                 self.cfg.save();
             }
             "discord_login" => self.start_discord("login"),
@@ -2656,7 +2731,7 @@ impl App {
             self.mics_listed = false;
         }
         let runner_key = format!("{}\n{}", self.cfg.runner, self.cfg.proton_dir);
-        if !cfg!(windows) && self.runner_key != runner_key {
+        if cfg!(target_os = "linux") && self.runner_key != runner_key {
             let (names, index) = self.runner_choices();
             self.view.runner_names = names;
             self.view.runner_index = index;
@@ -2780,13 +2855,22 @@ impl App {
     /// The graphics choices, as the game's settings file has them now.
     fn refresh_graphics(&mut self) {
         let gs = self.game_settings().clone();
-        let fps = gs.int("fps_cap", -1); // uncapped unless chosen (nhl_settings.h)
-        let effect = gs.str("ffx_effect", "bilinear");
-        let (w, h) = (gs.int("window_width", 1920), gs.int("window_height", 1080));
-        // As the game reads it (nhl_settings.h LoadDisplayMode): display_mode, else the old switch.
-        let display = match gs.int("display_mode", -1) {
-            m @ 0..=2 => m,
-            _ => gs.bool("fullscreen", false) as i32,
+        #[cfg(target_os = "macos")]
+        let (fps, effect, (w, h), display) = {
+            let g = Graphics::read(&gs);
+            (g.fps, g.effect.to_owned(), g.size, g.display)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (fps, effect, (w, h), display) = {
+            let fps = gs.int("fps_cap", -1); // uncapped unless chosen (nhl_settings.h)
+            let effect = gs.str("ffx_effect", "bilinear");
+            let (w, h) = (gs.int("window_width", 1920), gs.int("window_height", 1080));
+            // As the game reads it (nhl_settings.h LoadDisplayMode): display_mode, else the old switch.
+            let display = match gs.int("display_mode", -1) {
+                m @ 0..=2 => m,
+                _ => gs.bool("fullscreen", false) as i32,
+            };
+            (fps, effect, (w, h), display)
         };
         let mic = gs.str("voice_input_device", "");
         let pad: BTreeMap<String, i32> = PAD_INTS
@@ -2834,7 +2918,9 @@ impl App {
         };
         v.window_sizes = sizes;
         v.window_size_index = size_index as i32;
-        v.render_index = if gs.bool("render_1080p", false) {
+        v.render_index = if cfg!(target_os = "macos") {
+            (gs.int("supersampling", 1) == 2) as i32
+        } else if gs.bool("render_1080p", false) {
             1
         } else if gs.int("supersampling", 1) >= 2 {
             2
@@ -3274,6 +3360,7 @@ fn demo(v: &mut View) {
     v.live.push(LiveItem { what: "3 games".into(), detail: "on now".into(), tone: "games".into() });
     let p = |n: &str, pic: &str| json!({"username": n, "avatar": pic});
     let pic = "https://cdn.discordapp.com/embed/avatars/2.png";
+    let at = |n: &str, position: &str| json!({"username": n, "avatar": "", "position": position});
     v.lobbies = json!({
         "queues": [{"mode": "Ranked", "players": 2}],
         "games": [
@@ -3281,6 +3368,7 @@ fn demo(v: &mut View) {
              "players": [p("Night_Owl", pic), p("Sens_Army", ""), p("Ice_Dog", ""), p("Top_Shelf", "")],
              "clubs": [{"name": "Night Owls", "players": [p("Night_Owl", pic), p("Sens_Army", "")]},
                        {"name": "Ice Dogs", "players": [p("Ice_Dog", ""), p("Top_Shelf", "")]}],
+             "sides": {"away": [at("Night_Owl", "C"), at("Sens_Army", "G")], "home": [at("Ice_Dog", "LW"), at("Top_Shelf", "RD")]},
              "score": {"away": "NOWL", "home": "ICED", "away_score": 4, "home_score": 4, "period": "OT", "clock": "2:15"}},
             {"mode": "Ranked", "playing": true, "minutes": 14, "capacity": 2, "players": [p("RinkRat", ""), p("sens_army", "")],
              "clubs": null, "score": {"away": "ANA", "home": "VAN", "away_score": 1, "home_score": 3, "period": "2nd", "clock": "8:42"}},

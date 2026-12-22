@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include <fmt/format.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/types.h>

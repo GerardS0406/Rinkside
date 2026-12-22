@@ -349,3 +349,66 @@ extern "C" uint32_t nhl_league_prospect_id(uint32_t i, uint32_t id) {
 extern "C" int nhl_league_keeps_rights(uint8_t rights) {
   return int8_t(rights) >= 0 && int8_t(rights) < GMC32(30, 32);
 }
+
+// A career's tracker (*0x83BDC7B8, block pointer at +4) saves one block of 0x30000 + 11416 bytes with five arrays of 30
+// bytes, a byte per NHL team, packed against other fields. Seattle's and Vegas's bytes are in the block's tail: the
+// game's last field is the byte at +11398, and nothing reads or writes +11399..+11415 (every function that forms an
+// address in the block was listed). The block is cleared when it is made (sub_82B8D6B0) and saved and loaded whole
+// (sub_82BE94F0, sub_82BE9C58, sub_82BE9548), so the tail is 0 in every career saved before this.
+//
+// What can go wrong, and what is done about it:
+// - A career saved before this: no mark in the tail. The two clubs get their bytes on first use: no playoff round, no
+//   cup, and the interest of a club on nobody's list (level 2 and the middle of its range; 0 would mean the most
+//   interested of all). The player's own club gets the -1 the game gives it.
+// - A second new career on the same block: sub_82B9DEE8 clears the tail before it fills the arrays.
+// - A 30-team career: nhl_gmc32 is 0, so the tail is neither read nor written and the save is the same as before.
+// - A farm or junior club (keys 32 and up): the arrays never had a byte for it; a store is left out.
+// - An older build loads the career: it does not look at the tail and saves it as it is.
+namespace {
+constexpr uint32_t kTracker = 0x83BDC7B8;
+constexpr uint32_t kTail = 0x30000 + 11400;
+constexpr uint16_t kTailMark = 0x3332;
+constexpr uint32_t kTrackBest = 9744, kTrackCups = 11329, kTrackInterest = 11073, kTrackBestLevel = 11103,
+                   kTrackLevel = 11133;
+constexpr uint32_t kInterestTable = 16 + 4913;  // from the tracker: sub_82B81E58's table
+constexpr uint8_t kNoListLevel = 2;             // its level for a club on nobody's list
+
+uint32_t TrackTail(uint32_t field) {
+  switch (field) {
+    case kTrackBest: return kTail + 2;
+    case kTrackCups: return kTail + 4;
+    case kTrackInterest: return kTail + 6;
+    case kTrackBestLevel: return kTail + 8;
+    case kTrackLevel: return kTail + 10;
+    default: return 0;
+  }
+}
+}  // namespace
+
+extern "C" void nhl_bagm32_track_reset(uint8_t* base, uint32_t block) {
+  for (uint32_t i = 0; i < 12; ++i) REX_STORE_U8(block + kTail + i, 0);
+}
+
+extern "C" uint32_t nhl_bagm32_track(uint8_t* base, uint32_t block, uint32_t field, uint32_t team, int store) {
+  const uint32_t tail = nhl_gmc32 && team >= 30 && team < 32 ? TrackTail(field) : 0;
+  if (!tail) return store && nhl_gmc32 && team >= 30 ? 0 : block + 0x30000 + field + team;
+  if (REX_LOAD_U16(block + kTail) != kTailMark) {
+    nhl_bagm32_track_reset(base, block);
+    REX_STORE_U16(block + kTail, kTailMark);
+    const uint32_t tracker = REX_LOAD_U32(kTracker);
+    int interest = 0;
+    if (tracker && REX_LOAD_U32(tracker + 4) == block) {
+      const uint32_t range = tracker + kInterestTable + 310 + kNoListLevel * 2;
+      interest = (int8_t(REX_LOAD_U8(range)) + int8_t(REX_LOAD_U8(range + 1))) / 2;
+    }
+    const uint32_t own = REX_LOAD_U8(block + 5);
+    for (uint32_t i = 0; i < 2; ++i) {
+      const bool mine = own == 30 + i;
+      REX_STORE_U8(block + TrackTail(kTrackInterest) + i, uint8_t(mine ? -1 : interest));
+      REX_STORE_U8(block + TrackTail(kTrackBestLevel) + i, uint8_t(mine ? -1 : kNoListLevel));
+      REX_STORE_U8(block + TrackTail(kTrackLevel) + i, uint8_t(mine ? -1 : kNoListLevel));
+    }
+    REXLOG_INFO("[bagm32] career: Seattle's and Vegas's bytes set (own club {}, interest {})", own, interest);
+  }
+  return block + tail + (team - 30);
+}

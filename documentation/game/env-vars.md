@@ -118,7 +118,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | Env var | Effect | File |
 |---|---|---|
 | `NHL_OFFICIALS_TRACE` | Log crew positions, faceoff assignments, native zone and offside flags, pending penalty, arm weights and replay keys every 10 rendered frames when present. | `shared/renderer/core/officials_vk.inl` |
-| `NHL_FOUR_OFFICIALS` | Local Vulkan presentation, including online games. At launch `0` selects one referee and `1` selects four officials, overriding the officials bit of `NHL_PERF_HIDE` or the saved setting. | `shared/performance/perf_mode.cpp` |
+| `NHL_FOUR_OFFICIALS` | Local Vulkan presentation, including online games. At launch `0` selects one referee and `1` selects four officials, overriding the officials bit of `NHL_PERF_HIDE` or the saved setting (`four_officials`, off by default). | `shared/performance/perf_mode.cpp` |
 | `NHL_VK_BACKEND` | Selects the Vulkan graphics system (`NhlVkGraphicsSystem`); default on; also gates the enhancements overlay | `app.h` |
 | `NHL_VK_BACKEND_OFF` | `1` forces the legacy D3D12 path (GPUs without fragment shader interlock) | `app.h` |
 | `NHL_VK_RT_PATH` | `fbo` (default, host render targets) or `fsi` (EDRAM emulation via fragment shader interlock); `fsi` skips `execute_unclipped_draw_vs_on_cpu` | `app.h` |
@@ -195,6 +195,7 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_3V3_TEST_GAP` | Ticks of penalty clock between test penalties (default 1200) | `shared/gameplay/overtime.cpp` |
 | `NHL_3V3_TEST_ROSTER` | Roster skater index to call test penalties on | `shared/gameplay/overtime.cpp` |
 | `NHL_3V3_TEST_DELAYED` | `1`: call the `NHL_3V3_TEST_PENALTIES` in live play (a delayed penalty, boxed at its whistle) instead of at stoppages; also in Club Rules off Team Play lobby sessions | `shared/gameplay/overtime.cpp` |
+| `NHL_ANIM_GUARD` | `0` turns off the skater animation-object guard: a skater left with no animation object at a faceoff placement (sub_83355BE8; seen in an online HUT game after a forced test `end`) gets the normal one instead of crashing every copy at guest 0x0. Logs `[anim-guard]` (first 8) | `shared/gameplay/anim_object_guard.cpp` |
 | `NHL_3V3_TEST_SECONDS` | Length of EASHL 3 on 3 penalties in game-clock seconds instead of 60 (test: overlapping penalties) | `shared/gameplay/overtime.cpp` |
 | `NHL_3V3` | `1` forces EASHL 3 on 3 mode (dev, any mode) | `online/client/match/three_on_three.cpp`, `online/client/network/online.h` |
 | `NHL_COOP_VERSUS` | `0` turns co-op Play a Friend off (both friends on one side vs the CPU) | `online/client/match/match_rules.cpp` `CoopVersus` |
@@ -230,6 +231,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_VERSUS_REPEAT` | `0` turns the Versus relay repeat off (on by default; read once, this copy's setting) | `online/client/spectating/observer_versus.cpp`, `versus_repeat.cpp` |
 | `NHL_VERSUS_PACE` | `0` turns the Versus/HUT relay send clock fix off (on by default; this copy's setting only, not Sim) | `online/client/netplay/versus_pace.cpp` |
 | `NHL_DIRECT` | `0`: no direct path to the other player (no direct socket; Blaze then keeps the game server); `force`: game traffic goes direct whenever the direct pings answer, faster or not (rigs on one PC) | `online/client/network/direct_path.cpp` |
+| `NHL_VERSUS_PHASE` | `0`: Versus/HUT inputs go out every 34 ms again instead of in step with the relay's tick (on by default; this copy's setting only, not Sim) | `online/client/netplay/versus_phase.cpp` |
+| `NHL_DIRECT_LAG` | Rigs: `<ms>[,<jitter ms>]` added to every packet the direct socket receives | `online/client/network/direct_path.cpp` |
 | `NHL_DIRECT_CUT_AFTER` | Rigs: `<s>` drops every direct packet both ways once direct game traffic has gone on for that long (the fallback to the tunnel) | `online/client/network/direct_path.cpp` |
 | `NHL_RINK_FEED` | Match server base URL: observer copy also posts the live rink (puck sampling) | `online/client/spectating/rink_feed.cpp`, `online/client/match/live_score.cpp` |
 | `NHL_RINK_FEED_KEY` | Key for the rink feed | `online/client/spectating/rink_feed.cpp` |

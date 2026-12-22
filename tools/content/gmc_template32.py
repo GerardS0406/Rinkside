@@ -322,6 +322,22 @@ def ahl_from_roster(tpl, E):
               + ", ".join(fixed[:4]) + (" ..." if len(fixed) > 4 else ""))
 
 
+def list_farm_players(tpl):
+    """An AHL club's players the league left off its roster list (a 30-team Be a GM league keeps some of a big
+    club's own players on the club only): listed undressed, the club's lines and dressed players unchanged."""
+    listed = 0
+    for team in tpl["teams"]:
+        if team["teamId"] not in AHL_SLOTS:
+            continue
+        on_list = set(team["roster"]["playerID"])
+        for p in tpl["players"]:
+            if p["bio"]["teamID"] == team["teamId"] and p["bio"]["playerId"] not in on_list:
+                roster_append(team["roster"], p)
+                listed += 1
+    if listed:
+        print(f"{listed} AHL players on a club but not on its roster list: listed, undressed")
+
+
 def add_nhl_teams(tpl, E):
     """Seattle and Vegas from the roster database's exhibition tables (E): their teams, players and lines."""
     X = exhibition(E)
@@ -555,6 +571,7 @@ def convert(tpl, E, sched=SCHEDULE):
         return tpl
     remap_template(tpl)
     ahl_from_roster(tpl, E)
+    list_farm_players(tpl)
     add_nhl_teams(tpl, E)
     add_farm_teams(tpl, E)
     ahl_rights_from_roster(tpl, E)

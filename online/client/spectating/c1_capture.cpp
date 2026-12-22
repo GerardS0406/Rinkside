@@ -926,6 +926,7 @@ extern "C" REX_FUNC(sub_8331E8A8) {
     const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
     if (gd && gd != logged_gd) nhl::online::LogLineup(base, "first faceoff");
     logged_gd = gd;
+    nhl::online::NotePosition(base);  // for the website's and launcher's game lists
   }
   nhl::midjoin::OnFaceoff(ctx, base);
   if (nhl::observer::On()) g_spec_x = nhl::probe::StreamIndex();

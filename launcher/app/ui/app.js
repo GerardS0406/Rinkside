@@ -385,6 +385,16 @@
 
   function renderPlay() {
     const supported = S.game_supported;
+    if (S.apple_silicon) {
+      setText($("#spaceHint"), "Choose an empty folder with at least 24 GB free.");
+      const label = S.bundle_updates ? "Update automatically" : "Check for releases at startup";
+      setText($("#autoRow b"), label);
+      setText($("#autoRow small"), S.bundle_updates
+        ? "Download signed launcher and game updates. Finish your game before restarting to install."
+        : "Checks game compatibility. Mac app updates require a new Apple Silicon build.");
+      $("#autoSwitch").setAttribute("aria-label", label);
+      show($("#macAccount"), true);
+    }
     const onlineReady = supported && S.installed && !S.classic_rosters && S.signed_in;
     const showRank = (onlineReady || (!supported && S.signed_in)) && S.profile.loaded;
 
@@ -400,6 +410,7 @@
       : S.classic_rosters && S.roster_mod_name ? `You're using custom rosters from ${S.roster_mod_name}.`
       : S.classic_rosters ? "You're on the original 2014-15 rosters. Switch to the current rosters on the Install page to play online."
       : !S.signed_in ? "Sign in to play ranked and friendly games online, or play offline without an account."
+      : S.apple_silicon ? "In game, F1 opens performance settings. Press ⌘I to invite a friend."
       : "Ranked quick matches and games with friends on the RinkSide server.");
 
     // The buttons for where things stand: [label, icon, action, enabled, kind].
@@ -477,7 +488,7 @@
 
   function renderInstall() {
     const supported = S.game_supported;
-    setText($("#installSub"), supported ? "Turn your own NHL Legacy disc image into the PC port." : "Installing the game isn't available on a Mac yet.");
+    setText($("#installSub"), S.apple_silicon ? "Install RinkSide for Apple Silicon from your NHL Legacy disc image." : supported ? "Turn your own NHL Legacy disc image into the PC port." : "Installing the game isn't available on a Mac yet.");
     show($("#installSoon"), !supported);
     show($("#installForm"), supported);
     show($("#installFacts"), supported);
@@ -493,7 +504,8 @@
     show($("#installGo"), !S.installing);
     show($("#installRun"), S.installing);
     setText($("#installBtnText"), S.installed ? "Install again" : "Install");
-    $("#installBtn").disabled = !(S.iso_path && S.install_to);
+    $("#installBtn").disabled = !(S.iso_path && S.install_to) || (S.apple_silicon && S.game_running);
+    $("#useFolder").disabled = S.apple_silicon && (S.installing || S.game_running);
     if (S.installing) {
       setText($("#installStep"), S.install_step);
       setText($("#installPct"), Math.round(S.install_progress * 100) + "%");
@@ -523,7 +535,7 @@
     setText($("#instPathText"), S.current_install);
     show($("#instNone"), !S.installed);
     const move = $("#moveBtn");
-    show(move, S.installed);
+    show(move, S.installed && !S.apple_silicon);
     move.disabled = S.moving || S.game_running || S.rosters_busy;
     setText(move, S.moving ? "Moving..." : "Move to another folder");
 
@@ -1160,13 +1172,38 @@
   let renames = null;
   let wasReset = false;
 
+  let graphicsReady = false;
+  function setupGraphics() {
+    if (!S.apple_silicon) return;
+    const hint = (id, text) => setText($(id).closest(".row").querySelector("small"), text);
+    setText($("#gfxSec .muted"), "Changes apply the next time you start the game from the launcher.");
+    hint("#selFps", "Limits rendering in offline and RinkSide online games. Try 60 fps for smoother frame pacing. Direct Play uses its own timing.");
+    hint("#vsyncSwitch", "Sync the picture to your display to reduce tearing. Turning this off may reduce input delay.");
+    hint("#selDisplay", "Borderless fills the current desktop. Fullscreen opens the game in its own macOS Space.");
+    setText($("#selSize").closest(".row").querySelector("b"), "Window size (points)");
+    hint("#selSize", "On a 2× Retina display, 640 × 360 gives a 720p window and 1280 × 720 gives a 1440p window. Render resolution stays the same.");
+    hint("#selRender", "Choose how many pixels the game draws. 1440p draws four times as many as 720p and can lower frame rate.");
+    hint("#selUpscale", "System fit lets macOS enlarge the picture. Bilinear and MetalFX use the GPU at display resolution. MetalFX can lower FPS. 1:1 leaves borders in larger windows.");
+    for (const id of ["#selAniso", "#selAa", "#shadowSwitch"]) {
+      show($(id).closest(".row"), false);
+    }
+  }
+
   function renderSettings() {
+    if (!graphicsReady && S.installed) {
+      setupGraphics();
+      graphicsReady = true;
+    }
     show($("#gfxSec"), S.installed);
     if (S.installed) {
-      sel.fps.set(["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
+      sel.fps.set(S.apple_silicon
+        ? ["Mac default", "30 fps", "60 fps", "90 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"]
+        : ["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
       sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
       sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
-      sel.render.set(["720p (console)", "1080p (sharper)", "1440p (sharpest)"], S.render_index);
+      sel.render.set(S.apple_silicon
+        ? ["720p (1280 × 720)", "1440p (2560 × 1440)"]
+        : ["720p (console)", "1080p (sharper)", "1440p (sharpest)"], S.render_index);
       sel.upscale.set(S.upscale_names, S.upscale_index);
       sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);
       sel.aa.set(["Off", "FXAA"], S.aa_index);
@@ -1178,13 +1215,13 @@
       gfxSw.hudBox.set(S.hud_box);
       gfxSw.hudDetails.set(S.hud_details);
     }
-    show($("#hudSec"), S.installed);
-    show($("#voiceSec"), S.installed);
+    show($("#hudSec"), S.installed && !S.apple_silicon);
+    show($("#voiceSec"), S.installed && !S.apple_silicon);
     if (S.installed) {
       voiceSwitch.set(S.voice_enabled);
       sel.mic.set(S.voice_inputs, S.voice_input_index, S.voice_enabled);
     }
-    show($("#controllerSec"), S.installed);
+    show($("#controllerSec"), S.installed && !S.apple_silicon);
     if (S.installed) paintController();
     show($("#runnerSec"), S.show_runner);
     if (S.show_runner) {
@@ -1403,27 +1440,47 @@
   const initialOf = (n) => (n || "?").charAt(0).toUpperCase();
   // Numbers from the server as plain whole numbers (never markup).
   const int = (v) => Number.isFinite(+v) ? String(Math.trunc(+v)) : "0";
-  const lbPeople = (list, note) => `<ul class="lb-people">${(list || []).map((p) =>
-    `<li><span class="avatar">${face(p.avatar, initialOf(p.username))}</span><span>${esc(p.username)}</span>${note ? note(p) : ""}</li>`).join("")}</ul>`;
+  const lbPeople = (list, note, tag) => `<ul class="lb-people">${(list || []).map((p) =>
+    `<li>${tag ? tag(p) : ""}<span class="avatar">${face(p.avatar, initialOf(p.username))}</span><span>${esc(p.username)}</span>${note ? note(p) : ""}</li>`).join("")}</ul>`;
+  // Each player under their own team, in line order, with the position they play (a game that is
+  // too old to say its side leaves its player in "rest").
+  const LINE = ["LW", "C", "RW", "LD", "RD", "G"];
+  function teamsOf(g) {
+    if (!g.sides) return null;
+    const rank = (p) => { const i = LINE.indexOf(p.position); return i < 0 ? LINE.length : i; };
+    const [away, home] = ["away", "home"].map((s) => (g.sides[s] || []).slice().sort((a, b) => rank(a) - rank(b)));
+    const placed = new Set([...away, ...home].map((p) => p.username));
+    // One against one: the other player has the other team.
+    if (["Versus", "Ranked", "HUT"].includes(g.mode) && placed.size === 1 && (g.players || []).length === 2) {
+      const other = g.players.find((p) => !placed.has(p.username));
+      if (other) { (away.length ? home : away).push(other); placed.add(other.username); }
+    }
+    // An EASHL club game: the club all of a side's players are in.
+    const club = (list) => (g.clubs || []).filter((c) => c.name && list.length && list.every((p) => c.players.some((q) => q.username === p.username))).map((c) => c.name)[0];
+    return { away, home, rest: (g.players || []).filter((p) => !placed.has(p.username)), awayClub: club(away), homeClub: club(home) };
+  }
+  const posTag = (p) => LINE.includes(p.position) ? `<b class="pos">${p.position}</b>` : "";
   function lbGame(g) {
     const players = g.players || [];
     const cap = +int(g.capacity);
     const open = cap > players.length && !g.playing ? cap - players.length : 0;
     const sc = g.playing ? g.score : null;
     // The period and clock from the scoreboard; without one, how long ago it started (real time).
-    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ")
+    const when = sc ? [sc.period, sc.clock && `${sc.clock}${sc.clock.includes(".") ? " s" : ""} left`].filter(Boolean).map(esc).join(" &middot; ")
       : +int(g.minutes) ? `Started ${int(g.minutes)} min ago` : "Started just now";
     const state = g.playing ? `<span class="lb-live"><span class="pulse" aria-hidden="true"></span>${when || "Playing"}</span>`
       : open && (g.mode || "").startsWith("EASHL Drop") ? `<span class="lb-live">${open} ${open === 1 ? "spot" : "spots"} open</span>`
       : `<span class="lb-state">Setting up</span>`;
-    // The scoreboard: away on top, home below, the side that leads in full ink.
-    const board = sc ? `<div class="lb-board">${[["Away", sc.away, sc.away_score, sc.home_score], ["Home", sc.home, sc.home_score, sc.away_score]]
-      .map(([side, abbr, goals, other]) => `<div class="lb-row${+int(goals) < +int(other) ? " trail" : ""}"><b>${esc(abbr)}</b>
-        <span>${esc(NHL_TEAMS[abbr] || side)}</span><strong>${int(goals)}</strong></div>`).join("")}</div>` : "";
+    // The scoreboard: away on top, home below, the side that leads in full ink, each with its players.
+    const teams = sc ? teamsOf(g) : null;
+    const board = sc ? `<div class="lb-board${teams ? " teams" : ""}">${[["Away", sc.away, sc.away_score, sc.home_score, "away"], ["Home", sc.home, sc.home_score, sc.away_score, "home"]]
+      .map(([side, abbr, goals, other, key]) => `<div class="lb-row${+int(goals) < +int(other) ? " trail" : ""}"><b>${esc(abbr)}</b>
+        <span>${esc(teams && teams[key + "Club"] || NHL_TEAMS[abbr] || side)}</span><strong>${int(goals)}</strong></div>${teams && teams[key].length ? lbPeople(teams[key], null, posTag) : ""}`).join("")}</div>` : "";
     // Who's playing: an EASHL club game by club, two players one against the other, else everyone.
     const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
       : players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [players[0]]], [null, [players[1]]]] : null;
-    const who = sides
+    const who = teams ? (teams.rest.length ? `<p class="lb-rest">Team not known yet</p>${lbPeople(teams.rest)}` : "")
+      : sides
       ? `<div class="lb-versus">${sides.map(([name, list], i) => `<div class="lb-side${i ? " right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${lbPeople(list)}</div>`)
           .join('<span class="lb-vs">VS</span>')}</div>`
       : lbPeople(players);

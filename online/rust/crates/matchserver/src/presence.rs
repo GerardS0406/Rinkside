@@ -20,6 +20,7 @@ const ACTIVITY_MODES: &[&str] = &[
     "", "Play Now", "Be a Pro", "Be a GM", "Playoffs", "Shootout", "Winter Classic", "Practice", "Classic Mode",
     "Hockey Ultimate Team",
 ];
+const POSITIONS: &[&str] = &["C", "RW", "LW", "RD", "LD", "G"];
 const ROOM_KINDS: &[&str] = &["versus", "team_play", "player"];
 
 #[derive(Clone)]
@@ -127,12 +128,14 @@ struct Slot {
     playing: HashSet<i128>,
 }
 
+type LiveScore = (Map<String, Value>, f64, Option<String>, Option<String>);
+
 #[derive(Default)]
 struct State {
     slots: IndexMap<String, Slot>,
     /// The scoreboards players' games send (POST /api/live): lower-case username -> (board,
-    /// when, the player's own side "home" / "away" if their game sent it).
-    scores: HashMap<String, (Map<String, Value>, f64, Option<String>)>,
+    /// when, the player's own side "home" / "away" and position if their game sent them).
+    scores: HashMap<String, LiveScore>,
     activities: HashMap<String, (String, f64)>,
 }
 
@@ -246,10 +249,15 @@ impl Presence {
             Some(Value::String(s)) if s == "home" || s == "away" => Some(s.clone()),
             Some(_) => return api(400, "side is home or away"),
         };
+        let position = match b.get("position") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if POSITIONS.contains(&s.as_str()) => Some(s.clone()),
+            Some(_) => return api(400, "position is C, RW, LW, RD, LD or G"),
+        };
         let now = now();
         let mut st = self.0.lock().unwrap();
         st.scores.retain(|_, v| now - v.1 <= FORFEIT_SCORE_TTL);
-        st.scores.insert(py::lower(username), (board.clone(), now, side));
+        st.scores.insert(py::lower(username), (board.clone(), now, side, position));
         Ok(board)
     }
 
@@ -276,7 +284,7 @@ impl Presence {
     pub fn score_of(&self, players: &[String]) -> Option<Map<String, Value>> {
         let now = now();
         let st = self.0.lock().unwrap();
-        let mut best: Option<&(Map<String, Value>, f64, Option<String>)> = None;
+        let mut best: Option<&LiveScore> = None;
         for p in players {
             if let Some(s) = st.scores.get(&py::lower(p)) {
                 if now - s.1 <= LIVE_SCORE_TTL && best.is_none_or(|b| s.1 > b.1) {
@@ -311,12 +319,17 @@ impl Presence {
         let st = self.0.lock().unwrap();
         let (mut away, mut home) = (Vec::new(), Vec::new());
         for p in players {
-            let Some((board, at, Some(side))) = st.scores.get(&py::lower(p)) else { continue };
+            let Some((board, at, Some(side), _)) = st.scores.get(&py::lower(p)) else { continue };
             if now - at <= LIVE_SCORE_TTL && board.get("away") == score.get("away") && board.get("home") == score.get("home") {
                 if side == "away" { away.push(p.clone()) } else { home.push(p.clone()) }
             }
         }
         if away.is_empty() && home.is_empty() { None } else { Some((away, home)) }
+    }
+
+    /// The position this player's game last said they play.
+    pub fn position_of(&self, player: &str) -> Option<String> {
+        self.0.lock().unwrap().scores.get(&py::lower(player)).and_then(|s| s.3.clone())
     }
 
     /// The score a forfeit is saved with, (stayer's goals, quitter's goals), when both players'
@@ -327,7 +340,7 @@ impl Presence {
         let now = now();
         let st = self.0.lock().unwrap();
         let fresh = |name: &str| match st.scores.get(&py::lower(name)) {
-            Some((board, at, Some(side))) if now - at <= FORFEIT_SCORE_TTL => Some((board, side)),
+            Some((board, at, Some(side), _)) if now - at <= FORFEIT_SCORE_TTL => Some((board, side)),
             _ => None,
         };
         let ((sb, s_side), (qb, q_side)) = (fresh(stayer)?, fresh(quitter)?);

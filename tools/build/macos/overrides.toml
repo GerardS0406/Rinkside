@@ -1,0 +1,31 @@
+# At 0x82A8C05C an unsigned range check permits only indices 0 through 30.
+# The heuristic continues into neighboring table data and assigns blocks from
+# sub_82A8CC38 to the preceding function.
+[[switch_tables]]
+address = 0x82A8C05C
+register = 24
+labels = [
+    0x82A8C2C4, 0x82A8C2C4, 0x82A8C2C4, 0x82A8C2C4, 0x82A8C1E8,
+    0x82A8C228, 0x82A8C060, 0x82A8C268, 0x82A8C354, 0x82A8C420,
+    0x82A8C448, 0x82A8C560, 0x82A8C6DC, 0x82A8C7E8, 0x82A8C884,
+    0x82A8C5A8, 0x82A8CBF0, 0x82A8CBF0, 0x82A8CBF0, 0x82A8CBF0,
+    0x82A8C97C, 0x82A8CBF0, 0x82A8CBF0, 0x82A8C604, 0x82A8CA58,
+    0x82A8CAD8, 0x82A8CAE0, 0x82A8CBF0, 0x82A8CAE8, 0x82A8CBF0,
+    0x82A8C060,
+]
+
+# A retired EA job can be revisited after its callback has been cleared.
+# Take the normal epilogue without running the job or decrementing its owner again.
+[[midasm_hook]]
+address = 0x826FD104
+name = "NhlSkipMissingJobCallback"
+registers = ["ctr"]
+jump_address_on_true = 0x826FD150
+
+# During replay cleanup a scene parameter's read-only vtable can appear in
+# the reference slot. Skip that exact value and release real references normally.
+[[midasm_hook]]
+address = 0x8322CDF8
+name = "NhlSkipSceneParameterVtableRelease"
+registers = ["r3"]
+jump_address_on_true = 0x8322CDFC

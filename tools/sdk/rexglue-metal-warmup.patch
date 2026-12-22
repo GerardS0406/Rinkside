@@ -1,0 +1,26 @@
+--- a/src/gpu/xenos/metal/metal_pipeline_cache.mm
++++ b/src/gpu/xenos/metal/metal_pipeline_cache.mm
+@@ -12,6 +12,10 @@
+
+ #import <Metal/Metal.h>
+
++#if __has_include("rinkside_metal_warmup.h")
++#include "rinkside_metal_warmup.h"
++#endif
++
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
+@@ -2089,6 +2093,12 @@
+           nullptr, stored_descriptions)) {
+     return;
+   }
++#if __has_include("rinkside_metal_warmup.h")
++  rinkside::warmup::Append(title_id, config.version, stored_descriptions, shaders_,
++      [&](uint32_t stage, const uint32_t* words, uint32_t count) {
++        LoadShader(static_cast<xenos::ShaderType>(stage), words, count);
++      });
++#endif
+   // Rebuild every stored pipeline. Each shader and pipeline goes through the
+   // same cache-aware path a draw takes, so with warm caches this is metallib
+   // and binary archive hits; after a translator change it is the compile the

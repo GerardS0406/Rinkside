@@ -28,3 +28,10 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+# macOS 27 refuses to load a proc macro its own strip has processed ("mis-aligned
+# LINKEDIT string pool"), which fails the build. These only run while building.
+[profile.release.build-override]
+strip = false
+
+[profile.dev.package.lzxd]
+opt-level = 3

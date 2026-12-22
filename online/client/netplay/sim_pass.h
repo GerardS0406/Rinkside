@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -20,7 +21,7 @@ inline PlayState ReadPlayState(const uint8_t* base) {
   auto u32 = [base](uint32_t a) {
     uint32_t v;
     std::memcpy(&v, base + a, 4);
-    return _byteswap_ulong(v);
+    return std::byteswap(v);
   };
   const uint32_t game = u32(0x83BFE998);
   return {u32(0x83C1D220), game ? u32(game + 0x2C) : ~0u};

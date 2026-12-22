@@ -32,7 +32,11 @@
 #include <cstdlib>
 #include <iterator>
 #include <vector>
+#ifdef __APPLE__
+#include <unistd.h>
+#else
 #include <process.h>
+#endif
 #include <mutex>
 #include <string>
 #include <utility>
@@ -184,7 +188,8 @@ void DumpStatics(uint8_t* base) {
   std::fclose(f);
 }
 
-void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bool live) {
+static uint64_t ComputeDigest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms,
+                              bool live, bool record_tick) {
   auto bytes = [&](Fnv& f, uint32_t va, uint32_t n) {
     if (Guest(va, n)) f.Add(static_cast<const uint8_t*>(REX_RAW_ADDR(va)), n);
     else f.Add(0);
@@ -230,10 +235,12 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
   Fnv all;
   for (const Fnv* g : {&puck, &home, &away, &goalies, &state}) all.Add(g->h);
 
+  if (!record_tick) return all.h;
   std::lock_guard lock(g_mutex);
   DumpObjects(base, stream_index, stream_index == g_index ? g_sub + 1 : 0);
   // Opt-in E2E evidence: the first live records, not just their resulting state.
   // Keep this bounded and out of normal play's logging path.
+#ifndef __APPLE__
   static const bool input_trace = [] {
     const char* v = std::getenv("NHL_PROBE_INPUT_TRACE");
     return v && *v && *v != '0';
@@ -254,6 +261,7 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
                 "pops={} popped={:016x} record={}",
                 fields[0], stream_index, main.h, pop.seq, pop.left, pop.pops, pop.hash, record);
   }
+#endif
   // Two A ticks under one record (a pass that added an alignment frame) are told apart by sub.
   g_sub = stream_index == g_index ? g_sub + 1 : 0;
   g_index = stream_index;
@@ -263,14 +271,19 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
   ++g_summary.ticks;
   g_summary.last_index = stream_index;
   // One file per process, so two copies of a match can be compared.
+#ifdef __APPLE__
+  const auto pid = getpid();
+#else
+  const auto pid = _getpid();
+#endif
   // a_us and live stay last (tools/analysis/digest_compare.py drops them by position).
-  if (!g_file && (g_file = std::fopen(fmt::format("probe_digest_{}.csv", _getpid()).c_str(), "w"))) {
+  if (!g_file && (g_file = std::fopen(fmt::format("probe_digest_{}.csv", pid).c_str(), "w"))) {
     std::fputs("index,sub,frame,all,puck,home,away,goalies,state,"
                "ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats", g_file);
     for (int i = 0; i < 40; ++i) std::fprintf(g_file, ",o%d", i);
     std::fputs(",a_us,live\n", g_file);
   }
-  if (!g_file) return;
+  if (!g_file) return all.h;
   std::fprintf(g_file, "%u,%u,%u,%016llx,%016llx,%016llx,%016llx,%016llx,%016llx,%x,%x,%x,%x,%x,%x,%016llx",
                stream_index, g_sub, frame, (unsigned long long)all.h, (unsigned long long)puck.h,
                (unsigned long long)home.h, (unsigned long long)away.h, (unsigned long long)goalies.h,
@@ -279,6 +292,15 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
   for (uint32_t h : objects) std::fprintf(g_file, ",%x", h);
   std::fprintf(g_file, ",%u,%d\n", unsigned(a_ms * 1000.0f), int(live));
   if (g_summary.ticks % 30 == 0) std::fflush(g_file);
+  return all.h;
+}
+
+uint64_t SimulationHash(uint8_t* base) {
+  return ComputeDigest(base, 0, 0, 0, false, false);
+}
+
+void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bool live) {
+  ComputeDigest(base, stream_index, frame, a_ms, live, true);
 }
 
 DigestSummary TakeDigestSummary() {

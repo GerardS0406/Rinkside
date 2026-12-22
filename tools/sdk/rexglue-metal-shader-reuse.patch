@@ -1,0 +1,232 @@
+diff --git a/include/rex/graphics/metal/metal_pipeline_cache.h b/include/rex/graphics/metal/metal_pipeline_cache.h
+index baa3b92..975724a 100644
+--- a/include/rex/graphics/metal/metal_pipeline_cache.h
++++ b/include/rex/graphics/metal/metal_pipeline_cache.h
+@@ -113,8 +113,8 @@ class MetalPipelineCache {
+   // path does). kFailed: no pipeline (the vertex shader did not translate if
+   // it has no function).
+   // kDeferred (only with `may_defer`, for a draw that may not use a
+-  // stand-in): the shaders are translated (*pixel_out as for kReady) and a
+-  // worker is creating the state, ahead of stand-in builds. *deferred_out
++  // stand-in): the resource bindings are ready. A worker finishes shader
++  // conversion and creates the state ahead of stand-in builds. *deferred_out
+   // owns the request; ResolveDeferredPipeline(deferred_out->get()) blocks
+   // until the state exists. The encoder thread resolves it, so the command
+   // processor records the next draws (and queues their pipelines) meanwhile:
+@@ -281,7 +281,7 @@ class MetalPipelineCache {
+     MetalShader::MetalTranslation* pixel_used = nullptr;
+     void* descriptor = nullptr;  // retained
+     void* state = nullptr;       // retained
+-    // kDeferred requests: translated by the command processor (pixel_used
++    // kDeferred requests: DXBC prepared by the command processor (pixel_used
+     // is set before queueing), resolved by the encoder thread. The worker
+     // keeps a reference to the state here for the resolver.
+     bool deferred = false;
+diff --git a/src/gpu/xenos/metal/metal_pipeline_cache.mm b/src/gpu/xenos/metal/metal_pipeline_cache.mm
+index cc71466..3173ff4 100644
+--- a/src/gpu/xenos/metal/metal_pipeline_cache.mm
++++ b/src/gpu/xenos/metal/metal_pipeline_cache.mm
+@@ -769,6 +769,24 @@ uint64_t MetallibCacheKey(const MetalShader::MetalTranslation& translation) {
+   return true;
+ }
+
++// Called with the shader's translate mutex held. Recording a draw needs the
++// DXBC resource bindings, but only the encoder needs the Metal function.
++static bool PrepareDrawDxbc(MetalShader::MetalTranslation& translation,
++                            ::rex::gpu::DXBCShaderTranslator& translator) {
++  if (translation.IsTranslated()) {
++    return translation.IsValid();
++  }
++  MetalShaderBuildTimer timer(GetMetalShaderBuildCensus().dxbc);
++  if (!translator.TranslateAnalyzedShader(translation)) {
++    timer.Dismiss();
++    REXLOG_ERROR("MetalPipelineCache: DXBC translation failed for shader {:016X}",
++                 translation.GetShader().GetUcodeDataHash());
++    return false;
++  }
++  timer.set_bytes(translation.GetTranslatedBinary().size());
++  return true;
++}
++
+ bool MetalPipelineCache::TranslateShader(
+     MetalShader::MetalTranslation& translation) {
+   return TranslateShader(translation, *shader_translator_, metal_converter_);
+@@ -785,27 +803,14 @@ uint64_t MetallibCacheKey(const MetalShader::MetalTranslation& translation) {
+     MetalShader::MetalTranslation& translation;
+     ~MarkTranslated() { translation.MarkMetalTranslated(); }
+   } mark_translated{translation};
+-  if (translation.IsTranslated()) {
++  if (translation.is_metal_translated()) {
+     return translation.IsValid() && translation.has_metal_function();
+   }
+-
++  if (!PrepareDrawDxbc(translation, translator)) {
++    return false;
++  }
+   MetalShader& shader = static_cast<MetalShader&>(translation.GetShader());
+-
+-
+-  // Stage 1: microcode -> DXBC (reused ::rex::gpu::DXBCShaderTranslator).
+-  // Task 1.1 census: timed even though it is the cheap stage, because it is
+-  // the floor a metallib hit cannot go below (it runs on a hit too).
+   MetalShaderBuildCensus& census = GetMetalShaderBuildCensus();
+-  {
+-    MetalShaderBuildTimer timer(census.dxbc);
+-    if (!translator.TranslateAnalyzedShader(translation)) {
+-      timer.Dismiss();
+-      REXLOG_ERROR("MetalPipelineCache: DXBC translation failed for shader {:016X}",
+-             shader.GetUcodeDataHash());
+-      return false;
+-    }
+-    timer.set_bytes(translation.GetTranslatedBinary().size());
+-  }
+   const std::vector<uint8_t>& dxbc = translation.GetTranslatedBinary();
+   if (dxbc.empty()) {
+     REXLOG_ERROR("MetalPipelineCache: empty DXBC for shader {:016X}",
+@@ -821,11 +826,27 @@ uint64_t MetallibCacheKey(const MetalShader::MetalTranslation& translation) {
+   //
+   // What a hit DOES skip is stages 2 and 3 — DXBC->DXIL and DXIL->metallib —
+   // which are 99.7-99.8% of translation cost.
+-  const uint64_t m1_key = MetallibCacheKey(translation);
++  // Different guest modifications often produce identical DXBC. Key the
++  // ordinary vertex/fragment library by the actual converter input and stage.
++  // Leave the translation, pipeline state and device provenance checks intact.
++  constexpr uint64_t kDxbcLibrarySeed = 0x4D53434458424301ull;
++  const uint64_t m1_key = XXH3_64bits_withSeed(
++      dxbc.data(), dxbc.size(), kDxbcLibrarySeed ^ uint64_t(shader.GetType()));
++  // Hold one stripe through publication. Two different guest shaders can
++  // otherwise miss the same library and both run the full converter chain.
++  static std::mutex library_locks[64];
++  std::lock_guard<std::mutex> library_lock(library_locks[m1_key % std::size(library_locks)]);
+   if (::rex::graphics::metal::GetMetalSettings().metal_pipeline_metallib_cache.Get() && storage_.is_open()) {
+     std::vector<uint8_t> cached_metallib;
+     const auto load_start = std::chrono::steady_clock::now();
+-    const bool loaded = storage_.LoadMetallib(m1_key, &cached_metallib);
++    uint64_t load_key = m1_key;
++    bool loaded = storage_.LoadMetallib(load_key, &cached_metallib);
++    if (!loaded && shader_storage_replaying_) {
++      // Keep existing installations warm during startup replay. Only here
++      // is the legacy key's fetch-pattern table guaranteed to be frozen.
++      load_key = MetallibCacheKey(translation);
++      loaded = storage_.LoadMetallib(load_key, &cached_metallib);
++    }
+     census.metallib_load_ns.fetch_add(
+         uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now() - load_start)
+@@ -848,7 +869,7 @@ uint64_t MetallibCacheKey(const MetalShader::MetalTranslation& translation) {
+       REXLOG_WARN(
+           "MetalPipelineCache: cached metallib {:016X} failed to load; "
+           "retranslating",
+-          m1_key);
++          load_key);
+     } else {
+       census.metallib_misses.fetch_add(1, std::memory_order_relaxed);
+     }
+@@ -1452,7 +1473,14 @@ void ApplyRtBlendState(MTLRenderPipelineColorAttachmentDescriptor* rt,
+   // While compacting, archive hits are added again too (once per session), so
+   // the old segments they came from can be deleted at quit.
+   const bool compacting = !binary_archive_compacting_.empty();
+-  if (state && archive && !storage_.admission_stopped() &&
++  // Workers can now publish libraries while the command processor adds
++  // archive entries. Snapshot the shared capacity flag under the store lock.
++  bool admission_stopped;
++  {
++    std::lock_guard<std::mutex> lock(durable_store_mutex_);
++    admission_stopped = storage_.admission_stopped();
++  }
++  if (state && archive && !admission_stopped &&
+       (compacting ? !binary_archive_session_keys_.count(key)
+                   : !archived_pipeline_keys_.count(key))) {
+     MetalShaderBuildTimer timer(GetMetalShaderBuildCensus().archive_add);
+@@ -1702,20 +1730,37 @@ void ApplyRtBlendState(MTLRenderPipelineColorAttachmentDescriptor* rt,
+       return AsyncPipelineStatus::kPending;
+     }
+   }
+-  // Synchronous, as GetOrCreateRenderPipelineState's callers did, or with
+-  // only the translation synchronous when the state may be deferred.
+-  if (!TranslateShader(*vertex)) {
++  // Prepare bindings before the draw is recorded. For a deferred pipeline
++  // leave the expensive converter work to the existing worker pool. The
++  // encoder waits for the real state in ResolveDeferredPipeline.
++  auto prepare = [&](MetalShader::MetalTranslation& translation) {
++    if (translation.is_metal_translated()) {
++      return translation.IsValid() && translation.has_metal_function();
++    }
++    if (!may_defer) {
++      return TranslateShader(translation);
++    }
++    auto& shader = static_cast<MetalShader&>(translation.GetShader());
++    std::lock_guard<std::mutex> lock(shader.translate_mutex());
++    return PrepareDrawDxbc(translation, *shader_translator_);
++  };
++  if (!prepare(*vertex)) {
+     return AsyncPipelineStatus::kFailed;
+   }
+   MetalShader::MetalTranslation* pixel_used =
+-      pixel && TranslateShader(*pixel) ? pixel : nullptr;
++      pixel && prepare(*pixel) ? pixel : nullptr;
+   if (may_defer) {
+-    const uint64_t key =
+-        RenderPipelineKey(vertex, pixel_used, color_pixel_formats,
+-                          depth_pixel_format, raster_key, blend_controls,
+-                          color_write_mask);
+-    if (render_pipeline_states_.count(key)) {
+-      return ready(key, pixel_used);
++    // RenderPipelineKey inspects the pixel function. Don't touch the
++    // worker-owned result until both translations have been published.
++    if (vertex->is_metal_translated() &&
++        (!pixel_used || pixel_used->is_metal_translated())) {
++      const uint64_t key =
++          RenderPipelineKey(vertex, pixel_used, color_pixel_formats,
++                            depth_pixel_format, raster_key, blend_controls,
++                            color_write_mask);
++      if (render_pipeline_states_.count(key)) {
++        return ready(key, pixel_used);
++      }
+     }
+     std::shared_ptr<AsyncPipelineJob> job = new_job();
+     job->deferred = true;
+@@ -1912,9 +1957,13 @@ void ApplyRtBlendState(MTLRenderPipelineColorAttachmentDescriptor* rt,
+       job->vertex_ok =
+           converter_ok &&
+           TranslateShader(*job->vertex, *translator, metal_converter);
++      if (job->vertex_ok && job->deferred && job->pixel_used) {
++        // pixel_used is also read by the command processor. Keep the
++        // pointer immutable and fail the job if its function cannot load.
++        job->vertex_ok =
++            TranslateShader(*job->pixel_used, *translator, metal_converter);
++      }
+       if (job->vertex_ok && !job->deferred) {
+-        // A deferred request's pixel shader is translated already, and the
+-        // command processor reads pixel_used.
+         job->pixel_used =
+             job->pixel &&
+                     TranslateShader(*job->pixel, *translator, metal_converter)
+@@ -2432,6 +2481,7 @@ MetalStageRequestProbe geom_vs_probe(
+     record.reflection = stage.vertex_output_size;
+     record.blob = result.metallib;
+     record.aux_blob = result.stage_in_metallib;
++    std::lock_guard<std::mutex> lock(durable_store_mutex_);
+     storage_.StoreGeometryRecord(record_key, record);
+   }
+   auto inserted = geometry_vertex_stages_.emplace(stage_key, std::move(stage));
+@@ -2533,6 +2583,7 @@ MetalStageRequestProbe geom_gs_probe(
+     record.function_name = stage.function_name;
+     record.reflection = stage.max_input_primitives;
+     record.blob = result.metallib;  // No stage-in for a mesh stage.
++    std::lock_guard<std::mutex> lock(durable_store_mutex_);
+     storage_.StoreGeometryRecord(record_key, record);
+   }
+   auto inserted = geometry_shader_stages_.emplace(key.key, std::move(stage));
+--- a/src/gpu/xenos/metal/metal_command_processor.mm
++++ b/src/gpu/xenos/metal/metal_command_processor.mm
+@@ -10788,7 +10788,8 @@
+                      "async-pipeline-pending");
+       return true;
+     }
+-    if (!vs_translation->has_metal_function()) {
++    // The worker publishes a deferred function before the encoder uses it.
++    if (!deferred_pipeline && !vs_translation->has_metal_function()) {
+       RecordDrawSkip(MetalDrawSkipReason::kTranslationFailure, "vs-translate");
+       return true;
+     }

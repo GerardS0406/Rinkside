@@ -20,6 +20,7 @@ std::string FormatMessage(uint64_t game_id);
 // Lobby sessions' positions (online/client/lobby/lobby_positions.cpp): the lineups in the log, and the
 // front end's trace lines, which carry each player's pick as the game starts.
 void LogLineup(uint8_t *base, const char *why);
+void NotePosition(uint8_t *base);  // at a faceoff: the player's own position, for the live score
 void LogLineupChange(uint8_t *base, const char *why);
 void OnAptTrace(std::string_view text);
 inline constexpr int kRoomColumns = 3;

@@ -2,7 +2,13 @@
 
 #include <bit>
 #include <cstring>
+#ifdef __APPLE__
+#include <rex/hook.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/guest_memory.h>
+#else
 #include <rex/system/kernel_state.h>
+#endif
 #include <rex/types.h>
 
 namespace nhl::guest {
@@ -36,9 +42,16 @@ inline uint32_t StackArg(PPCContext& ctx, uint8_t* base, int index) {
 }
 
 inline uint32_t GuestAlloc(uint32_t size) {
+#ifdef __APPLE__
+  auto ptr = REX_GUEST_MEMORY()->Allocate(size, 4096, rex::kernel::GuestProtect::kReadWrite);
+  if (!ptr) return 0;
+  std::memset(REX_RUNTIME()->GetMembase().GetBase() + *ptr, 0, size);
+  return *ptr;
+#else
   uint32_t p = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
   if (p) std::memset(REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(p), 0, size);
   return p;
+#endif
 }
 
 }  // namespace nhl::guest

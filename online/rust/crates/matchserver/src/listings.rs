@@ -220,7 +220,16 @@ fn lobby_listing(app: &App) -> Result<Value> {
         let sides = app.presence.sides_of(&g.players, score.as_ref());
         m.insert("score".into(), json!(score));
         if let Some((away, home)) = sides {
-            let people = |names: &[String]| names.iter().map(|n| person(n)).collect::<Vec<Value>>();
+            let people = |names: &[String]| {
+                let placed = |n: &String| {
+                    let mut p = person(n);
+                    if let Some(position) = app.presence.position_of(n) {
+                        p["position"] = json!(position);
+                    }
+                    p
+                };
+                names.iter().map(placed).collect::<Vec<Value>>()
+            };
             m.insert("sides".into(), json!({"away": people(&away), "home": people(&home)}));
         }
         if let (Some(telemetry), Some(_)) = (&app.telemetry, &score) {

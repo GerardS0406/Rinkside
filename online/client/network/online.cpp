@@ -1,5 +1,8 @@
 // Online configuration, identity, tunnel registration and latency measurement.
 
+#ifdef __APPLE__
+#include "shared/app/macos/network_workers.h"
+#endif
 #include "online/client/network/transport_internal.h"
 #include "offline/mods/mods.h"
 #include "online/client/network/direct_path.h"
@@ -13,6 +16,10 @@
 #include <rex/logging.h>
 
 namespace nhl::online::detail {
+bool IsLoopbackOrAny(uint32_t net) {
+  return net == 0 || (ntohl(net) >> 24) == 127;
+}
+
 uint32_t ParseIp(const char* s) {
   in_addr a{};
   return (s && *s && inet_pton(AF_INET, s, &a) == 1) ? a.s_addr : 0;
@@ -22,8 +29,10 @@ uint32_t ParseIp(const char* s) {
 uint32_t ResolveHost(const char* s) {
   if (const uint32_t ip = ParseIp(s)) return ip;
   if (!s || !*s) return 0;
+#ifdef _WIN32
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
   addrinfo hints{}, *res = nullptr;
   hints.ai_family = AF_INET;
   uint32_t ip = 0;
@@ -36,8 +45,10 @@ uint32_t ResolveHost(const char* s) {
 
 // First non-loopback IPv4 of this host (what a LAN peer would reach us at).
 uint32_t PrimaryLanIp() {
+#ifdef _WIN32
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
   // Connecting a UDP socket sends nothing; it just picks the outbound route.
   SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   uint32_t ip = 0;
@@ -48,7 +59,7 @@ uint32_t PrimaryLanIp() {
     inet_pton(AF_INET, "8.8.8.8", &dst.sin_addr);
     if (::connect(s, reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) == 0) {
       sockaddr_in me{};
-      int len = sizeof(me);
+      SocketLength len = sizeof(me);
       if (::getsockname(s, reinterpret_cast<sockaddr*>(&me), &len) == 0) ip = me.sin_addr.s_addr;
     }
     ::closesocket(s);
@@ -122,8 +133,10 @@ void OnTunnelWelcome(const char* p, int n) {
 // forwards them. Returns whether the tunnel socket is up (false: play direct); the address
 // comes with the first WELCOME (g_tunnel_address).
 bool JoinTunnel(Config& c, const char* spec) {
+#ifdef _WIN32
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
   std::string host = spec;
   const size_t colon = host.rfind(':');
   const int port = colon == std::string::npos ? 47801 : std::atoi(host.c_str() + colon + 1);
@@ -138,7 +151,11 @@ bool JoinTunnel(Config& c, const char* spec) {
     if (s != INVALID_SOCKET) ::closesocket(s);
     return false;
   }
+#ifdef __APPLE__
+  timeval timeout_ms{1, 500000};
+#else
   DWORD timeout_ms = 1500;
+#endif
   ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
   const uint32_t nonce = std::random_device{}();
   const uint64_t xuid = TunnelXuid();
@@ -163,14 +180,18 @@ bool JoinTunnel(Config& c, const char* spec) {
     const int n = ::recv(s, reply, sizeof(reply), 0);
     if (n >= 16 && std::memcmp(reply, "NHLT", 4) == 0 && reply[4] == 2) OnTunnelWelcome(reply, n);
   }
-  timeout_ms = 0;
+#ifdef __APPLE__
+  timeout_ms = {0, 200000};  // Let the receiver see shutdown even on an idle tunnel.
+#else
+  timeout_ms = {};
+#endif
   ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
   c.tunnel = s;
   // The direct path's socket, on the tunnel socket's own address so the server sees both from one
   // address (online/client/network/direct_path.h).
   static SOCKET tunnel_socket = s;
   sockaddr_in own{};
-  int own_len = sizeof(own);
+  SocketLength own_len = sizeof(own);
   ::getsockname(s, reinterpret_cast<sockaddr*>(&own), &own_len);
   nhl::online::direct::Hooks hooks;
   hooks.deliver = [](uint32_t ip, uint16_t port, uint16_t dport, const char* data, int n) {
@@ -184,17 +205,29 @@ bool JoinTunnel(Config& c, const char* spec) {
   // ones) and the router's mapping alive, and each answer (to the receive thread)
   // is a ping reading. A HELLO from a registered game is a lookup and a reply on
   // the server, so this is cheap.
-  std::thread([s, hello_copy = std::string(hello, size_t(hello_len)),
+  auto keepalive = [s, hello_copy = std::string(hello, size_t(hello_len)),
                next = uint32_t(nonce)]() mutable {
     for (;;) {
+#ifdef __APPLE__
+      for (auto waited = std::chrono::milliseconds(0); waited < kPingEvery; waited += std::chrono::milliseconds(100)) {
+        if (stopping) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+#else
       std::this_thread::sleep_for(kPingEvery);
+#endif
       StartTunnelReceiver();  // reads the answers (and so the address, if the handshake had none)
       ++next;
       std::memcpy(hello_copy.data() + 8, &next, 4);
       NotePingSent(next);
       ::send(s, hello_copy.data(), int(hello_copy.size()), 0);
     }
-  }).detach();
+  };
+#ifdef __APPLE__
+  StartWorker(std::move(keepalive));
+#else
+  std::thread(std::move(keepalive)).detach();
+#endif
   return true;
 }
 

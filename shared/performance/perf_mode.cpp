@@ -46,10 +46,29 @@
 
 #include <rex/hook.h>
 #include <rex/logging.h>
+#ifdef __APPLE__
+#include <rex/kernel/heap.h>
+#include <rex/kernel/thread_state.h>
+#else
 #include <rex/system/kernel_state.h>
+#endif
 
 #include "generated/default/nhllegacy_init.h"
 #include "shared/renderer/core/nhl_settings.h"
+
+#ifdef __APPLE__
+REX_EXTERN(__imp__sub_827EED20);
+REX_EXTERN(__imp__sub_827EE908);
+REX_EXTERN(__imp__sub_82E2BCC8);
+REX_EXTERN(__imp__sub_8362F268);
+REX_EXTERN(__imp__sub_83632AA0);
+REX_EXTERN(__imp__sub_836368E8);
+REX_EXTERN(__imp__sub_836B4BD0);
+REX_EXTERN(__imp__sub_83675100);
+REX_EXTERN(__imp__sub_83643D58);
+REX_EXTERN(__imp__sub_83678F10);
+REX_EXTERN(__imp__sub_836827B0);
+#endif
 
 namespace nhl::perf {
 namespace {
@@ -96,7 +115,12 @@ uint32_t GetHidden() {
   int64_t h = g_hidden.load(std::memory_order_relaxed);
   if (h < 0) {
     const char* env = std::getenv("NHL_PERF_HIDE");
-    h = env ? ParseHideNames(env) : (nhl::LoadPerfHide(0) & kHideAll);
+    if (env) {
+      h = ParseHideNames(env);
+    } else {
+      h = nhl::LoadPerfHide(0) & kHideAll & ~kHideExtraOfficials;
+      if (!nhl::LoadFourOfficials()) h |= kHideExtraOfficials;
+    }
     // Keep the original launch override for capture rigs. F1 can still change it live.
     if (const char* crew = std::getenv("NHL_FOUR_OFFICIALS"))
       h = *crew == '0' ? (h | kHideExtraOfficials) : (h & ~kHideExtraOfficials);
@@ -250,10 +274,20 @@ REX_HOOK_RAW(sub_827EE908) {
 // whenever and wherever it is played, cached lists included, and the mesh
 // itself (which other passes also draw) is left alone.
 namespace {
-uint32_t ZeroPayload() {
-  static const uint32_t addr = [] {
+uint32_t ZeroPayload(uint8_t* base) {
+  static const uint32_t addr = [base]() -> uint32_t {
+#ifdef __APPLE__
+    auto* thread = rex::kernel::ThreadState::Get();
+    if (!thread) return 0;
+    const uint32_t a = thread->GetAddressSpace()->SystemHeapAlloc(32);
+    if (!a) return 0;
+    uint8_t* p = base + a;
+#else
+    (void)base;
     const uint32_t a = REX_KERNEL_MEMORY()->SystemHeapAlloc(32);
+    if (!a) return 0;
     uint8_t* p = REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(a);
+#endif
     std::memset(p, 0, 32);
     p[7] = 4;  // primitive BE32 at +4: triangle list; start, count and bias stay 0
     return a;
@@ -264,8 +298,10 @@ uint32_t ZeroPayload() {
 
 REX_HOOK_RAW(sub_82E2BCC8) {
   if (t_suppress > 0 && t_cat >= 0) {
-    g_zeroed[t_cat].fetch_add(1, std::memory_order_relaxed);
-    ctx.r4.u64 = ZeroPayload() - 28;  // the writer stores r4 + 28
+    if (const uint32_t payload = ZeroPayload(base)) {
+      g_zeroed[t_cat].fetch_add(1, std::memory_order_relaxed);
+      ctx.r4.u64 = payload - 28;  // the writer stores r4 + 28
+    }
   }
   __imp__sub_82E2BCC8(ctx, base);
 }

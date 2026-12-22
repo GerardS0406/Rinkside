@@ -1,5 +1,7 @@
 # Client online stack (online/client/, non-spectating, non-GM Connected)
 
+For Apple Silicon, see [macOS matchmaking and tested features](../macos.md#rinkside-matchmaking). The Mac build shares the Versus transport, roster and profile code. Direct Play uses a separate, experimental two-controller protocol.
+
 This is the game-side code that makes NHL Legacy's own EA online mode (DirtySock + Blaze client + NetGameDist
 lockstep) run against RinkSide's servers: Xbox Live emulation, redirecting every `*.ea.com` lookup to our Blaze server,
 the UDP game tunnel, friends/invites, roster checks, and every hook that changes how Online Versus, Online Team Play,
@@ -108,7 +110,9 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | `NHL_TEST_GOALIE_LOOKUP` | `lobby_positions.cpp` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater"). |
 | `NHL_FIGHT_TRACE` | `fight_rules.cpp` | `1` logs fight offers and Y presses. |
 | `NHL_VERSUS_REPEAT` | `versus_repeat.cpp` | Repeat-on-Empty for the 2-player comm on the relay: on by default, `0` turns it off. |
-| `NHL_VERSUS_PACE` | `versus_pace.cpp` | Input send clock kept to wall time for the 2-player comm on the relay (no stale burst, no 2x catch-up): on by default, `0` turns it off. |
+| `NHL_VERSUS_PACE` | `versus_pace.cpp` | Input send clock kept to wall time for the 2-player comm on the relay (no stale burst, no 2x catch-up): on by default, `0` turns it off (and `NHL_VERSUS_PHASE` with it). |
+| `NHL_VERSUS_PHASE` | `versus_phase.cpp` | Versus/HUT inputs sent in step with the relay's tick (lowest input delay): on by default, `0` goes back to one every 34 ms. |
+| `NHL_DIRECT_LAG` | `direct_path.cpp` | Rigs: `<ms>[,<jitter ms>]` added to every packet the direct socket receives. |
 | `NHL_DIRECT`, `NHL_DIRECT_CUT_AFTER` | `direct_path.cpp` | `0`: no direct path; `force`: direct whenever it answers; cut after N s (rigs). |
 | `NHL_INPUT_QUEUE_ROOM` | `input_queue_room.cpp` | `0` keeps the stock 200-record received-input queue per player (default 3000, so a copy that falls behind does not drop inputs). |
 | `NHL_C1_AGREE` | `c1_capture.cpp` | `0` turns faceoff agreement off (default on). |
@@ -187,7 +191,8 @@ path change loses. A pair is forgotten 120 s after its probe once no game traffi
 match). Logs `[direct] ...`: probe, report, `game traffic direct`, `game traffic back through the tunnel`, a
 10-second traffic line. The token from the tunnel must match every direct packet. Env: `NHL_DIRECT=0` (off: no
 socket, Blaze keeps the game server), `NHL_DIRECT=force` (direct whenever pongs come, rigs on one PC),
-`NHL_DIRECT_CUT_AFTER=<s>` (rigs: the path dies <s> s into direct traffic).
+`NHL_DIRECT_CUT_AFTER=<s>` (rigs: the path dies <s> s into direct traffic), `NHL_DIRECT_LAG=<ms>[,<jitter>]` (rigs:
+lag on every packet received, game data and pings alike).
 
 The F1 counter's ping (`CounterPingMs()`) is `direct::PeerPingMs()` while a pair has game traffic (within 5 s):
 the smoothed direct round trip while traffic goes direct, else the tunnel's (both server round trips added; the
@@ -215,8 +220,11 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
   If a bind of the game's fixed UDP port fails while tunneled (Linux Proton: port 1000 is privileged; or another program holds
   it), it re-binds to any port and remembers the asked port as the socket's *tunnel port* (`SetTunnelPort`); `getsockname`
   (`NetDll_getsockname`, an SDK stub otherwise) and the tunnel packets report the asked port.
-- `NetDll_getsockname`, `NetDll_closesocket`, `NetDll_WSAWaitForMultipleEvents` (fixes the SDK's wait-all/any inversion and
-  absolute timeouts): hooked because the SDK versions are stubs or wrong.
+- `NetDll_getsockname` and `NetDll_closesocket` expose the logical port and release pending receives.
+- `NetDll_WSAWaitForMultipleEvents` maps Winsock's wait-all flag to the kernel wait type (0 for all, 1 for any).
+  On Mac the pinned Metal SDK already converts relative timeouts, so the online hook translates only the flag.
+  Without this translation a single relay reply can sit unread while DirtySock waits for every event, and
+  Team Play disconnects after about ten seconds. The Windows hook also converts timeouts.
 - `XMsgStartIORequest(Ex)`: calls `OnSessionRequest` for XGI (0xFB) requests; before the SDK answers XGI
   `XSessionArbitrationRegister` (0xB001A, which it completes without writing results), zeroes the results header (count,
   registrants pointer: request +24, size at +20 >= 3592) so the game reads 0 registrants, not heap garbage, and retries as on
@@ -269,6 +277,12 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
 
 ## 1.4 Friends, invites, sessions
 
+On Apple Silicon, `shared/app/macos/invites.mm` presents the picker and
+incoming invitations on the AppKit main thread. The Metal SDK uses
+`StaticItemList` for friends and the title runtime notification broadcaster
+for accepted invites. The tunnel packet formats and session data are
+shared with Windows. See [Mac testing](../macos.md#friends-and-invitations).
+
 - `XFriendsCreateEnumerator` = `XMsgInProcessCall(0xFC, 0x58020)`: the first call waits in `FriendList()` (sends kind 5, waits
   1.5 s for kind 6); once a list has arrived, later calls return it at once and send kind 5 for the next one; entries
   written as `XONLINE_FRIEND` (0xC4 bytes, `WriteFriend`), presence text "Playing RinkSide". Title id constant `kTitleId = 0x454109EC`.
@@ -319,9 +333,9 @@ These run in the front end and the pre-game setup; the ones marked sim-relevant 
 
 | Function | What it is | What the hook changes | Sim relevance |
 |---|---|---|---|
-| `sub_82F999C8` | card record: custom subtype (+672) | when the game's value is 0, derives the kind from DBID (+616): logo 6000000-6099999 -> 1, home jersey 6300000-6399999 -> 2, away 6400000-6499999 -> 3 (kind 4, arena, is not derived) | UI |
-| `sub_82F999D0` | card record: asset (+680) | logo -> team (+676); jersey -> byte at card+88 | UI |
-| `sub_82FE5670` | describes a card for My Collection | sets ASSET_ID string (logo team id, or jersey picture name via `sub_82F720E0`) | UI |
+| `sub_82F999C8` | card record: custom subtype (+672) | when the game's value is 0, derives the kind from DBID (+616): logo 6000000-6099999 -> 1, arena 6200000-6299999 -> 4, home jersey 6300000-6399999 -> 2, away 6400000-6499999 -> 3, a team's other jersey 6500000 + number * 1000 + team -> 2, + 50000 -> 3 (without kind 4 an arena card was a blank jersey card and could stop the pack reveal) | UI |
+| `sub_82F999D0` | card record: asset (+680) | logo -> team (+676); arena -> DBID - 6200000 (its `cards_stadium_<n>` picture); jersey -> byte at card+88 | UI |
+| `sub_82FE5670` | describes a card for My Collection | sets ASSET_ID string (logo team id, or jersey picture name via `sub_82F720E0`; an other jersey's team is DBID % 1000) | UI |
 | `sub_826F2770` | ION_Uniform.GetIDs(team, filter, column, order) | a HUT club (team >= 100000) lists its kits' NHL jerseys (`ClubJerseys`) | UI, but decides the uniforms played in (both consoles read kits from the server) |
 | `sub_826F0128` | ION_GameSetup.GetUniform(side) | maps a club kit to its NHL jersey (`KitJersey`) | same |
 | `sub_82F7A7E8` | hands out a club's stadium + share for a game | online: local club's share is rounded the way the sender (`sub_82F7B0E0`) truncates it (`int(share*100)*0.01`) so both consoles agree | sim (pre-game inputs) |
@@ -329,6 +343,9 @@ These run in the front end and the pre-game setup; the ones marked sim-relevant 
 | `sub_82FCF050` (`hut_goalie.cpp`) | rolls "backup goalie starts" (manager +6816) | forces the byte to 0 so the club's starter starts | pre-game; both copies run it |
 | `sub_82F82668` (`hut_boosts.cpp`) | HUT team builder: 20 squad entries of 120 bytes (+0 player id, +16 position, +52 five u32 category boosts = the card's boosted category minus its base, i.e. its training TRNG at card record +768+c; +72 one signed boost byte per rating, from card +97, added to the roster rating capped at 99) | adds each category boost to that category's ratings (skater slots alphabetical: 1 acceleration .. 25 wrist power; goalie 1 aggression .. 19 vision; groups as tools/content/hut_cards.py) before the game adds +72; the game itself never did, so training and the coach changed only the card | sim (both copies build both clubs from the same card data) |
 | `sub_82FA53A8` (`hut_favorite.cpp`) | HUT createPack RPC stub (CardHouse 401), request in r5: +0x10 PTYP, +0x14 DCID | DCID 0 becomes `0x7F000000 \| favourite team` (profile byte setting 28 at `*0x83BD3074 + 0x7D0`, or Seattle/Vegas from `schedule::ExtraFavorite`), so the server gives a new club that team's logo and jerseys | UI thread, no sim effect |
+| `sub_82FEB640` (`hut_coins.cpp`) | getConfig's award table (CFGL 27-50 through `sub_82FEAA28`; config object `vcall(vcall(u32[0x83BFDB70], 4), 488)`, slot i at +8i) | also reads CFGL slot 1, the online percent (servers send `Values[1]`, 200; 0 or none: 100) | UI |
+| `sub_82FA7F80` (`hut_coins.cpp`) | HUT matchRegisterStart RPC stub (CardHouse 1000), at each HUT game's start | latches online = the Blaze game's `OSDK_gameMode` is 6 (`OnlineGameMode`); logs `[hut-coins] HUT game start: online` | UI |
+| `sub_82FDFC50` (`hut_coins.cpp`) | an award's rate (r5 0) or cap (r5 1), award r4 0..11, from the table at manager +0x20000-3060 | an online game's rates x the percent: every Game Awards line, the total and the playGame CRED are the online amount (servers pay it as sent) | UI; the coins paid |
 | `sub_82F74128` (`hut_store.cpp`) | does the Marketplace offer for pack type exist | returns 0 so packs are coin-only | UI |
 
 Club ids: 130000 local user's club, 140000 single-player opponent, 130001 the online opponent (`online/client/hut/online_lineup.cpp` comments).
@@ -563,9 +580,20 @@ Research: `documentation/archive/netcode-research/l5-versus-empty.md`. **Sim** (
 Players reported (2026-12-15) speed-ups at faceoffs and mid-play, gone after a stoppage, and a "muddy" feel since Versus moved to the relay (v0.32.13). Production relay logs: every 2-player relay game ran 200-800 catch-up rounds, team games 0; a 3.4 s outage gave 644 rounds (about 20 s of both games at 2x).
 - Cause (`documentation/archive/netcode-research/l5-post-hold-silence.md`): NetGameDist's send clock `uInpNext` (`dist+0x5B8`) moves one rate (`dist+0x5A4`, 34 ms) per accepted input. Peer hosted, the send (`sub_825829F0`) clamps it to [now + rate/2, now + 2 rate] and InputCheck (`sub_82583C78`) holds sends back past a window; in server mode (`dist+0x5E0`) both are skipped. After any stall (a PC hitch, an outage) the clock is behind, so the game builds an input on every pass until it has caught up: a burst the relay queues and plays out with catch-up rounds (both games at 2x). While the 64-entry send ring is full the send refuses (-2) before the clock moves, so the builder spins and queues inputs on the game side; once they drain the clock is seconds ahead and the player sends nothing (the relay repeats their last input) until wall time catches up.
 - Hook `sub_82583C78(dist, &send_delay, &recv_count)`, after the original, only for the 2-player comm (`dist+0x5E4` clear) in server mode: a clock more than 3 rates behind now is set to now (one input, then the normal pace), more than 3 rates ahead to now + rate (`[versus-pace] send clock ... behind/ahead`); a due send that the send would refuse (ring full, or the next entry not yet handed to the link) reads delay 10, "not ready" (`[versus-pace] send ring full`). "now" comes from the dist's own clock (the function pointer at `0x83D93AEC`).
-- Only what this copy sends changes, not the wire format or what the relay hands out, so it is **not Sim**: patched and unpatched copies can share a match. Peer-hosted games and the team modes' multi comm are untouched. `NHL_VERSUS_PACE=0` turns it off.
+- Only what this copy sends changes, not the wire format or what the relay hands out, so it is **not Sim**: patched and unpatched copies can share a match. Peer-hosted games are untouched; Team Play is not (`dist+0x5E4` reads clear there too, see 7.2). `NHL_VERSUS_PACE=0` turns it off.
 - Test: `tools/e2e/versus_pace_ab.ps1` (otp_match -Versus, stock vs fix, Player2 suspended 0.5 s every 20 s, and a LagSim outage; counts catch-up rounds and Player2's longest Empty run in the relay tick log).
 - Result 2026-12-15 (local relay, two copies, 150 s of play each): Player2 stalls 0.5 s every 20 s: 105 catch-up rounds stock, 0 with the fix (each stall logs about 15 inputs skipped). 3 s loss outages every 30 s: 422 stock, 143 with the fix (the inputs built before the outage are still delivered late, about 1 s at 2x per outage). Sync check 0 differed in every run. Not changed: a backlog up to the 62-entry ring after a long outage still plays out with catch-up (G3 in the research note would cap it).
+
+## 7.2 `versus_phase.cpp` - inputs in step with the relay's tick
+
+Players reported (2026-12) that 1v1 modes feel delayed with a good ping. Production relay logs ruled out queues; what was left was the wait at the relay itself.
+- Cause: the relay uses one input per player on each 33.33 ms tick, and the 2-player comm sends one every 34 ms. So an input waited 0-33 ms for its tick (17 ms on average), sliding 0.67 ms each time until one missed, and every 1.7 s the relay repeated the previous input (2% of all rounds). F1's ping shows neither.
+- Now the send times follow the tick: search for the latest send that still makes it, hold a few ms ahead of that, move earlier on a miss and slowly back later without one, and leave a send out when a late one has left the relay's queue a tick behind. The relay restarts its tick at another phase after a faceoff pause, so a wait that stays 6 ms over the match's best also starts a new search. The rules are in the header of the file.
+- `DueInMs()` replaces the 34 ms clock in the `sub_82583C78` hook (`versus_pace.cpp`); `OnSend` runs from the hook on `sub_82583778` (the 2-player send); `OnRound` from the `sub_825831F0` hook (`versus_repeat.cpp`), which knows how many own inputs each round used and which.
+- Like the pace fix, it is **not Sim**: only this copy's send times change, so copies with and without it share a match, and each player gets their own gain. Peer-hosted games are untouched, and so are team modes: `dist+0x5E4` reads clear in Team Play too, so the schedule runs only once an input has gone through `sub_82583778` (`Active()`). Without that test it took over Team Play and sent about nine inputs a tick (rig 2026-12-21, fixed before release).
+- Log, every 900 rounds: `[versus-phase] N rounds: input used X ms after its send (best Y), missed ticks, sends left out, lead`. With `NHL_VERSUS_PHASE=0` the same line reads `off:`, for comparison.
+- Result 2026-12-21 (local relay, two copies, simulated 28/44 ms round trips, 90 s of play each; press to simulated, mean of 22 presses): Player1 73 ms before (two runs: 77, 73), 62 with it; Player2 85 before, 72 with it; repeated inputs 2.2% before, 0.6% with it (0.6% too with 20 ms of jitter each way). Player2 frozen 0.5 s every 10 s: 0 catch-up rounds, Player2 83 ms with the freezes included. The two copies' digests were identical in those 90 s runs. One full match each way, final build, press to simulated, median of about 30 presses: Player1 81 ms off, 60 on; Player2 84 off, 73 on; repeated inputs 2.7% off, 1.5% on (faceoff pauses included). Full matches split for 36-38 s inside a stoppage (puck and presentation state; sync-check 0 differed) and match again at the faceoff, with the schedule on and with `NHL_VERSUS_PHASE=0` alike, so it is older than this change; cause open.
+- Not the cause, checked at the same time: the display lag the game adds online from uneven arrivals (`display_lag.cpp`, `[probe] display lag`) stayed at its 8 ms minimum in play, and the client's received-input queue at one record. Nor is peer hosting a way out: with a 38 ms direct round trip one player waited 70 ms and the other 26, since lockstep leaves the whole round trip with whichever copy samples first, so `PeerMarginMs` is unchanged.
 
 ---
 

@@ -11,6 +11,8 @@ mod app;
 mod gmc_leagues;
 mod gmc_roster;
 mod installer;
+#[cfg(rinkside_sparkle)]
+mod mac_updates;
 mod jobs;
 mod profile;
 mod view;
@@ -59,7 +61,7 @@ fn round_corners(window: &tauri::WebviewWindow) {
 /// plain Windows message box says what happened.
 fn window_failed(what: &str, server: &str, token: &str) {
     launcher_log::line(format!("window failed: {what}"));
-    let sent = !token.is_empty() && {
+    let sent = !cfg!(target_os = "macos") && !token.is_empty() && {
         let mut body = format!("launcher: window failed to open: {what}
 ").into_bytes();
         body.extend(launcher_log::report_section(None).bytes());
@@ -129,6 +131,10 @@ fn main() {
     // First run: a release's server.txt names the community server.
     let first_run = !Config::exists();
     let mut cfg = Config::load();
+    #[cfg(target_os = "macos")]
+    if first_run && std::env::var_os("RINKSIDE_CONFIG_DIR").is_none() {
+        let _ = rinkside_core::macos::link_existing(&mut cfg);
+    }
     if first_run {
         if let Ok(text) = std::fs::read_to_string(exe_dir.join("server.txt")) {
             if let Some(server) = text.lines().next().map(str::trim).filter(|s| !s.is_empty()) {
@@ -172,6 +178,8 @@ fn main() {
             let previews = rinkside_core::paths::config_dir().join("music-preview");
             let _ = std::fs::create_dir_all(&previews);
             let _ = tauri::Manager::asset_protocol_scope(t).allow_directory(&previews, false);
+            #[cfg(rinkside_sparkle)]
+            mac_updates::initialize(Arc::clone(&for_setup), auto_update);
             app::start(t.handle().clone(), for_setup);
             Ok(())
         })
