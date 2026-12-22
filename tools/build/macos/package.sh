@@ -11,6 +11,11 @@ bin="$contents/MacOS"
 icons="$stage/RinkSide.iconset"
 mkdir -p "$bin" "$contents/Resources" "$icons"
 cp launcher/macos/Info.plist "$contents/"
+# Optional local test build with a warm referee animation cache.
+if [[ -n "${NHL_OFFICIALS_STRIDES:-}" ]]; then
+    mkdir -p "$contents/Resources/officials"
+    cp "$NHL_OFFICIALS_STRIDES"/official-{forward,backward}-v1.bin "$contents/Resources/officials/"
+fi
 # Reuse the same numbered resources as the PC client.
 art=shared/assets/branding
 mkdir -p "$contents/Resources/branding"

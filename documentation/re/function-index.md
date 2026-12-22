@@ -653,7 +653,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `833FF5C0` | sub_833FF5C0(player, team * 6 + slot, slot): the line AI's change request, the wanted player in the change table (0x83C87508 +216, the slot at +264); the decider sub_83409958 carries it out. NHL_TEST_LINE_CHANGE calls it. | called | online/client/match/team_play_lines.cpp | sim (lockstep-sensitive), test only |
 | `834006B8` | ...tion and +0x20 velocity per tick (12 B each) home skaters: objects 0-17 of 0x83C1D318 (team 0's tSkaters, sub_834006B8): body +0x30 and +0x50 (12 B each) away skaters: objects 20-37 (team 1), the same ranges ... | named in comments only | online/probe_digest.cpp | diagnostic or checkpoint capture, env-gated |
 | `83403378` | Writes the Blaze game's shared seed ('gsmp' vfn 0x28, the game id) to the gameplay generator (AD+0xAC) and type-1 settings +4; sub_832170E0 calls it (return 0x83217638) right before the CPU fill. Logged as [cpu-fill] game seed. | hooked | online/lobby_positions.cpp | match load |
-| `83408820` | The game's goal handler: the moment the puck goes in it adds the goal to the teams' and players' stats (the scorer banner fires here). | hooked | scorer_banner.cpp | sim (lockstep-sensitive) |
+| `83408820` | The game's goal handler: the moment the puck goes in it adds the goal to the teams' and players' stats (the scorer banner fires here). Mac counts goals for the local four-official crew. | hooked | scorer_banner.cpp, shared/app/macos/main.cpp | sim (lockstep-sensitive) |
 | `8340A670` | AI0's update (sub_8340A670, hooked in online/client/netplay/sim_sync_jobs.cpp) ran an A tick. | hooked | det_clock.cpp, sim_pass.h, sim_sync_jobs.cpp | sim (lockstep-sensitive) |
 | `83414DF8` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `8341C8C8` | Capture point: the restore sub_83426430(mgr) calls sub_8341C8C8(mgr, archive) at 0x834264A8, after its archive swap, so r4 there is exactly the archive about to be read. | hooked | online/c1_capture.cpp | diagnostic or checkpoint capture, env-gated |
@@ -755,6 +755,18 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `836A2F28` | ...dels loads, it builds each texture once (the "composite" state machine sub_836A3088, target texture cache sub_836A2F28, string "CompositeOp:TargetTexture"): step 2 draw the zone template in the team colours into ... | named in comments only | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
 | `836A3088` | ...en a match or a menu with player models loads, it builds each texture once (the "composite" state machine sub_836A3088, target texture cache sub_836A2F28, string "CompositeOp:TargetTexture"): step 2 draw the ... | named in comments only | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
 | `83739050` | (unknown) D3D9 resource/allocator function observed by the resource-graph tap (shared/gpu/hooks/d3d9_resources.cpp) | hooked | gpu/d3d9_resources.cpp | render/video path |
+
+## Animation blend and scope checks
+
+These five additional addresses describe the [animation guards](../macos.md#animation-blend-counts-on-mac-and-windows) shared by Windows and Mac.
+
+| Address | What it is | Use | Files | Context |
+|---|---|---|---|---|
+| `82C4F5D0` | Writes the animation blend descriptor, including r10 at +12. Called from 82C50D58 and 82C4F710. | traced | shared/gameplay/animation_blend.cpp | animation |
+| `82C7E2E0` | Reads the descriptor at page plus operand 1. Saves count at sp+88 and calls the blend at 82C7EAD8. | traced | shared/gameplay/animation_blend.cpp | animation |
+| `83227D00` | Animation blend. Check the transform count against the channel layout and both pose masks before starting the blend. | hooked | shared/gameplay/animation_blend.cpp | animation |
+| `83230628` | Destination lookup. At return address 82C7E36C record the descriptor and loaded count for comparison with the blend input. | hooked | shared/gameplay/animation_blend.cpp | animation |
+| `83243650` | Animation scope pop. Check the stack of 20-byte entries and child word range set up by 83243598 before invoking 8321AC88. | hooked | shared/gameplay/animation_blend.cpp | animation |
 
 ## ISO/Ghidra companion study
 

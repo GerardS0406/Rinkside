@@ -5,6 +5,11 @@
 #include <rex/apu/audio_system.h>
 #include <rex/filesystem/file_system.h>
 #include <rex/kernel/title_paths.h>
+#include <rex/kernel/heap.h>
+#include <rex/hook.h>
+#include <atomic>
+#include "shared/gpu/macos/officials_host.h"
+#include "shared/performance/perf_mode.h"
 #include <rex/logging/log_category.h>
 #include <rex/path_settings.h>
 
@@ -52,6 +57,15 @@ bool NhlSkipSceneParameterVtableRelease(PPCRegister& target) {
   }
   REXLOG_WARN("NHL scene cleanup: skipped a reference to the scene parameter vtable");
   return true;
+}
+
+// The Mac target omits the Windows scorer banner. Mirror its goal
+// notification for the local crew and leave the goal handler unchanged.
+static std::atomic<uint32_t> officialGoals{0};
+REX_EXTERN(__imp__sub_83408820);
+REX_HOOK_RAW(sub_83408820) {
+  officialGoals.fetch_add(1, std::memory_order_relaxed);
+  __imp__sub_83408820(ctx, base);
 }
 
 namespace {
@@ -125,11 +139,18 @@ bool SetBenchmarkInput(SDL_Joystick* pad, std::string_view command, bool pressed
 }
 
 class NhlLegacyMetalApp final : public rex::app::TitleApp {
+  OfficialsHost officials_{};
+
  public:
   NhlLegacyMetalApp() : TitleApp("nhllegacy", kPPCImageConfig) {}
 
  protected:
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    officials_ = {
+        static_cast<rex::kernel::GuestAddressSpace*>(&title.GetGuestHeap()),
+        [] { return !(nhl::perf::GetHidden() & nhl::perf::kHideExtraOfficials); },
+        [] { return officialGoals.load(std::memory_order_relaxed); }};
+    RinkSideInstallOfficials(&officials_);
     nhl::profile::BindContentUser();
     nhl::netplay::input = &GetInput();
     nhl::netplay::membase = title.GetMembase().GetBase();

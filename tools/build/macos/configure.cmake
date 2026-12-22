@@ -9,6 +9,7 @@ set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "")
 enable_language(OBJC OBJCXX)
 add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 target_include_directories(rexgpu-xenos-metal PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shared/gpu/macos")
+target_link_libraries(rexgpu-xenos-metal PRIVATE rexkernel)
 
 rexglue_project(nhllegacy_macos OUTPUT_DIR generated/default)
 if(REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
@@ -90,6 +91,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/match/team_play_lines.cpp
     online/client/match/three_on_three.cpp
     shared/gameplay/overtime.cpp
+    shared/gameplay/animation_blend.cpp
     shared/diagnostics/camera_probe.cpp
     shared/gameplay/shootout_camera.cpp
     shared/gameplay/pro_unlocks.cpp
@@ -105,6 +107,12 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     offline/franchise/bagm32.cpp
     online/client/gm-connected/gmc32.cpp
     shared/app/macos/league.cpp)
+# The position reporter calls the live score publisher. Some Mac builds
+# include neither the publisher nor the spectator capture that uses it.
+get_target_property(mac_game_sources nhllegacy SOURCES)
+if(NOT "online/client/match/live_score.cpp" IN_LIST mac_game_sources)
+    set_property(SOURCE online/client/lobby/lobby_positions.cpp APPEND PROPERTY COMPILE_DEFINITIONS NHL_NO_LIVE_SCORE)
+endif()
 set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # The Mac target does not build the offline PWHL expansion. The shared
 # strength hooks must call the original penalty routines on this target.
@@ -113,7 +121,7 @@ set_source_files_properties(shared/gameplay/overtime.cpp PROPERTIES COMPILE_DEFI
 rexglue_setup_target(nhllegacy)
 target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_DIR}/thirdparty/xxHash")
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)
-target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos
+target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos rexgpu-xenos-metal
     "-framework AppKit" "-framework CoreGraphics" "-framework CoreFoundation")
 set_source_files_properties(online/client/social/friends_invites.cpp online/client/network/xnet.cpp online/client/network/datagrams.cpp
     PROPERTIES INCLUDE_DIRECTORIES "${REXSDK_DIR}/src")

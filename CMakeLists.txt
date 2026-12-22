@@ -73,6 +73,7 @@ set(NHLLEGACY_SOURCES
     shared/runtime/guard_patched.gen.cpp
     # A skater with no animation object at a faceoff placement gets the normal one.
     shared/gameplay/anim_object_guard.cpp
+    shared/gameplay/animation_blend.cpp
     shared/media/vp6_bridge.cpp
     # Game-side present_grade_* cvar definitions: the SDK-side color-grade pass
     # was never captured in the title patch, so a from-public-source runtime

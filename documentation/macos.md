@@ -90,7 +90,9 @@ support C++23. The SDK builds its own SDL and audio dependencies.
    [Metal revision](https://github.com/rexglue/rexglue-sdk/commit/f5a34069d3f0daeb2c7fa5a075a1e0a361ede149)
    from [ReXGlue PR 634](https://github.com/rexglue/rexglue-sdk/pull/634),
    initializes its submodules and applies the Mac patches. Keep the checkout
-   separate from the Windows SDK.
+   separate from the Windows SDK. For an existing Mac checkout, rerun
+   `tools/build/macos/prepare-sdk.sh` before building to install the
+   Metal draw entry point in `rexglue-metal-officials.patch`.
 
    ```bash
    export METAL_TOOLS="/absolute/path/to/metal"
@@ -147,15 +149,29 @@ Use the D-pad, left stick, arrow keys or mouse. Press **A** or **Return**
 to cycle the crowd between Full, Empty seats and Off. Empty seats keeps the
 seats visible. Off hides the seats too. Toggle post-processing, ice and glass
 reflections, shadows, coaches, camera flashes and particles independently.
-**Restore full quality** brings back the full crowd and all seven effects.
+**Four officials** shows two referees and two linesmen. It starts off.
+The change applies locally on the next frame, with the crew appearing once
+the game supplies the meshes. **Restore full quality** brings back the full
+crowd and all seven effects while preserving the officials setting.
 Close with **B**, **Esc**, **F1** or **Done**.
 
 All effects start on. The [shared draw hooks](../shared/performance/perf_mode.cpp)
 apply changes while playing and leave the simulation running. The app saves
-`crowd` and `perf_hide` in
+`crowd`, `perf_hide` and the separate `four_officials` preference in
 `~/Library/Application Support/RinkSide Mac/nhl_enhancements.ini` across
 offline and online sessions. An explicit `RINKSIDE_PROFILE` isolates these
 settings for testing. Resolution, frame cap and V-Sync stay in the launcher.
+
+The [Metal draw wrapper](../shared/gpu/macos/rinkside_metal_officials.h)
+uses the [same formations, skinning and replay history as Vulkan](renderer.md#four-on-ice-officials).
+The title supplies guest memory, the local switch and a goal counter. The
+Mac target omits the Windows scorer banner, so its goal hook just increments
+the counter and calls the game. `NHL_OFFICIALS_TRACE=1` logs the formation
+when available. Check for `[metal-officials] enabled=true` after switching on.
+
+The Mac build omits the lineup position reporter when its source list lacks
+`live_score.cpp`. Builds that include the live score publisher also compile
+the position reporter.
 
 ### Graphics
 
@@ -503,7 +519,9 @@ measure gameplay separately from startup.
 Run `python3 tools/e2e/macos_performance.py out/macos/RinkSide.app out/game`
 with your app and game paths. This opens the panel via SDL F1, changes every
 row, restarts with the same disposable profile, opens via View + RB and
-restores full quality. Logs and settings snapshots go to `out/evidence/performance/`.
+restores full quality. A third boot switches back to one referee and checks
+that the quality reset preserves this choice too. Logs and settings snapshots
+go to `out/evidence/performance/`.
 
 Run `python3 tools/e2e/macos_profile.py` with the same optional paths to
 test two offline launches using a disposable named player. It changes the
@@ -601,6 +619,47 @@ sides of a comparison. `live=1` means the last simulation tick reported
 active play. Compare equal stretches of consecutive live frames, excluding
 the first 100 after puck drop and the last 30 before a stoppage. Check
 the 99th percentile and gaps over 20 ms alongside the mean FPS.
+
+### Animation blend counts on Mac and Windows
+
+The December 22 Mac fault at `0x2FFA4004` came from the byte load at
+`0x832279B0` inside `sub_832278D0`. The loop still had `0x99C5C7F0` transforms
+left. The source flag cursor was `0x2FFA4000` and the transform cursor was
+`0x2FFA3FF00`. With a missing source mask and a zero transform offset these
+start at 16 and 0. Advancing them by six and 96 bytes per pair gives the
+same 134,154,920 pairs and an inferred starting count of `0xA9C3DD40`.
+That resembles a guest pointer. The crash report does not contain the
+original descriptor or a record of its writes.
+
+Both targets translate the same game functions. `sub_82C50D58` obtains a
+count through the animation layout (follow +4, then +40, read +4).
+`sub_82C4F710` can also supply a count from a serialized record.
+`sub_82C4F5D0` saves r10 at +12 of a 16-byte-aligned descriptor. The
+command visitor dispatches via `sub_8321D0A8`. Its callback
+`sub_82C7E2E0` adds the offset in the second operand to the current
+command page, loads descriptor +12, saves it at sp+88 and reloads it
+into r7 before the blend. The source pose comes from a separate slot
+indexed by the first operand. A bad operand pair could explain both
+symptoms. The saved crash alone cannot identify which value changed
+first, or establish a Windows occurrence.
+
+`shared/gameplay/animation_blend.cpp` checks that three times the transform
+count fits the layout and both pose masks using 64-bit arithmetic. It
+skips the blend before the pose writes and the remaining-channel pass
+in `sub_8321F358`. The enclosing command still releases its references.
+The check runs with either one or four officials. The first four anomalies
+log automatically. With `NHL_ANIM_BLEND_TRACE=1`, four ordinary blends also
+log. When `matched=true`, compare `loaded` at the destination lookup with
+`count` at blend entry on the same thread and guest stack. Differences
+narrow corruption to the interval between the two hooks. The diagnostic
+sample never determines whether to execute a blend.
+
+A separate Mac Play Now capture faulted in the child word loop in
+`sub_8321AC88` at guest address `70000000`. Its caller `sub_83243650`
+now checks for a complete scope on the stack at +60 and verifies that the
+child range fits the word vector at +76 before dispatch. An invalid pop
+logs the stack and child range and returns without decrementing the stack.
+This does not establish which command originally damaged the reader.
 
 ### Replay callback on Apple Silicon
 
