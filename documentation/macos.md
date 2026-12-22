@@ -632,21 +632,26 @@ existing exit at `0x8361D514`. The first four skips log the cause. Normal
 updates still use the original target and frame delta. The match flag,
 simulation, replay recording and global invalid-call handler are unchanged.
 
-### Command reader on Apple Silicon
+### Command readers on Apple Silicon
 
 A separate offline crash occurred in `sub_83235158` at the 32-bit command
 read at `0x832351E8`. The cursor was `0x6FFFFFFF`, one byte before a protected
 page. A later test reached the same instruction at the start of a
-protected page (`0x7FC80000`). The generator uses `mach_vm_read_overwrite`
+protected page (`0x7FC80000`). A second visitor, `sub_8323E188`, faulted
+on the same kind of read at `0x8323E1E0` when its cursor reached the first
+protected byte at `0x2FFA4000`.
+
+Both visitors use `mach_vm_read_overwrite`
 for the first word when entering a 4 KiB guest page and for any word
 straddling a page boundary. All four bytes must be readable before decoding
 in guest byte order. Other words on that page still use the original load.
 Each visitor tracks only its own most recently checked page.
 
 If the read fails, the visitor returns through its own epilogue so the
-caller still runs cleanup. The first four failures log
-`Stopped unreadable command stream` and the cursor. This prevents a fault
-at the observed read. The cause of the invalid cursors is still unknown.
+caller still runs cleanup. In the second visitor this exits at `0x8323E214`
+before dispatch to `sub_8323ABD8`. Each visitor logs its first four failures
+with the instruction address and cursor. Look for
+`Stopped unreadable command stream`. The cause of the invalid cursors is still unknown.
 
 ### Metal frame preparation and presentation
 
