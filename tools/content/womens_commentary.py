@@ -2,18 +2,28 @@
 import argparse
 import array
 import csv
+import hashlib
 import math
+import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import urllib.request
 import wave
+import zipfile
 import zlib
 
 RATE = 44100
 BANK = "pbp_women.sbs"
 CUTS = Path(__file__).with_suffix(".csv")
+# The Windows publisher can build on a clean checkout. Keep the archive
+# outside _mods, verify it on every use and extract into a private temp dir.
+DECODER_URL = "https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-win64.zip"
+DECODER_SHA256 = "692d45070852a35c1fa42726aa3c9de528e44eec925d37d99b1074256b99a229"
+
 # Use the same speaker as the surrounding audio. Choose a comparable
 # delivery of "hurt" or "hurry" to preserve the original pitch.
 # Values are sample ID, start and end in milliseconds, gain in percent.
@@ -82,6 +92,37 @@ def samples(root):
             for p in range(182, 182 + word(index, 28)*10, 10)}
 
 
+def windows_decoder(folder):
+    cache = Path(__file__).resolve().parents[2] / "out/tools/vgmstream-r2168-win64.zip"
+    if not cache.is_file():
+        print("Downloading the Windows commentary decoder", flush=True)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(DECODER_URL, timeout=60) as response:
+            data = response.read(8 * 1024 * 1024)
+        if hashlib.sha256(data).hexdigest() != DECODER_SHA256:
+            raise ValueError("unexpected vgmstream download checksum")
+        with tempfile.NamedTemporaryFile(dir=cache.parent, delete=False) as tmp:
+            tmp.write(data)
+        Path(tmp.name).replace(cache)
+    with cache.open("rb") as archive:
+        if hashlib.sha256(archive.read()).hexdigest() != DECODER_SHA256:
+            raise ValueError(f"invalid cached decoder, remove {cache} and retry")
+        with zipfile.ZipFile(archive) as package:
+            package.extractall(folder)
+    return folder / "vgmstream-cli.exe"
+
+
+def find_decoder(decoder, folder):
+    if decoder or os.environ.get("RINKSIDE_VGMSTREAM"):
+        return decoder or os.environ["RINKSIDE_VGMSTREAM"]
+    installed = shutil.which("vgmstream-cli")
+    if installed:
+        return installed
+    if sys.platform == "win32":
+        return windows_decoder(folder)
+    raise ValueError("install vgmstream-cli with MPEG support or set RINKSIDE_VGMSTREAM to its path")
+
+
 def decode(bank, offset, decoder, folder):
     source, dest = folder / "clip.sps", folder / "clip.wav"
     bank.seek(offset)
@@ -95,7 +136,8 @@ def decode(bank, offset, decoder, folder):
             out.write(bank.read(size-4))
             if header[:1] == b"E":
                 break
-    subprocess.run([decoder, "-o", dest, source], stdout=subprocess.DEVNULL, check=True)
+    dest.unlink(missing_ok=True)
+    subprocess.run([decoder, "-o", dest, source], stdout=subprocess.DEVNULL, check=True, timeout=60)
     return read_wav(dest)
 
 
@@ -189,11 +231,13 @@ def encode(pcm):
     return data
 
 
-def build(args):
-    root = args.game / "_compiled/audio"
+def build(game, *, decoder=None, out=None, recordings=None):
+    root = game / "_compiled/audio"
     events, offsets = triggers(root), samples(root)
     with CUTS.open(newline="") as file:
         rows = list(csv.DictReader(file))
+    if not 0 < len(rows) <= 16384:
+        raise ValueError("invalid commentary edit count")
     data = bytearray(struct.pack(">4s4sII", b"SBKS", b"RSW2", 0, len(rows)))
     data.extend(bytes(len(rows)*16))
     seen = set()
@@ -207,31 +251,33 @@ def build(args):
                 raise ValueError(f"Duplicate or ambiguous entry for {sample}")
             seen.add(key)
             arg = fields.index(row["subject"])
-            recording = args.recordings / f"{sample}.wav" if args.recordings else None
+            recording = recordings / f"{sample}.wav" if recordings else None
             if recording and recording.is_file():
                 pcm = read_wav(recording)
             else:
                 if not sounds:
-                    sounds = prepare_sounds(src, offsets, args.decoder, Path(tmp))
-                original = decode(src, offsets[sample], args.decoder, Path(tmp))
+                    decoder = find_decoder(decoder, Path(tmp))
+                    sounds = prepare_sounds(src, offsets, decoder, Path(tmp))
+                original = decode(src, offsets[sample], decoder, Path(tmp))
                 pcm = splice(original, row["cuts"], sounds)
             struct.pack_into(">IIII", data, 16+i*16, *key, arg, len(data))
             data.extend(encode(pcm))
     if len(data) > 256 * 1024 * 1024:
         raise ValueError("Commentary bank exceeds the playback limit")
     struct.pack_into(">I", data, 8, len(data))
-    dest = (args.out or args.game / "_mods") / "audio/speech" / BANK
+    dest = (out or game / "_mods") / "audio/speech" / BANK
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
-        tmp.write(data)
-    Path(tmp.name).replace(dest)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as staging:
+        temp = Path(staging) / BANK
+        temp.write_bytes(data)
+        temp.replace(dest)
     print(f"{len(rows)} edited samples, {len(data)} bytes: {dest}")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--game", type=Path, required=True)
-    ap.add_argument("--decoder", default="vgmstream-cli", help="path to vgmstream-cli with MPEG support")
+    ap.add_argument("--decoder", help="path to vgmstream-cli with MPEG support")
     ap.add_argument("--out", type=Path, help="overlay root, defaults to <game>/_mods")
     ap.add_argument("--recordings", type=Path, help="optional replacement WAVs named by sample ID")
-    build(ap.parse_args())
+    build(**vars(ap.parse_args()))

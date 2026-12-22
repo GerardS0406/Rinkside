@@ -31,25 +31,33 @@ the original audio if the bank is missing or invalid.
 
 ### Preparing a content release
 
-The game build and the content release are separate. A source push alone does
-not publish the recordings. On the release machine, stage the bank in the same
-game folder as the other community content. Use the prepared `_mods/audio/speech/pbp_women.sbs`
-or generate it once with [vgmstream-cli](https://github.com/vgmstream/vgmstream)
-with MPEG support from the source root.
+Ship the client and the [normal community content release](../launcher-and-release.md#roster-and-picture-packs).
+The client identifies the player and switches the recording. The content pack
+supplies the edited audio. The existing launcher handles delivery on both platforms.
 
-    python3 tools/content/womens_commentary.py --game "/path/to/game" --decoder "/path/to/vgmstream-cli"
+`tools/deploy/publish_rosters.ps1` runs `tools/content/art_pack.py --require-commentary`.
+The packer builds `_mods/audio/speech/pbp_women.sbs` from the staging game's
+`_compiled/audio` and the current cut sheet before it lists files or clears old chunks.
+This also refreshes a bank from a previous release. The publisher stops before upload
+if the inputs are missing or decoding fails. A separate bank build is unnecessary.
 
-Omit `--decoder` if the tool is on PATH. Use `--out <folder>` to stage the
-`audio/speech` tree separately. The script splices sounds from each original
-speaker into the pronoun positions, preserving other fragments and player names.
-Only the cut sheet and tools are checked into Git.
+The packer looks for [vgmstream-cli](https://github.com/vgmstream/vgmstream)
+with MPEG support. Set `RINKSIDE_VGMSTREAM` to the executable or put it on PATH.
+Windows can also fetch the pinned Win64 archive on first use. Its SHA-256 is
+checked before extraction, including when reusing the copy in `out/tools`.
+For a local pack build without publishing, run from the source root with a staging copy.
 
-Run the [normal content release](../launcher-and-release.md#roster-and-picture-packs)
-with the complete staging folder. `art_pack.py` groups the bank into `audio-speech`.
-The launcher checks the player's English sample index before installing the chunk.
-Verify the full index includes `audio-speech` alongside the existing chunks and
-test fresh and updated installs with `tools/e2e/content_release_check.ps1`.
-Publishing an index containing only speech would remove the other media packs.
+    python3 tools/content/art_pack.py --game "/path/to/game" --out out/art --require-commentary
+
+Verify the complete release index includes `audio-speech` alongside the existing chunks.
+The launcher checks the player's English sample index before installing the bank.
+Test fresh and updated installs with `tools/e2e/content_release_check.ps1`.
+Publishing a speech-only index would remove other media packs.
+
+For audio editing alone, use `tools/content/womens_commentary.py --game <game> --out <folder>`
+to write a separate `audio/speech` tree. Both packers accept `--decoder <executable>`
+and `--recordings <folder>`. The generator splices sounds from the original speaker
+into each line, preserving the other fragments and player names. No speech is synthesized.
 
 The packer writes streamed PCM16BE SPS clips using the
 [EA audio header](https://github.com/vgmstream/vgmstream/blob/master/src/meta/ea_eaac.c)
