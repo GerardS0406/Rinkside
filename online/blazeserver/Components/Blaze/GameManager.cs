@@ -221,6 +221,14 @@ internal class GameManager : GameManagerBase.Server
         if (!config.PeerWhenFaster || string.IsNullOrEmpty(config.MatchServerUrl)) return topology;
         var (nameA, nameB) = (a.UserIdentification.mName, b.UserIdentification.mName);
         var probe = await ResultForwarder.PeerProbe(a.UserIdentification.mExternalId, b.UserIdentification.mExternalId);
+        // No direct answer from a pair far from the server: the pings of one probe can all be lost
+        // while the routers open. A second probe that cannot run leaves the first one's answer.
+        if (probe.Ok && probe.Direct < 0 && config.PeerMarginMs < Math.Min(probe.ServerA, probe.ServerB))
+        {
+            Logger.Info($"match: {nameA} vs {nameB}: no direct answer, probing again");
+            var again = await ResultForwarder.PeerProbe(a.UserIdentification.mExternalId, b.UserIdentification.mExternalId);
+            if (again.Ok) probe = again;
+        }
         if (!probe.Ok)
         {
             Logger.Info($"match: {nameA} vs {nameB}: no direct probe ({probe.Why}), game server");

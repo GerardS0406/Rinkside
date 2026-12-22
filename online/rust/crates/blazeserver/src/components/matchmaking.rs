@@ -302,6 +302,12 @@ fn direct_wins(direct: i32, server_a: i32, server_b: i32, margin: i32) -> bool {
     direct >= 0 && server_a >= 0 && server_b >= 0 && direct + margin < server_a.min(server_b)
 }
 
+/// No direct answer, but both players are far enough from the server that one would have moved the
+/// game: the pings of one probe can all be lost while the routers open.
+fn worth_another_probe((direct, server_a, server_b): (i32, i32, i32), margin: i32) -> bool {
+    direct < 0 && direct_wins(0, server_a, server_b, margin)
+}
+
 /// `PeerIfFaster`: peer hosted when the two games reach each other directly faster than both reach
 /// the server (PeerWhenFaster, PeerMarginMs); else the game server. Takes up to a few seconds.
 async fn peer_if_faster(srv: &Server, a: &Queued, b: &Queued, topology: Topology) -> Topology {
@@ -309,7 +315,14 @@ async fn peer_if_faster(srv: &Server, a: &Queued, b: &Queued, topology: Topology
         return topology;
     }
     let (na, nb) = (&a.player.name, &b.player.name);
-    match crate::links::matchserver::peer_probe(&srv.cfg, a.player.user.external_id, b.player.user.external_id).await {
+    let probe = || crate::links::matchserver::peer_probe(&srv.cfg, a.player.user.external_id, b.player.user.external_id);
+    let mut result = probe().await;
+    if result.as_ref().is_ok_and(|r| worth_another_probe(*r, srv.cfg.peer_margin_ms)) {
+        log_info!("GameManager", "match: {na} vs {nb}: no direct answer, probing again");
+        // A second probe that cannot run leaves the first one's answer.
+        result = probe().await.or(result);
+    }
+    match result {
         Err(why) => {
             log_info!("GameManager", "match: {na} vs {nb}: no direct probe ({why}), game server");
             topology
@@ -363,7 +376,7 @@ async fn to_matchmaking_game(srv: Arc<Server>, host: Queued, guest: Queued, more
 
 #[cfg(test)]
 mod tests {
-    use super::direct_wins;
+    use super::{direct_wins, worth_another_probe};
     use crate::config::Config;
 
     // Round trips production probes measured, 2026-12-19 to 22.
@@ -380,5 +393,17 @@ mod tests {
         assert!(!direct_wins(20, 120, 30, margin));
         assert!(!direct_wins(-1, 120, 120, margin));
         assert!(!direct_wins(20, -1, 120, margin));
+    }
+
+    #[test]
+    fn a_pair_far_from_the_server_is_probed_again_when_no_ping_came_back() {
+        let margin = Config::default().peer_margin_ms;
+        // 2026-12-22: 48 ms apart in every other match, one probe without an answer, and the
+        // match was played on the server.
+        assert!(worth_another_probe((-1, 110, 119), margin));
+        assert!(!worth_another_probe((48, 110, 119), margin));
+        assert!(!worth_another_probe((-1, 37, 27), margin));
+        assert!(!worth_another_probe((-1, 119, 30), margin));
+        assert!(!worth_another_probe((-1, -1, 119), margin));
     }
 }
