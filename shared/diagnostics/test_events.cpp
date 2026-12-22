@@ -1,5 +1,6 @@
 // Test events for the rigs (see shared/diagnostics/test_events.h).
 #include "shared/diagnostics/test_events.h"
+#include "online/client/spectating/observer.h"
 
 #include <bit>
 #include <cmath>
@@ -148,6 +149,8 @@ void Whistles(PPCContext& ctx, uint8_t* base) {
 void InATick(PPCContext& ctx, uint8_t* base) { Whistles(ctx, base); }
 
 void AfterATick(PPCContext& ctx, uint8_t* base) {
+  // A copy that came in later counts its own ticks: what the others made happen it has from the checkpoint.
+  if (nhl::observer::On()) return;
   const auto& events = Events();
   if (events.empty()) return;
   static uint32_t puck_object = 0, tick = 0;

@@ -714,7 +714,7 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   else if (fast_since == Clock::time_point{}) fast_since = now;
   if (fast_since != Clock::time_point{} && now - fast_since > std::chrono::seconds(SlowTest() ? SlowTest() : 240)) {
     fast_since = {};
-    if (nhl::midjoin::Playing() || FromWebsiteWatch()) return;
+    if (nhl::midjoin::Playing() || (FromWebsiteWatch() && !nhl::midjoin::WantsSeat())) return;
     REXLOG_WARN("[observer] still {} records behind after four minutes: leaving", live > sim ? live - sim : 0);
     nhl::chat::PostMatchNotice("This PC could not catch up", "You left the match. Close other programs and try again");
     RequestLeave();
