@@ -56,12 +56,13 @@ chmod +x gh
 echo dummy >RinkSide-1.2.3-macos-arm64.zip
 echo dummy >rinkside-macos.xml
 export GITHUB_REPOSITORY=rinkside15/Rinkside GITHUB_SHA=abc GITHUB_REF=refs/tags/v1.2.3
-export GITHUB_WORKFLOW=Release VERSION=1.2.3 MAC_PUBLISH_ENABLED=true
+export GITHUB_WORKFLOW='Release Mac' VERSION=1.2.3 MAC_PUBLISH_ENABLED=true
 unset MAC_UPDATE_FIXTURE GH_TOKEN GITHUB_TOKEN
 export COMMIT=abc LATEST=v1.2.3 ASSET=Windows.zip FAIL_UPLOAD=0 MAC_UPDATE_FIXTURE=
 # PATH contains only grep and our stub. No real gh, network or credentials.
 simulate() { PATH="$work" /bin/bash attach.sh .; }
-if GITHUB_REPOSITORY=owner/fork simulate || MAC_PUBLISH_ENABLED=false simulate ||
+if GITHUB_REPOSITORY=owner/fork simulate || GITHUB_WORKFLOW=Release simulate ||
+    GITHUB_REF=refs/heads/master simulate || MAC_PUBLISH_ENABLED=false simulate ||
     MAC_UPDATE_FIXTURE=1 simulate || COMMIT=wrong simulate || LATEST=v1.2.4 simulate ||
     ASSET=rinkside-macos.xml simulate || ASSET=RinkSide-1.2.3-macos-arm64.zip simulate; then exit 1; fi
 [[ ! -f calls ]] || exit 1

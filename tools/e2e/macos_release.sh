@@ -16,7 +16,7 @@ export GITHUB_EVENT_NAME=push GITHUB_REF=refs/tags/v0.99.1 GITHUB_OUTPUT="$work/
 export GITHUB_RUN_NUMBER=123 GITHUB_RUN_ATTEMPT=1
 if GITHUB_REF=refs/tags/vbad python3 tools/release/macos/version.py 2>/dev/null; then exit 1; fi
 GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/master INPUT_VERSION=0.99.0 python3 tools/release/macos/version.py
-python3 tools/release/macos/version.py
+GITHUB_EVENT_NAME=release python3 tools/release/macos/version.py
 grep -Fxq version=0.99.1 "$GITHUB_OUTPUT"
 key=$(openssl rand -base64 32)
 MAC_UPDATE_PUBLIC_KEY=$(printf '%s\n' "$key" | xcrun swift tools/release/macos/key.swift)
@@ -34,6 +34,14 @@ cp launcher/macos/Info.plist "$game/Contents/"
 codesign --force --sign - "$game"
 app=$(bash launcher/package-macos.sh "$game" "$programs")
 bash tools/release/macos/sign-bundle.sh "$app" -
+# Free releases ship with this signature. Run the signed installer, and check that no
+# part has the hardened runtime: it would stop the launcher and game loading their libraries.
+"$app/Contents/MacOS/nhl-legacy-builder" --help >/dev/null
+for part in "$app" "$app/Contents/Helpers/RinkSide.app" "$app/Contents/Frameworks/Sparkle.framework"; do
+    description=$(codesign -dv "$part" 2>&1)
+    grep -q 'Signature=adhoc' <<< "$description"
+    if grep -q 'flags=.*runtime' <<< "$description"; then exit 1; fi
+done
 info="$app/Contents/Info.plist"
 [[ $(plutil -extract SUFeedURL raw "$info") == https://updates.invalid/rinkside-macos.xml ]] || exit 1
 [[ $(plutil -extract CFBundleIdentifier raw "$info") == org.rinkside.launcher.fixture ]] || exit 1

@@ -13,14 +13,19 @@ to the shared server and the Linux job uploads to the release.
   launcher, core and ISO builder test suites and checks signed packaging
   with a stand-in game. It also tests the attachment script against a fake
   GitHub CLI. No private build inputs or Apple account are involved.
-- The optional **macos** job in [Release](../.github/workflows/release.yml)
-  runs only in `rinkside15/Rinkside` after the Windows job succeeds, on a
-  version tag or a manual release from master. It uses a separate
+- [Release Mac](../.github/workflows/release-macos.yml) runs only in
+  `rinkside15/Rinkside`, on a version tag whose GitHub release already exists.
+  It does not depend on the Windows job, so it also serves releases cut by hand.
+  Publishing a release by hand (`gh release create`) starts it. A release made by
+  the **Release** workflow does not, because GitHub ignores events from the
+  Actions token. Start it on the tag then, and for a retry:
+  `gh workflow run release-macos.yml --ref v0.33.15 -f version=0.33.15`.
+  The tag must contain the Mac code. It uses a
   [GitHub-hosted arm64 runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
-  with Xcode. The existing Windows runner needs no Mac tools.
+  with Xcode, so nobody needs a Mac to build.
 - The job stamps the tag version, for example `0.33.14`, into the game ticket
   check, payload manifest and both app bundles before compilation. Sparkle
-  compares the numeric bundle build (`Release` run number × 1000 + attempt).
+  compares the numeric bundle build (`Release Mac` run number × 1000 + attempt).
   Preserve that sequence when replacing the workflow. Only release newer
   gameplay versions with fresh tags. Do not republish old versions.
 - Mac updates use a single ZIP containing the launcher, native installer
@@ -52,7 +57,7 @@ to the shared server and the Linux job uploads to the release.
    the ZIP, ISO, generated code, player files or signing material. The ISO
    installer stays in the launcher.
 3. Set **repository variable** `MAC_BUILD_ENABLED=true`. Leave
-   `MAC_PUBLISH_ENABLED` unset. At the next intended upstream release
+   `MAC_PUBLISH_ENABLED` unset. At the next release (or a manual run on its tag)
    the Mac job builds the game and tools, rehearses on a disposable copy
    and discards it. This mode affects only the Mac job. For local checks
    use the [offline instructions](macos.md#fork-checks).
@@ -64,31 +69,44 @@ approve distribution of all bundled components, including the recompiled
 game and converter libraries. If any component cannot ship, change the
 packaging and retest before enabling distribution.
 
-In the protected environment, provision the following for the release team.
+Releases use a free ad-hoc signature, so no Apple Developer account is needed.
+macOS blocks the first launch of a downloaded copy: the player opens System
+Settings > Privacy & Security and chooses **Open Anyway**, once. The hardened
+runtime stays off for this signature, because its library validation would stop
+the launcher and game loading their own libraries.
+
+In the protected environment, provision the launcher's update key. It is not
+an Apple credential and costs nothing.
 
 | Name | Type | Value |
 |---|---|---|
-| `MAC_CERT_P12` | Secret | Base64 of a password-protected Developer ID Application certificate and private key |
-| `MAC_CERT_PASSWORD` | Secret | Password for that P12 |
-| `MAC_NOTARY_P8` | Secret | Base64 of the App Store Connect team API key file |
-| `MAC_NOTARY_KEY_ID`, `MAC_NOTARY_ISSUER` | Secrets | Corresponding key and issuer IDs |
 | `MAC_UPDATE_PUBLIC_KEY` | Variable | Base64 Ed25519 public key generated for the Mac app |
-| `MAC_UPDATE_PRIVATE_KEY` | Secret | Matching base64 32-byte signing seed, distinct from Apple credentials |
+| `MAC_UPDATE_PRIVATE_KEY` | Secret | Matching base64 32-byte signing seed |
+
+Optionally, an Apple Developer account removes the Open Anyway step. Set the
+repository variable `MAC_NOTARIZE=true` and add these secrets.
+
+| Name | Value |
+|---|---|
+| `MAC_CERT_P12` | Base64 of a password-protected Developer ID Application certificate and private key |
+| `MAC_CERT_PASSWORD` | Password for that P12 |
+| `MAC_NOTARY_P8` | Base64 of the App Store Connect team API key file |
+| `MAC_NOTARY_KEY_ID`, `MAC_NOTARY_ISSUER` | Corresponding key and issuer IDs |
 
 Use [Sparkle's signing tools](https://sparkle-project.org/documentation/)
-to create the persistent key pair on a trusted Mac. Keep a backed-up copy
+or any Ed25519 tool to create the persistent key pair on a trusted computer. Keep a backed-up copy
 outside Actions. Never use a rehearsal key. The framework download is
 versioned and checksum-pinned in `tools/release/macos/sparkle.sh`.
 
-Before enabling publication, verify Developer ID signing, notarization,
-Gatekeeper, a real upgrade between two builds in an isolated environment,
+Before enabling publication, verify on a real Mac the first launch of a downloaded
+copy (Open Anyway, then starting the game from the launcher), a real upgrade between two builds in an isolated environment,
 the install path, saved games and online play with a matching Windows
 client. The rehearsal verifies signatures and the restored bundle. It
 does not contact Apple, perform a live swap or exercise gameplay.
 
 Only when ready, set repository variable `MAC_PUBLISH_ENABLED=true` as well.
-The release job signs nested executables first, notarizes and staples the
-launcher, validates the signing key and signs the archive and XML. The
+The release job signs nested executables first (and notarizes and staples the
+launcher when `MAC_NOTARIZE` is set), validates the signing key and signs the archive and XML. The
 attachment step checks that the latest stable GitHub release matches
 the tag and commit, then uploads the ZIP before the feed. It never creates
 a release or overwrites an asset. No personal access token is needed.
@@ -98,7 +116,7 @@ retrying. A retry will refuse to overwrite the existing file.
 ## Player behavior
 
 Existing local builds have no update key. Players install the first official
-signed **RinkSide Launcher.app** in Applications once. From there, the
+**RinkSide Launcher.app** in Applications once and allow it with **Open Anyway**. From there, the
 launcher uses its automatic update setting and manual check button.
 [Sparkle](https://sparkle-project.org/documentation/customization/) verifies
 the signed feed, bundle ID and archive. The launcher asks Sparkle to defer

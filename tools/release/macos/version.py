@@ -5,14 +5,14 @@ import re
 from pathlib import Path
 
 def version(event, ref, manual):
-    if event == 'push' and ref.startswith('refs/tags/v'):
+    if event in ('push', 'release') and ref.startswith('refs/tags/v'):
         value = ref[len('refs/tags/v'):]
     elif event == 'workflow_dispatch':
         value = manual
         if ref.startswith('refs/tags/') and ref != 'refs/tags/v' + value:
             raise ValueError('manual version must agree with the selected tag')
     else:
-        raise ValueError('expected a version tag or manual release')
+        raise ValueError('expected a version tag, published release or manual run')
     if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', value):
         raise ValueError('expected a version like 0.33.14')
     return value
