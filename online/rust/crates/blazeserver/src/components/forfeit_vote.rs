@@ -59,6 +59,13 @@ pub struct Forfeits {
     serial: u64,
 }
 
+impl Forfeits {
+    /// The game's result is a passed vote's.
+    pub fn forfeited(&self, game: u64) -> bool {
+        self.done.contains(&game)
+    }
+}
+
 static NEXT_ID: AtomicU32 = AtomicU32::new(0x5000_0000);
 
 fn send(to: &Player, text: &str) {

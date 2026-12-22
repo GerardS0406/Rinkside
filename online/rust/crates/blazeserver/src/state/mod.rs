@@ -16,6 +16,7 @@ pub mod ranked;
 pub mod result_queue;
 pub mod results;
 pub mod telemetry;
+pub mod walkover;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize};

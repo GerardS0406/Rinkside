@@ -471,6 +471,9 @@ fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &G
         (SELECT game_id FROM reports_otp WHERE post IS NOT NULL AND {result}){rank_filter}");
     // A pro who came in during the match (a mid-match join) keeps a win but never takes a loss.
     let sub = format!(" AND NOT {}", crate::state::midmatch_results::substitute_row());
+    // Matches won because every opponent left (state/walkover.rs), but for one its reports count after all.
+    let walkovers = format!("eashl_walkovers w WHERE w.user_id = $1::numeric AND w.created_at >= TIMESTAMP '{since}' \
+        AND w.game_id NOT IN (SELECT game_id FROM reports_otp WHERE user_id = $1::numeric AND {played})");
     let select: Vec<String> = g.stats.iter().map(|s| {
         let x = match s.2 {
             Kind::Games => "COUNT(*)".to_string(),
@@ -485,10 +488,13 @@ fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &G
                 format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0 AND {overtime}{sub})", res("swin"))
             }
             Kind::GoalieLoss => format!("COUNT(*) FILTER (WHERE post = 0 AND COALESCE({}, 0) = 0 AND COALESCE({}, 0) = 0{sub})", res("gwin"), res("got")),
-            Kind::Xp => format!("COALESCE(SUM({}) FILTER (WHERE created_at >= TIMESTAMP '{since}'), 0)", game_xp(&col, &res)),
-            Kind::LastXp(part) => format!("COALESCE((SELECT {} FROM reports_otp WHERE user_id = $1::numeric AND {played} AND {} \
-                AND created_at >= TIMESTAMP '{since}' ORDER BY created_at DESC, game_id DESC LIMIT 1), 0)",
-                game_xp_part(&col, &res, part), at_position(pos)),
+            Kind::Xp => format!("COALESCE(SUM({}) FILTER (WHERE created_at >= TIMESTAMP '{since}'), 0) \
+                + COALESCE((SELECT SUM(w.xp_game + w.xp_win) FROM {walkovers}), 0)", game_xp(&col, &res)),
+            Kind::LastXp(part) => format!("COALESCE((SELECT x FROM (SELECT {} AS x, created_at, game_id FROM reports_otp \
+                WHERE user_id = $1::numeric AND {played} AND {} AND created_at >= TIMESTAMP '{since}' \
+                UNION ALL SELECT {}, w.created_at, w.game_id FROM {walkovers}) l ORDER BY created_at DESC, game_id DESC LIMIT 1), 0)",
+                game_xp_part(&col, &res, part), at_position(pos),
+                match part { "id" => "w.game_id", "game" => "w.xp_game", "win" => "w.xp_win", _ => "0" }),
             Kind::Last10(c, p) => format!("COALESCE(ROUND((SELECT AVG({c}) FROM (SELECT {c} FROM reports_otp WHERE user_id = $1::numeric AND {played} AND {} \
                 ORDER BY created_at DESC LIMIT 10) w)), 0)", at_position(p), c = col(c)),
         };

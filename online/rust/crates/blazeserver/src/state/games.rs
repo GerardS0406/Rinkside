@@ -739,6 +739,7 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
     note_team_select_split(&mut gm.split, game, leaver, reason);
     let game = gm.games.get_mut(&game_id).unwrap();
     let was_in_match = game.in_game_since.is_some() && member;
+    let played_for = game.played_seconds(srv);
     // Two starters with others who came in since are not a head-to-head: the match goes on.
     if let (Some(played), true, true) = (game.played_seconds(srv), game.members.len() == 2 && game.joiners().next().is_none(), member) {
         let opponent = game.members.iter().find(|m| m.player.id() != leaver.id()).map(|m| m.player.clone()).unwrap();
@@ -755,6 +756,7 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
         super::midmatch::Leave::LeftPlay => log_info!("ServerGame", "game {game_id}: {} left the match in progress", leaver.name),
         super::midmatch::Leave::None => {}
     }
+    super::walkover::settle(srv, game, played_for, gm.forfeits.forfeited(game_id));
     game.note(GameEvent::PlayerLeft(leaver.user.blaze_id, reason));
     let removed = NotifyPlayerRemoved { game_id, player_id: leaver.user.blaze_id, player_removed_reason: reason, player_removed_title_context: 0 };
     let started = game.started_match(leaver.user.blaze_id);

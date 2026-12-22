@@ -83,7 +83,8 @@ pub fn state_changed(srv: &Arc<Server>, g: &mut Game, from: GameState, to: GameS
         }
         g.mid = MidMatch::new(games::is_three_on_three(&g.data.game_attribs));
         g.flow = Flow::default();
-        if takes_joins(srv, g) {
+        // Who plays where, for the joins and for a team that empties (walkover.rs), whatever the host allows.
+        if takes_joins(srv, g) || matches!(g.attr("OSDK_gameMode"), Some("3" | "5")) {
             let ids: Vec<i64> = g.members.iter().map(|m| m.player.id()).collect();
             g.mid.begin(ids);
         }
@@ -303,6 +304,7 @@ pub fn slot_left(srv: &Arc<Server>, gm: &mut Gm, id: u64, slot: u8) -> bool {
     }
     if g.mid.leave(player) == Leave::LeftPlay {
         log_info!("MidMatch", "game {id}: joiner {player} (slot {slot}) left the match in progress");
+        super::walkover::settle(srv, g, g.played_seconds(srv), gm.forfeits.forfeited(id));
     }
     if was_entered {
         next(srv, gm, id);
@@ -324,6 +326,7 @@ fn joiner_gone(srv: &Arc<Server>, gm: &mut Gm, id: u64, player: i64) {
 pub fn spectator_left(srv: &Arc<Server>, gm: &mut Gm, id: u64, player: i64) {
     let Some(g) = gm.games.get_mut(&id) else { return };
     let left = g.mid.leave(player);
+    super::walkover::settle(srv, g, g.played_seconds(srv), gm.forfeits.forfeited(id));
     if let Some(slot) = g.flow.slot_of(player) {
         g.flow.slots.remove(&slot);
     }
@@ -364,7 +367,7 @@ pub fn join_info(srv: &Server, g: &Game) -> serde_json::Value {
     };
     serde_json::json!({
         "ok": why.is_none(), "why": why.unwrap_or(""), "access": access, "in_progress": playing,
-        "open": g.mid.vacant().iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "open": if playing && !takes_joins(srv, g) { vec![] } else { g.mid.vacant().iter().map(ToString::to_string).collect::<Vec<_>>() },
         "waiting": g.mid.queued().len(),
         "spectators": g.observers.iter().filter(|o| o.player.observer().is_some_and(|t| t.spectator)).map(|o| o.player.name.clone()).collect::<Vec<_>>(),
     })

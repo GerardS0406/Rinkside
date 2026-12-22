@@ -114,6 +114,9 @@ pub struct MidMatch {
     over: bool,
     lineup_known: bool,
     settled: bool,
+    /// The players left when the other team's last one went (take_walkover), and that it happened.
+    walkover: Option<Vec<i64>>,
+    walked_over: bool,
     /// EASHL 3 on 3: a side is G, C, the D (LD) and one wing, LW or RW; never RD. A wing is open
     /// while neither wing of that side is a human's or claimed.
     pub three_on_three: bool,
@@ -304,8 +307,26 @@ impl MidMatch {
         let Some(part) = self.parts.get_mut(&player).filter(|p| p.in_play) else { return Leave::None };
         part.in_play = false;
         part.left_at = Some(at);
+        let team = part.seat.map(|s| s.team);
         self.holders.retain(|_, p| *p != player);
+        self.note_walkover(team);
         Leave::LeftPlay
+    }
+
+    /// `team` lost a player: nobody of it left while the other team still plays is a walkover for them.
+    fn note_walkover(&mut self, team: Option<u8>) {
+        let playing: Vec<(i64, Option<u8>)> = self.parts.iter().filter(|(_, p)| p.in_play).map(|(id, p)| (*id, p.seat.map(|s| s.team))).collect();
+        let Some(team) = team.filter(|_| !self.walked_over && !playing.is_empty()) else { return };
+        // A player whose seat no lineup has shown yet may be on the leaver's team.
+        if playing.iter().all(|(_, t)| t.is_some_and(|t| t != team)) {
+            self.walked_over = true;
+            self.walkover = Some(playing.into_iter().map(|(id, _)| id).collect());
+        }
+    }
+
+    /// The winners of a walkover, once.
+    pub fn take_walkover(&mut self) -> Option<Vec<i64>> {
+        self.walkover.take()
     }
 
     /// The match ended. Returns the players whose join was still waiting (cancelled).
@@ -408,6 +429,29 @@ mod tests {
         assert_eq!(m.claim(4, s("H:RW"), any), Claim::Queued);
         assert_eq!(m.vacant().len(), 12 - 2 - 2);
         assert_eq!(m.waiting_text(|p| Some(format!("p{p}"))), "H:LW=p3,H:RW=p4");
+    }
+
+    #[test]
+    fn a_team_nobody_is_left_in_is_a_walkover() {
+        let mut m = started(false);
+        m.claim(3, s("H:LW"), any);
+        m.enter(3);
+        m.leave(1);
+        assert_eq!(m.take_walkover(), None); // 3 still plays for home
+        m.claim(4, s("H:RW"), any);
+        m.leave(3);
+        assert_eq!(m.take_walkover(), Some(vec![2])); // 4 only waits
+        m.leave(2);
+        assert_eq!(m.take_walkover(), None);
+        // After the final whistle, and before any lineup, leaving is no walkover.
+        let mut m = started(false);
+        m.end();
+        m.leave(1);
+        assert_eq!(m.take_walkover(), None);
+        let mut m = MidMatch::new(false);
+        m.begin([1, 2]);
+        m.leave(1);
+        assert_eq!(m.take_walkover(), None);
     }
 
     #[test]
