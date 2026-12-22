@@ -69,7 +69,7 @@ Found by reading the code (2026-12-21; compiled, not yet run in the game):
   resets them (0x82B9DEE8); one saved before has no 0x3332 and gets the two clubs on first use: no round or cup, level 2
   with the middle of its range as the interest, his own club -1 (`[bagm32] career: Seattle's and Vegas's bytes set`).
   The tracker object is larger (9,416 bytes, 0x82B8D6EC) for the two lists that hold a row a club. The career's four lists
-  of clubs by standing (+9774, +9804, +11176, +11296) still hold 30. Read from the code, not yet played.
+  of clubs by standing (+9774, +9804, +11176, +11296) still hold 30. Played on 2026-12-21: a new Be a GM, saved, simmed to 2 October and saved again, came back from its save with the two clubs' bytes unchanged; the first save, without the 0x3332, got them on load.
 - Stage `replies` (every league size): the buffers for `player/<id>/info` (0x82B2E998: 5,120 to 16,384 bytes; a goalie
   is up to 5,136) and `stats/player` (0x82B317D0: 350 to 512 bytes a player; a record is about 360). A reply longer
   than its buffer is an error after three tries. Both are heap blocks for the one request, and the same helper
