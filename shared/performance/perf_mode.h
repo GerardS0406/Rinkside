@@ -24,7 +24,7 @@ enum : uint32_t {
   kHideCoaches = 1u << 4,
   kHideCrowdFlashes = 1u << 5,   // camera flashes in the stands
   kHideParticles = 1u << 6,      // skate spray and Lynx particles (snow, sparks)
-  kHideExtraOfficials = 1u << 7,  // keep the game's single referee
+  kHideExtraOfficials = 1u << 7,  // keep the game's single referee; saved as `four_officials`, set by default
   kHideAll = (1u << 8) - 1,
 };
 

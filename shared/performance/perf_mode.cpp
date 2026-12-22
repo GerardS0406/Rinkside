@@ -115,7 +115,12 @@ uint32_t GetHidden() {
   int64_t h = g_hidden.load(std::memory_order_relaxed);
   if (h < 0) {
     const char* env = std::getenv("NHL_PERF_HIDE");
-    h = env ? ParseHideNames(env) : (nhl::LoadPerfHide(0) & kHideAll);
+    if (env) {
+      h = ParseHideNames(env);
+    } else {
+      h = nhl::LoadPerfHide(0) & kHideAll & ~kHideExtraOfficials;
+      if (!nhl::LoadFourOfficials()) h |= kHideExtraOfficials;
+    }
     // Keep the original launch override for capture rigs. F1 can still change it live.
     if (const char* crew = std::getenv("NHL_FOUR_OFFICIALS"))
       h = *crew == '0' ? (h | kHideExtraOfficials) : (h & ~kHideExtraOfficials);
