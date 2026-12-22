@@ -1,6 +1,7 @@
 """The menu pictures in <game>/_mods/fe/ion/artassets (tools/content/art_x360.py), the 3D
-textures in <game>/_mods/rendering (tools/content/looks_x360.py) and the soundtrack in
-<game>/_mods/audio (tools/content/music_pack.py: chunks "music" and "loadloops") as
+textures in <game>/_mods/rendering (tools/content/looks_x360.py) and audio in
+<game>/_mods/audio (music_pack.py for music and loadloops, womens_commentary.py
+for audio-speech) as
 picture packs: chunks, each a roster-pack-format pack (tools/content/roster_pack.py)
 of the files of one kind and id range (the jerseys, pants and socks: of one kind and team),
 and an index. Launchers download the

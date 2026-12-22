@@ -23,21 +23,34 @@ HUT or GM Connected**. 2026-12-20: HUT gets the PWHL's logo and jersey cards, st
 
 ## English commentary for women
 
-The Windows and Mac builds use the same code and bank. Build the branch and generate the optional
-commentary bank once with the game closed. Install
-[vgmstream-cli](https://github.com/vgmstream/vgmstream) with MPEG support and run this from the source root
+Windows and Mac use the same English audio bank. Once the content release includes
+`audio-speech`, the launcher downloads it with the community roster's media packs.
+Players do not need Python or a decoder. Classic Rosters skips these packs.
+The client checks the bank directory and clip boundaries at startup and keeps
+the original audio if the bank is missing or invalid.
+
+### Preparing a content release
+
+The game build and the content release are separate. A source push alone does
+not publish the recordings. On the release machine, stage the bank in the same
+game folder as the other community content. Use the prepared `_mods/audio/speech/pbp_women.sbs`
+or generate it once with [vgmstream-cli](https://github.com/vgmstream/vgmstream)
+with MPEG support from the source root.
 
     python3 tools/content/womens_commentary.py --game "/path/to/game" --decoder "/path/to/vgmstream-cli"
 
-Use the game folder containing `_compiled` and `_mods`. Omit `--decoder` when the tool is on PATH.
-The script decodes fragments from the local English recordings and splices sounds from the same
-speaker into the pronoun positions. It preserves the words around each edit and
-the remaining fragments in a multipart call, including player names. No speech synthesis is used.
-The source contains cut times only. Keep the generated audio with your local copy of the game.
+Omit `--decoder` if the tool is on PATH. Use `--out <folder>` to stage the
+`audio/speech` tree separately. The script splices sounds from each original
+speaker into the pronoun positions, preserving other fragments and player names.
+Only the cut sheet and tools are checked into Git.
 
-The script writes `_mods/audio/speech/pbp_women.sbs`. To stage the `audio/speech` tree elsewhere,
-use `--out <folder>`. Remove just `pbp_women.sbs` and restart to disable it. The host checks the
-directory and clip boundaries at launch. Missing or invalid banks leave the original audio active.
+Run the [normal content release](../launcher-and-release.md#roster-and-picture-packs)
+with the complete staging folder. `art_pack.py` groups the bank into `audio-speech`.
+The launcher checks the player's English sample index before installing the chunk.
+Verify the full index includes `audio-speech` alongside the existing chunks and
+test fresh and updated installs with `tools/e2e/content_release_check.ps1`.
+Publishing an index containing only speech would remove the other media packs.
+
 The packer writes streamed PCM16BE SPS clips using the
 [EA audio header](https://github.com/vgmstream/vgmstream/blob/master/src/meta/ea_eaac.c)
 and [sample blocks](https://github.com/vgmstream/vgmstream/blob/master/src/layout/blocked_ea_sns.c).

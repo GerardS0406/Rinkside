@@ -27,6 +27,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Utah/Seattle/Vegas looks, 2026-27 jerseys | `tools/content/looks_x360.py`, `tools/content/jerseys_x360.py` |
 | Hometown Remix jerseys (extra jersey per NHL team) | `tools/content/hometown_remix.py`, check `tools/content/verify_hometown_remix.py` |
 | Community jersey pack ("360") as our jerseys, remix kept | `tools/content/jersey_pack.py`, rig `tools/e2e/jersey_pack_check.ps1` |
+| English play-by-play and replay pronouns | [`tools/content/womens_commentary.py`](../game/pwhl.md#english-commentary-for-women) |
 | Soundtrack pack / loading-loop banks | `tools/content/music_pack.py`, `tools/content/abk_convert.py` |
 | HUT player, jersey and logo cards SQL for the Blaze server (jersey and logo cards alone: `team_cards`) | `tools/content/hut_cards.py` |
 | GM Connected league template (30 and 32 teams) | `tools/content/gmc_template.py`, `tools/content/gmc_template32.py` |
@@ -73,7 +74,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 The pipeline order for a release content build (inferred from `roster_default.py main`, `tools/deploy/publish_rosters.ps1` and docstrings):
 
 1. `roster_default.py --game <game> --puckpeak <repo> [--photos]` writes `_mods/db/nhlng.db`, `_mods/fe/loc/nhl_*.db`, (with `--photos`) menu art and 3D looks, and runs every `ui_patch.PATCHES` patch into `_mods`.
-2. `tools/content/jerseys_x360.py`, `tools/content/music_pack.py` add more files under `_mods` (optional). `tools/content/hometown_remix.py` adds the Hometown Remix jerseys (files, roster rows, texts); run it after any step that rewrites `_mods/db/nhlng.db` or `_mods/fe/loc` (`roster_default.py`, `roster_update.py`). `tools/content/jersey_pack.py` comes after it (it moves 6 remix jerseys off the pack's versions; never run `hometown_remix.py` on its result).
+2. `tools/content/jerseys_x360.py`, `tools/content/music_pack.py` and `tools/content/womens_commentary.py` add more files under `_mods` (optional). `tools/content/hometown_remix.py` adds the Hometown Remix jerseys (files, roster rows, texts); run it after any step that rewrites `_mods/db/nhlng.db` or `_mods/fe/loc` (`roster_default.py`, `roster_update.py`). `tools/content/jersey_pack.py` comes after it (it moves 6 remix jerseys off the pack's versions; never run `hometown_remix.py` on its result).
 3. `roster_pack.py` builds the roster pack (non-media files) and `art_pack.py` builds the picture/audio chunks plus `index.json`.
 4. `tools/deploy/publish_rosters.ps1` uploads packs; the launcher downloads and applies them (documentation/launcher-and-release.md).
 
