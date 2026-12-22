@@ -378,6 +378,9 @@ A player may leave (or crash) and join the same match again, any number of times
   same place the checkpoint's humans are told apart by slot, not by name: a returning player's earlier self has
   the same name.
 
+- **The same place twice.** A join is told by position and name. A copy that replays the match sees the player's earlier
+  stay in that position too, took its slot for the announced join's, waited for that hand-over for good and never got to
+  its own (run fc3). `FeedForget` lets go of it once that stay is over.
 - **The menus' checks.** `RSGO` sends the joiner to the loading page (`NPlayerInterface.StartGame`), on a timer of one
   second. Landing while the side select screen still checked rosters and tuners, it got "The game timed out before
   you were ready", left the match, and the loading page came up all the same with an empty box over it (runs h2,
