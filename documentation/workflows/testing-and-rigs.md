@@ -300,6 +300,11 @@ and Blaze's log (title passed, signed in, room, session created/joined, "All pla
 `game N: play started`). `-Versus` is gated up to the session join (fixed presses once landed on Online Versus's quick
 match) and uses fixed waits for Select Teams and Select Jerseys; `-ClassicMenu` uses fixed waits throughout, sized for
 the optimized build on an i7-8700K.
+
+The copies show the game's own screens, as players have them: `otp_match.ps1` and `three_humans.ps1` set
+`NHL_FULLSCREEN_MENU=0`, and Player2 joins from Player1's actions in the room's list (**Join Game Session**). Only the
+switches that drive the RinkSide full-screen lobby turn it on: `-PointerMenu`, `-CustomLobby`, `-SessionGrid` and
+`-FormatSwitch` here, `-PlayerRoom` in `three_humans.ps1`.
 During play each copy skates a different move pattern (`LX/LY/A/X` + `wait 1760`, 8 s a loop) and presses A every 2 s
 through the intro to skip it.
 

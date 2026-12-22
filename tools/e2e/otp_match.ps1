@@ -165,6 +165,9 @@ $gated = -not ($Versus -or $ClassicMenu)
 # Versus walks the same gated menus to its room: fixed presses lost one on the main menu and
 # landed on Online Versus's quick match (run custom-debug-2026-11-27\relay-versus).
 $gatedMenu = -not $ClassicMenu
+# The game's own screens, as players have them. Only the switches that test the RinkSide full-screen
+# lobby (opt-in, F1 > Graphics > Menu) turn it on.
+$fullMenu = [bool]($PointerMenu -or $CustomLobby -or $SessionGrid -or $FormatSwitch)
 $watch = $WatchAt -ge 0
 $copies = if ($watch -or $JoinerInvite -or $SessionGrid) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
@@ -729,7 +732,8 @@ try {
     # every copy's profile is past the first-run prompts (it never ends before them).
     # The welcome and room gates wait for [asset-open] lines too: set here, not left to the shell.
     if ($PointerMenu -or $CustomLobby) { $env:NHL_TILE_TRACE = "1"; $env:NHL_DEV_PAD_KBM = "1"; $env:NHL_MENU_KBM_LOG = "1" }
-    if ($gatedMenu) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1"; $env:NHL_FULLSCREEN_MENU = "1" }   # the RinkSide menu is opt-in
+    if ($gatedMenu) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1" }
+    $env:NHL_FULLSCREEN_MENU = if ($fullMenu) { "1" } else { "0" }   # 0 too: the exe folder's ini may have it on
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
@@ -972,13 +976,22 @@ try {
     # joins about 16 s after creation, as the old script did. Some Versus joins end in
     # "This game session is no longer available" at either delay, with the old script too.
     $settle = if ($Versus) { 9000 } else { 2000 }
-    if ($gatedMenu) {
+    if ($fullMenu) {
         Until "open session in Player2's browser" 12 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ (3v3|5v5) " }
         Pause 1
         WindowShot 2 "sessions"
         Go "Player2's join prompt" 2 @("A") "Flow popup change: true"
         WindowShot 2 "join_session"
         Send 2 @("A")
+    } elseif ($gated) {
+        # The room's list is sorted by name and starts on Player1: A opens the player's actions, A is
+        # Join Game Session (there once Player2's copy has heard of the session), A confirms.
+        Pause 2
+        Go "Player2's list of Player1's actions" 2 @("A 150") "\[asset-open\] \S*\\actionpopup\.big"
+        Pause 1.5
+        Go "Player2's join prompt" 2 @("shot p_05c_actions", "A 150") "Flow popup change: true"
+        Pause 1
+        Send 2 @("shot p_05d_join", "A 150")
     } else { Send 2 @("wait $settle", "A", "wait 3000", "A", "wait 3000", "A") }
     Until "joined" 30 { Blaze "Player2: connection to Player2 CONNECTED" }
     if ($SessionGrid) {

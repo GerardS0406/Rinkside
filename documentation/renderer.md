@@ -383,7 +383,7 @@ input gate, and draw the front end or settings.
 layout. The game continues handling navigation, keyboard mappings, matchmaking and ready actions.
 F1 or Guide opens settings. LB/RB change pages and B or Escape closes full-screen settings when
 no popup or text box is active. Input stays captured until the controller returns to neutral.
-Graphics > Menu > Full-screen menu persists as `fullscreen_menu` in `nhl_enhancements.ini` (default off: the native menu). `NHL_FULLSCREEN_MENU=1` or `0` overrides it for one copy (rigs that drive the RinkSide menu share one exe folder and its ini: `tools/e2e/three_humans.ps1`, `otp_match.ps1`).
+Graphics > Menu > Full-screen menu persists as `fullscreen_menu` in `nhl_enhancements.ini` (default off: the native menu). `NHL_FULLSCREEN_MENU=1` or `0` overrides it for one copy (the rigs share one exe folder and its ini: `tools/e2e/three_humans.ps1` and `otp_match.ps1` set 0, and 1 only for the switches that drive the RinkSide menu).
 Switching it off restores the original menus and compact F1 panel after closing settings.
 
 * Full-screen startup draws Press any button during the splash, legal phase and title.
