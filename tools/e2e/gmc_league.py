@@ -115,6 +115,9 @@ def check(db):
         missing = [g["gameId"] for g in games if day_of(g) < out["day"] and g["gameId"] not in results and not over(g)]
         if missing:
             problems.append(f"{len(missing)} games before day {out['day']} have no result: {missing[:5]}")
+        early = [g["gameId"] for g in games if day_of(g) >= out["day"] and g["gameId"] in results]
+        if early:
+            problems.append(f"{len(early)} games from day {out['day']} on have a result already: {early[:5]}")
         # A club's money: the share of the season's payroll that is spent goes with the season's days (the lowest payroll
         # is above 45 million; after the season only what was paid is left to look at).
         season = [day_of(g) for g in games if not g["round"]]
