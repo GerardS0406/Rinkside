@@ -990,13 +990,20 @@ nhl::c1::Checkpoint Take(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t 
     // Everyone else has it by its slot, without those: sent as theirs, or a newcomer never got the stick
     // and heading of the player whose copy sent the checkpoint, and turned his skater differently from
     // then on (run ss3 2026-12-21).
-    if (k.code == 0 && REX_LOAD_U8(kLocalSlot) < 12) {
+    const bool own = k.code == 0 && REX_LOAD_U8(kLocalSlot) < 12;
+    if (own) {
       k.code = (uint32_t(REX_LOAD_U8(kLocalSlot)) + 1) << 8;
       std::fill_n(k.bytes.begin() + 0x14, 16, uint8_t(0));
       std::fill_n(k.bytes.begin() + 0x34, 16, uint8_t(0));
       for (uint32_t i = 0; i < 4; ++i) k.bytes[0x44 + i] = uint8_t(k.code >> (24 - 8 * i));
     }
-    if ((k.code & 0xFF) == 0 && k.code >= 0x100 && k.code <= 0xC00) c.controllers.push_back(k);
+    if ((k.code & 0xFF) || k.code < 0x100 || k.code > 0xC00) continue;
+    // One for each slot. A slot given again still has its last player's on the copy of the one who plays in it now,
+    // beside their own: with both in the checkpoint a newcomer could play on with the one nobody holds, and parted
+    // in live play (run fc3 2026-12-22). Of two others the game uses the first.
+    const auto had = std::find_if(c.controllers.begin(), c.controllers.end(), [&](const auto& o) { return o.code == k.code; });
+    if (had == c.controllers.end()) c.controllers.push_back(k);
+    else if (own) *had = k;
   }
   std::string heights;
   for (uint32_t i = 0; i < 40; ++i) {
@@ -1059,6 +1066,20 @@ std::string Differences(const nhl::c1::Checkpoint& a, const nhl::c1::Checkpoint&
   part("sync-counter", a.sync_counter == b.sync_counter);
   part("controllers", std::is_permutation(a.controllers.begin(), a.controllers.end(), b.controllers.begin(), b.controllers.end(),
                                           [](const auto& p, const auto& q) { return p.code == q.code && p.bytes == q.bytes; }));
+  for (const auto& p : a.controllers) {  // which stick, and its first differing bytes (from +0x10)
+    const auto q = std::find_if(b.controllers.begin(), b.controllers.end(), [&](const auto& k) { return k.code == p.code; });
+    if (q == b.controllers.end()) {
+      out += fmt::format(" [{:x} only here]", p.code);
+    } else if (q->bytes != p.bytes) {
+      out += fmt::format(" [{:x}:", p.code);
+      for (size_t i = 0, n = 0; i < p.bytes.size() && n < 12; ++i)
+        if (p.bytes[i] != q->bytes[i]) out += fmt::format(" +{:x} {:02x}/{:02x}", i + 0x10, p.bytes[i], q->bytes[i]), ++n;
+      out += "]";
+    }
+  }
+  for (const auto& q : b.controllers)
+    if (std::none_of(a.controllers.begin(), a.controllers.end(), [&](const auto& k) { return k.code == q.code; }))
+      out += fmt::format(" [{:x} only there]", q.code);
   part("scales", a.scales == b.scales);
   part("humans", a.humans.size() == b.humans.size());
   part("trail", a.trail == b.trail);
