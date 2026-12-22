@@ -59,7 +59,9 @@ to the shared server and the Linux job uploads to the release.
 3. Set **repository variable** `MAC_BUILD_ENABLED=true`. Leave
    `MAC_PUBLISH_ENABLED` unset. At the next release (or a manual run on its tag)
    the Mac job builds the game and tools, rehearses on a disposable copy
-   and discards it. This mode affects only the Mac job. For local checks
+   and discards it. This mode affects only the Mac job. To try it without a
+   release, start it on master, which never publishes, whatever the variables say:
+   `gh workflow run release-macos.yml --ref master -f version=0.33.16`. For local checks
    use the [offline instructions](macos.md#fork-checks).
 
 ## Prepare distribution separately
