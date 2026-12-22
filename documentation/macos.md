@@ -5,6 +5,9 @@ ARM64 and renders through Metal. It uses a small Finder launcher and the same
 RinkSide offline league, player type, career, language, mod and camera code as
 the PC client. The port is intended for local builds.
 
+The Mac target builds the shared lobby positioning code with `NHL_OFFLINE_ONLY`.
+It omits the live score position reporter along with its spectator capture caller.
+
 The Mac bundle carries the same numbered logo resources as the Windows client.
 Core Graphics decodes and scales the artwork. RinkSide's shared frontend code
 generates the boot splash, PRESS START title, menu and broadcast graphics and

@@ -59,7 +59,9 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#ifndef NHL_OFFLINE_ONLY
 #include "online/client/match/live_score.h"
+#endif
 #include "online/client/social/chat.h"
 #include "shared/input/ps_buttons.h"
 #include "shared/media/vp6_bridge.h"
@@ -574,6 +576,7 @@ void LogLineup(uint8_t *base, const char *why) {
     }
 }
 
+#ifndef NHL_OFFLINE_ONLY
 // This copy's player's position, for the live score. The lineup entry is not it with Club Rules on
 // (humans keep their join order there), so it is the first-line place of the player they are held
 // to; nobody is held in Versus, HUT or Ranked. Held players can move between lines later in Team
@@ -596,6 +599,7 @@ void NotePosition(uint8_t *base) {
         return;
       }
 }
+#endif  // NHL_OFFLINE_ONLY
 
 // Logs both lineups when a human's entry, owner or held player changed since the last call (the
 // EASHL lobby exchange and CreatedPlayer apply, online/client/spectating/observer_alias.cpp, call it around the
