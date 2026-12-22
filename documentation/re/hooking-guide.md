@@ -738,7 +738,7 @@ and the headers listed in section 12 were read in full.
 | `online/client/diagnostics/desync_trace.cpp` | `sub_8320EDB0 sub_835443F8` |
 | `online/client/match/fight_rules.cpp` | `sub_8330EAB0 sub_833C7BA0 sub_83522198` |
 | `online/client/netplay/story_barrier.cpp` | `sub_82E268C0 sub_8330D460 sub_83315EB8 sub_834D52F8` |
-| `online/client/gm-connected/gmc_fixes.cpp` | `sub_8298A438 sub_82A2ED68 sub_82A30F58 sub_82A35DF0 sub_83217B40 sub_82A57778 sub_82A5C4D0 sub_82B1FAC8 sub_82B5F560 sub_82E27EC0 sub_82EA3680 sub_82EA3A90 sub_8316D6B8 sub_831746E0 sub_83193BA0 sub_831D0FF8` |
+| `online/client/gm-connected/gmc_fixes.cpp` | `sub_8298A438 sub_82A2ED68 sub_82A30F58 sub_82A57778 sub_82A5C4D0 sub_82B1FAC8 sub_82B5F560 sub_82E27EC0 sub_82EA3680 sub_82EA3A90 sub_8316D6B8 sub_831746E0 sub_83193BA0 sub_831D0FF8` |
 | `online/client/gm-connected/gmc_team_select.cpp` | `sub_82BEA798 sub_82BEB4C0 sub_831AAEA8` |
 | `online/client/gm-connected/gmc_trace.cpp` | 17 league-reply functions `sub_82983458 ... sub_831AF0F0` (`NHL_GMC_TRACE`) |
 | `online/client/hut/hut_goalie.cpp`, `hut_store.cpp` | `sub_82FCF050`; `sub_82F74128` |

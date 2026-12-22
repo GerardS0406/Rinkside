@@ -38,8 +38,9 @@ MAX_SNAPSHOT = 1 << 20
 BODY_POINTERS = {0x10 // 4, 0xC0 // 4}
 # Team data words that differ between copies of one in-step match (rig 2026-12-14, two copies):
 # +1228 0xEA60 on the local human's team only, +38032 0x87B8 on the session host only, +38508 a heap
-# pointer. Shown, but not counted as a difference.
-TEAM_PER_COPY = {1228, 38032, 38508}
+# pointer. +72 (a GM Connected match, 2026-12-21) looks like a handle or pointer, too. Shown, but not counted as a
+# difference.
+TEAM_PER_COPY = {72, 1228, 38032, 38508}
 
 
 def game_id(path: pathlib.Path) -> int | None:

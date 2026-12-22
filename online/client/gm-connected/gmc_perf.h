@@ -1,6 +1,5 @@
 #pragma once
 
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -24,11 +23,6 @@ inline const bool kFastAdvance = [] {
 
 // Limit the writer and transfer changes to the synchronous commissioner advance.
 inline thread_local bool advancing = false;
-
-// The Blaze game whose set-up is reading both teams from the league service now (sub_82A35DF0, gmc_fixes.cpp), else
-// 0. Its requests carry the id (league_transport.cpp), and the service gives both consoles the same answers for it.
-// Atomic: the network pump that sends a request may run on another thread than the one that waits for it.
-inline std::atomic<uint64_t> setupGame{0};
 
 // One append-only JSON output buffer, owned by the current serializer call.
 // The game's append returns the full length even when it truncated the text.
