@@ -184,6 +184,7 @@ read while a league request writes, so an invite never waits on the lock). Table
 | `gmc_counters(league, name, value)` | last mail and member id given |
 | `gmc_mail_hidden(league, mail, persona)` | mail a member deleted that others still see |
 | `gmc_seen(league, persona, at)` | when a member last played |
+| `gmc_votes(league, mail, persona)` | the yes votes for a new commissioner, by the mail that asks for them |
 | `gmc_invites(league, persona, sender, at)` | friend invites |
 
 `_Tx` (`store.tx()`): `BEGIN`/`COMMIT` under the lock; rollback on error, and the whole cache cleared only when the
@@ -745,9 +746,23 @@ a row's member id from the member's `player` record and, without one, asks `memb
 So the plain list keeps a `player` record for each member and only the `role=player` query returns one a team (rig
 2026-12-08: three players, two on Anaheim; Kick on both, and kicking the second went through).
 
-Replace Commissioner (`voting/becomecommissioner`): a GM with a team takes over when every commissioner has been away for
-`COMMISH_AWAY_DAYS` (7) or there is none; the old one becomes a GM. Otherwise nothing happens (200, logged with the
-reason). `gmc_seen` holds each member's last request (written at most hourly; counted from the update for older leagues).
+Replace as Commissioner is a vote (`gmconnected/voting.rs`, `gmc_voting.py`), as the game's popup says: "The league's GMs
+will need to vote with a majority for league approval."
+- `voting/becomecommissioner` (sub_83127F70): a GM with a team asks. Nothing happens (200, logged with the reason) unless
+  every commissioner has been away for 7 days (`AWAY_DAYS`). `gmc_seen` holds each member's last request, written at most
+  hourly; for older leagues it counts from the update.
+- Every other GM gets one `getcommish` mail (type 9 of the table at 0x83A871E0, "I would like to propose a commissioner
+  change for our league"). Accept sends `voting/<mail id>/approvecommissioner` (sub_8312CE68, called from sub_831C2BD0),
+  Decline deletes the mail for that GM alone.
+- The asker counts as a yes. It takes more than half of the GMs who played in the last 7 days: the others would hold up a
+  league they left. One GM alone therefore takes over at once. Asking again sends no second mail but counts again, as GMs
+  may have stopped playing since. A league without any commissioner needs no vote.
+- The yes that decides it is answered with `{"teamid": <the new commissioner's team>}`: the voter's game then posts "The
+  League has a new Commissioner." The old one becomes a GM.
+- The vote ends when the commissioner plays again, when everyone has answered without a majority, or with a new
+  commissioner. `gmc_votes` holds the yes votes.
+- Read from the game's code and tested on both servers (`gmc.replace_commissioner`, `gmc.replace_commissioner_vote_ends`);
+  the mail and its popup have not been seen in the game yet.
 Leave League by the last member sends `delete`: the league is deleted; with other members left it is 403.
 
 Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_mates(a, b)` (same league; uses
@@ -1167,7 +1182,7 @@ game, in the decal's place.
 the `gmc_tick_info.at` migration and the stale-snapshot drop at startup. `mod.rs` holds the service (identity,
 bodies, the big-body lock, the template, the tunnel lookups), `routes.rs` the endpoints in Python's order,
 `advance.rs` the advance and stale rosters (Python `gmc_advance.py`), `mailbox.rs` whose mail is whose (Python
-`gmc_mailbox.py`),
+`gmc_mailbox.py`), `voting.rs` the vote on a new commissioner (Python `gmc_voting.py`),
 `rules.rs` the module-level functions (`served_roster`, `served_player`, `doc_key`, the draft class, Team
 Select), `store.rs` `Store` and `_Tx` (one lock, the parsed records of the 6 most recently used leagues, a
 reader connection for the tunnel).

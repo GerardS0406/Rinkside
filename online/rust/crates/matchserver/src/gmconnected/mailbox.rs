@@ -22,6 +22,8 @@ pub(crate) const MEMBER_MAIL: &str = "member_mail";
 /// the GM of the player's team, who matches it or not, and one for the advance (`recipientType` "commish"), whose
 /// game settles the offer and then deletes it (sub_83171778).
 pub(crate) const RFA_OFFER: &str = "rfa_offer_request";
+/// A GM asks to be the commissioner (voting.rs): the game's Accept is his yes, Decline deletes it.
+pub(crate) const VOTE_MAIL: &str = "getcommish";
 const RFA_ANSWERS: [&str; 3] = ["rfa_offer_accept", "rfa_offer_matched", "rfa_offer_not_matched"];
 /// The sender or recipient of a CPU team's mail, as the game itself writes it.
 pub(crate) const NO_MEMBER: i64 = -2;
@@ -51,7 +53,7 @@ fn named(members: &[J], item: &J) -> HashSet<i64> {
 
 /// The persona that sent a mail: `senderId` is his member id (the game's own mail, and the service's since
 /// 2026-12-12) or his persona (older mail).
-fn sender(members: &[J], item: &J) -> Option<i64> {
+pub(crate) fn sender(members: &[J], item: &J) -> Option<i64> {
     let from = item.g("senderId");
     members
         .iter()
@@ -176,11 +178,13 @@ fn parties(members: &[J], item: &J, me: i64) -> R<bool> {
 /// member 1 for every waiver); a claim its sender's and the commissioner's (whose game runs the advance); a free agent's
 /// answer the GM of the team that made the offer (the game names member 1, the commissioner, for every team), a CPU
 /// team's the commissioner; a trade the league or a GM turned down the member it names, else the other team's GM.
-/// Everything else is everyone's.
+/// A vote on a new commissioner, the other GMs'. Everything else is everyone's.
 pub(crate) fn sees(members: &[J], item: &J, me: i64, commish: bool) -> R<bool> {
     let kind = item.g("mailBoxItemType");
     Ok(if eq_s(kind, JOIN_MAIL) {
         commish
+    } else if eq_s(kind, VOTE_MAIL) {
+        !commish && sender(members, item) != Some(me) && team_of(members, me) >= 0
     } else if is_offer(item) {
         trade_recipients(members, item)?.contains(&me)
     } else if eq_s(kind, TRADE_ACCEPTED) || eq_s(kind, TRADE_DONE) {
@@ -300,7 +304,7 @@ pub(crate) fn member_gone(db: &mut Inner, league: i64, member: &J) -> R<()> {
         .filter(|(_, d)| {
             let kind = d.g("mailBoxItemType");
             let (from, to) = (is_him(d.g("senderId")), is_him(d.g("recipientId")));
-            (is_offer(d) || eq_s(kind, WAIVER_CLAIM)) && (from || to) || eq_s(kind, MEMBER_MAIL) && to
+            (is_offer(d) || eq_s(kind, WAIVER_CLAIM)) && (from || to) || eq_s(kind, VOTE_MAIL) && from || eq_s(kind, MEMBER_MAIL) && to
                 || eq_s(kind, RFA_OFFER) && (from || to && !for_advance(d))
         })
         .map(|(k, _)| k.to_string())

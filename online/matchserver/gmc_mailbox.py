@@ -23,6 +23,7 @@ MEMBER_MAIL = "member_mail"  # League Members > Send Mail: to one member, or to 
 # the offer and then deletes it (sub_83171778).
 RFA_OFFER = "rfa_offer_request"
 RFA_ANSWERS = ("rfa_offer_accept", "rfa_offer_matched", "rfa_offer_not_matched")
+VOTE_MAIL = "getcommish"  # a GM asks to be the commissioner (gmc_voting.py): Accept is a yes, Decline deletes it
 NO_MEMBER = -2  # the sender or recipient of a CPU team's mail, as the game itself writes it
 
 
@@ -147,10 +148,12 @@ def sees(members, item, me, commish):
     the game names member 1 for every waiver); a claim, its sender's and the commissioner's (whose game runs
     the advance); a free agent's answer, the GM of the team that made the offer (a CPU team's, the commissioner);
     a trade the league or a GM turned down, the member it names, else the other team's GM; a member's mail and an
-    offer sheet, the member it names. Everything else is everyone's."""
+    offer sheet, the member it names; a vote on a new commissioner, the other GMs'. Everything else is everyone's."""
     kind = item.get("mailBoxItemType")
     if kind == JOIN_MAIL:
         return commish
+    if kind == VOTE_MAIL:
+        return not commish and me != sender(members, item) and team_of(members, me) >= 0
     if kind in GM_OFFERS:
         return me in trade_recipients(members, item)
     if kind in (TRADE_ACCEPTED, TRADE_DONE):
@@ -224,7 +227,7 @@ def member_gone(server, db, league, member):
 
     def goes(d):
         kind, from_, to = d.get("mailBoxItemType"), d.get("senderId") in him, d.get("recipientId") in him
-        return ((kind in GM_OFFERS or kind == WAIVER_CLAIM) and (from_ or to) or kind == MEMBER_MAIL and to
+        return ((kind in GM_OFFERS or kind == WAIVER_CLAIM) and (from_ or to) or kind == VOTE_MAIL and from_ or kind == MEMBER_MAIL and to
                 or kind == RFA_OFFER and (from_ or to and not for_advance(d)))
     server.delete_keys(db, league, "mailBoxItem",
                        [k for k, d in server.doc_map(db, league, "mailBoxItem").items() if goes(d)])

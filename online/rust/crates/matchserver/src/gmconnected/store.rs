@@ -65,6 +65,8 @@ const SCHEMA: &str = "
         PRIMARY KEY (league, name));
     CREATE TABLE IF NOT EXISTS gmc_mail_hidden (league INTEGER NOT NULL, mail INTEGER NOT NULL,
         persona INTEGER NOT NULL, PRIMARY KEY (league, mail, persona));
+    CREATE TABLE IF NOT EXISTS gmc_votes (league INTEGER NOT NULL, mail INTEGER NOT NULL,
+        persona INTEGER NOT NULL, PRIMARY KEY (league, mail, persona));
 ";
 
 fn connect(path: &std::path::Path) -> R<Connection> {

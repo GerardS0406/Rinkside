@@ -29,6 +29,7 @@ mod template32;
 mod routes;
 pub mod rules;
 mod store;
+mod voting;
 
 use crate::accounts::Accounts;
 use crate::error::{api, Error};

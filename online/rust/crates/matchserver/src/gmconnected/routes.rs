@@ -42,13 +42,13 @@ const GAME_RESULT: &[(&str, &str)] = &[("gameid", "gameId"), ("engoalsaway", "en
     ("penaltyminutehome", "penminhome"), ("ppchancesaway", "ppcaway"), ("ppchanceshome", "pphome"), ("ppgoalsaway", "ppgaway"),
     ("ppgoalshome", "ppghome"), ("shgoalsaway", "shgaway"), ("shgoalshome", "shghome")];
 
-fn ok(out: impl Into<Out>) -> A {
+pub(super) fn ok(out: impl Into<Out>) -> A {
     Ok((200, out.into()))
 }
-fn empty() -> A {
+pub(super) fn empty() -> A {
     ok(Out::empty())
 }
-fn err(status: u16, message: &str) -> A {
+pub(super) fn err(status: u16, message: &str) -> A {
     Ok((status, Out::J(jobj! {"error" => message})))
 }
 
@@ -376,8 +376,8 @@ impl GmConnected {
             return err(403, "not a member of this league");
         }
         let commish = eq_s(&role, "commish");
-        if !pending_or_none {
-            note_seen(db, league, me)?;
+        if !pending_or_none && note_seen(db, league, me)? && commish {
+            super::voting::commissioner_back(db, league)?;
         }
         if !commish && commish_only(db, league, rest, me)? {
             info!("gmc: league {league} {rest} from {me} refused: not its commissioner");
@@ -688,10 +688,14 @@ impl GmConnected {
                     || settled.as_ref().is_some_and(|s| eq_s(d.g("mailBoxItemType"), RFA_OFFER) && eq(d.g("metaData"), s.g("metaData")))).map(|(k, _)| k.to_string()).collect();
             db.delete_keys(league, "mailBoxItem", &gone)?;
             db.exec("DELETE FROM gmc_mail_hidden WHERE league = ? AND mail = ?", [league, id])?;
+            db.exec("DELETE FROM gmc_votes WHERE league = ? AND mail = ?", [league, id])?;
             return empty();
         }
         if rest == "voting/becomecommissioner" {
-            return become_commissioner(db, league, me);
+            return super::voting::ask(db, league, me);
+        }
+        if let Some(m) = re!(r"^voting/(-?\d+)/approvecommissioner$").captures(rest) {
+            return super::voting::approve(db, league, pint(&m[1])?, me);
         }
         // Leave League by the only member: the game leaves to the menu, and the league goes with him.
         if rest == "delete" {
@@ -1519,55 +1523,17 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
     empty()
 }
 
-/// How long a commissioner may stay away before a GM's Replace Commissioner takes the league over.
-const COMMISH_AWAY_DAYS: f64 = 7.0;
 /// A member's last request is written down this often at most.
 const SEEN_EVERY: f64 = 3600.0;
 
-fn note_seen(db: &Inner, league: i64, me: i64) -> R<()> {
+/// Whether it was written down now: nothing was heard of him for an hour or more.
+pub(super) fn note_seen(db: &Inner, league: i64, me: i64) -> R<bool> {
     let now = crate::py::now();
     if !db.exists("SELECT 1 FROM gmc_seen WHERE league = ? AND persona = ? AND at > ?", rusqlite::params![league, me, now - SEEN_EVERY])? {
         db.exec("INSERT OR REPLACE INTO gmc_seen VALUES (?, ?, ?)", rusqlite::params![league, me, now])?;
+        return Ok(true);
     }
-    Ok(())
-}
-
-/// Replace Commissioner (League Members, popup 122): only the commissioner advances, so a league he left alone was
-/// stuck. The game offers no way to show a vote's state, so there is none: a GM with a team takes over once the
-/// commissioner has been away for COMMISH_AWAY_DAYS, or at once when the league has no commissioner.
-fn become_commissioner(db: &mut Inner, league: i64, me: i64) -> A {
-    let all = members(db, league)?;
-    let Some(mine) = all.iter().find(|x| eq_i(x.g("personaid"), me) && eq_s(x.g("role"), "gm") && mailbox::team_of(&all, me) >= 0) else {
-        info!("gmc: league {league} Replace Commissioner from {me} refused: not a GM with a team");
-        return err(403, "not a GM");
-    };
-    let old: Vec<&J> = all.iter().filter(|x| eq_s(x.g("role"), "commish")).collect();
-    for x in &old {
-        let who = x.g("personaid").as_id().unwrap_or(-1);
-        let at: Option<f64> = {
-            let mut st = db.conn.prepare_cached("SELECT at FROM gmc_seen WHERE league = ? AND persona = ?")?;
-            let mut rows = st.query([league, who])?;
-            rows.next()?.map(|r| r.get(0)).transpose()?
-        };
-        let Some(at) = at else {
-            note_seen(db, league, who)?; // never written down: his absence counts from now
-            info!("gmc: league {league} Replace Commissioner from {me} refused: {who} away since now");
-            return empty();
-        };
-        let days = (crate::py::now() - at) / 86400.0;
-        if days < COMMISH_AWAY_DAYS {
-            info!("gmc: league {league} Replace Commissioner from {me} refused: {who} played {days:.1} days ago");
-            return empty();
-        }
-    }
-    for x in &old {
-        let role = if lt(x.gd("teamid", &J::Int(-1)), &J::Int(0))? { "member" } else { "gm" };
-        save_member(db, league, &x.with("role", J::s(role)))?;
-    }
-    save_member(db, league, &mine.with("role", J::s("commish")))?;
-    warn!("gmc: league {league}: {me} is its commissioner now, for {}",
-        old.iter().map(|x| str_of(x.g("personaid"))).collect::<Vec<_>>().join(", "));
-    empty()
+    Ok(false)
 }
 
 pub(crate) const JOIN_MAIL: &str = "join";
@@ -1646,7 +1612,7 @@ fn mail_sender(db: &mut Inner, league: i64, me: i64) -> R<i64> {
     Ok(id.unwrap_or(me))
 }
 
-fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> {
+pub(super) fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> {
     let top = mail_top(db, league)?;
     let mut item = with(item, "mailBoxItemId", J::Int(db.next_id(league, "mail", top)?))?;
     item.set("mailBoxItemType", J::s(kind));

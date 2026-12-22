@@ -28,6 +28,7 @@ import zlib
 import gmc_advance
 import gmc_lines
 import gmc_mailbox
+import gmc_voting
 import gmc_repair
 from gmc_custom import CustomRosters
 from gmc_mailbox import (JOIN_MAIL, NO_MEMBER, RFA_OFFER, TRADE_ACCEPTED, TRADE_COMMISH_REJECT, TRADE_DONE, TRADE_REQUEST,
@@ -135,6 +136,9 @@ class Store:
             -- Mail a member deleted that others still see (gmc_mailbox.mail_delete).
             CREATE TABLE IF NOT EXISTS gmc_mail_hidden (league INTEGER NOT NULL, mail INTEGER NOT NULL,
                 persona INTEGER NOT NULL, PRIMARY KEY (league, mail, persona));
+            -- The yes votes for a new commissioner (gmc_voting.py), by the mail that asks for them.
+            CREATE TABLE IF NOT EXISTS gmc_votes (league INTEGER NOT NULL, mail INTEGER NOT NULL,
+                persona INTEGER NOT NULL, PRIMARY KEY (league, mail, persona));
         """)
         if "at" not in {r[1] for r in self.db.execute("PRAGMA table_info(gmc_tick_info)")}:
             self.db.execute("ALTER TABLE gmc_tick_info ADD COLUMN at REAL")
@@ -144,7 +148,7 @@ class Store:
             self.db.execute("ALTER TABLE gmc_leagues ADD COLUMN advanced REAL")
             self.db.execute("UPDATE gmc_leagues SET advanced = ?", (time.time(),))
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gmc_seen'").fetchone():
-            # When each member last played (GmConnected.become_commissioner). Nothing kept it before this: a
+            # When each member last played (gmc_voting.py). Nothing kept it before this: a
             # commissioner's absence is counted from now.
             self.db.execute("CREATE TABLE gmc_seen (league INTEGER NOT NULL, persona INTEGER NOT NULL, at REAL NOT NULL, "
                             "PRIMARY KEY (league, persona))")
@@ -1284,8 +1288,8 @@ class GmConnected:
         if role in (None, "pending") and writes(rest, b) and not re.fullmatch(r"member/-?\d+/join", rest):
             log.info("gmc: league %d %s from %d refused: not a member", league, rest, me)
             return 403, {"error": "not a member of this league"}
-        if role not in (None, "pending"):
-            self.note_seen(db, league, me)
+        if role not in (None, "pending") and self.note_seen(db, league, me) and role == "commish":
+            gmc_voting.commissioner_back(self, db, league)
         if role != "commish" and self.commish_only(db, league, rest, me):
             log.info("gmc: league %d %s from %d refused: not its commissioner", league, rest, me)
             return 403, {"error": "commissioner only"}
@@ -1443,7 +1447,10 @@ class GmConnected:
         if m:  # one item (the collection route took the id for a team and emptied the whole mailbox)
             return self.delete_mail(db, league, int(m.group(1)), me, role == "commish")
         if rest == "voting/becomecommissioner":
-            return self.become_commissioner(db, league, me)
+            return gmc_voting.ask(self, db, league, me)
+        m = re.fullmatch(r"voting/(-?\d+)/approvecommissioner", rest)
+        if m:
+            return gmc_voting.approve(self, db, league, int(m.group(1)), me)
         if rest == "delete":  # Leave League by the only member: the game leaves to the menu, the league goes with him
             if any(x.get("role") != "pending" and x["personaid"] != me for x in self.members(db, league)):
                 log.info("gmc: league %d delete from %d refused: it has other members", league, me)
@@ -1762,6 +1769,7 @@ class GmConnected:
             k for k, d in self.doc_map(db, league, "mailBoxItem").items() if d.get("mailBoxItemId") == mail_id
             or settled is not None and d.get("mailBoxItemType") == RFA_OFFER and d.get("metaData") == settled.get("metaData")])
         db.execute("DELETE FROM gmc_mail_hidden WHERE league = ? AND mail = ?", (league, mail_id))
+        db.execute("DELETE FROM gmc_votes WHERE league = ? AND mail = ?", (league, mail_id))
         return 200, {}
 
     def mail_top(self, db, league):
@@ -1989,38 +1997,13 @@ class GmConnected:
         return 200, {}
 
     def note_seen(self, db, league, me):
+        """Whether it was written down now: nothing was heard of him for an hour or more."""
         now = time.time()
         if not db.execute("SELECT 1 FROM gmc_seen WHERE league = ? AND persona = ? AND at > ?",
                           (league, me, now - SEEN_EVERY)).fetchone():
             db.execute("INSERT OR REPLACE INTO gmc_seen VALUES (?, ?, ?)", (league, me, now))
-
-    def become_commissioner(self, db, league, me):
-        """Replace Commissioner (League Members, popup 122): only the commissioner advances, so a league he left alone was
-        stuck. The game offers no way to show a vote's state, so there is none: a GM with a team takes over once the
-        commissioner has been away for COMMISH_AWAY_DAYS, or at once when the league has no commissioner."""
-        everyone = self.members(db, league)
-        mine = next((x for x in everyone if x["personaid"] == me and x.get("role") == "gm"), None)
-        if mine is None or gmc_mailbox.team_of(everyone, me) < 0:
-            log.info("gmc: league %d Replace Commissioner from %d refused: not a GM with a team", league, me)
-            return 403, {"error": "not a GM"}
-        old = [x for x in everyone if x.get("role") == "commish"]
-        for x in old:
-            who = x["personaid"]
-            row = db.execute("SELECT at FROM gmc_seen WHERE league = ? AND persona = ?", (league, who)).fetchone()
-            if row is None:
-                self.note_seen(db, league, who)  # never written down: his absence counts from now
-                log.info("gmc: league %d Replace Commissioner from %d refused: %d away since now", league, me, who)
-                return 200, {}
-            days = (time.time() - row[0]) / 86400
-            if days < COMMISH_AWAY_DAYS:
-                log.info("gmc: league %d Replace Commissioner from %d refused: %d played %.1f days ago", league, me, who, days)
-                return 200, {}
-        for x in old:
-            self.save_member(db, league, dict(x, role="gm" if x.get("teamid", -1) >= 0 else "member"))
-        self.save_member(db, league, dict(mine, role="commish"))
-        log.warning("gmc: league %d: %d is its commissioner now, for %s", league, me,
-                    ", ".join(str(x["personaid"]) for x in old))
-        return 200, {}
+            return True
+        return False
 
     def join_mail(self, db, league, me, team):
         """A join request in the commissioner's mailbox: the game shows it with the team (metaData) the sender
@@ -2692,7 +2675,7 @@ UNUSED_CHECK_SECONDS = 86400  # ... checked at start and this often
 # The tables with a "league" column (gmc_leagues is by id): Store.drop_league.
 LEAGUE_TABLES = ("gmc_members", "gmc_states", "gmc_docs", "gmc_tick_docs", "gmc_tick_states", "gmc_tick_info",
                  "gmc_fixes", "gmc_invites", "gmc_counters", "gmc_mail_hidden", "gmc_seen", "gmc_tick_run",
-                 "gmc_tick_writes")
+                 "gmc_tick_writes", "gmc_votes")
 # A request inflated. An advance uploads every team's players: the largest league's are 15.6 MB
 # stored (2026-11-11), so this leaves about twice that while bounding what one parse can cost (a
 # dict per 3 bytes of "{},"; it was 64 MB).
@@ -2705,7 +2688,6 @@ TEMPLATE_IDLE_SECONDS = 600   # the parsed template (tens of MB) is dropped afte
 # what the game's template holds for a healthy player (heal_injuries; eye and scar fields are not the injury)
 HEALTHY_INJURY = ("imsInjuryStatus", "injurySeverity", "imsInjuryStatusEndDate", "injuryDate", "injuryOrigDays",
                   "injurylongterm", "injuryDaysLeft", "isInjuryPlayable", "injuryDailyMinutes")
-COMMISH_AWAY_DAYS = 7       # how long a commissioner may stay away before a GM's Replace Commissioner takes over
 SEEN_EVERY = 3600           # a member's last request is written down this often at most (note_seen)
 GAME_YEAR_BASE = 1900       # a record's years count from 1900 (the game adds it when it reads one)
 # A player's years as the game's records keep them (years since 1900; -1 = none). The game adds 1900 to these

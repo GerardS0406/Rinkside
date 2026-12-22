@@ -7,12 +7,14 @@
 //! - an offer sheet, or a CPU team's offer, never reaches the GM it is for;
 //! - a player the advance removes (he retired) is still in a waiver, a trade or an offer sheet: the game asks for him
 //!   and fails the whole advance, every time, so the league never gets past the season's end;
+//! - the vote on a new commissioner: one GM takes the league alone, one vote counts twice, GMs who stopped playing hold
+//!   it up, a commissioner who came back is voted out, or a vote that failed stays in the mailbox;
 //! - an approve sent twice makes the commissioner a GM; a league without its commissioner can never advance.
 
-use super::gmc::{arr, int, template, Gm};
+use super::gmc::{arr, int, template, Gm, P};
 use super::gmc_trades::{league, offer, League};
 use crate::check::{Check, Ctx};
-use crate::eq;
+use crate::{ensure, eq};
 use crate::util::R;
 use serde_json::{json, Value};
 
@@ -28,6 +30,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.contract_offers", run: contract_offers, covers: &[] },
         Check { name: "gmc.approve_twice", run: approve_twice, covers: &[] },
         Check { name: "gmc.replace_commissioner", run: replace_commissioner, covers: &[] },
+        Check { name: "gmc.replace_commissioner_vote_ends", run: vote_ends, covers: &[] },
         Check { name: "gmc.last_member_leaves", run: last_leaves, covers: &[] },
     ]
 }
@@ -301,20 +304,82 @@ fn approve_twice(c: &Ctx) -> R {
     Ok(())
 }
 
-fn replace_commissioner(c: &Ctx) -> R {
-    let League { mut g, l, u7, u8, u9, .. } = league(c)?;
-    g.lg(&u9, l, "voting/becomecommissioner", None)?;
-    eq!(g.lg_status(&u9, l, "tickprocessing/start", None)?.0, 403, "the commissioner played today");
+/// The server as if `who` had last played 8 days ago.
+fn away(g: &mut Gm, l: i64, who: &[&P]) -> R {
     g.s.stop();
-    g.db()?.execute("UPDATE gmc_seen SET at = at - 8 * 86400 WHERE league = ? AND persona = ?", rusqlite::params![l, u7.x as i64])?;
-    g.s.restart()?;
-    let outsider = g.user("user_5")?;
-    eq!(g.lg_status(&outsider, l, "voting/becomecommissioner", None)?.0, 403);
-    g.lg(&u9, l, "voting/becomecommissioner", None)?;
-    eq!(g.lg_status(&u9, l, "tickprocessing/start", None)?.0, 200, "away for a week: replaced");
-    eq!(g.lg_status(&u7, l, "tickprocessing/end", None)?.0, 403);
-    g.lg(&u8, l, "voting/becomecommissioner", None)?;
-    eq!(g.lg_status(&u8, l, "tickprocessing/end", None)?.0, 403);
+    for p in who {
+        g.db()?.execute("UPDATE gmc_seen SET at = at - 8 * 86400 WHERE league = ? AND persona = ?", rusqlite::params![l, p.x as i64])?;
+    }
+    g.s.restart()
+}
+
+fn replace_commissioner(c: &Ctx) -> R {
+    let mut s = league(c)?;
+    let l = s.l;
+    let u5 = s.g.user("user_5")?;
+    let outsider = s.g.user("user_6")?;
+    s.g.join(&s.u7, &u5, l, 3)?;
+    let commish = |s: &League, p: &P| -> R<bool> { Ok(s.status(p, "tickprocessing/restore")? != 403) };
+    s.g.lg(&s.u9, l, "voting/becomecommissioner", None)?;
+    eq!(s.listed(&s.u8, "getcommish")?, Vec::<i64>::new(), "the commissioner played today: no vote");
+    away(&mut s.g, l, &[&s.u7])?;
+    eq!(s.status(&outsider, "voting/becomecommissioner")?, 403);
+    for _ in 0..2 {
+        s.g.lg(&s.u9, l, "voting/becomecommissioner", None)?;
+    }
+    eq!(commish(&s, &s.u9)?, false, "one of three GMs is no majority");
+    let mail = s.listed(&s.u8, "getcommish")?;
+    eq!(mail.len(), 1, "asked twice, one vote");
+    eq!((s.listed(&u5, "getcommish")?, s.listed(&s.u9, "getcommish")?), (mail.clone(), vec![]), "the other GMs'");
+    let yes = format!("voting/{}/approvecommissioner", mail[0]);
+    eq!((s.status(&s.u9, &yes)?, s.status(&outsider, &yes)?), (403, 403), "his own, and an outsider's");
+    let last = s.g.lg(&s.u8, l, &yes, None)?;
+    eq!(int(&last["teamid"]), 1, "the voter's game posts the news with the new commissioner's team");
+    eq!((commish(&s, &s.u9)?, commish(&s, &s.u8)?), (true, false), "two of three");
+    eq!(s.listed(&u5, "getcommish")?, Vec::<i64>::new(), "decided");
+    eq!(s.status(&u5, &yes)?, 404);
+    eq!(commish(&s, &s.u7)?, false, "replaced");
+    eq!(s.g.count("SELECT COUNT(*) FROM gmc_votes WHERE league = ?", l)?, 0);
+    Ok(())
+}
+
+fn vote_ends(c: &Ctx) -> R {
+    let mut s = league(c)?;
+    let l = s.l;
+    let u5 = s.g.user("user_5")?;
+    let u6 = s.g.user("user_6")?;
+    s.g.join(&s.u7, &u5, l, 3)?;
+    s.g.join(&s.u7, &u6, l, 4)?;
+    away(&mut s.g, l, &[&s.u7])?;
+    let ask = |s: &League| -> R<i64> {
+        s.g.lg(&s.u9, s.l, "voting/becomecommissioner", None)?;
+        s.listed(&s.u8, "getcommish")?.first().copied().ok_or_else(|| "no vote".into())
+    };
+    // Four GMs: two yes (his own and one) are no majority, even when the one votes twice.
+    let id = ask(&s)?;
+    for _ in 0..2 {
+        s.g.lg(&s.u8, l, &format!("voting/{id}/approvecommissioner"), None)?;
+    }
+    eq!((s.listed(&s.u8, "getcommish")?, s.listed(&u5, "getcommish")?), (vec![], vec![id]), "answered");
+    s.g.lg(&u5, l, &format!("mailboxitem/{id}/delete"), None)?;
+    eq!((s.listed(&u5, "getcommish")?, s.listed(&u6, "getcommish")?), (vec![], vec![id]), "one Decline is his alone");
+    s.g.lg(&u6, l, &format!("mailboxitem/{id}/delete"), None)?;
+    eq!(s.status(&u6, &format!("voting/{id}/approvecommissioner"))?, 404, "all answered, no majority: over");
+    eq!(s.status(&s.u9, "tickprocessing/restore")?, 403);
+    // The commissioner comes back: the vote is off.
+    let id = ask(&s)?;
+    s.g.lg(&s.u7, l, "info", None)?;
+    eq!(s.status(&s.u8, &format!("voting/{id}/approvecommissioner"))?, 404, "the commissioner is back");
+    eq!(s.listed(&s.u8, "getcommish")?, Vec::<i64>::new());
+    // GMs who stopped playing do not hold it up: asked again, two of the two who play are enough.
+    away(&mut s.g, l, &[&s.u7])?;
+    let id = ask(&s)?;
+    s.g.lg(&s.u8, l, &format!("voting/{id}/approvecommissioner"), None)?;
+    eq!(s.status(&s.u9, "tickprocessing/restore")?, 403, "two of four");
+    away(&mut s.g, l, &[&u5, &u6])?;
+    s.g.lg(&s.u9, l, "voting/becomecommissioner", None)?;
+    eq!(s.status(&s.u8, "tickprocessing/restore")?, 403);
+    ensure!(s.status(&s.u9, "tickprocessing/restore")? != 403, "two of two");
     Ok(())
 }
 
