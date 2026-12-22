@@ -77,7 +77,7 @@ FILE* g_file = nullptr;
 // bytes of those player objects (kObjectDumpBytes from the object, and its trajectory body) go to
 // probe_dump_<pid>.bin as {u32 index, u32 object, u32 address, u32 n, bytes} blocks, so copies
 // can be compared field by field (heap pointers differ between copies; the reader skips them).
-constexpr uint32_t kObjectDumpBytes = 0x2000, kBodyDumpBytes = 0x200;
+constexpr uint32_t kObjectDumpBytes = 0x7B8, kBodyDumpBytes = 0x200;
 const std::vector<uint32_t> g_dump_objects = [] {
   std::vector<uint32_t> out;
   if (const char* v = std::getenv("NHL_PROBE_DUMP"))
@@ -114,8 +114,44 @@ void DumpObjects(uint8_t* base, uint32_t stream_index, uint32_t sub) {
     const uint32_t object = REX_LOAD_U32(kObjects + 4 * i);
     block(i, object, kObjectDumpBytes);
     if (Guest(object, 0x40)) block(0x100 | i, REX_LOAD_U32(object + 0x20), kBodyDumpBytes);
+    // His AI (+0x58, 0x138 bytes; tag 0x2000 | object).
+    if (const uint32_t ai = Guest(object, 0x200) ? REX_LOAD_U32(object + 0x58) : 0; ai >= 0xA0000000u && ai < 0xC0000000u)
+      block(0x2000 | i, ai, 0x138);
+    // A human's control record (+0x1FC, tag 0x1000 | object) and what its first words point at (tag
+    // 0x10000 * (1 + word) | object).
+    if (const uint32_t human = Guest(object, 0x200) ? REX_LOAD_U32(object + 0x1FC) : 0; human >= 0xA0000000u) {
+      block(0x1000 | i, human, 0x400);
+      for (uint32_t w = 0; stream_index % 32 == 0 && w < 64; ++w)
+        if (const uint32_t to = REX_LOAD_U32(human + 4 * w); to >= 0xA0000000u && to < 0xC0000000u && to % 4 == 0)
+          block(0x10000 * (1 + w) | i, to, 0x200);
+    }
   }
-  std::fflush(g_dump);
+  // NHL_PROBE_DUMP_RIG=1: every 8th record, each dumped skater's animation rig (+0x50) and what its first
+  // 256 words point at (tag 0x20000000 | (1 + word) << 8 | object; word -1 the rig itself).
+  static const bool rigs = [] { const char* v = std::getenv("NHL_PROBE_DUMP_RIG"); return v && *v == '1'; }();
+  if (rigs && stream_index % 8 == 0)
+    for (uint32_t i : g_dump_objects) {
+      const uint32_t object = REX_LOAD_U32(kObjects + 4 * i), rig = Guest(object, 0x200) ? REX_LOAD_U32(object + 0x50) : 0;
+      if (rig < 0xA0000000u || rig >= 0xC0000000u) continue;
+      block(0x20000000u | i, rig, 0x1000);
+      for (uint32_t w = 0; w < 256; ++w)
+        if (const uint32_t to = REX_LOAD_U32(rig + 4 * w); to >= 0xA0000000u && to < 0xC0000000u && to % 4 == 0)
+          block(0x20000000u | (1 + w) << 8 | i, to, 0x400);
+    }
+  // Each player's controller (NHLInputSystem's list, whole; tag 0x800 | its code >> 8).
+  uint32_t node = REX_LOAD_U32(0x83D18BE8);
+  node = node ? REX_LOAD_U32(node) : 0;
+  for (uint32_t n = 0; Guest(node, 0x60) && n < 16; node = REX_LOAD_U32(node + 4), ++n)
+    if (const uint32_t code = REX_LOAD_U32(node + 0x54); code <= 0xC00) block(0x800 | code >> 8, node, 0x100);
+  // Every 32nd record, the two team tables the match reads its players from (*0x83C1D610; tag 0x400) and
+  // the game's own two (gd + 124, + 128; tags 0x401, 0x402).
+  if (stream_index % 32 == 0) {
+    block(0x403, REX_LOAD_U32(0x83D18BE8), 0xC86C);  // the input system, its settings by slot (+0x8C, 488 each)
+    block(0x400, REX_LOAD_U32(0x83C1D610), 2 * 38520);
+    if (const uint32_t gd = REX_LOAD_U32(0x83BFE99C); Guest(gd, 0x100))
+      for (uint32_t t = 0; t < 2; ++t) block(0x401 + t, REX_LOAD_U32(gd + 124 + 4 * t), 38520);
+  }
+  if (stream_index % 32 == 0) std::fflush(g_dump);
 }
 
 }  // namespace
@@ -123,6 +159,30 @@ void DumpObjects(uint8_t* base, uint32_t stream_index, uint32_t sub) {
 namespace nhl::probe {
 
 void DumpSoon(int ticks) { g_dump_soon.store(ticks); }
+
+// NHL_PROBE_STATICS=1 (rigs): after each faceoff's restore, the game's global data (0x83A00000-0x83E00000)
+// and 0x200 bytes of every heap block it points at, as {u32 index, u32 address, u32 n, bytes} in
+// probe_statics_<pid>.bin: state a checkpoint lacks, whatever holds it (tools/analysis/statics_diff.py).
+void DumpStatics(uint8_t* base) {
+  static const bool on = [] { const char* v = std::getenv("NHL_PROBE_STATICS"); return v && *v == '1'; }();
+  if (!on) return;
+  FILE* f = std::fopen(fmt::format("probe_statics_{}.bin", _getpid()).c_str(), "ab");
+  if (!f) return;
+  constexpr uint32_t kFrom = 0x83A00000, kTo = 0x83E00000;
+  auto block = [&](uint32_t va, uint32_t n) {
+    const uint32_t head[3] = {StreamIndex(), va, n};
+    std::fwrite(head, sizeof head, 1, f);
+    std::fwrite(REX_RAW_ADDR(va), 1, n, f);
+  };
+  block(kFrom, kTo - kFrom);
+  for (uint32_t at = kFrom; at < kTo; at += 4)
+    if (const uint32_t to = REX_LOAD_U32(at); to >= 0xA0000000u && to < 0xBFFFF000u && to % 4 == 0) {
+      const uint32_t link[3] = {StreamIndex(), at, 0x80000200u};  // named by the global that points there
+      std::fwrite(link, sizeof link, 1, f);
+      std::fwrite(REX_RAW_ADDR(to), 1, 0x200, f);
+    }
+  std::fclose(f);
+}
 
 void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bool live) {
   auto bytes = [&](Fnv& f, uint32_t va, uint32_t n) {

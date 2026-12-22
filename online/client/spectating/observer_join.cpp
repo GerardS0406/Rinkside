@@ -39,6 +39,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/spectating/midjoin.h"
+#include "shared/diagnostics/test_events.h"
 #include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/c1.h"
 #include "online/client/spectating/observer.h"
@@ -348,6 +349,7 @@ bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object) {
 // stops when it returns, before the clock, the 0:00 whistle and the officials run (f5 8.1).
 extern "C" REX_FUNC(sub_8337D6E0) {
   __imp__sub_8337D6E0(ctx, base);
+  nhl::test_events::InATick(ctx, base);
   if (g_force_pending.load()) REX_STORE_U8(kAd + 0xC9, 1);
 }
 
@@ -363,7 +365,7 @@ extern "C" REX_FUNC(sub_83426430) {
   if (g_restore_pending.exchange(false) && g_c1) {
     nhl::midjoin::RepeatHandOvers(ctx, base, g_c1->humans);
     nhl::midjoin::AgreePros(ctx, base, g_c1->pros, g_c1->left);
-    nhl::c1::TakeRatings(base, *g_c1);
+    nhl::c1::TakeRatings(ctx, base, *g_c1);
     Load(base, ctx.r3.u32);
     g_step = Step::kLive;
     loaded = true;
@@ -371,4 +373,5 @@ extern "C" REX_FUNC(sub_83426430) {
   g_join_restore = loaded;
   __imp__sub_83426430(ctx, base);
   g_join_restore = false;
+  nhl::probe::DumpStatics(base);
 }

@@ -145,7 +145,7 @@ void Whistles(PPCContext& ctx, uint8_t* base) {
 }
 }  // namespace
 
-void BeforeATick(PPCContext& ctx, uint8_t* base) { Whistles(ctx, base); }
+void InATick(PPCContext& ctx, uint8_t* base) { Whistles(ctx, base); }
 
 void AfterATick(PPCContext& ctx, uint8_t* base) {
   const auto& events = Events();

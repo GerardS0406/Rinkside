@@ -66,6 +66,15 @@ struct Checkpoint {
   // The skaters whose human left, behind the tag "LFT1" after the players (run k4 2026-12-21: a copy that
   // joined later kept the leaver's own ratings in the tables, and parted at his next collision).
   std::vector<nhl::midjoin::LeftSkater> left;
+  // Each skater's part in the last penalty (whose, how long, whether a goal ends it, who was fouled:
+  // 15 words from +0x170, and +0x5C8), as {object index, words}, behind the tag "PEN1" after those who
+  // left. The archive holds only some of it: a newcomer's CPU skaters did not go after the player who
+  // had fouled them, and parted from the others' (run ss3 2026-12-21).
+  std::vector<std::pair<uint32_t, std::array<uint32_t, 16>>> penalties;
+  // The AI's normal-deviate generator (sub_833FCFB0): it draws them in pairs and keeps the second, as {one is
+  // kept, it}. Behind the tag "GAU1" after the penalties.
+  std::array<uint32_t, 2> gauss{};
+  bool has_gauss = false;
   // The main RNG at R, behind the tag "RNG1" at the end (online/client/netplay/sim_rng.cpp).
   nhl::det::SimRngState rng;
 };
@@ -74,7 +83,7 @@ struct Checkpoint {
 void AgreeRng(uint8_t* base, const Checkpoint& first, bool joining);
 // The skaters' ratings and height scales as the players' copies have them. A joiner's first start needs them after
 // AgreePros: the game gives a leaver's skater the default ratings, not his own (run ch3).
-void TakeRatings(uint8_t* base, const Checkpoint& c);
+void TakeRatings(PPCContext& ctx, uint8_t* base, const Checkpoint& c);
 
 std::vector<uint8_t> Serialize(const Checkpoint& c);
 std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes);

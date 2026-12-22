@@ -388,9 +388,11 @@ void Give(PPCContext& ctx, uint8_t* base) {
       REX_STORE_U8(local + 432, 1);
     }
   }
+  nhl::midjoin::InputSettings(base);  // his slot's, which his controller is made from
   c = Frame(ctx, base, 0x400);
   sub_8313D6F0(c, base);
   SkaterWatch(base, "after sub_8313D6F0");
+  nhl::midjoin::InputSettings(base);
   nhl::midjoin::SeatPro(ctx, base, fmt::format("{}:{}:{}", g_join.team, g_join.entry, g_join.name), g_join.team, g_join.entry);
   // A team killing a penalty: its lines take the new human in now (a repeat's come with the restore).
   if (!g_repeat_quiet && g_repeat_roster < 0) {
@@ -695,6 +697,33 @@ std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::
 }
 
 bool Playing() { return g_playing; }
+
+// The input system keeps settings for each slot (+0x8C + 488 * 8 * (slot + 1), u16; 0 this copy's own), and
+// a controller is made with four flags from them (+0x5C..+0x5F, and +0x60: sub_8360E0F8). A copy that
+// has played a match since it was started had them wiped, and joined the next one with every joiner's flags
+// off: with +0x5C off, a human who has not touched his pad for a while is left to the AI (sub_8337D320,
+// sub_83399878), who turned him another way than on the players' copies (runs ss3 2026-12-21).
+void InputSettings(uint8_t* base) {
+  constexpr uint32_t kSettings = 0x07E8;
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  if (!input) return;
+  std::string fixed;
+  for (uint32_t slot = 0; slot <= 12; ++slot) {
+    const uint32_t at = input + 0x8C + 488 * 8 * slot;
+    const uint32_t had = REX_LOAD_U16(at);
+    if ((had & 0x07A8) == 0x07A8) continue;  // 0x40 comes with the controller
+    REX_STORE_U16(at, uint16_t(had | kSettings));
+    fixed += fmt::format(" slot {} {:04x}", int(slot) - 1, had);
+  }
+  for (uint32_t node = REX_LOAD_U32(REX_LOAD_U32(kInputSystem)), n = 0; node && n < 64; node = REX_LOAD_U32(node + 4), ++n) {
+    const uint32_t code = REX_LOAD_U32(node + 0x54);
+    if ((code & 0xFF) || code > 0xC00 || (REX_LOAD_U32(node + 0x5C) == 0x01010101 && !REX_LOAD_U8(node + 0x60))) continue;
+    fixed += fmt::format(" controller {:x} {:08x} {:02x}", code, REX_LOAD_U32(node + 0x5C), REX_LOAD_U8(node + 0x60));
+    REX_STORE_U32(node + 0x5C, 0x01010101);
+    REX_STORE_U8(node + 0x60, 0);
+  }
+  if (!fixed.empty()) REXLOG_INFO("[midjoin] input settings were off:{}", fixed);
+}
 
 int OwnTeam() { return g_playing ? g_own_team.load() : -1; }
 

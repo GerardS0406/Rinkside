@@ -36,9 +36,10 @@ struct PPCContext;
 namespace nhl {
 namespace test_events {
 
-// Before each A tick: NHL_TEST_WHISTLE. After one, its jobs may still read the play state the whistle
-// changes (run rp1: the puck glided differently on one copy).
-void BeforeATick(PPCContext& ctx, uint8_t* base);
+// Inside each A tick, after the milestone driver (AI0), where the game's own clock and officials run next:
+// NHL_TEST_WHISTLE. Outside the tick the last one's jobs still read what a whistle changes, and copies
+// parted a tick after it, two players' as well (runs rp1, ch3, ss3).
+void InATick(PPCContext& ctx, uint8_t* base);
 
 // After each A tick (sim thread).
 void AfterATick(PPCContext& ctx, uint8_t* base);
