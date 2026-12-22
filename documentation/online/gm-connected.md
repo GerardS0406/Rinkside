@@ -346,7 +346,7 @@ ratings of both teams were changed on the server after the host had opened the l
 the old lines and the other GM's the new ones, but in the match both 38,520-byte records were the same apart from two
 words of heap addresses (+72, +38508), and no sync record differed. So a GM's own latest reading is what their
 team plays with, and the Starting Lineups screen may show the opponent's older lines. `[match-teams]` in the log has a
-digest of both records for every online match.
+digest of both records for every online match, without the words that always differ (`TEAM_PER_COPY`): it must be the same in both players' logs.
 
 ### 1.6 Collections and the generic route
 
@@ -1237,8 +1237,16 @@ account through the server.
 Harness checks on both servers (`rinkside-match-harness conformance --impl rust|python --only gmc`): `gmc_advance.rs`
 (an advance that crashes, is started over, goes silent, was left by an old server or had one in between, two
 commissioners; stale rosters, one list for each player, long lists, repeated adds, later seasons) and `gmc_mail.rs` (deletes, ids, offers, CPU trades, own team only, offer sheets, mail of a player the advance removed, contract offers,
-approve, Replace Commissioner, Leave League). Each file starts with the ways it could go wrong. Not covered by any rig:
-the same in the real game.
+approve, Replace Commissioner, Leave League). Each file starts with the ways it could go wrong. `gmc_lines.rs` covers line changes.
+
+In the real game: `tools/e2e/gmc_advance.ps1` (~9 minutes, two copies, in the nightly tier as `gm-connected`; see
+`documentation/workflows/testing-and-rigs.md` section 6). It makes a league and lets a second GM in, changes a line,
+trades, kills the commissioner's game in the middle of an advance, plays the two GMs' game until one quits, and
+advances again. `tools/e2e/gmc_league.py check` reads every roster and line from the service's database after each step.
+Not covered by it: contracts, offer sheets, the draft and the summer (played by hand on 2026-12-21; `-Advances 40` gets
+there but does nothing in them), and a head-to-head game played to its end. By hand, a finished one was stored once
+although both consoles post it, and the next advance did not play it again. A game one GM quits early has no result:
+the next advance plays it like any other.
 
 ## 7. Gotchas and open problems
 
