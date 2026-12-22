@@ -549,7 +549,17 @@ fn schedule(c: &Ctx) -> R {
     g.lg(&u, l, "schedule/delete", None)?;
     eq!(g.lg(&u, l, "schedule/list", None)?["schedule"], json!([]));
     g.lg(&u, l, "schedule/gen/year/2016", None)?;
-    eq!(col(&g.lg(&u, l, "schedule/list", None)?["schedule"], "year"), vec![2016, 2017]);
+    let new = g.lg(&u, l, "schedule/list", None)?["schedule"].clone();
+    eq!(col(&new, "year"), vec![2016, 2017]);
+    // As a season starts the game updates one it no longer has (its own record, 2026-12-21): it must not take the place
+    // of the new season's game 0. A real update still does its work.
+    g.lg(&u, l, "schedule/update/game", Some(json!({"awayTeamId": -16, "day": 0, "month": 0, "year": 2017, "homeTeamId": -16,
+        "league": 1769472, "round": 1769499, "status": 1677721627, "competitionId": l, "gameId": 0})))?;
+    eq!(g.lg(&u, l, "schedule/list", None)?["schedule"], new, "a game without teams");
+    let mut played = new[0].clone();
+    played["status"] = json!(2);
+    g.lg(&u, l, "schedule/update/game", Some(played.clone()))?;
+    eq!(g.lg(&u, l, "schedule/list", None)?["schedule"][0], played, "a real update");
     Ok(())
 }
 
@@ -825,7 +835,7 @@ fn unlisted_players(c: &Ctx) -> R {
 /// commissioner accepts. League Members still offers Kick and Leave for each of a team's members: the plain list
 /// has a "player" record for every member, and the role=player query returns one a team (#298, #303).
 fn shared_team(c: &Ctx) -> R {
-    let mut g = Gm::start(c, &without_player_zero())?;
+    let g = Gm::start(c, &without_player_zero())?;
     let (u7, u8_, u9, u10) = (g.user("user_7")?, g.user("user_8")?, g.user("user_9")?, g.user("user_10")?);
     let l = g.create(&u7, "O", 0)?;
     let m8 = int(&g.join(&u7, &u8_, l, 2)?["id"]);

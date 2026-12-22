@@ -848,6 +848,12 @@ impl GmConnected {
             let mut nxt = addi(&max_of(known_vals.iter(), J::Int(-1))?, 1)?;
             let mut out = Vec::new();
             for g in items {
+                // As a season starts the game updates one it no longer has: teams -16 and -16, gameId 0, the rest stale
+                // memory. Stored, it took the place of the new season's first game.
+                if !adding && (lt(g.gd("homeTeamId", &J::Int(0)), &J::Int(0))? || lt(g.gd("awayTeamId", &J::Int(0)), &J::Int(0))?) {
+                    info!("gmc: league {league} schedule/{rest}: a game without teams, not stored");
+                    continue;
+                }
                 let mut g = with(&g, "competitionId", J::Int(league))?;
                 if adding {
                     let slot = rules::game_slot(&g)?;

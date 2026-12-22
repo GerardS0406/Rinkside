@@ -490,7 +490,8 @@ Checks: `gmc.advance_*` (harness `gmc_advance.rs`). The game's side of a 409 has
 7 (August) get `year`, others `year+1`; `status` 0; `gameId` = index). `schedule/gen/year/<y>` rebuilds;
 `schedule/delete` clears; both (`clear_schedule`) also clear `gamestats`, which is keyed by game id alone: the new
 schedule's ids start at 0 again, and last season's results made its box scores "already in" (1.10); `schedule/update/game/<id>/status/<n>` sets a status; `schedule/add/game*` and
-`schedule/update/game` store games (the game sends a season's games with `gameId` 0 once a season starts: a game with
+`schedule/update/game` store games (an update without real teams is dropped: as a season starts the game updates a game
+it no longer has, teams -16, `gameId` 0, and that record took the place of the new season's first game; the game sends a season's games with `gameId` 0 once a season starts: a game with
 the same `game_slot` keeps its id, new ids come after the highest, those of the same request included). Sorted by (year, month, day, gameId).
 Both league services also accept an object containing a `schedule` array on the same add route.
 They assign IDs in input order and return the games in that order.

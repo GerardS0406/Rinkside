@@ -1050,6 +1050,11 @@ class GmConnected:
             nxt = max(known, default=-1) + 1
             out = []
             for g in items:
+                if rest == "update/game" and (g.get("homeTeamId", 0) < 0 or g.get("awayTeamId", 0) < 0):
+                    # As a season starts the game updates one it no longer has: teams -16 and -16, gameId 0, the rest
+                    # stale memory. Stored, it took the place of the new season's first game.
+                    log.info("gmc: league %d schedule/%s: a game without teams, not stored", league, rest)
+                    continue
                 g = dict(g, competitionId=league)
                 if rest.startswith("add/game"):
                     if game_slot(g) in same:
