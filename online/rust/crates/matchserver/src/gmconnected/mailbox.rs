@@ -308,6 +308,16 @@ pub(crate) fn member_gone(db: &mut Inner, league: i64, member: &J) -> R<()> {
     db.delete_keys(league, "mailBoxItem", &gone)
 }
 
+/// The mail that goes with players the league no longer has (`player/delete`: they retired). The advance asks for the
+/// player of every waiver, claim, trade and offer sheet it carries out, and fails as a whole when he is gone.
+pub(crate) fn players_gone(db: &mut Inner, league: i64, players: &[String]) -> R<()> {
+    let gone: Vec<String> = db.doc_map(league, "mailBoxItem")?.iter()
+        .filter(|(_, d)| offered_players(d).iter().any(|p| players.contains(&p.to_string())))
+        .map(|(k, _)| k.to_string())
+        .collect();
+    db.delete_keys(league, "mailBoxItem", &gone)
+}
+
 /// The accepting GM's game posts its own `trade_gm_accept` for a trade the service already holds as one (same
 /// metaData). Kept, the advance carried the trade out twice: the second failed and its sender got a
 /// trade_league_reject for a trade that went through.

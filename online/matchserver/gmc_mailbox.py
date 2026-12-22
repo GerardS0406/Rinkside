@@ -230,6 +230,14 @@ def member_gone(server, db, league, member):
                        [k for k, d in server.doc_map(db, league, "mailBoxItem").items() if goes(d)])
 
 
+def players_gone(server, db, league, players):
+    """The mail that goes with players the league no longer has (player/delete: they retired). The advance asks for the
+    player of every waiver, claim, trade and offer sheet it carries out, and fails as a whole when he is gone."""
+    server.delete_keys(db, league, "mailBoxItem",
+                       [k for k, d in server.doc_map(db, league, "mailBoxItem").items()
+                        if any(str(as_id(p.get("playerid"))) in players for p in meta(d))])
+
+
 def is_accept_copy(held, x):
     """The accepting GM's game posts its own trade_gm_accept for a trade held as one already (the same metaData): kept,
     the advance carried the trade out twice and its sender got a trade_league_reject for one that went through."""

@@ -2273,6 +2273,7 @@ fn player_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A 
         if !gone.is_empty() {
             db.forget(league, "players");
             db.delete_keys(league, "players", &gone)?;
+            mailbox::players_gone(db, league, &gone)?;
         }
         return empty();
     }

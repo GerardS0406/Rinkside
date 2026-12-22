@@ -5,6 +5,8 @@
 //! - a trade nobody holds any more is accepted; one that takes from a GM goes through without him;
 //! - a GM trades, claims or signs in another's name, or accepts for a team that is not his;
 //! - an offer sheet, or a CPU team's offer, never reaches the GM it is for;
+//! - a player the advance removes (he retired) is still in a waiver, a trade or an offer sheet: the game asks for him
+//!   and fails the whole advance, every time, so the league never gets past the season's end;
 //! - an approve sent twice makes the commissioner a GM; a league without its commissioner can never advance.
 
 use super::gmc::{arr, int, template, Gm};
@@ -22,6 +24,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.trade_cpu_routes", run: cpu_routes, covers: &[] },
         Check { name: "gmc.trade_own_team_only", run: own_team_only, covers: &[] },
         Check { name: "gmc.offer_sheet", run: offer_sheet, covers: &[] },
+        Check { name: "gmc.mail_of_removed_player", run: removed_player, covers: &[] },
         Check { name: "gmc.contract_offers", run: contract_offers, covers: &[] },
         Check { name: "gmc.approve_twice", run: approve_twice, covers: &[] },
         Check { name: "gmc.replace_commissioner", run: replace_commissioner, covers: &[] },
@@ -231,6 +234,37 @@ fn offer_sheet(c: &Ctx) -> R {
     g.lg(&s.u7, l, &format!("mailboxitem/{}/delete", int(&half[0]["mailBoxItemId"])), None)?;
     g.lg(&s.u7, l, "tickprocessing/end", None)?;
     eq!(s.listed(&s.u9, kind)?, Vec::<i64>::new());
+    Ok(())
+}
+
+fn removed_player(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (g, l) = (&s.g, s.l);
+    let waiver = |team: i64, p: i64| Some(json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_WAIVER", "senderId": -1,
+        "recipientId": 1, "status": "", "metaData": format!("[{{\"teamid\":{team},\"playerid\":{p}}}]")}));
+    let sheet = |p: i64| Some(json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_BOGUS", "senderType": "", "senderId": s.m9 + 1,
+        "recipientType": "", "recipientId": s.m9, "status": "", "metaData": format!("[{{\"offerteamid\":2,\"playerid\":{p}}}]")}));
+    let gone = int(&g.lg(&s.u7, l, "waiver/add?endoftick=true", waiver(1, 10))?["mailBoxItemId"]);
+    let kept = int(&g.lg(&s.u7, l, "waiver/add?endoftick=true", waiver(1, 11))?["mailBoxItemId"]);
+    g.lg(&s.u8, l, &format!("waiver/{gone}/accept"), None)?;
+    g.lg(&s.u8, l, "trades/add", Some(offer(s.m9, swap(2, 20, 1, 10))))?;
+    let other = int(&g.lg(&s.u8, l, "trades/add", Some(offer(s.m9, swap(2, 20, 1, 11))))?["mailBoxItemId"]);
+    g.lg(&s.u8, l, "rfaoffer/add", sheet(10))?;
+    let held = |kind: &str| s.listed(&s.u9, kind);
+    eq!((held("trade_request")?.len(), held("rfa_offer_request")?.len()), (2, 1), "before");
+
+    g.lg(&s.u7, l, "tickprocessing/start", None)?;
+    g.lg(&s.u7, l, "player/delete?endoftick=true", Some(json!({"listPlayerId": [10]})))?;
+    eq!((s.listed(&s.u7, "waiver_request")?, s.listed(&s.u7, "waiver_accept")?), (vec![kept], vec![]), "the advance's waivers");
+    eq!(s.listed(&s.u7, "rfa_offer_request")?, Vec::<i64>::new(), "and its offer sheets");
+    g.lg(&s.u7, l, "tickprocessing/end", None)?;
+    eq!((held("trade_request")?, held("rfa_offer_request")?), (vec![other], vec![]), "the GM's mailbox");
+
+    // An advance that is undone has its players and their mail again.
+    g.lg(&s.u7, l, "tickprocessing/start", None)?;
+    g.lg(&s.u7, l, "player/delete?endoftick=true", Some(json!({"listPlayerId": [11]})))?;
+    g.lg(&s.u7, l, "tickprocessing/restore", None)?;
+    eq!((held("waiver_request")?, held("trade_request")?), (vec![kept], vec![other]), "after an undo");
     Ok(())
 }
 

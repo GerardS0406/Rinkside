@@ -631,7 +631,10 @@ is listed only to the commissioner's game during an advance, which settles it an
 `commish` ones); the GM's goes with it. Not yet run in the game: whether a Match is followed by a second "matched" mail.
 
 Deleting mail: one record serves everyone who sees it, so a delete hides it for that member (`gmc_mail_hidden`) and removes
-it once nobody is left who sees it. A waiver is removed only by the advance. A member may not delete mail he does not see
+it once nobody is left who sees it. A waiver is removed only by the advance. Mail that names a player goes with him when
+the advance removes him (`player/delete`, `players_gone`: he retired at the season's end): the advance reads the player of
+every waiver, claim, trade and offer sheet, and one it could not find failed the whole advance, on every try, so a league
+with an old waiver for a retiring player never got past June (seen in the game on 2026-12-21). A member may not delete mail he does not see
 (403). `member_mail` to one member is his and its sender's; to -1, everyone's.
 
 Lists the game reads whole into fixed buffers give the newest records that fit (`newest_that_fit`): news and awards

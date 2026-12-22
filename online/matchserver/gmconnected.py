@@ -2312,6 +2312,7 @@ class GmConnected:
         made, changed = [], []
         for pick in picks:
             owner = pick.get("owner", pick.get("origTeamId"))
+                gmc_mailbox.players_gone(self, db, league, gone)
             choice = next((i for i in lists.get(owner, []) if i in left and allowed(owner, i)), None)
             if choice is None:
                 choice = next((i for i in board if i in left and allowed(owner, i)), None)
