@@ -69,7 +69,7 @@ if __name__ == "__main__":
     (work / "nhl_enhancements.ini").write_text("unrelated=keep\n")
     paths = args.app.resolve(), args.game.resolve(), work
     run(*paths, "hide", ["f1", "right", "a"] + ["down", "a"] * 7 + ["b"],
-        "[perf-mode] perf_hide=0x0 crowd=0", dict(crowd="2", perf_hide="127"))
+        "[perf-mode] perf_hide=0x80 crowd=0", dict(crowd="2", perf_hide="127"))
     run(*paths, "restore", ["performance", "up", "a", "f1"],
-        "[perf-mode] perf_hide=0x7F crowd=2", dict(crowd="0", perf_hide="0"))
+        "[perf-mode] perf_hide=0xFF crowd=2", dict(crowd="0", perf_hide="0"))
     print("PASS: F1, View + RB, all effects, persistence and full quality reset")

@@ -224,7 +224,7 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
                         action == Action::Right ? current & ~bit : current ^ bit;
       if (next != current) {
         perf::SetHidden(next);
-        SavePerfHide(next);
+        SavePerfHide(next & ~perf::kHideExtraOfficials);
       }
     }
     return;
