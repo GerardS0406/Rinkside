@@ -9,6 +9,7 @@
 #   -Advances <n>        advances after the crash (default 3; about 40 play a whole season, its playoffs and the summer)
 #   -Period <3|4|5>      only longer schedule periods: Player1 makes the league with 4 weeks (3), half a season (4) or to
 #                        the season's end (5) picked in the menu and advances it -Advances times, alone
+#   -FromDb <file>       with -Period: go on with this league (the gmconnected.db of an earlier -Out) in place of a new one
 #   -Python              the Python league service in place of the Rust one
 #   -Play <s>            seconds of the head-to-head game (default 45)
 #   -Budget <s>          abort after this many seconds (default 1200)
@@ -43,6 +44,7 @@ param(
     [string]$GmcTemplate = "out\gmc-template.json.gz",
     [int]$Advances = 3,
     [ValidateSet(0, 3, 4, 5)][int]$Period = 0,
+    [string]$FromDb = "",
     [switch]$Python,
     [int]$Play = 45,
     [int]$Budget = 1200
@@ -58,6 +60,7 @@ if (-not $GameRoot) { $GameRoot = Join-Path (Split-Path $Exe) "game" }
 $GameRoot = Absolute $GameRoot
 $run = Join-Path $repo "out\online-test"
 $copies = Join-Path $repo "out\online-local"
+$from = if ($FromDb) { Absolute $FromDb } else { "" }
 $db = Join-Path $run "gmconnected.db"
 $serverLog = Join-Path $run "matchserver.log"
 $api = "http://127.0.0.1:8470/api"
@@ -85,10 +88,16 @@ function Check([string]$step, [switch]$MidAdvance) {
     $c
 }
 # What the copy's log holds after byte $from (0 again once the log was rotated).
+function ReadFrom([string]$file, [long]$from) {
+    $f = [IO.File]::Open($file, "Open", "Read", "ReadWrite, Delete")
+    try { $null = $f.Seek($from, "Begin"); (New-Object IO.StreamReader $f).ReadToEnd() } finally { $f.Dispose() }
+}
+# A log of 5 MB is renamed to .1.log and begun anew: what came since $from is then in both.
 function LogFrom([int]$n, [long]$from) {
     try {
-        $f = [IO.File]::Open((LogOf $n), "Open", "Read", "ReadWrite, Delete")
-        try { if ($f.Length -lt $from) { $from = 0 }; $null = $f.Seek($from, "Begin"); (New-Object IO.StreamReader $f).ReadToEnd() } finally { $f.Dispose() }
+        $log = LogOf $n
+        if ((Get-Item $log).Length -ge $from) { return ReadFrom $log $from }
+        "$(ReadFrom ($log -replace '\.log$', '.1.log') $from)$(ReadFrom $log 0)"
     } catch { "" }
 }
 function LogSize([int]$n) { try { (Get-Item (LogOf $n)).Length } catch { 0 } }
@@ -308,8 +317,8 @@ function Pick-Period { Keys 1 "DOWN*3;wait 500;RIGHT*$($Period - 2);wait 700;sho
 function Long-Periods {
     Remove-RigCopy "Player2"; Stop-Process -Id (Process-Of 2) -Force
     Verdict "the league has the length picked" ((State).period.length -eq $Period) "gametimeticklength $((State).period.length)"
-    $longest = 0
-    for ($i = 0; $i -le $Advances; $i++) {
+    $first = (State).period; $longest = $first.end - $first.start + 1
+    for ($i = $(if ($from) { 1 } else { 0 }); $i -le $Advances; $i++) {
         $p = (State).period
         Advance "advance $i" -season ($i -gt 0) -max 1500
         $c = Check "advance-$i"
@@ -335,7 +344,8 @@ try {
     Start-Sleep 1
     if (Get-NetTCPConnection -State Listen -LocalPort 80 -ErrorAction SilentlyContinue) { throw "port 80 is taken: the game would ask another league service" }
     foreach ($f in Get-ChildItem $run -Filter "gmconnected.db*" -ErrorAction SilentlyContinue) { Move-Item $f.FullName (Join-Path $Out "earlier-$($f.Name)") -Force }
-    foreach ($n in 1, 2) { Remove-Item (LogOf $n), (Join-Path $copies "p$n\*.png") -ErrorAction SilentlyContinue }
+    foreach ($n in 1, 2) { Remove-Item (Join-Path $copies "p$n\nhllegacy_p$n*.log"), (Join-Path $copies "p$n\*.png") -ErrorAction SilentlyContinue }
+    if ($from) { foreach ($f in Get-ChildItem "$from*") { Copy-Item $f.FullName (Join-Path $run ($f.Name -replace [regex]::Escape((Split-Path $from -Leaf)), "gmconnected.db")) } }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Tunnel -Exe $exeArg -GameRoot $GameRoot -GmcTemplate $GmcTemplate | Out-Null
     $owner = Get-Process -Id (Get-NetTCPConnection -State Listen -LocalPort 80)[0].OwningProcess
     if (-not $Python) { Set-RigInfo "server_sha256_16" (Get-FileHash $owner.Path).Hash.Substring(0, 16).ToLower() }
@@ -345,6 +355,13 @@ try {
     Wait-MainMenu 1; Wait-MainMenu 2
     $setup = $false
 
+    if ($from) {
+        Open-Menu 1
+        Go "Player1's leagues" 1 "A" "changeMainScreen\(\).*MudMyDynasties" 25
+        Quiet 1 1.5
+        Go "Player1 in the league" 1 "A" "changeMainScreen\(\).*MudHubScreen" 30 2
+        Quiet 1 2.5
+    } else {
     # The league: Player1 runs Pittsburgh. Team Select opens on Anaheim: alphabetical order, but Seattle and Vegas after Washington.
     Open-Menu 1
     Keys 1 "DOWN*2;A;wait 6000;Y;wait 1500;A;RIGHT;A;RIGHT;A;START;wait 1500"
@@ -361,6 +378,7 @@ try {
     Keys 1 "DOWN;A"; Pause-Rig 3
     $new = Check "new"
     Verdict "32 teams and their farm teams" (@((Get-Content (Join-Path $Out "league-new.json") -Raw | ConvertFrom-Json).teams.PSObject.Properties).Count -eq 64)
+    }
 
     if ($Period) { Long-Periods } else {
     # Player2 finds it, asks for Seattle; Player1 lets them in.

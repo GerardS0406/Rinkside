@@ -89,7 +89,8 @@ def check(db):
                 problems.append(f"team {team}: {slot} is player {i}, not one of the team's")
         for kind in (LINES, GOALIES):
             for i, n in collections.Counter(lines[s] for s in kind if s in lines).items():
-                if n > 1:
+                # (A club short of a lineup's 20, as on 1 July when contracts end, plays some of them twice.)
+                if n > 1 and len(ids) >= 20:
                     problems.append(f"team {team}: player {i} is in {n} line slots")
     for i, where in on.items():
         if len(where) > 1:
@@ -111,6 +112,18 @@ def check(db):
         missing = [g["gameId"] for g in games if day_of(g) < out["day"] and g["gameId"] not in results and not over(g)]
         if missing:
             problems.append(f"{len(missing)} games before day {out['day']} have no result: {missing[:5]}")
+        # A club's money: the share of the season's payroll that is spent goes with the season's days (the lowest payroll
+        # is above 45 million; after the season only what was paid is left to look at).
+        season = [day_of(g) for g in games if not g["round"]]
+        last = max((day_of(g) for g in games), default=0)
+        if season and min(season) < out["day"] <= last:
+            gone = min(1, (out["day"] - min(season)) / (max(season) + 1 - min(season)))
+            for m in docs(db, league, "gmdata"):
+                total = m["salaryToDate"] + m["salary"]
+                if m["teamId"] < 32 and total and abs(m["salaryToDate"] / total - gone) > 0.1:
+                    problems.append(f"team {m['teamId']}: {m['salaryToDate'] / total:.0%} of its payroll spent after {gone:.0%} of the season")
+                elif m["teamId"] < 32 and m["salaryToDate"] < 45e6 * (gone - 0.05):
+                    problems.append(f"team {m['teamId']}: only {m['salaryToDate']} spent after {gone:.0%} of the season")
     # A record that names a team whose roster lacks the player: they play nowhere, but nothing breaks on it.
     unlisted = [i for i, b in players.items() if 0 <= b["teamID"] < 64 and i not in on]
     injured = [i for i, b in players.items() if b.get("injuryDaysLeft", 0) > 0]
