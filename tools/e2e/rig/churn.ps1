@@ -9,6 +9,10 @@
 #   kill <n>                           its game is killed; boot <n> starts it again, to the main menu
 #   menu <n>                           that copy must get back to the menus by itself (A for popups)
 #   repause <n>                        opens the pause menu, resumes, and must open it again
+#   chat <n>                           says a line, which everybody else who plays must get
+#   pause <n>                          START at the next stoppage or goal, and leaves the pause open
+#   live <seconds>                     play must go on within that long for everybody who plays
+#   won <n>                            every opponent left: the win card with the XP, closed with A
 #   wait <seconds>
 #   finish <seconds>                   plays the match to its end, then photographs every window for that long (XP cards)
 # A step fails the run at once: a copy out of step, a join that never comes in, a black screen.
@@ -212,6 +216,36 @@ function Churn {
                 Say "Player$n's join was refused: $answer"
             }
             "menu" { ChurnMenu ([int]$rest) 0 }
+            "chat" {   # a player's line reaches everybody else who plays
+                $n = [int]$rest; $from = @{}
+                $others = @(PlayingNow | Where-Object { $_ -ne $n }); foreach ($m in $others) { $from[$m] = LogSize $m }
+                Send $n @("say hello from the rig")
+                ChurnUntil "Player$n's chat line on $($others -join ', ')" 20 {
+                    @($others | Where-Object { (LogFrom $_ $from[$_]) -notmatch "\[chat\] line from Player$n" }).Count -eq 0 }
+            }
+            "pause" {   # the shared pause: START in a stoppage
+                $n = [int]$rest; $from = LogSize $n; $script:churnHold[$n] = $true; $script:feedQ[$n] = @()
+                ChurnUntil "stoppage" 120 { (LogFrom $n $from) -match "\[test-events\] (record \d+: play is stopped|.*goal by)" }
+                Send $n @("START")
+                ChurnUntil "pause" 20 { (LogFrom $n $from) -match "Handle_OnlineOverlay :: sAction = SHOW sData = (\S+)" }
+                $null = (LogFrom $n $from) -match "Handle_OnlineOverlay :: sAction = SHOW sData = (\S+)"
+                Say "pause overlay $($Matches[1]) on Player$n"
+                $script:churnHold[$n] = $false
+            }
+            "live" {   # play goes on for everybody who plays
+                $playing = PlayingNow; $from = @{}; foreach ($m in $playing) { $from[$m] = LogSize $m }
+                ChurnUntil "live play on $($playing -join ', ')" ([int]$rest) {
+                    @($playing | Where-Object { (LogFrom $_ $from[$_]) -notmatch "\[test-events\] record \d+: play is live" }).Count -eq 0 }
+            }
+            "won" {   # every opponent left: the card with the XP, and A back to the menus
+                $n = [int]$rest; $from = 0
+                ChurnUntil "the win card on Player$n" 60 { (LogFrom $n 0) -match "\[level-card\] bar done" }
+                $from = LogSize $n
+                WindowShot $n "won"
+                Send $n @("A")
+                ChurnUntil "the card closed" 15 { (LogFrom $n $from) -match "\[level-card\] closed" }
+                Start-Sleep 2; WindowShot $n "after_won"
+            }
             "wait" {
                 $until = $clock.Elapsed.TotalSeconds + [double]$rest
                 while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
