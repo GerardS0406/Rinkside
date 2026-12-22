@@ -27,10 +27,14 @@
 // - G2: while the send would be refused (ring full, or the next slot is the unsent one), the
 //   delay reads 10 ("not ready", as the stock check says for a pending send), so no input is
 //   built that the dist cannot take.
+// - In Versus and HUT the time of each send comes from versus_phase.cpp (in step with the
+//   relay's tick) instead of G1, unless NHL_VERSUS_PHASE=0.
 // Only what this copy sends changes, and the wire format does not: the relay decides what every
 // copy simulates, so patched and unpatched clients can share a match. Peer-hosted games
-// (0x5E0 clear) and the team modes' multi comm are untouched.
+// (0x5E0 clear) are untouched. Team modes are not: 0x5E4 reads clear here in Team Play too
+// (rig 2026-12-21), so G1 and G2 also apply there; only versus_phase.cpp tells the comms apart.
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 
@@ -39,8 +43,10 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/netplay/versus_phase.h"
 
 REX_EXTERN(__imp__sub_82583C78);
+REX_EXTERN(__imp__sub_82583778);
 
 namespace {
 
@@ -110,7 +116,10 @@ extern "C" REX_FUNC(sub_82583C78) {
   const uint32_t now = GuestNow(ctx, base);
   const uint32_t due = REX_LOAD_U32(dist + kInpNext);
   const int32_t lead = int32_t(due - now);  // < 0: behind wall time
-  if (lead < -3 * rate) {
+  if (nhl::versus_phase::Active()) {
+    const double left = nhl::versus_phase::DueInMs();
+    REX_STORE_U32(dist + kInpNext, now + (left > 0.5 ? uint32_t(std::ceil(left)) : 0));
+  } else if (lead < -3 * rate) {
     REX_STORE_U32(dist + kInpNext, now);
     ++g.behind;
     if (-lead > g.worst_behind) g.worst_behind = -lead;
@@ -136,4 +145,14 @@ extern "C" REX_FUNC(sub_82583C78) {
   }
   if (out != delay) REX_STORE_U32(send_delay, out);
   ctx.r3.u64 = r3;
+}
+
+// sub_82583778(dist, input, len): the 2-player comm's NetGameDistInputLocal; no input = only
+// hand queued sends to the link. 1 when the dist took the input.
+extern "C" REX_FUNC(sub_82583778) {
+  const uint32_t dist = ctx.r3.u32, input = ctx.r4.u32;
+  const uint32_t entry = REX_LOAD_U32(dist + kSendNext);
+  __imp__sub_82583778(ctx, base);
+  if (!input || REX_LOAD_U32(dist + kSendNext) == entry) return;
+  nhl::versus_phase::OnSend(entry, nhl::versus_phase::On() && PaceWanted() && REX_LOAD_U32(dist + kServerMode));
 }

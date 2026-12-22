@@ -71,6 +71,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/netplay/sync_vote.cpp
     online/client/netplay/versus_repeat.cpp
     online/client/netplay/versus_pace.cpp
+    online/client/netplay/versus_phase.cpp
     online/client/gm-connected/league_transport.cpp
     online/client/network/online.cpp
     online/client/network/direct_path.cpp
