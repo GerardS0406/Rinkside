@@ -757,7 +757,8 @@ bool CloseLeftoverScreen() {
   // 1.1 s left it open). So a tap every 0.4 s until the game's screen stack is empty: with a fixed
   // 3.6 s window, a joiner who came in during an intermission played a period behind it (run s12).
   const int64_t at = g_leftover_ms.load();
-  if (!at || !g_playing.load(std::memory_order_relaxed)) return false;
+  // Every opponent left within these 15 s: the pause menu's screen is up under the box with the XP, not his leftover.
+  if (!at || !g_playing.load(std::memory_order_relaxed) || OpponentsLeft()) return false;
   const int64_t t = NowMs() - at;
   return g_screen_up.load(std::memory_order_relaxed) && t >= 400 && t < 15000 && t % 400 < 120;
 }

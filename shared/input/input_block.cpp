@@ -27,7 +27,6 @@
 #include <rex/system/kernel_state.h>  // REX_KERNEL_STATE
 
 #include "shared/renderer/core/nhl_input_gate.h"
-#include <atomic>
 #include <chrono>
 
 #include "shared/diagnostics/dev_pad.h"
@@ -158,15 +157,6 @@ void TapSpectatorConfirm(uint32_t user_index, u32 result, rex::input::X_INPUT_ST
   s->packet_number = uint32_t(s->packet_number) + uint32_t(2 * (ms / 500) + (down ? 1 : 0));
 }
 
-// The opponents-left card (nhl::level_card::HoldsInput) reads A from controller 1 and holds back all four.
-// `heard`: whether this pad's presses count now (window in front, no overlay or chat over the game).
-bool CardHolds(uint32_t user_index, u32 result, const rex::input::X_INPUT_STATE* s, bool heard) {
-  static std::atomic<bool> holds{false};
-  if (user_index == 0 && s && result == kXErrorSuccess)
-    holds = nhl::level_card::HoldsInput(heard && (uint16_t(s->gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_A));
-  return holds;
-}
-
 u32 NhlXamInputGetState(u32 user_index, u32 flags,
                         ppc_ptr_t<rex::input::X_INPUT_STATE> input_state) {
   // Same flag/user handling as the SDK's XamInputGetState_entry.
@@ -194,10 +184,8 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
       // Only mixed-input rigs opt in. Normal scripted runs isolate each pad.
       static const bool mixed = std::getenv("NHL_DEV_PAD_KBM") != nullptr;
       if (mixed) nhl::menu_kbm::Apply(actual_user_index, &result, dst);
-      const bool blocked = nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
-                           nhl::g_chat_typing.load(std::memory_order_relaxed);
-      const bool card = CardHolds(actual_user_index, result, dst, !blocked);
-      if (result == kXErrorSuccess && (blocked || card)) {
+      if (result == kXErrorSuccess && (nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
+                                       nhl::g_chat_typing.load(std::memory_order_relaxed) || nhl::level_card::HoldsInput())) {
         std::memset(dst, 0, sizeof(*dst));
       }
       if (result == kXErrorSuccess) nhl::menu_kbm::FilterButtons(dst);
@@ -227,10 +215,9 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   // with a neutral state (zero == no buttons, sticks centered; works for the
   // big-endian guest fields too). Reporting every slot as connected would make
   // the game see extra pads join.
-  const bool blocked = nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
-                       nhl::g_chat_typing.load(std::memory_order_relaxed) || (InputNeedsFocus() && !HasFocus());
-  const bool card = CardHolds(actual_user_index, result, input_state, !blocked);
-  if ((blocked || card) &&
+  if ((nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
+       nhl::g_chat_typing.load(std::memory_order_relaxed) || nhl::level_card::HoldsInput() ||
+       (InputNeedsFocus() && !HasFocus())) &&
       input_state && result == kXErrorSuccess) {
     rex::input::X_INPUT_STATE* dst = input_state;
     std::memset(dst, 0, sizeof(*dst));

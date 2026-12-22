@@ -398,8 +398,8 @@ A player may leave (or crash) and join the same match again, any number of times
   waited 30 s for a report it never sends for such a match, and said the connection to the opponent was lost.
   `midjoin_report.cpp` ends the wait, the box reads "All opponents have left the game. You win!"
   (`RS_OPPONENTS_LEFT`, `version_refusal.cpp`), and the MATCH XP card lies over it (renderer.md). XP: servers/blaze.md.
-  An A pressed just before the end can still reach that box and close it at once; the card then stays up and takes
-  its own A (`level_card.cpp` `HoldsInput`, run wo4).
+  The taps that close a joiner's leftover screen in his first 15 s stop then: they closed that box and went on into
+  the menu (`CloseLeftoverScreen`, runs wo4 and wo5).
 - **Chat.** Whoever plays, joiners too, sends to and hears everyone else who plays. Until a joiner is handed a
   position the server treats them as a spectator: they do not get the lobby's lines, nor it theirs.
 
