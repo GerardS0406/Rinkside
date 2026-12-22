@@ -60,6 +60,7 @@
 #include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/diagnostics/probe.h"
+#include "online/client/social/chat.h"
 #include "online/client/spectating/observer_modes.h"  // G2
 
 REX_EXTERN(__imp__sub_83367988);
@@ -440,9 +441,15 @@ void ReleaseLobby(uint32_t sim, bool all) {
   }
 }
 
+// NHL_TEST_SLOW_PC=<seconds> (rigs): this copy never catches up, and gives up after that long.
+int SlowTest() {
+  static const int n = [] { const char* v = std::getenv("NHL_TEST_SLOW_PC"); return v ? std::atoi(v) : 0; }();
+  return n;
+}
+
 void SetFast(bool fast) {
   if (g_fast.exchange(fast) == fast) return;
-  rex::chrono::Clock::set_guest_time_scalar(fast ? kFastScale : 1.0);
+  rex::chrono::Clock::set_guest_time_scalar(!fast ? 1.0 : SlowTest() ? 0.7 : kFastScale);
   REXLOG_INFO("[observer] guest clock x{} (relay tick {}, live {})", fast ? kFastScale : 1.0, g_pushed_n,
               g_live.load(std::memory_order_relaxed));
 }
@@ -692,7 +699,26 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   SetFast(!g_over && FastForward(g_fast.load(), g_live.load(std::memory_order_relaxed), sim));
   // Live: the sim within a second of the newest tick the relay may send, at x1.
   const uint32_t live = g_live.load(std::memory_order_relaxed);
-  nhl::midjoin::OnFeed(ctx, base, g_pushed_n > 0 && !g_over && !g_fast.load() && live <= sim + 30);
+  // A slow PC can hold one to two seconds behind and get no closer: live too, once it has for ten seconds. It
+  // waited for good before ("Almost there...", run cx3 2026-12-22).
+  using Clock = std::chrono::steady_clock;
+  static Clock::time_point near_since{}, fast_since{};
+  const auto now = Clock::now();
+  const bool going = g_pushed_n > 0 && !g_over;
+  if (!going || live > sim + kFastFrom) near_since = {};
+  else if (near_since == Clock::time_point{}) near_since = now;
+  const bool holds = near_since != Clock::time_point{} && now - near_since > std::chrono::seconds(10);
+  nhl::midjoin::OnFeed(ctx, base, going && ((!g_fast.load() && live <= sim + 30) || holds));
+  // And one that falls further behind says so and leaves, instead of a card that never goes.
+  if (!going || !g_fast.load() || holds) fast_since = {};
+  else if (fast_since == Clock::time_point{}) fast_since = now;
+  if (fast_since != Clock::time_point{} && now - fast_since > std::chrono::seconds(SlowTest() ? SlowTest() : 240)) {
+    fast_since = {};
+    if (nhl::midjoin::Playing() || FromWebsiteWatch()) return;
+    REXLOG_WARN("[observer] still {} records behind after four minutes: leaving", live > sim ? live - sim : 0);
+    nhl::chat::PostMatchNotice("This PC could not catch up", "You left the match. Close other programs and try again");
+    RequestLeave();
+  }
 }
 
 void FeedIdle(PPCContext& ctx, uint8_t* base) {
