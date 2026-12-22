@@ -208,6 +208,23 @@ extern "C" REX_FUNC(sub_83179A68) {
 }
 
 // gmc32_sub_831746E0: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
+// A club without a salary cap record stays out of the salary cap table.
+//
+// sub_82B5F560(r3 = SalaryCapManager, *0x83BDC414; r4 = team) works out a club's record again after its roster changed.
+// The table has a record of 332 bytes for each NHL team. The roster clean-up sub_829A8808 asks for any club whose key is
+// below the number of NHL teams, and a club outside the NHL's system has a negative key (-1 to -24): when one of its
+// players retired at the season's end, the record was written in front of the table, over up to 8 KB of other objects.
+// One of them was the league's event list (*0x83BDCAB0), so the game crashed when the league was next loaded or left
+// (sub_82BB5D60, a call through its overwritten vtable). Offline franchises run the same code.
+REX_EXTERN(__imp__sub_82B5F560);
+extern "C" REX_FUNC(sub_82B5F560) {
+  if (ctx.r4.u32 < uint32_t(GMC32(30, 32))) return __imp__sub_82B5F560(ctx, base);
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 8)
+    REXLOG_INFO("[gmc] club {} has no salary cap record: nothing to work out (lr {:08X})", int32_t(ctx.r4.u32),
+                uint32_t(ctx.lr));
+}
+
 REX_EXTERN(gmc32_sub_831746E0);
 void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after);  // gmc_trace.cpp
 

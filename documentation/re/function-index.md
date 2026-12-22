@@ -320,6 +320,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82B58148` | days left | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B5F478` | The cap space's parts (sub_82B639C8): the team's salary record (sub_82B5F478 -> +8, +28), two salary sums (sub_82B5FDF8, sub_82B5FEB0), the days left (sub_82B58148), the cap (u32 0x83A15328 + 4, used when byte ... | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B5F9B0` | problem | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
+| `82B5F560` | Works out a club's salary cap record again (r3 = SalaryCapManager `*0x83BDC414`, r4 = team; 332 bytes a club). Nothing to do for a club without one (negative keys, outside the NHL's system). | hooked | online/client/gm-connected/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B5FDF8` | salary sum A | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B5FEB0` | salary sum B | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B639C8` | Check B's numbers: the team's cap (sub_82B639C8(salary logic, team)) and a player's cap hit (sub_82B580B0(salary logic, player)), logged while check B runs. | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |

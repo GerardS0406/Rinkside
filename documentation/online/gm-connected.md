@@ -917,6 +917,7 @@ The performance stage in `tools/codegen/gmc32_sites.py` changes four functions. 
 - The JSON reader (`sub_8312D960`) remembers field indices for one reply. It checks the parent and the full
   case-sensitive name on every hit. A miss runs the original container and field scans, which preserve the
   first match and error 10000. Serialization, value conversion and callbacks still run in the game.
+| `sub_82B5F560` (SalaryCapManager, r4 = team) | works out a club's salary cap record again; the roster clean-up `sub_829A8808` calls it for any club key below 32 | does nothing for a club without a record. Clubs outside the NHL's system have keys -1 to -24: when one of their players retired, the game wrote up to 8 KB in front of the table, over the league's event list (`*0x83BDCAB0`) among others, and crashed when the league was next loaded or left (`sub_82BB5D60`). Offline franchises too |
 - The league simulator (`sub_82A5CBB0`, called by `sub_82983458`) batches long runs of identical weight
   adjustments for positive intervals. It leaves the final subtraction, comparison and signed clamp in place.
   The helper is shared with offline league simulation. It makes no random draws.
