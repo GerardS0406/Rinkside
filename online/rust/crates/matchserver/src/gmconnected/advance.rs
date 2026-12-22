@@ -47,6 +47,11 @@ fn run(db: &Inner, league: i64) -> R<Option<Run>> {
     Ok(Some(r))
 }
 
+/// Whether the request comes from the game whose advance runs.
+pub(super) fn advancing(db: &Inner, league: i64) -> R<bool> {
+    Ok(run(db, league)?.is_some_and(|x| !x.dead && x.persona == db.who))
+}
+
 fn clear(db: &Inner, league: i64) -> R<()> {
     for t in ["docs", "states", "info", "run", "writes"] {
         db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
@@ -404,7 +409,7 @@ fn count(r: &mut J) {
 /// between organisations, so one who is not on the stored list `was` but on another organisation's is left there.
 pub(super) fn merge_unseen(db: &mut Inner, league: i64, team: i64, was: &[i64], r: &mut J) -> R<()> {
     let me = db.who;
-    if r.g("playerID").as_arr().is_none() || run(db, league)?.is_some_and(|x| !x.dead && x.persona == me) {
+    if r.g("playerID").as_arr().is_none() || advancing(db, league)? {
         return Ok(());
     }
     let posted = listed(r);

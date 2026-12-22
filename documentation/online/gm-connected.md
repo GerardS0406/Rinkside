@@ -390,6 +390,17 @@ posted by the game are merged
 into the team record's stored `roster` unchanged; the fix is applied on read. After a posted roster is stored, the
 team's players it leaves out go to the AHL affiliate (`send_down_unlisted`, 1.4).
 
+A GM's lines (`gmc_lines.py`, Rust `lines.rs`; rig 2026-12-21):
+- Edit Lines posts half of a swap with another line: the chosen player is in both slots, the one he replaced in none, and
+  the game reads the roster back at once. `served_roster` then kept the first slot, so a player moved down a line went
+  back up. `finish_swap` puts the replaced player in the slot the other came from.
+- An advance makes all of a team's lines anew when one dressed player was hurt or left. For a team with a GM, `keep`
+  puts his lines back into what the advancing game posts: each player still dressed keeps his slots and special units,
+  the newly dressed get the rest (the game's own slot for them, else one of their position). The lines kept are the
+  stored ones, so a GM's save during the advance counts. A CPU team plays what the game made.
+
+Checks: `gmc.lines_*` (harness `gmc_lines.rs`).
+
 A roster is posted whole, and could be older than the league's (`merge_unseen`). The server remembers who moved a player onto
 or off a team, and when each member last read its roster (in memory). A post keeps the moves others made since its poster's
 read, and never lists a player of another organisation who is on that one's list. The advancing game's posts are taken as

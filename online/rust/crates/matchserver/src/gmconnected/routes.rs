@@ -984,6 +984,13 @@ fn roster_update(db: &mut Inner, league: i64, b: &J) -> A {
         if let Some(id) = team.as_id() {
             let was = super::advance::listed(base);
             super::advance::merge_unseen(db, league, id, &was, &mut r)?;
+            if super::advance::advancing(db, league)? {
+                if !super::mailbox::gms_of(&members(db, league)?, id).is_empty() {
+                    super::lines::keep(base, &mut r, &positions(db, league)?);
+                }
+            } else if base.has("playerID") {
+                super::lines::finish_swap(&served_roster(base, &injured(db, league)?, &positions(db, league)?)?, &mut r);
+            }
             let (is, who) = (super::advance::listed(&r), db.who);
             for p in is.iter().filter(|p| !was.contains(p)) {
                 db.moves.note(league, id, *p, true, who);

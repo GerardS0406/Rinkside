@@ -26,6 +26,7 @@ import urllib.parse
 import zlib
 
 import gmc_advance
+import gmc_lines
 import gmc_mailbox
 import gmc_repair
 from gmc_custom import CustomRosters
@@ -1451,6 +1452,13 @@ class GmConnected:
             r = dict(base, teamId=team, **roster)
             was = gmc_advance.listed(base)
             gmc_advance.merge_unseen(self, db, league, team, was, r)
+            if gmc_advance.advancing(db, league, who):
+                if gmc_lines.has_gm(self.members(db, league), team):
+                    where = self.positions(db, league)
+                    gmc_lines.keep(base, r, lambda p: POSITION_GROUP.get(where.get(p)), slot_position, slot_unit,
+                                   ROSTER_FIELDS)
+            elif base.get("playerID"):
+                gmc_lines.finish_swap(served_roster(base, self.injured(db, league), self.positions(db, league)), r)
             now = gmc_advance.listed(r)
             for p in now:
                 if p not in was:

@@ -146,11 +146,11 @@ pub fn doc_key(coll: &str, doc: &J, fallback: i64) -> R<String> {
 
 // --- rosters -------------------------------------------------------------------------------------
 
-const ROSTER_FIELDS: &[&str] = &["numPlayers", "teamId"];
+pub(super) const ROSTER_FIELDS: &[&str] = &["numPlayers", "teamId"];
 const DRESSED: usize = 20;
-const D_SLOTS: &[&str] = &["l1ld", "l1rd", "l2ld", "l2rd", "l3ld", "l3rd"];
-const F_SLOTS: &[&str] = &["l1c", "l1lw", "l1rw", "l2c", "l2lw", "l2rw", "l3c", "l3lw", "l3rw", "l4c", "l4lw", "l4rw"];
-const G_SLOTS: &[&str] = &["g1", "g2"];
+pub(super) const D_SLOTS: &[&str] = &["l1ld", "l1rd", "l2ld", "l2rd", "l3ld", "l3rd"];
+pub(super) const F_SLOTS: &[&str] = &["l1c", "l1lw", "l1rw", "l2c", "l2lw", "l2rw", "l3c", "l3lw", "l3rw", "l4c", "l4lw", "l4rw"];
+pub(super) const G_SLOTS: &[&str] = &["g1", "g2"];
 
 fn regular(pos: char) -> &'static [&'static str] {
     match pos {
@@ -160,7 +160,7 @@ fn regular(pos: char) -> &'static [&'static str] {
     }
 }
 
-fn slot_position(slot: &str) -> char {
+pub(super) fn slot_position(slot: &str) -> char {
     if slot == "g1" || slot == "g2" {
         'G'
     } else if slot.ends_with("ld") || slot.ends_with("rd") {
@@ -170,7 +170,7 @@ fn slot_position(slot: &str) -> char {
     }
 }
 
-fn slot_unit(slot: &str) -> &str {
+pub(super) fn slot_unit(slot: &str) -> &str {
     for suffix in ["ld", "rd", "lw", "rw", "c"] {
         if slot.ends_with(suffix) && slot != suffix {
             return &slot[..slot.len() - suffix.len()];
@@ -183,7 +183,7 @@ fn slot_unit(slot: &str) -> &str {
 }
 
 /// bio position -> line slot group
-fn position_group(pos: Option<i64>) -> Option<char> {
+pub(super) fn position_group(pos: Option<i64>) -> Option<char> {
     match pos? {
         0..=2 => Some('F'),
         3 => Some('D'),

@@ -316,13 +316,18 @@ def count(r):
         r["numPlayers"] = len(listed(r))
 
 
+def advancing(db, league, who):
+    """Whether the request comes from the game whose advance runs."""
+    run = running(db, league)
+    return run is not None and not run[3] and run[0] == who
+
+
 def merge_unseen(server, db, league, team, was, r):
     """A roster `r` posted for `team`, with the moves its poster had not seen (in place). Outside an advance no save moves
     a player between organisations, so one who is not on the stored list `was` but on another organisation's is left
     there."""
     me = server.store.who
-    run = running(db, league)
-    if not isinstance(r.get("playerID"), list) or run is not None and not run[3] and run[0] == me:
+    if not isinstance(r.get("playerID"), list) or advancing(db, league, me):
         return
     players = server.doc_map(db, league, "players")
     posted = listed(r)
