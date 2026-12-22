@@ -82,7 +82,7 @@ int32_t FeedAdmit(PPCContext& ctx, uint8_t* base, uint8_t relay_slot, int32_t re
 void NoteOwner(uint8_t relay_slot, const std::string& join);
 void ClearOwners();
 // A game index dropped (its human left).
-void FeedDropped(int32_t index);
+void FeedForget(int32_t index);
 
 // A spectator's choice of position (seat_request.cpp). Positions are indexed team * 6 + seat,
 // seats G, LD, RD, LW, C, RW (online/blazeserver/MidMatch.cs), team 0 home.

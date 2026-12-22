@@ -268,7 +268,10 @@ void Give(PPCContext& ctx, uint8_t* base) {
     const char* v = std::getenv("NHL_TEST_JOIN_REMOTE");
     return v && *v == '1';
   }();
-  const bool own = uint32_t(g_slot) == REX_LOAD_U8(kLocalSlot) && !remote_form;
+  // Never while it only watches: a full lobby's thirteenth holds index 11 as an alias, and took the twelfth
+  // player's hand-over for its own. Its inputs then went out on their position, and the merge, which takes
+  // no two inputs for one position, stopped on every copy (run ch3 2026-12-21).
+  const bool own = g_playing && uint32_t(g_slot) == REX_LOAD_U8(kLocalSlot) && !remote_form;
   // Another human's entry as this copy holds one (its settings and the bytes a copy keeps for
   // an entry that is not its own); an own entry for the joiner.
   uint32_t model = 0;
@@ -667,7 +670,8 @@ std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::
     // before this copy's start: that one is this checkpoint's.
     std::erase_if(g_named, [&](const Other& o) { return o.slot == h.slot; });
     const bool announced = g_join.set && !g_join.self && !g_given && g_slot == h.slot && h.name == g_join.name;
-    if (g_join.set && h.name == g_join.name && !announced) continue;
+    // By slot, not by name: one who left and asked again is here with the place they had before.
+    if (g_join.set && h.slot == g_slot && !announced) continue;
     const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * h.team);
     if (!lineup) continue;
     const uint32_t at = lineup + kEntry * h.entry;
@@ -811,7 +815,7 @@ void BeforeReceive(uint8_t* base, uint32_t comm) {
 // left at the old index took another player's leaving there for this copy's own.
 void MoveOwnIndex(uint8_t* base, uint32_t to, const char* why) {
   const uint32_t from = REX_LOAD_U8(kLocalSlot), local = REX_LOAD_U32(kNhlLocal), gd = REX_LOAD_U32(kGameData);
-  const bool aliased = nhl::observer::IsAliased(), alias = to >= 12;
+  const bool aliased = nhl::observer::IsAliased(), alias = to >= kSlots;
   if (aliased ? alias : from == to) return;
   if (local) {
     if (!alias && !aliased)
@@ -820,8 +824,8 @@ void MoveOwnIndex(uint8_t* base, uint32_t to, const char* why) {
     if (!aliased) std::memset(REX_RAW_ADDR(local + 0x1C0 + 8 * from), 0, 8);
   }
   nhl::observer::SetAliased(alias);
-  REX_STORE_U8(kLocalSlot, uint8_t(std::min(to, 11u)));
-  if (gd) REX_STORE_U32(gd + 0xA4, std::min(to, 11u) + 1);
+  REX_STORE_U8(kLocalSlot, uint8_t(std::min(to, kSlots - 1)));
+  if (gd) REX_STORE_U32(gd + 0xA4, std::min(to, kSlots - 1) + 1);
   REXLOG_INFO("[midjoin] this copy's game index {}{} -> {} ({})", from, aliased ? " (alias)" : "", to, why);
 }
 
@@ -829,6 +833,7 @@ void MoveOwnIndex(uint8_t* base, uint32_t to, const char* why) {
 // own index it is gives it up first.
 uint32_t TakeSlot(PPCContext& ctx, uint8_t* base, uint32_t qm, int32_t reuse, const char* why) {
   const uint32_t count = REX_LOAD_U32(qm + kQmCount), index = reuse >= 0 ? uint32_t(reuse) : count;
+  FeedForget(int32_t(index));
   if (!g_playing && !nhl::observer::IsAliased() && REX_LOAD_U8(kLocalSlot) == index)
     MoveOwnIndex(base, std::max(count, index + 1), why);
   if (reuse >= 0) ReopenSlot(ctx, base, qm, index);
@@ -850,7 +855,10 @@ void ClearOwners() {
   g_owners.clear();
 }
 
-void FeedDropped(int32_t index) {
+// Not when the feeder reads the leaving: it reads up to 600 records ahead of the sim, which may have that
+// player's hand-over still to make. Thrown away then, one who came and left inside that window was never
+// seated here, as on every other copy, and this one drifted (run al1 2026-12-21).
+void FeedForget(int32_t index) {
   std::erase_if(g_named, [&](const Other& o) { return o.slot == index; });
   if (g_unowned == index) g_unowned = -1;
 }

@@ -324,11 +324,16 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
       g_gone &= ~(1u << g);
       g_queue[g].clear();
       std::memset(REX_RAW_ADDR(g_mem + kPrev + 0x100 * uint32_t(g)), 0, 0x100);
-      Queued blank{{}, 0};  // n 0: a blank (only slot 0's n is read, and the log)
+      Queued blank{{}, 0};
       blank.r[0] = 0xFC;
       blank.r[3] = 2;
       blank.r[4] = uint8_t(g);
-      for (size_t i = 0; i < g_blanks; ++i) g_queue[g].push_back(blank);
+      // Each with its round's tick: a round's is read from its lowest slot, which a leaver's can be. At 0
+      // the copy took itself for a whole match behind and ran at x8 (run ch3 2026-12-21).
+      for (size_t i = 0; i < g_blanks; ++i) {
+        blank.n = n - uint32_t(g_blanks - i);
+        g_queue[g].push_back(blank);
+      }
     }
   }
   if (g < 0 || g >= 12) {
@@ -344,7 +349,6 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
     r[0xA] = uint8_t((1u << g) >> 8);
     r[0xB] = uint8_t(1u << g);
     REXLOG_INFO("[observer] relay slot {} (game index {}) dropped at tick {}", in.slot, g, n);
-    nhl::midjoin::FeedDropped(g);
     g_map[in.slot] = -1;
     g_left[in.slot] = g;
   } else {
@@ -643,7 +647,10 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
     if (act == JoinAct::kHold) break;
     if (act == JoinAct::kDrop) {
       for (uint32_t i : slots) {
-        if (REX_LOAD_U16(merged + 0xA) & (1u << i)) g_early_drops |= 1u << i;
+        if (REX_LOAD_U16(merged + 0xA) & (1u << i)) {
+          g_early_drops |= 1u << i;
+          nhl::midjoin::FeedForget(int32_t(i));  // came and left before the checkpoint: never seated here
+        }
         g_queue[i].pop_front();
       }
       g_gone |= g_early_drops;
@@ -661,7 +668,7 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
       ++g_admit_logs;
       REXLOG_INFO("[midjoin] feeder record {}: relay ticks{}", nhl::probe::StreamIndex(), [&] {
         std::string s;
-        for (uint32_t i : slots) s += fmt::format(" {}:{}{}", i, g_queue[i].front().n, g_queue[i].front().n ? "" : "(blank)");
+        for (uint32_t i : slots) s += fmt::format(" {}:{}", i, g_queue[i].front().n);
         return s;
       }());
     }
