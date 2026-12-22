@@ -52,6 +52,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/social/chat_hooks.cpp
     online/client/social/friends_invites.cpp
     shared/app/language.cpp
+    shared/media/womens_commentary.cpp
     shared/input/pad_tuning.cpp
     shared/diagnostics/dev_bench_seed.cpp
     online/client/diagnostics/probe_digest.cpp

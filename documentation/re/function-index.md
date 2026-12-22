@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 673 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 692 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -68,6 +68,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | Address | What it is | Use | Files | Context |
 |---|---|---|---|---|
 | `82450000` | Not a real reference: an example frame string ("nhllegacy.exe+0x1234 sub_82450000+0x40") in a comment describing the crash report's stack format. Listed only because the grep found it. | named in comments only | crash_report.cpp | host-side only |
+| `82460570` | Dispatch a selected speech event with its source arguments | hooked | womens_commentary.cpp | presentation / English commentary |
 | `82464AA0` | Converts a bool in r3 to the Apt (front-end scripts) value returned to the scripts (call-site comment "the bool as the scripts' value"). | called / referenced in code | online/three_on_three.cpp | session setup |
 | `82465270` | The Apt natives' argument k as its Apt value (r3 = k, 0 is the first; reads the argument stack at 0x83D953D8); the OSDK natives read their arguments with it. | called / referenced in code | online/otp_card.cpp | UI only (frontend) |
 | `82478EB8` | Makes the Apt return value from an int in r3 (inferred from its call sites in `favorite_team_probe.cpp` and `online/client/hut/uniforms.cpp`, which pass a team/uniform id and return `r3` to the scripts; no comment in code). | called / referenced in code | favorite_team_probe.cpp, online/client/hut/uniforms.cpp, online/otp_card.cpp | UI only; net + session setup |
@@ -164,6 +165,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82705510` | NHL Legacy reads heap fields it never wrote (sub_82705510 record walk); it relies on allocations being zero-filled like Xenia/Windows provide. | named in comments only | nhllegacy_app.h | all guest threads (sim included) |
 | `82714390` | Guard on the engine's free (sub_82714390, reached from 0x828A3478 and every delete). | hooked | heap_guard.cpp | all guest threads (sim included) |
 | `8272BAD0` | Prod 2026-11-10 (D95, single copy): the same null call in this walk from sub_8272BAD0, a non-null free, so the NULL return alone does not cover it. | named in comments only | heap_guard.cpp | all guest threads (sim included) |
+| `8275D938` | Resolve a sample to its stream path and offset | hooked | womens_commentary.cpp | presentation / English commentary |
 | `8276AC70` | ...on bug in the VP6 dequant/inverse transform, reached through a VIRTUAL dispatch from the per-block driver sub_8276AC70: it calls vtable[0] of the singleton at *(0x83B3AA10) (matching the address the code below ... | hooked | shared/media/vp6_hooks.cpp | render/video path |
 | `8276ADB0` | Sweep: the frame driver sub_8277ABB8's direct callees (plus the block driver's sibling sub_8276ADB0). | hooked | shared/media/vp6_hooks.cpp | render/video path |
 | `82775E30` | Seeded by sub_82775F68(seed) from sub_828B0720 with a system-time word; drawn by sub_82775F58 -> sub_82775E30 (36 call sites). | hooked | netplay.cpp, netplay_hooks.cpp | sim (lockstep-sensitive) |
@@ -741,8 +743,10 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83610A68` | (unknown) name-tag draw path (name_tag_hooks.cpp) | hooked | name_tag_hooks.cpp | render thread / draw path (UI only, no sim state) |
 | `83611040` | Projects a point: out = (x, y, z, 1) times the 4x4 matrix at r5 (rows of 4 floats), divided by w; the indicator update's screen placement (the scorer card does the same on the host). | named in comments only | scorer_banner.cpp | render |
 | `836110E8` | Outdoors: the rink a game loads is its arena's stadium (sub_836110E8: the game's arena object, game *0x83BFE99C + 44, its stadium id at +96; | hooked | online/three_on_three.cpp | session setup |
+| `83613290` | Index a live render player by slot | named in comments only | womens_commentary.cpp | presentation / English commentary |
 | `83614068` | (unknown) name-tag draw path (name_tag_hooks.cpp) | hooked | name_tag_hooks.cpp | render thread / draw path (UI only, no sim state) |
 | `836141B8` | ... at owner + 6320 + 17*(bank*6 + slot), slot = u32[owner + 6264 + 4*id], bank = r28 >= 20 (the same lookup sub_836141B8 uses to pick its texture).... | named in comments only | name_tag_hooks.cpp | render thread / draw path (UI only, no sim state) |
+| `83614B28` | Get the head ID from the active equipment set | called / referenced in code | womens_commentary.cpp | presentation / English commentary |
 | `8361D068` | Render update. Final ReplayModule callback at 8361D510, slot +28 of the service saved in r23. | generated override on Mac | tools/codegen/macos_replay_gen.py | render thread |
 | `836213E0` | ... TargetTexture (sub_836214A8, "EndTiling:AsyncOp"); step 3 wait for the resolve fence; step 4 Linearizer (sub_836213E0, "Linearizer:QueJobs"): the CPU reads the resolved pixels from guest memory, then mips and ... | hooked | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
 | `836214A8` | ...p 2 draw the zone template in the team colours into EDRAM, then resolve it into the shared TargetTexture (sub_836214A8, "EndTiling:AsyncOp"); step 3 wait for the resolve fence; step 4 Linearizer (sub_836213E0, ... | hooked | composite_readback.cpp | render thread / draw path (UI only, no sim state) |

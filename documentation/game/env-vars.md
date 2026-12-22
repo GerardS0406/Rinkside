@@ -289,6 +289,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 
 | Env var | Effect | File |
 |---|---|---|
+| `NHL_WOMENS_COMMENTARY_TRACE` | Log [English commentary](pwhl.md#english-commentary-for-women) event IDs, subject slots, heads and replacement offsets | `shared/media/womens_commentary.cpp` |
 | `NHL_AUDIO_JOBS`, `NHL_AUDIO_PROF`, `NHL_AUDIO_GAIN`, `NHL_AUDIO_ZIPPER`, `NHL_AUDIO_ARGS`, `NHL_AUDIO_GAINLOG`, `NHL_AUDIO_GAINLOG_DELAY`, `NHL_AUDIO_CUBIC`, `NHL_AUDIO_SEGFIX`, `NHL_AUDIO_SRCCHECK`, `NHL_MIX_DUMP`, `NHL_MIX_STAMPS`, `NHL_FP_PROBE`, `NHL_STAGE_PROBE`, `NHL_COPY_CHECK`, `NHL_HISTORY_CHECK`, `NHL_PITCH_PROBE`, `NHL_CONVERT_CHECK`, `NHL_CHAIN_PROBE`, `NHL_VOICE_DUMP_ONLY`, `NHL_VOICE_DUMP_DELAY`, `NHL_VOICE_DUMP_SECS` | Mixer / voice-engine probes, each documented in the table of the audio_probe section of [probes-and-diagnostics.md](probes-and-diagnostics.md) | `shared/diagnostics/audio_probe.cpp` |
 | `NHL_VOICE_DUMP` | In `shared/diagnostics/audio_probe.cpp`: `<dir>` for per-voice stage WAVs. In `online/client/social/voice.cpp`: file for a WAV of what the voice-chat player plays (16-bit 48 kHz mono) | `shared/diagnostics/audio_probe.cpp`, `online/client/social/voice.cpp` |
 | `NHL_VOICE` | `0` turns voice chat off | `online/client/social/voice.cpp` |

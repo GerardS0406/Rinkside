@@ -40,6 +40,7 @@ set(NHLLEGACY_SOURCES
     offline/rosters/roster_upgrade.cpp
     offline/mods/mods.cpp
     shared/app/language.cpp
+    shared/media/womens_commentary.cpp
     shared/performance/perf_mode.cpp
     shared/diagnostics/cp_prof.cpp
     online/client/profile/account.cpp

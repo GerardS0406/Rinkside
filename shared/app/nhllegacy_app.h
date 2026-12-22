@@ -23,6 +23,7 @@
 #include "shared/media/shader_seed.h"
 #include "shared/frontend/modern_teams.h"
 #include "shared/frontend/branding.h"
+#include "shared/media/womens_commentary.h"
 #include "offline/mods/mods.h"
 #include <algorithm>
 #include <atomic>
@@ -652,6 +653,7 @@ class NhllegacyApp : public rex::ReXApp {
     const std::filesystem::path generated = cache_root() / "generated";
     nhllegacy::LooseTreeDevice::SetGeneratedRoot(generated);
     nhl::modern::PrepareAssets(loose_root, game_data_root() / "_mods");
+    nhl::commentary::Initialize(game_data_root());
     nhl::branding::PrepareAssets(loose_root, generated);
     // Loose .dds texture overrides (converted to .rx2 at load via tdb-rx2-ffi).
     const std::filesystem::path tex_override_root = game_data_root() / "_loose_tex";
