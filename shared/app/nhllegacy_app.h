@@ -17,6 +17,7 @@
 #include "shared/diagnostics/hang_watchdog.h"
 #include "shared/diagnostics/dev_watch.h"
 #include "shared/app/fast_boot.h"
+#include "online/client/gm-connected/gmc_period.h"
 #include "online/client/social/discord_presence.h"
 #include "shared/performance/frame_pacing.h"
 #include "shared/diagnostics/headless.h"
@@ -616,7 +617,10 @@ class NhllegacyApp : public rex::ReXApp {
     nhl::fast_boot::Start();
     nhl::discord_presence::Start();  // Discord Rich Presence (off with the setting)
     // Mods' patches on data (offline/mods/mods.h): the image is in guest memory, the game has not started.
-    if (auto* memory = runtime()->memory()) nhl::mods::ApplyDataPatches(memory->TranslateVirtual<uint8_t*>(0));
+    if (auto* memory = runtime()->memory()) {
+      nhl::mods::ApplyDataPatches(memory->TranslateVirtual<uint8_t*>(0));
+      nhl::online::AddGmcPeriods(memory->TranslateVirtual<uint8_t*>(0));
+    }
   }
 
   void OnPostSetup() override {

@@ -187,7 +187,7 @@ void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after) {
 // (sub_82E27EC0 is hooked by gmc_fixes.cpp.)
 GMC_TRACE_CALL(sub_8316F098, "advance step A (settings, schedule)")
 GMC_TRACE_CALL(sub_831739E0, "advance step B")
-GMC_TRACE_CALL(sub_83113590, "settings/info read")
+// (sub_83113590, the settings read, is hooked by gmc_period.cpp.)
 // Every step of an advance (sub_831746E0 runs each only when the ones before succeeded).
 GMC_TRACE_CALL(sub_83135B28, "advance step: team strategies")
 GMC_TRACE_CALL(sub_83179868, "advance step 83179868")
