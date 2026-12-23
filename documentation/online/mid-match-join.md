@@ -71,7 +71,9 @@ game's players on the right; **A > Join Game Session > OK** joins the lobby, or 
   said "The game session is no longer available" (run r54).
 - The game: the stock row patch puts `band` in the narrow skill field, which shows only "5v5";
   the room script (`WithSessionGrid`, `online/client/lobby/lobby_menu_assets.inc`) rewrites each
-  game row's name field to the name, "'s Lobby" and the label every 500 ms and hides the skill field.
+  game row's name field to the name, "'s Lobby" and the label every 500 ms and hides the skill field. The game writes
+  the plain name back at each list update (`custom_SetUserRowAtributes`), so the script wraps that and labels
+  the row in the same step (rig: `tools/e2e/room_format_label.ps1`).
 
 - Entering the room: the join answer's population is the members the newcomer is shown (`rooms.rs`
   `join`), not everyone in the room. The game is in only once it has heard of that many: counting the
