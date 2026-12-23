@@ -1,4 +1,5 @@
 #include "online/client/network/live_imports.h"
+#include "shared/profile/profile.h"
 #include <random>
 #include <atomic>
 #include <mutex>
@@ -360,6 +361,7 @@ NHL_SERVICE_HOOK(__imp__XamUserGetSigninState) {
   const uint32_t user = ctx.r3.u32;
   CallSdk();
   if (Cfg().enabled && (user == 0 || user == 0xFF) && ctx.r3.u32 != 0) ctx.r3.u64 = 2;
+  if (nhl::profile::IsGuest(user)) ctx.r3.u64 = 2;
 }
 
 // DWORD XamUserCheckPrivilege(user, XPRIVILEGE_TYPE, BOOL* result): online,
@@ -368,6 +370,7 @@ NHL_SERVICE_HOOK(__imp__XamUserCheckPrivilege) {
   NHL_SDK(XamUserCheckPrivilege);
   const uint32_t user = ctx.r3.u32, priv = ctx.r4.u32, out = ctx.r5.u32;
   CallSdk();
+  if (nhl::profile::IsGuest(user)) ctx.r3.u64 = 0;
   if (Cfg().enabled && ctx.r3.u32 == 0 && out) StoreBE32(base + out, 1);
   if (Cfg().trace > 1) REXLOG_INFO("[online] XamUserCheckPrivilege(user {}, priv {})", user, priv);
 }

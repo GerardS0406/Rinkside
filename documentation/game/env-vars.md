@@ -185,6 +185,7 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_DET_SYNCJOBS` | `1`: run every EA::Jobs job kicked inside a live sim pass on the sim thread | `online/client/netplay/sim_sync_jobs.cpp` |
 | `NHL_DET_PASS_TIMER` | `1`: log sim-pass wall time and sim-thread CPU cycles | `online/client/netplay/sim_sync_jobs.cpp` |
 | `NHL_DEV_PAD` | `<command file>`: scripted pad 0 (commands in [probes-and-diagnostics.md](probes-and-diagnostics.md)); the game takes the file by renaming it to `<file>.taken` and deletes that | `shared/diagnostics/dev_pad.cpp` |
+| `NHL_DEV_PAD2` | `<command file>`: scripted pad 1, a second controller on this PC (same commands as `NHL_DEV_PAD`) | `shared/diagnostics/dev_pad.cpp` |
 | `NHL_DEV_PAD_REAL` | `1`: merge the real controller back in with the scripted pad | `shared/diagnostics/dev_pad.cpp`, `online/client/spectating/observer_walk.cpp` |
 | `NHL_OT_TEST_PENALTY` | Any: overtime starts as if the away team took a penalty (test) | `shared/gameplay/overtime.cpp` |
 | `NHL_OT_TEST_START` | Any: play with the overtime strength from the first time lines are chosen (test) | `shared/gameplay/overtime.cpp` |

@@ -6,6 +6,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\coop_friend_versus.ps1 -Out <dir> -GameRoot <game>
 #   -Exe <path>       game program, relative to the repo (default: the dev build)
 #   -OneVsOne         nobody changes sides: the game must be Play a Friend as before (one friend a side)
+#   -LocalGuest       two players on one PC against a friend: Player1's second controller (NHL_DEV_PAD2) joins his side
+#                     at team select as an Xbox Live guest (online/client/social/local_guests.cpp), Player2 stays Away
 #   -GameServer       the stack has a game server provider (online_test.ps1 -Otp): the game must play on it
 #                     (CLIENT_SERVER_DEDICATED). Without it Blaze finds no server and the creator hosts
 #                     (the fallback: CLIENT_SERVER_PEER_HOSTED, "no game server instance" in Blaze's log)
@@ -17,11 +19,13 @@ param(
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
     [string]$GameRoot = "",
     [switch]$OneVsOne,
+    [switch]$LocalGuest,
     [switch]$GameServer,
     [string]$Probe = "",
     [int]$Budget = 900
 )
 $ErrorActionPreference = "Stop"
+if ($LocalGuest) { $OneVsOne = $true }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $ol = Join-Path $repo "out\online-local"
 $blazeLog = Join-Path $repo "out\online-test\blaze\blaze.log"
@@ -46,11 +50,11 @@ function LogFrom([int]$n, [long]$from) {
         try { $null = $fs.Seek($from, "Begin"); (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
     } catch { "" }
 }
-function Send([int]$n, [string[]]$lines) {
+function Send([int]$n, [string[]]$lines, [string]$file = "pad.txt") {
     $bytes = [Text.Encoding]::ASCII.GetBytes(($lines -join "`r`n") + "`r`n")
     for ($try = 1; ; $try++) {
         try {
-            $fs = [IO.File]::Open((Join-Path $ol "p$n\pad.txt"), "Append", "Write", "ReadWrite, Delete")
+            $fs = [IO.File]::Open((Join-Path $ol "p$n\$file"), "Append", "Write", "ReadWrite, Delete")
             try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
             return
         } catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 100 }
@@ -87,6 +91,12 @@ try {
     $env:NHL_FAST_BOOT = "4"
     $env:NHL_LOG_ASSET_OPENS = "1"
     $env:NHL_TEST_LIGHT = "1"
+    if ($LocalGuest) {
+        New-Item -ItemType Directory -Force (Join-Path $ol "p1") | Out-Null
+        $pad2 = Join-Path $ol "p1\pad2.txt"
+        Set-Content -Encoding ascii $pad2 ""
+        $env:NHL_TEST_P1_ENV = "NHL_DEV_PAD2=$pad2"
+    }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Count 2 -Tunnel -Otp:$GameServer -Exe $Exe -GameRoot $GameRoot | Out-Null
     Say "started"
     $api = "http://127.0.0.1:8470"
@@ -162,6 +172,17 @@ try {
         foreach ($n in 1..2) { Verdict "Player$($n)'s game allows co-op (native flag)" ((LogFrom $n 0) -match "\[coop-versus\] Play a Friend: both friends may take one side") }
         Shots "04c_sides"
     }
+    if ($LocalGuest) {
+        $m1 = LogSize 1
+        # Player1 hosts at Home, the right panel: his second controller joins it at once, with no message first.
+        Send 1 @("RIGHT 300", "wait 2500") "pad2.txt"
+        Until "the second controller signed in and answered" 20 { (LogFrom 1 $m1) -match "OnAddGuest(Success|Failure)" }
+        if ((LogFrom 1 $m1) -match "OnAddGuestFailure: localizedMessage = ([^\r\n]*)") { throw "the game refused the guest: $($Matches[1])" }
+        Verdict "the guest joined with no sign-in message" ((LogFrom 1 $m1) -notmatch "OSDK_INSUFFICIENT_GUESTS")
+        Pause 5
+        Shots "04c_guest_joined"
+        Pause 2
+    }
     # Advance (A) on both through team select, jerseys and lineups, a shot after each press.
     $s1 = LogSize 1
     for ($i = 1; $i -le 8; $i++) {
@@ -183,7 +204,9 @@ try {
         foreach ($l in $lines) { Say ("Player{0}: {1}" -f $n, ($l -replace '^.*\[lineup\] ', '')) }
         $t0 = ($lines | Where-Object { $_ -match "team 0:" }) -join ""
         $t1 = ($lines | Where-Object { $_ -match "team 1:" }) -join ""
-        if ($OneVsOne) {
+        if ($LocalGuest) {
+            Verdict "Player$($n)'s game: Player1 and his guest against Player2" (($t0 -match "Player1\(1\)" -and $t0 -match "=Player1\(owner" -and $t1 -match "Player2") -or ($t1 -match "Player1\(1\)" -and $t1 -match "=Player1\(owner" -and $t0 -match "Player2"))
+        } elseif ($OneVsOne) {
             Verdict "Player$($n)'s game: one friend a side" (($t0 -match "Player1" -and $t1 -match "Player2") -or ($t0 -match "Player2" -and $t1 -match "Player1"))
         } else {
             Verdict "Player$($n)'s game: both friends on one team" (($t0 -match "Player1" -and $t0 -match "Player2") -or ($t1 -match "Player1" -and $t1 -match "Player2"))
@@ -195,6 +218,7 @@ try {
     $p1 = LogSize 1; $p2 = LogSize 2
     for ($i = 1; $i -le 6; $i++) {
         Send 1 @("LY 30000 2500", "RT 800", "LX -30000 2000", "X 200")
+        if ($LocalGuest) { Send 1 @("LX 30000 2500", "RT 800", "LY 30000 2000", "A 200") "pad2.txt" }
         Send 2 @("LY -30000 2500", "RT 800", "LX 30000 2000", "X 200")
         Pause 10
     }
@@ -205,8 +229,31 @@ try {
         $hit = ($after -split "`n" | Where-Object { $_ -match $bad -and $_ -notmatch "desync-trace\] (full|sent)" } | Select-Object -First 1)
         Verdict "Player$($n) played 60 s with no desync or lost connection" (-not $hit) $hit
     }
+    if ($LocalGuest) {
+        # Only the second controller plays: the guest's own skater must cross the ice in the pictures, up then down.
+        Shots "07b_guest_before"
+        Send 1 @("LY 32000 3000") "pad2.txt"
+        Pause 3
+        Shots "07c_guest_up"
+        Send 1 @("LY -32000 3000") "pad2.txt"
+        Pause 3
+        Shots "07d_guest_down"
+    }
     Pause 20
     Shots "08_play_b"
+    if ($LocalGuest) {
+        # Player2's copy ends: Player1 leaves the game (A), and his guest must be signed out with it.
+        $m1 = LogSize 1
+        $log2 = LogOf 2
+        Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*$log2*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+        $out1 = $false
+        for ($i = 0; $i -lt 30 -and -not $out1; $i++) {
+            Send 1 @("A 150")
+            Pause 3
+            $out1 = (LogFrom 1 $m1) -match "local guests signed out"
+        }
+        Verdict "Player1 left the game and his guest was signed out" $out1
+    }
     $ok = $true
 }
 catch {

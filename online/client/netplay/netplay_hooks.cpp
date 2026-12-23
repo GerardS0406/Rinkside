@@ -35,6 +35,7 @@
 #include <rex/system/xtypes.h>
 #include <rex/types.h>
 
+#include "shared/diagnostics/dev_pad.h"
 #include "shared/input/menu_kbm.h"
 #include "online/client/netplay/netplay.h"
 #include "shared/input/pad_tuning.h"
@@ -118,6 +119,10 @@ u32 NhlXamInputGetCapabilities(u32 user_index, u32 flags,
     // "Ignore extra controllers" (shared/input/pad_tuning.h): pads 2-4 read as unplugged.
     const bool any = (user_index & 0xFF) == 0xFF || (flags & kXInputFlagAnyUser);
     if (!any && (user_index & 0xFF) != 0 && nhl::pad_tuning::IgnoreExtraPads()) return X_ERROR_DEVICE_NOT_CONNECTED;
+    if (!any && caps && nhl::dev_pad::Connected(user_index & 0xFF)) {
+      FullGamepad(caps);
+      return X_ERROR_SUCCESS;
+    }
     const u32 result = SystemGetCapabilities(user_index, flags, caps);
     // Keyboard and mouse in the menus (shared/input/menu_kbm.h): with no controller 1, the keyboard is one.
     const bool gamepad = !(flags & 0xFF) || (flags & kXInputFlagGamepad);
