@@ -55,7 +55,7 @@ pub const GM_ERR_NO_JOINABLE_GAMES: u32 = 13303812;
 /// A peer-hosted Versus game's IN_GAME to its puck drop: loading and the intro (C#, measured).
 const PEER_LOAD_AND_INTRO_SECONDS: f64 = 45.0;
 /// EASHL 3 on 3: eight players at most whatever the slots (GameManager.ThreeOnThreePlayers).
-const THREE_ON_THREE_PLAYERS: usize = 8;
+pub const THREE_ON_THREE_PLAYERS: usize = 8;
 const ACCOUNT_LOCALE: u32 = 1701729619;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -353,7 +353,13 @@ pub fn sorted(m: Option<Vec<(String, String)>>) -> Option<Vec<(String, String)>>
     })
 }
 
+/// EASHL 3 on 3: a Team Play lobby session with Club Rules on, or a club game, with Skaters 3.
 pub fn is_three_on_three(a: &Option<Vec<(String, String)>>) -> bool {
+    is_three_on_three_session(a) || (attr(a, "OSDK_gameMode") == Some("5") && attr(a, "Skaters") == Some("3"))
+}
+
+/// The lobby session's kind only: its host can change the format; a club game's is its search's.
+fn is_three_on_three_session(a: &Option<Vec<(String, String)>>) -> bool {
     attr(a, "OSDK_gameMode") == Some("3") && attr(a, "ClubRules") == Some("1") && attr(a, "Skaters") == Some("3")
 }
 
@@ -514,7 +520,7 @@ pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: To
     let mut caps = req.slot_capacities.clone().unwrap_or_default();
     // Reserve physical slots for expansion. player_capacity still enforces
     // the current format, including joins by invitation.
-    if !matchmade && is_three_on_three(&req.game_attribs) && matches!(caps.as_slice(), [8, 0] | [0, 8]) {
+    if !matchmade && is_three_on_three_session(&req.game_attribs) && matches!(caps.as_slice(), [8, 0] | [0, 8]) {
         for n in &mut caps { if *n == 8 { *n = 12; } }
     }
     if caps.len() < 2 {

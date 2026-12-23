@@ -54,6 +54,15 @@ pub fn dispatch(srv: &Server, conn: &Conn, component: u16, command: u16, req: &S
     }
 }
 
+/// getMySeasonDetails (request MID the member, MTYP its type; the shared types lack both): a club's
+/// division and ranks, for the club summary card.
+pub async fn my_season_details(srv: &Server, req: &Struct) -> Answer {
+    let r = MySeasonDetailsRequest::from_struct(req)?;
+    // A club's id: a player's (HUT) is no club's, so the type is not asked.
+    let (division, season, overall) = crate::hut::seasons::club_ranks(srv, r.member_id).await.ok_or(Fail::Code(ERR_COMMAND_NOT_FOUND))?;
+    Ok(MySeasonDetails { division: division as i8, division_rank: season as i32, overall_rank: overall as i32, season_id: r.season_id, ..Default::default() }.to_struct())
+}
+
 fn season_configuration() -> GetSeasonConfigurationResponse {
     GetSeasonConfigurationResponse { instance_config_list: Some(vec![SeasonConfiguration {
         league_name: Some(String::new()), member_type: MemberType::SEASONALPLAY_MEMBERTYPE_USER, stat_period_enum: StatPeriod::STAT_PERIOD_ALLTIME,

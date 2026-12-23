@@ -48,6 +48,8 @@ public static class Clubs
                 last_oppo_name TEXT NOT NULL DEFAULT ''
             );
             CREATE UNIQUE INDEX IF NOT EXISTS clubs_name ON clubs (lower(name));
+            -- The club's Online Season (SportsSeasonsComponent.Record, as JSON).
+            ALTER TABLE clubs ADD COLUMN IF NOT EXISTS season TEXT NOT NULL DEFAULT '';
             CREATE TABLE IF NOT EXISTS club_members (
                 user_id BIGINT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -311,6 +313,7 @@ public static class Clubs
                 var result = line.mWins > 0 ? "W" : line.mOvertimeLosses > 0 ? "OTL" : line.mLosses > 0 ? "L" :
                     line.mScore > oppo.Line.mScore ? "W" : overtime ? "OTL" : "L";
                 RecordGame(club, result, oppo.Id, Get(oppo.Id)?.mName ?? "");
+                Components.Blaze.SportsSeasonsComponent.RecordClubResult(club, result, (int)line.mScore, (int)oppo.Line.mScore);
             }
             return;
         }
@@ -330,11 +333,20 @@ public static class Clubs
         return agreement == ReportTrust.Agreement.Agreed;
     }
 
-    public static (int Wins, int Losses, int Otl) Record(uint clubId) =>
-        Query("SELECT wins, losses, otl FROM clubs WHERE club_id = @c", r => (r.GetInt32(0), r.GetInt32(1), r.GetInt32(2)),
+    // A club's all-time record and its season's JSON (empty: none yet); null: no such club.
+    public static (int Wins, int Losses, int Otl, string Season)? SeasonOf(uint clubId) => !Enabled ? null :
+        Query("SELECT wins, losses, otl, season FROM clubs WHERE club_id = @c",
+            r => ((int, int, int, string)?)(r.GetInt32(0), r.GetInt32(1), r.GetInt32(2), r.GetString(3)),
             ("c", (long)clubId)).FirstOrDefault();
 
-    public record Standing(uint ClubId, string Name, int Wins, int Losses, int Otl)
+    public static void SetSeason(uint clubId, string season)
+    {
+        using var conn = Open();
+        Exec(conn, "UPDATE clubs SET season = @s WHERE club_id = @c", ("s", season), ("c", (long)clubId));
+    }
+
+    // Season: its season's JSON; Region: ClubSettings' (1..15, 0 none).
+    public record Standing(uint ClubId, string Name, int Wins, int Losses, int Otl, string Season, long Region)
     {
         public int Games => Wins + Losses + Otl;
         public int Points => 2 * Wins + Otl;
@@ -342,8 +354,15 @@ public static class Clubs
 
     // Every club, best first: points (2 a win, 1 an overtime loss), then wins, then the oldest.
     public static List<Standing> Standings() => !Enabled ? new List<Standing>() :
-        Query("SELECT club_id, name, wins, losses, otl FROM clubs ORDER BY 2 * wins + otl DESC, wins DESC, club_id",
-            r => new Standing((uint)r.GetInt64(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4)));
+        Query("SELECT club_id, name, wins, losses, otl, season, settings FROM clubs ORDER BY 2 * wins + otl DESC, wins DESC, club_id",
+            r => new Standing((uint)r.GetInt64(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4), r.GetString(5),
+                RegionOf(r.GetString(6))));
+
+    private static long RegionOf(string settings)
+    {
+        try { return (long)JsonSerializer.Deserialize<ClubSettings>(settings, Json).mRegion; }
+        catch (JsonException) { return 0; }
+    }
 
     public static (uint Clubs, uint Members) Counts() =>
         Query("SELECT (SELECT count(*) FROM clubs), (SELECT count(*) FROM club_members)",

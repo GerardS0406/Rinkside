@@ -9,6 +9,8 @@
 //   A | B | X | Y | START | BACK | GUIDE | UP | DOWN | LEFT | RIGHT | LB | RB | LS | RS [ms]
 //                       tap a button (held 120 ms by default)
 //   LT | RT [ms]        pull a trigger fully
+//   LT | RT on | off    pull it and keep it pulled, or let go (the menus' dropdown lists stay open only
+//                       while theirs is held)
 //   LX | LY | RX | RY <v> [ms]
 //                       hold a stick axis at v (-32768..32767), 500 ms default
 //   wait <ms>           do nothing for ms
@@ -191,9 +193,15 @@ void Run(const std::string& line) {
     REXLOG_INFO("[dev-pad] {} the game invite", cmd);
     nhl::online::AnswerInvite(cmd == "accept");
   } else if (cmd == "LT" || cmd == "RT") {
-    uint32_t ms = 120;
-    in >> ms;
+    std::string arg;
+    in >> arg;
     auto& t = cmd == "LT" ? g_pads[t_user].lt : g_pads[t_user].rt;
+    if (arg == "on" || arg == "off") {
+      t = arg == "on" ? 255 : 0;
+      Bump();
+      return;
+    }
+    const uint32_t ms = arg.empty() ? 120 : uint32_t(std::strtoul(arg.c_str(), nullptr, 10));
     t = 255;
     Bump();
     Hold(ms);

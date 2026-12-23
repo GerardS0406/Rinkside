@@ -1,6 +1,8 @@
 //! HUT Online Seasons (C# SportsSeasonsComponent, 2070, and SportsCupsComponent, 2069): ten
 //! divisions of ten-game seasons; enough points hold a division, more promote, the most win its
 //! title. A club's record is the user setting "HutSeason", as C#'s System.Text.Json writes it.
+//! EASHL's Online Seasons are the same component and rules without the coins: an EASHL club's
+//! record is its row's `season` (the same JSON), fed by its club games, 5 on 5 and 3 on 3.
 //! Registered with the database off too, as in C# (every record then new, no standings).
 
 use std::collections::HashMap;
@@ -13,7 +15,6 @@ use serde_json::Value as Json;
 
 use super::schema::SEASON_KEY;
 use super::Hut;
-use crate::args;
 use crate::log::{log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_SYSTEM};
 use crate::net::Conn;
@@ -22,8 +23,14 @@ use crate::state::Server;
 pub const SEASONS: u16 = 2070;
 pub const CUPS: u16 = 2069;
 pub const SEASON_ID: i32 = 1;
+/// The season id the game asks with from EASHL's hub (HUT's is 1).
+const CLUB_SEASON_ID: i64 = 2;
 const GAMES_PER_SEASON: i32 = 10;
 const DIVISIONS: i32 = 10;
+/// The one cup of the season config, every division's. No playoffs are played, but the World Table
+/// draws its bars a cup at a time (guest sub_8318D810): without one it was empty. No name: the hub
+/// says what cup the club is "Currently Qualified For".
+const CUP: i32 = 1;
 const POINTS_WIN: i32 = 2;
 const POINTS_OTL: i32 = 1;
 const POINTS_TIE: i32 = 1;
@@ -45,7 +52,7 @@ fn division(id: i32) -> BlazeDivision {
         abbreviation: Some(format!("{id}")),
         sort_name: Some(format!("{id:02}")),
         group_id: 1,
-        cup_id: 0,
+        cup_id: CUP,
         next_id: if id > 1 { wire(id - 1) } else { 0 },
         previous_id: if id < DIVISIONS { wire(id + 1) } else { 0 },
         hold_points: if id == DIVISIONS { 0 } else { 8 },
@@ -119,6 +126,60 @@ fn season_state(title: bool, from: i32, to: i32) -> i32 {
 }
 
 impl Record {
+    /// A finished game (won 1 or 3, lost 2 or 5, an overtime loss 4) with its goals. The tenth
+    /// ends the season: enough points hold the division (more go up, the most win its title, too
+    /// few go down). Returns the coins it is worth in HUT; None: no result.
+    fn play(&mut self, result: u8, goals: Option<(i32, i32)>) -> Option<i32> {
+        let r = self;
+        match result {
+            1 | 3 => (r.wins, r.last_game_points) = (r.wins + 1, POINTS_WIN),
+            2 | 5 => (r.losses, r.last_game_points) = (r.losses + 1, POINTS_LOSS),
+            4 => (r.otl, r.last_game_points) = (r.otl + 1, POINTS_OTL),
+            _ => return None,
+        }
+        if let Some((f, a)) = goals {
+            r.goals_for += f;
+            r.goals_against += a;
+        }
+        if r.games() < GAMES_PER_SEASON {
+            return Some(0);
+        }
+        let mut reward = 0;
+        let d = division(r.division);
+        let points = r.points();
+        let mut next = r.division;
+        let title = points >= d.title_points;
+        if title {
+            reward = d.reward_title;
+        }
+        if d.promotion_points > 0 && points >= d.promotion_points {
+            next = r.division - 1;
+            reward = reward.max(d.reward_promotion);
+        } else if points >= d.hold_points {
+            reward = reward.max(d.reward_hold);
+        } else if r.division < DIVISIONS {
+            next = r.division + 1;
+        }
+        let better = r.best_division < 0 || r.division < r.best_division || (r.division == r.best_division && points > r.best_points);
+        *r = Record {
+            season: r.season + 1, division: next, prev_season: r.season, prev_division: r.division, prev_points: points,
+            prev_wins: r.wins, prev_losses: r.losses, prev_otl: r.otl, prev_ties: r.ties,
+            last_game_points: r.last_game_points, last_state: season_state(title, r.division, next),
+            promotions: r.promotions + (next < r.division) as i32,
+            relegations: r.relegations + (next > r.division) as i32,
+            holds: r.holds + (next == r.division && !title) as i32,
+            titles: r.titles + title as i32,
+            leagues_won: r.leagues_won + (title && r.division == 1) as i32,
+            best_division: if better { r.division } else { r.best_division },
+            best_points: if better { points } else { r.best_points },
+            past_wins: r.past_wins + r.wins, past_losses: r.past_losses + r.losses, past_otl: r.past_otl + r.otl,
+            past_ties: r.past_ties + r.ties, past_goals_for: r.past_goals_for + r.goals_for,
+            past_goals_against: r.past_goals_against + r.goals_against,
+            ..Record::default()
+        };
+        Some(reward)
+    }
+
     fn games(&self) -> i32 {
         self.wins + self.losses + self.otl + self.ties
     }
@@ -274,51 +335,8 @@ pub fn take_goals(user: i64) -> Option<(i32, i32)> {
 /// season: enough points hold the division (more go up, the most win its title, too few go down).
 pub async fn record_result(srv: &Server, hut: &Hut, user: i64, result: u8) {
     let mut r = load(srv, user).await;
-    match result {
-        1 | 3 => (r.wins, r.last_game_points) = (r.wins + 1, POINTS_WIN),
-        2 | 5 => (r.losses, r.last_game_points) = (r.losses + 1, POINTS_LOSS),
-        4 => (r.otl, r.last_game_points) = (r.otl + 1, POINTS_OTL),
-        _ => return,
-    }
-    if let Some((f, a)) = goals().lock().unwrap().remove(&user) {
-        r.goals_for += f;
-        r.goals_against += a;
-    }
-    let mut reward = 0;
-    if r.games() >= GAMES_PER_SEASON {
-        let d = division(r.division);
-        let points = r.points();
-        let mut next = r.division;
-        let title = points >= d.title_points;
-        if title {
-            reward = d.reward_title;
-        }
-        if d.promotion_points > 0 && points >= d.promotion_points {
-            next = r.division - 1;
-            reward = reward.max(d.reward_promotion);
-        } else if points >= d.hold_points {
-            reward = reward.max(d.reward_hold);
-        } else if r.division < DIVISIONS {
-            next = r.division + 1;
-        }
-        let better = r.best_division < 0 || r.division < r.best_division || (r.division == r.best_division && points > r.best_points);
-        r = Record {
-            season: r.season + 1, division: next, prev_season: r.season, prev_division: r.division, prev_points: points,
-            prev_wins: r.wins, prev_losses: r.losses, prev_otl: r.otl, prev_ties: r.ties,
-            last_game_points: r.last_game_points, last_state: season_state(title, r.division, next),
-            promotions: r.promotions + (next < r.division) as i32,
-            relegations: r.relegations + (next > r.division) as i32,
-            holds: r.holds + (next == r.division && !title) as i32,
-            titles: r.titles + title as i32,
-            leagues_won: r.leagues_won + (title && r.division == 1) as i32,
-            best_division: if better { r.division } else { r.best_division },
-            best_points: if better { points } else { r.best_points },
-            past_wins: r.past_wins + r.wins, past_losses: r.past_losses + r.losses, past_otl: r.past_otl + r.otl,
-            past_ties: r.past_ties + r.ties, past_goals_for: r.past_goals_for + r.goals_for,
-            past_goals_against: r.past_goals_against + r.goals_against,
-            ..Record::default()
-        };
-    }
+    let goals = goals().lock().unwrap().remove(&user);
+    let Some(reward) = r.play(result, goals) else { return };
     if let Some(db) = &srv.db {
         if let Err(e) = db.set_user_setting(user, SEASON_KEY, &r.to_json()).await {
             log_warn!("SportsSeasonsComponent", "{user}: season record not saved: {e}");
@@ -333,14 +351,91 @@ pub async fn record_result(srv: &Server, hut: &Hut, user: i64, result: u8) {
         if reward > 0 { format!("season over, {reward} coins, ") } else { String::new() }, r.season, r.division, r.wins, r.losses, r.otl);
 }
 
-/// EASHL asks for a club by its club id (HUT by the player's Blaze id): the club's record.
+/// An EASHL club's season; the finished seasons' totals are its all-time record less this season,
+/// so the games from before seasons counted (2026-12-23) stay in its overall record.
+fn club_season(json: &str, wins: i32, losses: i32, otl: i32) -> Record {
+    let mut r = Record::from_json(json).unwrap_or_default();
+    r.past_wins = (wins - r.wins).max(0);
+    r.past_losses = (losses - r.losses).max(0);
+    r.past_otl = (otl - r.otl).max(0);
+    r
+}
+
+/// EASHL asks for a club by its club id (HUT by the player's Blaze id): the club's season.
 async fn club_record(srv: &Server, member: i64) -> Option<Record> {
     if member <= 0 || member > u32::MAX as i64 {
         return None;
     }
-    let rows = srv.db.as_ref()?.rows("SELECT wins, losses, otl FROM clubs WHERE club_id = $1::bigint", args![member]).await.ok()?;
-    let r = rows.first()?;
-    Some(Record { wins: r.get(0), losses: r.get(1), otl: r.get(2), ..Record::default() })
+    let (w, l, otl, json) = srv.db.as_ref()?.club_season(member as u32).await.ok()??;
+    Some(club_season(&json, w, l, otl))
+}
+
+/// A club game ("W", "OTL" or "L"), already on the club's all-time record, in its season (C#
+/// SportsSeasonsComponent.RecordClubResult). One at a time: a club can finish two games at once.
+pub async fn record_club_result(db: &crate::db::Db, club: u32, result: &str, goals_for: i32, goals_against: i32) {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let mut r = match db.club_season(club).await {
+        Ok(Some((w, l, otl, json))) => club_season(&json, w, l, otl),
+        Ok(None) => return,
+        // Not over with a new record: the season would be lost.
+        Err(e) => return log_warn!("SportsSeasonsComponent", "club {club}: season not read: {}", crate::db::describe(&e)),
+    };
+    let season = r.season;
+    r.play(match result { "W" => 1, "OTL" => 4, _ => 2 }, Some((goals_for, goals_against)));
+    if let Err(e) = db.set_club_season(club, &r.to_json()).await {
+        log_warn!("SportsSeasonsComponent", "club {club}: season not saved: {}", crate::db::describe(&e));
+    }
+    log_info!("SportsSeasonsComponent", "EASHL season: club {club} {}season {} division {} {}-{}-{}",
+        if r.season > season { "season over, " } else { "" }, r.season, r.division, r.wins, r.losses, r.otl);
+}
+
+/// An EASHL club on the season boards.
+pub struct ClubSeason {
+    pub id: u32,
+    pub name: String,
+    pub region: i64,
+    season: Record,
+    wins: i32,
+    losses: i32,
+    otl: i32,
+}
+
+impl ClubSeason {
+    /// The ranked stat and the columns: the HUT board's, then the summary card's own
+    /// (stats.rs club_season_columns).
+    pub fn board(&self) -> (String, Vec<String>) {
+        let (ranked, mut cells) = season_columns(&self.season, self.wins, self.losses, self.otl);
+        let s = &self.season;
+        // Before a first finished season the best division is the one they play in.
+        let best = if s.best_division < 0 { s.division } else { s.best_division };
+        cells.extend([s.otl, s.season, s.leagues_won, 0, 0, s.titles, s.promotions, s.relegations, best, 11 - s.division].map(|v| v.to_string()));
+        (ranked, cells)
+    }
+}
+
+/// Every EASHL club, best first, as HUT's standings: the top division, season points, goal
+/// difference, all-time points, wins, then the oldest (C# SportsSeasonsComponent.ClubStandings).
+pub async fn club_standings(srv: &Server) -> Vec<ClubSeason> {
+    let Some(db) = &srv.db else { return vec![] };
+    let mut all: Vec<ClubSeason> = match db.club_standings().await {
+        Ok(rows) => rows.into_iter().map(|c| ClubSeason { season: club_season(&c.season, c.wins, c.losses, c.otl), id: c.id, name: c.name,
+            region: c.region, wins: c.wins, losses: c.losses, otl: c.otl }).collect(),
+        Err(e) => {
+            log_warn!("SportsSeasonsComponent", "club standings: {}", crate::db::describe(&e));
+            return vec![];
+        }
+    };
+    let gd = |s: &ClubSeason| s.season.goals_for - s.season.goals_against;
+    // Stable: equal ones keep the all-time order.
+    all.sort_by(|a, b| a.season.division.cmp(&b.season.division).then(b.season.points().cmp(&a.season.points())).then(gd(b).cmp(&gd(a))));
+    all
+}
+
+fn season_columns(s: &Record, wins: i32, losses: i32, otl: i32) -> (String, Vec<String>) {
+    // The board's player card reads cells by position, as on the Elo board (stats.rs entries).
+    (s.points().to_string(), vec![format!("{wins}-{losses}-{otl}"), format!("Division {}", s.division),
+        s.points().to_string(), s.wins.to_string(), s.losses.to_string(), (s.wins + s.losses + s.otl).to_string()])
 }
 
 /// A HUT club in the standings: its name, this season's record and its all-time one.
@@ -357,11 +452,21 @@ impl Standing {
     /// The HUT board's ranked stat and columns (StatsComponent): division, points, the season's
     /// record, goals for and against, the all-time record.
     pub fn board(&self) -> (String, Vec<String>) {
-        let s = &self.season;
-        // The board's player card reads cells by position, as on the Elo board (stats.rs entries).
-        (s.points().to_string(), vec![format!("{}-{}-{}", self.wins, self.losses, self.otl), format!("Division {}", s.division),
-            s.points().to_string(), s.wins.to_string(), s.losses.to_string(), (s.wins + s.losses + s.otl).to_string()])
+        season_columns(&self.season, self.wins, self.losses, self.otl)
     }
+}
+
+/// A club's place this season (OSDK seasonal play getMySeasonDetails, the club summary card's
+/// "Monthly Rank"): its division as sent (11 - division), its rank by season and by all-time
+/// points, from 1; None for a club not here.
+pub async fn club_ranks(srv: &Server, club: i64) -> Option<(i32, usize, usize)> {
+    let all = club_standings(srv).await;
+    let at = all.iter().position(|c| c.id as i64 == club)?;
+    let points = |c: &ClubSeason| (2 * c.wins + c.otl, c.wins);
+    let mine = points(&all[at]);
+    // Clubs level on both are ordered by age (db club_standings).
+    let ahead = all.iter().filter(|c| points(c) > mine || (points(c) == mine && c.id < all[at].id)).count();
+    Some((11 - all[at].season.division, at + 1, ahead + 1))
 }
 
 /// Every HUT club (hut_gamer_info: made at its first visit), best first: the top division, then
@@ -393,13 +498,17 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         1..=3 => Ok(Struct::new()),
         4 => {
             // COL tints the division shield (0 drew it black), ASS is the title trophy, LASS division 1's.
-            let groups = vec![DivisionGroup { id: 1, name: Some("Hockey Ultimate Team".into()), color: 0xFFFFFF, asset_id: 1 }];
+            let club = req.int("SEAS") == Some(CLUB_SEASON_ID as i128);
+            let groups = vec![DivisionGroup { id: 1, name: Some(if club { "EASHL" } else { "Hockey Ultimate Team" }.into()), color: 0xFFFFFF, asset_id: 1 }];
             Ok(SeasonConfig {
-                season_id: SEASON_ID, member_type: 0, max_games: GAMES_PER_SEASON, matches_per_game: 1, points_win: POINTS_WIN,
+                season_id: if club { CLUB_SEASON_ID as i32 } else { SEASON_ID }, member_type: 0, max_games: GAMES_PER_SEASON, matches_per_game: 1, points_win: POINTS_WIN,
                 points_overtime_loss: POINTS_OTL, points_tie: POINTS_TIE, points_loss: POINTS_LOSS,
                 // Worst division first: the hub bar takes the first and last entries' ids as its bounds.
-                divisions: Some((1..=DIVISIONS).rev().map(division).collect()), groups: Some(groups), league_asset_id: 2,
-                cups: Some(vec![]), trophies: Some(vec![]),
+                divisions: Some((1..=DIVISIONS).rev().map(|d| {
+                    // EASHL seasons pay no coins.
+                    if club { BlazeDivision { reward_hold: 0, reward_promotion: 0, reward_title: 0, ..division(d) } } else { division(d) }
+                }).collect()), groups: Some(groups), league_asset_id: 2,
+                cups: Some(vec![DivisionGroup { id: CUP, name: Some(String::new()), color: 0xFFFFFF, asset_id: 1 }]), trophies: Some(vec![]),
                 ..Default::default()
             }.to_struct())
         }
@@ -417,8 +526,13 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         // with no season game yet is in the bottom division.
         8 => {
             let mut sizes: Vec<(i32, i32)> = (1..=DIVISIONS).rev().map(|d| (wire(d), 0)).collect();
-            for r in standings(srv).await {
-                if let Some(s) = sizes.iter_mut().find(|s| s.0 == wire(r.season.division)) {
+            let divisions: Vec<i32> = if req.int("SID") == Some(CLUB_SEASON_ID as i128) {
+                club_standings(srv).await.iter().map(|c| c.season.division).collect()
+            } else {
+                standings(srv).await.iter().map(|c| c.season.division).collect()
+            };
+            for d in divisions {
+                if let Some(s) = sizes.iter_mut().find(|s| s.0 == wire(d)) {
                     s.1 += 1;
                 }
             }

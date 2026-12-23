@@ -293,6 +293,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/lobby/session_settings.cpp)
     # EASHL 3 on 3: three skaters a side (documentation/online/eashl-3v3.md).
     target_sources(nhllegacy PRIVATE online/client/match/three_on_three.cpp)
+    # EASHL club matches: the dressing room's 5 on 5 / 3 on 3 choice and its search.
+    target_sources(nhllegacy PRIVATE online/client/lobby/club_format.cpp)
     # GM Connected's ice logo (online/client/gm-connected/gmc_ice.cpp).
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_ice.cpp)
     # The Zamboni.gg and RinkSide logos beside the center circle on every ice.

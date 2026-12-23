@@ -18,6 +18,9 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
     public const int SeasonId = 1;
+    // The season id the game asks with from EASHL's hub (HUT's is 1). EASHL's Online Seasons are the
+    // same rules without the coins: a club's record is clubs.season, fed by its club games, 5 on 5 and 3 on 3.
+    private const int ClubSeasonId = 2;
     public const int GamesPerSeason = 10;
     public const int Divisions = 10;
     public const int PointsWin = 2, PointsOvertimeLoss = 1, PointsTie = 1, PointsLoss = 0;
@@ -34,6 +37,11 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     // (no finish yet) and 0 stay.
     public static int Wire(int division) => division > 0 ? Divisions + 1 - division : division;
 
+    // The one cup of the season config, every division's. No playoffs are played, but the World Table
+    // draws its bars a cup at a time (guest sub_8318D810): without one it was empty. No name: the hub
+    // says what cup the club is "Currently Qualified For".
+    private const int Cup = 1;
+
     public static Division DivisionOf(int id) => new()
     {
         mId = Wire(id),
@@ -42,7 +50,7 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
         mAbbreviation = $"{id}",  // the number in the division shield (overallstatsdisplay.big)
         mSortName = $"{id:00}",
         mGroupId = 1,
-        mCupId = 0,
+        mCupId = Cup,
         mNextId = id > 1 ? Wire(id - 1) : 0,
         mPreviousId = id < Divisions ? Wire(id + 1) : 0,
         mHoldPoints = id == Divisions ? 0 : 8,
@@ -58,9 +66,10 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     [BlazeCommand((ushort)SportsSeasonsComponentCommand.getSeasonConfig)]
     public Task<SeasonConfig> GetSeasonConfigAsync(SeasonConfigRequest request, BlazeRpcContext context)
     {
+        var club = request.mSeason == ClubSeasonId;
         return Task.FromResult(new SeasonConfig
         {
-            mSeasonId = SeasonId,
+            mSeasonId = club ? ClubSeasonId : SeasonId,
             mMemberType = 0,
             mMaxGames = GamesPerSeason,
             mMatchesPerGame = 1,
@@ -70,12 +79,18 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
             mPointsLoss = PointsLoss,
             // Worst division first: the hub bar takes the first and last entries' ids as its bounds
             // (relegation = max(id - 1, first), promotion = min(id + 1, last); guest 0x831D9BAC).
-            mDivisions = Enumerable.Range(1, Divisions).Reverse().Select(DivisionOf).ToList(),
+            mDivisions = Enumerable.Range(1, Divisions).Reverse().Select(id =>
+            {
+                var division = DivisionOf(id);
+                // EASHL seasons pay no coins.
+                if (club) division.mRewardHold = division.mRewardPromotion = division.mRewardTitle = 0;
+                return division;
+            }).ToList(),
             // COL tints the division shield (0 drew it black; 0xFFFFFF keeps the art), ASS is the title
             // trophy (seasons/trophy/t<ASS>_1); LASS the division 1 title one.
-            mGroups = new List<DivisionGroup> { new() { mId = 1, mName = "Hockey Ultimate Team", mColor = 0xFFFFFF, mAssetId = 1 } },
+            mGroups = new List<DivisionGroup> { new() { mId = 1, mName = club ? "EASHL" : "Hockey Ultimate Team", mColor = 0xFFFFFF, mAssetId = 1 } },
             mLeagueAssetId = 2,
-            mCups = new List<DivisionGroup>(),
+            mCups = new List<DivisionGroup> { new() { mId = Cup, mName = "", mColor = 0xFFFFFF, mAssetId = 1 } },
             mTrophies = new List<SeasonTrophy>(),
         });
     }
@@ -112,8 +127,11 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     {
         var sizes = new SortedDictionary<int, int>();
         for (var id = 1; id <= Divisions; ++id) sizes[Wire(id)] = 0;
-        foreach (var club in await Standings())
-            if (sizes.ContainsKey(Wire(club.Season.Division))) sizes[Wire(club.Season.Division)]++;
+        var divisions = request.mSeasonId == ClubSeasonId
+            ? ClubStandings().Select(c => c.Season.Division)
+            : (await Standings()).Select(c => c.Season.Division);
+        foreach (var division in divisions)
+            if (sizes.ContainsKey(Wire(division))) sizes[Wire(division)]++;
         return new DivisionSizes { mDivisionSizes = sizes };
     }
 
@@ -194,77 +212,129 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     public static (int For, int Against)? TakeGoals(long userId) =>
         Goals.TryRemove(userId, out var goals) ? goals : null;
 
+    // A finished game (won 1 or 3, lost 2 or 5, an overtime loss 4) with its goals on a record, and
+    // the coins it is worth in HUT. The tenth ends the season: enough points hold the division
+    // (more go up, the most win its title, too few go down). Null: no result.
+    private static (Record Record, int Reward)? Play(Record record, int matchResult, (int For, int Against) goals)
+    {
+        switch (matchResult)
+        {
+            case 1 or 3: record.Wins++; record.LastGamePoints = PointsWin; break;
+            case 2 or 5: record.Losses++; record.LastGamePoints = PointsLoss; break;
+            case 4: record.OvertimeLosses++; record.LastGamePoints = PointsOvertimeLoss; break;
+            default: return null;
+        }
+        record.GoalsFor += goals.For;
+        record.GoalsAgainst += goals.Against;
+        if (record.Games < GamesPerSeason) return (record, 0);
+        var reward = 0;
+        var division = DivisionOf(record.Division);
+        var points = record.Points;
+        var next = record.Division;
+        var title = points >= division.mTitlePoints;
+        if (title) reward = division.mRewardTitle;
+        if (division.mPromotionPoints > 0 && points >= division.mPromotionPoints)
+        {
+            next = record.Division - 1;
+            reward = Math.Max(reward, division.mRewardPromotion);
+        }
+        else if (points >= division.mHoldPoints) reward = Math.Max(reward, division.mRewardHold);
+        else if (record.Division < Divisions) next = record.Division + 1;
+        // The guest's SeasonState (enum table 0x821618B0): title 2, promoted 4, relegated 6, held 8.
+        var state = title ? 2 : next < record.Division ? 4 : next > record.Division ? 6 : 8;
+        var better = record.BestDivision < 0 || record.Division < record.BestDivision ||
+                     (record.Division == record.BestDivision && points > record.BestPoints);
+        return (new Record
+        {
+            Season = record.Season + 1, Division = next,
+            PrevSeason = record.Season, PrevDivision = record.Division, PrevPoints = points,
+            PrevWins = record.Wins, PrevLosses = record.Losses,
+            PrevOvertimeLosses = record.OvertimeLosses, PrevTies = record.Ties,
+            LastGamePoints = record.LastGamePoints, LastState = state,
+            Promotions = record.Promotions + (next < record.Division ? 1 : 0),
+            Relegations = record.Relegations + (next > record.Division ? 1 : 0),
+            Holds = record.Holds + (next == record.Division && !title ? 1 : 0),
+            Titles = record.Titles + (title ? 1 : 0),
+            LeaguesWon = record.LeaguesWon + (title && record.Division == 1 ? 1 : 0),
+            BestDivision = better ? record.Division : record.BestDivision,
+            BestPoints = better ? points : record.BestPoints,
+            PastWins = record.PastWins + record.Wins, PastLosses = record.PastLosses + record.Losses,
+            PastOvertimeLosses = record.PastOvertimeLosses + record.OvertimeLosses,
+            PastTies = record.PastTies + record.Ties,
+            PastGoalsFor = record.PastGoalsFor + record.GoalsFor,
+            PastGoalsAgainst = record.PastGoalsAgainst + record.GoalsAgainst,
+        }, reward);
+    }
+
     // A season game's result (ZamboniUltimateTeam's MatchResult: won 1, lost 2, a draw 4).
     // The tenth game ends the season: enough points hold the division (more go up, the
     // most win its title, too few go down), with that many coins.
     public static async Task RecordResult(long userId, int matchResult)
     {
         var record = await Load(userId);
-        switch (matchResult)
-        {
-            case 1 or 3: record.Wins++; record.LastGamePoints = PointsWin; break;
-            case 2 or 5: record.Losses++; record.LastGamePoints = PointsLoss; break;
-            case 4: record.OvertimeLosses++; record.LastGamePoints = PointsOvertimeLoss; break;
-            default: return;
-        }
-        if (Goals.TryRemove(userId, out var goals))
-        {
-            record.GoalsFor += goals.For;
-            record.GoalsAgainst += goals.Against;
-        }
-        var reward = 0;
-        if (record.Games >= GamesPerSeason)
-        {
-            var division = DivisionOf(record.Division);
-            var points = record.Points;
-            var next = record.Division;
-            var title = points >= division.mTitlePoints;
-            if (title) reward = division.mRewardTitle;
-            if (division.mPromotionPoints > 0 && points >= division.mPromotionPoints)
-            {
-                next = record.Division - 1;
-                reward = Math.Max(reward, division.mRewardPromotion);
-            }
-            else if (points >= division.mHoldPoints) reward = Math.Max(reward, division.mRewardHold);
-            else if (record.Division < Divisions) next = record.Division + 1;
-            // The guest's SeasonState (enum table 0x821618B0): title 2, promoted 4, relegated 6, held 8.
-            var state = title ? 2 : next < record.Division ? 4 : next > record.Division ? 6 : 8;
-            var better = record.BestDivision < 0 || record.Division < record.BestDivision ||
-                         (record.Division == record.BestDivision && points > record.BestPoints);
-            record = new Record
-            {
-                Season = record.Season + 1, Division = next,
-                PrevSeason = record.Season, PrevDivision = record.Division, PrevPoints = points,
-                PrevWins = record.Wins, PrevLosses = record.Losses,
-                PrevOvertimeLosses = record.OvertimeLosses, PrevTies = record.Ties,
-                LastGamePoints = record.LastGamePoints, LastState = state,
-                Promotions = record.Promotions + (next < record.Division ? 1 : 0),
-                Relegations = record.Relegations + (next > record.Division ? 1 : 0),
-                Holds = record.Holds + (next == record.Division && !title ? 1 : 0),
-                Titles = record.Titles + (title ? 1 : 0),
-                LeaguesWon = record.LeaguesWon + (title && record.Division == 1 ? 1 : 0),
-                BestDivision = better ? record.Division : record.BestDivision,
-                BestPoints = better ? points : record.BestPoints,
-                PastWins = record.PastWins + record.Wins, PastLosses = record.PastLosses + record.Losses,
-                PastOvertimeLosses = record.PastOvertimeLosses + record.OvertimeLosses,
-                PastTies = record.PastTies + record.Ties,
-                PastGoalsFor = record.PastGoalsFor + record.GoalsFor,
-                PastGoalsAgainst = record.PastGoalsAgainst + record.GoalsAgainst,
-            };
-        }
+        Goals.TryRemove(userId, out var goals);
+        if (Play(record, matchResult, goals) is not var (next, reward)) return;
+        record = next;
         await Save(userId, record);
         if (reward > 0) await ZamboniUltimateTeam.HutHelper.Deposit(userId, reward);
         Logger.Info($"HUT season: {userId} {(reward > 0 ? $"season over, {reward} coins, " : "")}" +
                     $"season {record.Season} division {record.Division} {record.Wins}-{record.Losses}-{record.OvertimeLosses}");
     }
 
-    // EASHL asks for a club by its club id (HUT by the player's Blaze id): the club's record.
-    private static Record? ClubRecord(SeasonMemberRequest request)
+    // An EASHL club's season (clubs.season, the same JSON); the finished seasons' totals are its
+    // all-time record less this season, so the games from before seasons counted (2026-12-23) stay
+    // in its overall record.
+    private static Record ClubSeason(string json, int wins, int losses, int otl)
     {
-        if (request.mMemberId <= 0 || request.mMemberId > uint.MaxValue || Clubs.Get((uint)request.mMemberId) == null)
-            return null;
-        var (wins, losses, otl) = Clubs.Record((uint)request.mMemberId);
-        return new Record { Wins = wins, Losses = losses, OvertimeLosses = otl };
+        Record record;
+        try { record = json.Length == 0 ? new Record() : JsonSerializer.Deserialize<Record>(json) ?? new Record(); }
+        catch (JsonException) { record = new Record(); }
+        record.PastWins = Math.Max(0, wins - record.Wins);
+        record.PastLosses = Math.Max(0, losses - record.Losses);
+        record.PastOvertimeLosses = Math.Max(0, otl - record.OvertimeLosses);
+        return record;
+    }
+
+    // EASHL asks for a club by its club id (HUT by the player's Blaze id): the club's season.
+    private static Record? ClubRecord(SeasonMemberRequest request) =>
+        request.mMemberId > 0 && request.mMemberId <= uint.MaxValue && Clubs.SeasonOf((uint)request.mMemberId) is var (w, l, otl, json)
+            ? ClubSeason(json, w, l, otl)
+            : null;
+
+    private static readonly object OneClubResult = new();
+
+    // A club game ("W", "OTL" or "L"), already on the club's all-time record, in its season: HUT's
+    // rules without the coins. One at a time: a club can finish two games at once.
+    public static void RecordClubResult(uint clubId, string result, int goalsFor, int goalsAgainst)
+    {
+        lock (OneClubResult)
+        {
+            if (Clubs.SeasonOf(clubId) is not var (w, l, otl, json)) return;
+            var record = ClubSeason(json, w, l, otl);
+            var season = record.Season;
+            record = Play(record, result switch { "W" => 1, "OTL" => 4, _ => 2 }, (goalsFor, goalsAgainst))!.Value.Record;
+            Clubs.SetSeason(clubId, JsonSerializer.Serialize(record));
+            Logger.Info($"EASHL season: club {clubId} {(record.Season > season ? "season over, " : "")}" +
+                        $"season {record.Season} division {record.Division} {record.Wins}-{record.Losses}-{record.OvertimeLosses}");
+        }
+    }
+
+    // Every EASHL club, best first, as HUT's standings: the top division, season points, goal
+    // difference, then the all-time order (Clubs.Standings; OrderBy keeps it).
+    public static List<(Clubs.Standing Club, Record Season)> ClubStandings() =>
+        Clubs.Standings().Select(c => (Club: c, Season: ClubSeason(c.Season, c.Wins, c.Losses, c.Otl)))
+            .OrderBy(c => c.Season.Division).ThenByDescending(c => c.Season.Points)
+            .ThenByDescending(c => c.Season.GoalsFor - c.Season.GoalsAgainst).ToList();
+
+    // A club's place this season (OSDK seasonal play getMySeasonDetails, the club summary card's
+    // "Monthly Rank"): its division as sent, its rank by season and by all-time points, from 1; null
+    // for a club not here.
+    public static (int Division, int Season, int Overall)? ClubRanks(long club)
+    {
+        var all = ClubStandings();
+        var at = all.FindIndex(c => c.Club.ClubId == club);
+        if (at < 0) return null;
+        return (Wire(all[at].Season.Division), at + 1, Clubs.Standings().FindIndex(c => c.ClubId == club) + 1);
     }
 
     private static long MemberId(SeasonMemberRequest request, BlazeRpcContext context) =>

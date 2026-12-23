@@ -180,6 +180,11 @@ EJECTION_TEXTS = {
                         "wing), played outdoors.",
     "TXT_SKATERS_5": "5 vs 5",
     "TXT_SKATERS_3": "3 vs 3",
+    # The club dressing room's (Captain's Options, tools/content/ui_patch.py CLUB_DRESSING_ROOM)
+    "TXT_CLUBS_SKATERS_HELP": "5 vs 5 or 3 vs 3. A 3 vs 3 club brings 4 members at most: C, one D, one wing and G. "
+                              "Challenges are always 5 vs 5.",
+    "TXT_CLUBS_3V3_LINEUP": "3 vs 3 takes C, one D, one wing and G (4 members at most). Change positions, or set Format "
+                            "to 5 vs 5 in Captain's Options.",
 }
 
 

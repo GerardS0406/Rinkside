@@ -400,6 +400,62 @@ public static class EashlStats
         _ => "FALSE"
     };
 
+    // A player on the club screens' Player Stats boards: every pro with an EASHL game as a skater or
+    // as a goalie. Ratings (overall, position, team play, stats) are the last 10 games' averages (0:
+    // none); Xp is the player level's, every position's.
+    public record BoardPlayer(long Id, string Name, string Club, long Games = 0, long Wins = 0, long Losses = 0, long Otl = 0,
+                              long Goals = 0, long Assists = 0, long PlusMinus = 0, long ShotsAgainst = 0, long Saves = 0,
+                              long Shutouts = 0, long Minutes = 0, long[]? Ratings = null, long Xp = 0);
+
+    // Everyone's line for the Player Stats boards, by the same query as one player's (CountSql), so a
+    // board and a career never disagree. The callers keep it a while (StatsComponent.BoardPlayers).
+    public static async Task<List<BoardPlayer>> BoardPlayers(bool goalies)
+    {
+        var all = new List<BoardPlayer>();
+        if (!Program.Database.isEnabled) return all;
+        var overtime = await HasOvertimeColumns() ? Overtime : "FALSE";
+        await using var conn = new NpgsqlConnection(Database.ConnectionString);
+        await conn.OpenAsync();
+        var columns = await Database.Columns(conn, "reports_otp");
+        if (!columns.Contains("post") || !columns.Contains("swin")) return all;
+        var pos = goalies ? 0 : AllSkaters;
+        Stat Last(string column) => new(0, "", Kind.Last10, column, pos);
+        // A skater's losses here count the overtime ones, a goalie's do not (TeamPlayLine).
+        var stats = goalies
+            ? new[]
+            {
+                Games(0, ""), Sum(0, "", "gwin"), Where(0, "", GoalieLoss), Sum(0, "", "got"), Sum(0, "", "sgls"), Sum(0, "", "sass"),
+                Sum(0, "", "splu"), Sum(0, "", "gsht"), Sum(0, "", "gsav"), Sum(0, "", "gso"), Sum(0, "", "gmin"),
+                Last("govr"), Last("gpos"), Last("gtem"), Last("gsta")
+            }
+            : new[]
+            {
+                Games(0, ""), Sum(0, "", "swin"), Where(0, "", SkaterLoss), Where(0, "", $"{SkaterLoss} AND {overtime}"), Sum(0, "", "sgls"),
+                Sum(0, "", "sass"), Sum(0, "", "splu"), Last("sovr"), Last("spos"), Last("stem"), Last("ssta")
+            };
+        var one = await CountSql(conn, columns, pos, new StatGroup(new[] { pos }, stats), "u.user_id");
+        var xp = await CountSql(conn, columns, AllPositions,
+            new StatGroup(new[] { AllPositions }, new[] { new Stat(0, "", Kind.Xp) }, TeamPlay: true), "u.user_id");
+        var names = string.Join(", ", stats.Select((_, i) => $"s{i}"));
+        await using var query = new NpgsqlCommand(
+            "SELECT CAST(u.user_id AS BIGINT), COALESCE(k.name, m.name, u.user_id::text), COALESCE(c.name, ''), l.xp, x.* " +
+            $"FROM (SELECT DISTINCT user_id FROM reports_otp WHERE {AtPosition(pos)} AND game_id IN (SELECT game_id FROM eashl_games)) u " +
+            "LEFT JOIN known_users k ON k.blaze_id = u.user_id LEFT JOIN club_members m ON m.user_id = u.user_id " +
+            $"LEFT JOIN clubs c ON c.club_id = m.club_id CROSS JOIN LATERAL ({one}) AS x({names}) CROSS JOIN LATERAL ({xp}) AS l(xp)", conn);
+        await using var rows = await query.ExecuteReaderAsync();
+        while (await rows.ReadAsync())
+        {
+            long V(int i) => rows.GetInt64(4 + i);
+            if (V(0) <= 0) continue;
+            var player = new BoardPlayer(rows.GetInt64(0), rows.GetString(1), rows.GetString(2), V(0), V(1), V(2), V(3), V(4), V(5), V(6),
+                Xp: rows.GetInt64(3));
+            all.Add(goalies
+                ? player with { ShotsAgainst = V(7), Saves = V(8), Shutouts = V(9), Minutes = V(10), Ratings = new[] { V(11), V(12), V(13), V(14) } }
+                : player with { Losses = V(2) - V(3), Ratings = new[] { V(7), V(8), V(9), V(10) } });
+        }
+        return all;
+    }
+
     private static async Task<long[]> Count(long userId, int pos, StatGroup group)
     {
         var values = Unset();
@@ -410,6 +466,17 @@ public static class EashlStats
         var columns = await Database.Columns(conn, "reports_otp");
         // No game has reported these yet: nothing to count.
         if (!columns.Contains("post") || !columns.Contains("swin")) return values;
+        await using var query = new NpgsqlCommand(await CountSql(conn, columns, pos, group, "@uid"), conn);
+        query.Parameters.AddWithValue("uid", (decimal)userId);
+        await using var rows = await query.ExecuteReaderAsync();
+        if (!await rows.ReadAsync()) return values;
+        for (var i = 0; i < group.Stats.Length; ++i) values[group.Stats[i].Index] = rows.GetInt64(i);
+        return values;
+    }
+
+    // The query for a group's stats of one player (user: the SQL that names them), in the stats' order.
+    private static async Task<string> CountSql(NpgsqlConnection conn, IReadOnlySet<string> columns, int pos, StatGroup group, string user)
+    {
         string Col(string c) => columns.Contains(c) ? c : "0";
         string Cond(string condition) => System.Text.RegularExpressions.Regex.Replace(condition, "[a-z]+(?=,)", m => Col(m.Value));
         // An EASHL game's report counts for every pro in it, won or lost (club games, Drop-In and
@@ -447,18 +514,12 @@ public static class EashlStats
             Kind.Losses => MidMatchResults.Losses(s.Scope, Cond(s.Column)),
             Kind.Where => $"COUNT(*) FILTER (WHERE {Cond(s.Column)})",
             Kind.Xp => $"COALESCE(SUM({GameXp(Col)}) FILTER (WHERE created_at >= TIMESTAMP '{LevelSince()}'), 0)",
-            Kind.LastXp => $"COALESCE((SELECT {GameXpPart(Col, s.Column)} FROM reports_otp WHERE user_id = @uid AND {played} " +
+            Kind.LastXp => $"COALESCE((SELECT {GameXpPart(Col, s.Column)} FROM reports_otp WHERE user_id = {user} AND {played} " +
                            $"AND {AtPosition(pos)} AND created_at >= TIMESTAMP '{LevelSince()}' ORDER BY created_at DESC, game_id DESC LIMIT 1), 0)",
             _ => $"COALESCE(ROUND((SELECT AVG({Col(s.Column)}) FROM (SELECT {Col(s.Column)} FROM reports_otp " +
-                 $"WHERE user_id = @uid AND {played} AND {AtPosition(s.Pos)} ORDER BY created_at DESC LIMIT 10) w)), 0)"
+                 $"WHERE user_id = {user} AND {played} AND {AtPosition(s.Pos)} ORDER BY created_at DESC LIMIT 10) w)), 0)"
         });
-        var sql = $"SELECT {string.Join(", ", select.Select(x => $"CAST({x} AS BIGINT)"))} FROM reports_otp " +
-                  $"WHERE user_id = @uid AND {played} AND {AtPosition(pos)}";
-        await using var query = new NpgsqlCommand(sql, conn);
-        query.Parameters.AddWithValue("uid", (decimal)userId);
-        await using var rows = await query.ExecuteReaderAsync();
-        if (!await rows.ReadAsync()) return values;
-        for (var i = 0; i < group.Stats.Length; ++i) values[group.Stats[i].Index] = rows.GetInt64(i);
-        return values;
+        return $"SELECT {string.Join(", ", select.Select(x => $"CAST({x} AS BIGINT)"))} FROM reports_otp " +
+               $"WHERE user_id = {user} AND {played} AND {AtPosition(pos)}";
     }
 }

@@ -29,6 +29,17 @@ pub struct ClubRow {
     pub gms: u32,
 }
 
+/// A club on the boards: its all-time record, its season's JSON and its region (ClubSettings, 1..15; 0 none).
+pub struct ClubStanding {
+    pub id: u32,
+    pub name: String,
+    pub wins: i32,
+    pub losses: i32,
+    pub otl: i32,
+    pub season: String,
+    pub region: i64,
+}
+
 #[derive(Clone)]
 pub struct Member {
     pub user_id: i64,
@@ -233,10 +244,21 @@ impl Db {
     }
 
     /// Every club, best first: points (2 a win, 1 an overtime loss), then wins, then the oldest
-    /// (Clubs.Standings): (id, name, wins, losses, otl).
-    pub async fn club_standings(&self) -> Result<Vec<(u32, String, i32, i32, i32)>, Error> {
-        let r = self.rows("SELECT club_id, name, wins, losses, otl FROM clubs ORDER BY 2 * wins + otl DESC, wins DESC, club_id", &[]).await?;
-        Ok(r.iter().map(|r| (r.get::<_, i64>(0) as u32, r.get(1), r.get(2), r.get(3), r.get(4))).collect())
+    /// (Clubs.Standings).
+    pub async fn club_standings(&self) -> Result<Vec<ClubStanding>, Error> {
+        let r = self.rows("SELECT club_id, name, wins, losses, otl, season, settings FROM clubs ORDER BY 2 * wins + otl DESC, wins DESC, club_id", &[]).await?;
+        Ok(r.iter().map(|r| ClubStanding { id: r.get::<_, i64>(0) as u32, name: r.get(1), wins: r.get(2), losses: r.get(3), otl: r.get(4),
+            season: r.get(5), region: read_settings(r.get(6)).map(|s| s.region as i64).unwrap_or(0) }).collect())
+    }
+
+    /// A club's all-time record and its season's JSON (empty: none yet); None: no such club.
+    pub async fn club_season(&self, club: u32) -> Result<Option<(i32, i32, i32, String)>, Error> {
+        let r = self.rows("SELECT wins, losses, otl, season FROM clubs WHERE club_id = $1::bigint", &[&club.to_string()]).await?;
+        Ok(r.first().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3))))
+    }
+
+    pub async fn set_club_season(&self, club: u32, season: &str) -> Result<(), Error> {
+        self.exec("UPDATE clubs SET season = $1 WHERE club_id = $2::bigint", args![season, club]).await
     }
 
     // ---- members ----
