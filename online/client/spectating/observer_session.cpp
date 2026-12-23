@@ -98,6 +98,15 @@ std::atomic<bool> g_go{false};  // the joined game's RSGO
 std::atomic<bool> g_from_watch{false};  // this spectating began with the website's Watch
 std::atomic<uint16_t> g_relay_port{0};  // the current game's RSREL port
 
+// The game turns a spectator's local pad off (sub_8314DAE0: NhlLocal + 432 = 0) and never on again: without this the
+// menus after the match take no button.
+void LocalPadOn() {
+  auto* kernel = REX_KERNEL_STATE();
+  uint8_t* base = kernel && kernel->memory() ? kernel->memory()->virtual_membase() : nullptr;
+  if (!base) return;
+  if (const uint32_t local = REX_LOAD_U32(0x83D18BEC)) REX_STORE_U8(local + 432, 1);
+}
+
 // Off for this game; the caller holds g_mutex.
 void TurnOff(const char* why) {
   g_session.Stopped();
@@ -106,6 +115,7 @@ void TurnOff(const char* why) {
   nhl::observer::StopStream();
   nhl::observer::NormalSpeed();
   nhl::observer::ResetCamera();
+  LocalPadOn();
   g_behind.store(0);
   g_left.store(-1);
 }

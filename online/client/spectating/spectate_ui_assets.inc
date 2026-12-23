@@ -701,7 +701,12 @@ Bytes WithLiveGames(const Bytes &original) {
 //       }
 //       if (!_global.isOnline() || !st.on) { h._visible = false; return; }
 //       if (!st.leave) g.rsLeaving = false;
-//       else if (!g.rsLeaving) {   // Stop Spectating: what the pause menu's Exit does (fLimitedQuitMatch)
+//       else if (g.rsLeaving) ;
+//       else if (!g.gGetCurrentZone()) g.enable3D(false);   // to the menus' zone
+//       else if (g.EA_ZONE.commonMainInit.bInZoneTransition) ;
+//       else if (g.EA_ZONE.gMainMenu.GetIsActive()) g.EA_ZONE.gMainMenu.Hide(false);
+//       else {   // Stop Spectating: what the pause menu's Exit does (fLimitedQuitMatch)
+//         g.gEnableMenu(true);
 //         g.rsLeaving = true;
 //         g.gLockStartButton(true);
 //         g.EA_ZONE.gScreenFlowManager.setFlowState(0); g.EA_ZONE.gScreenFlowManager.setFlowSubState(0);
@@ -799,18 +804,29 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
       a.Bind(leave);
       a.Reg(2).Mem("rsLeaving");
       a.Branch(K::kIf, left);
+      // The menus only run in their own zone, which opening the pause menu switches to for a player. Quit once
+      // that switch is over (1 s) and no menu is open: the main menu does not show otherwise.
+      const unsigned menus = a.Label();
+      a.Int(0).Reg(2).S("gGetCurrentZone").Op({K::kCallMethod});
+      a.Branch(K::kIf, menus);
+      a.Op({K::kFalse}).Int(1).Reg(2).CallPop("enable3D");
+      a.Branch(K::kJump, left);
+      a.Bind(menus);
+      a.Reg(2).Mem("EA_ZONE").Mem("commonMainInit").Mem("bInZoneTransition");
+      a.Branch(K::kIf, left);
+      const unsigned closed = a.Label();
+      a.Int(0).Reg(2).Mem("EA_ZONE").Mem("gMainMenu").S("GetIsActive").Op({K::kCallMethod, K::kNot});
+      a.Branch(K::kIf, closed);
+      a.Op({K::kFalse}).Int(1).Reg(2).Mem("EA_ZONE").Mem("gMainMenu").CallPop("Hide");
+      a.Branch(K::kJump, left);
+      a.Bind(closed);
+      a.Op({K::kTrue}).Int(1).Reg(2).CallPop("gEnableMenu");
       a.Reg(2).S("rsLeaving").Op({K::kTrue, K::kSetMember});
       a.Op({K::kTrue}).Int(1).Reg(2).CallPop("gLockStartButton");
       a.Int(0).Int(1).Reg(2).Mem("EA_ZONE").Mem("gScreenFlowManager").CallPop("setFlowState");
       a.Int(0).Int(1).Reg(2).Mem("EA_ZONE").Mem("gScreenFlowManager").CallPop("setFlowSubState");
       a.Int(0).Reg(2).Mem("EA_ZONE").Mem("gSM").CallPop("clearStack");
       a.Reg(2).Mem("SCREEN").Mem("MISC").Mem("BLANK").Int(1).Reg(2).Mem("EA_ZONE").Mem("gSM").CallPop("changeMainScreen");
-      // The menus only run once their zone is the current one: opening the pause menu does that for a player.
-      const unsigned menus = a.Label();
-      a.Int(0).Reg(2).S("gGetCurrentZone").Op({K::kCallMethod});
-      a.Branch(K::kIf, menus);
-      a.Op({K::kTrue}).Int(1).Reg(2).CallPop("enable3D");
-      a.Bind(menus);
       a.S("RSgrid:quit").Op({0x26});
       a.Bind(left);
       a.Reg(3).Mem("_parent").Set(5);
