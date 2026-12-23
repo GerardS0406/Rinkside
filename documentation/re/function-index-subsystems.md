@@ -26,6 +26,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 ## Lobby / session / game setup
 
 - `online/hut_goalie.cpp` (10): 8297CAE8, 8297CAF8, 82F82668, 82F82DE0, 82F82FA8, 82FCAC08, 82FCB168, 82FCB220, 82FCC0E8, 82FCF050
+- `online/client/hut/hut_legacy.cpp` (5): 82B387A8, 82F7B0E0, 82F7EA00, 82F82DE0, 82F98DC8
 - `online/hut_store.cpp` (3): 82F74128, 82FAE690, 82FB5B30
 - `online/lobby_positions.cpp` (3): 829D8E90, 8313D6F0, 83147D20
 - `online/match_rules.cpp` (10): 82A712C0, 82AB7AE0, 82E78C30, 8313A320, 8313A340, 831408C0, 832EFF40, 834544B0, 83481650, 83485BD0

@@ -7,12 +7,26 @@
 # Zcat: db sub-category column used to separate card tiers within a CardType
 # Zrating, zvictory, zlegendary, filter on real rating or card visuals
 # CardTypes: Player, Coach, Kit, Badge, Stadium, Training, Healing (no Contract: contracts are off, players never run out)
-# The store packs are upstream Zamboni's (github.com/ZamboniDevelopment/ZamboniUltimateTeam packs.yml): their prices,
-# card counts and odds, without their contract cards. Their rare arena (Zcat 4, which has no picture) is Zcat 3's.
+# The store packs are upstream Zamboni's (github.com/ZamboniDevelopment/ZamboniUltimateTeam packs.yml): their
+# card counts and their training, healing and gear odds, without their contract cards. Their rare arena (Zcat 4, which has no picture) is Zcat 3's.
 # The Starter Pack's jerseys and logo are the favourite team's.
-# Prices are RinkSide's (2026-12-21), set for a grind of about 5 offline games per 80+ player (a game pays
-# about 2,600): Peewee 750, Standard 2,000, Premium 3,500, Jumbo 7,000 (its rare 80+ weight 8, upstream 28.5),
-# Consumables 300, Team Items 500, Legacy 12,000. Every pack quick-sells for at most about half its price on
+# Players are picked by Rating, the overall the card shows. Never by ZRating or Rare: those are the NHL 12 set's hidden
+# grades, and from the 2026-12-22 card set "ZRating up to 84" let in cards showing 97 (an 87+ in 3 of 4 Jumbos).
+# Player80/85/87/90 are bands of that overall, each with its own weight, so a roster update cannot move the odds.
+# Chance that a pack holds at least one (tools/analysis/hut_pack_odds.py works it out and checks it):
+#              80+    85+   87+    90+
+#   Peewee     13%   0.6%  0.15%  0.02%
+#   Standard   35%     3%    1%    0.1%
+#   Premium    60%     7%   2.5%   0.3%
+#   Jumbo      90%    18%    7%     1%
+#   Legacy    100%    35%   14%    2.5%
+# TeamChange (Zcat 5, one card for each of the 32 NHL teams, each as likely) takes its weight from Training's, so it
+# moves nothing else. Packs with at least one, and with one given team's (a 32nd of it):
+#   Peewee 1% / 0.03%, Standard 3% / 0.09%, Premium 5% / 0.16%, Jumbo 10% / 0.32%, Consumables 2% / 0.06%; no other pack.
+# EA never published the NHL 13-16 odds; these are estimates from its Gold Pack (5,000 pucks, 3 rares) and later games'
+# (documentation/servers/zamboni-hut.md, pack odds). The Starter Pack stops at 79.
+# Prices are RinkSide's (2026-12-21; a game pays about 1,200 offline, 2,900 online): Peewee 750, Standard 2,000, Premium 3,500,
+# Jumbo 7,000, Consumables 300, Team Items 500, Legacy 12,000. Every pack quick-sells for at most about half its price on
 # average and under 1% of packs for more than it (documentation/servers/zamboni-hut.md, pack economy).
 Packs:
 - PackId: 1
@@ -48,50 +62,44 @@ Packs:
       Count: 2
       Filters:
         PreferredPosition: 5
-        ZRating:
+        Rating:
           RangeStart: 0
-          RangeEnd: 80
-        Rare: 0
+          RangeEnd: 79
     - CardType: Player
       Count: 4
       Filters:
         PreferredPosition: 4
-        ZRating:
+        Rating:
           RangeStart: 0
-          RangeEnd: 80
-        Rare: 0
+          RangeEnd: 79
     - CardType: Player
       Count: 3
       Filters:
         PreferredPosition: 3
-        ZRating:
+        Rating:
           RangeStart: 0
-          RangeEnd: 80
-        Rare: 0
+          RangeEnd: 79
     - CardType: Player
       Count: 4
       Filters:
         PreferredPosition: 2
-        ZRating:
+        Rating:
           RangeStart: 0
-          RangeEnd: 80
-        Rare: 0
+          RangeEnd: 79
     - CardType: Player
       Count: 4
       Filters:
         PreferredPosition: 1
-        ZRating:
+        Rating:
           RangeStart: 0
-          RangeEnd: 80
-        Rare: 0
+          RangeEnd: 79
     - CardType: Player
       Count: 5
       Filters:
         PreferredPosition: 0
-        ZRating:
+        Rating:
           RangeStart: 0
-          RangeEnd: 80
-        Rare: 0
+          RangeEnd: 79
 - PackId: 2
   PackStoreId: 60
   CoinCost: 750
@@ -112,28 +120,63 @@ Packs:
     - CardType: Player
       Count: 4
       Filters:
-        ZRating:
+        Rating:
           RangeStart: 0
-          RangeEnd: 77
+          RangeEnd: 76
     Randomized:
     - Count: 3
       Weights:
-        Player: 25
-        Training: 35
+        Player: 22.05
+        Player80: 2.82
+        Player85: 0.098
+        Player87: 0.028
+        Player90: 0.0043
+        Training: 34.78
+        TeamChange: 0.22
         Healing: 5
       Items:
       - Category: Player
         CardType: Player
         Filters:
-          ZRating:
+          Rating:
             RangeStart: 70
-            RangeEnd: 77
+            RangeEnd: 79
+      - Category: Player80
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 80
+            RangeEnd: 84
+      - Category: Player85
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 85
+            RangeEnd: 86
+      - Category: Player87
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 87
+            RangeEnd: 89
+      - Category: Player90
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 90
+            RangeEnd: 99
       - Category: Training
         CardType: Training
         Filters:
           Zcat:
             RangeStart: 0
             RangeEnd: 1
+      - Category: TeamChange
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 5
+            RangeEnd: 5
       - Category: Healing
         CardType: Healing
         Filters:
@@ -151,7 +194,7 @@ Packs:
   SaleType: 0
   State: 1
   Name: Standard Pack
-  Description: '12 items: 6 players and 6 more (a rare player, training, jerseys, logos).'
+  Description: '12 items: 6 players and 6 more (players, training, jerseys, logos).'
   Folder: 1
   Category: 0
   ArtId: 1
@@ -160,31 +203,64 @@ Packs:
     - CardType: Player
       Count: 6
       Filters:
-        ZRating:
-          RangeStart: 68
-          RangeEnd: 84
-        Rare: 0
+        Rating:
+          RangeStart: 65
+          RangeEnd: 79
     Randomized:
     - Count: 6
       Weights:
-        Player: 12
-        Training: 29
+        Player: 7.08
+        Player80: 4.56
+        Player85: 0.24
+        Player87: 0.107
+        Player90: 0.012
+        Training: 28.64
+        TeamChange: 0.36
         Kit: 15
         Badge: 15
       Items:
       - Category: Player
         CardType: Player
         Filters:
-          ZRating:
-            RangeStart: 0
-            RangeEnd: 82
-          Rare: 1
+          Rating:
+            RangeStart: 75
+            RangeEnd: 79
+      - Category: Player80
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 80
+            RangeEnd: 84
+      - Category: Player85
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 85
+            RangeEnd: 86
+      - Category: Player87
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 87
+            RangeEnd: 89
+      - Category: Player90
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 90
+            RangeEnd: 99
       - Category: Training
         CardType: Training
         Filters:
           Zcat:
             RangeStart: 0
             RangeEnd: 2
+      - Category: TeamChange
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 5
+            RangeEnd: 5
       - Category: Kit
         CardType: Kit
         Filters:
@@ -214,9 +290,9 @@ Packs:
     - CardType: Player
       Count: 4
       Filters:
-        ZRating:
+        Rating:
           RangeStart: 70
-          RangeEnd: 84
+          RangeEnd: 79
     Randomized:
     - Count: 6
       Weights:
@@ -231,10 +307,9 @@ Packs:
       - Category: Player
         CardType: Player
         Filters:
-          ZRating:
+          Rating:
             RangeStart: 70
-            RangeEnd: 84
-          Rare: 0
+            RangeEnd: 79
       - Category: Training
         CardType: Training
         Filters:
@@ -263,8 +338,13 @@ Packs:
           Alternative: false
     - Count: 4
       Weights:
-        Player: 17
-        Training: 35
+        Player: 1.24
+        Player80: 14.38
+        Player85: 0.9
+        Player87: 0.43
+        Player90: 0.058
+        Training: 34.02
+        TeamChange: 0.98
         Healing: 10
         Coach: 1
         Stadium: 0.1
@@ -273,16 +353,45 @@ Packs:
       - Category: Player
         CardType: Player
         Filters:
-          ZRating:
-            RangeStart: 0
+          Rating:
+            RangeStart: 75
+            RangeEnd: 79
+      - Category: Player80
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 80
             RangeEnd: 84
-          Rare: 1
+      - Category: Player85
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 85
+            RangeEnd: 86
+      - Category: Player87
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 87
+            RangeEnd: 89
+      - Category: Player90
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 90
+            RangeEnd: 99
       - Category: Training
         CardType: Training
         Filters:
           Zcat:
             RangeStart: 4
             RangeEnd: 4
+      - Category: TeamChange
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 5
+            RangeEnd: 5
       - Category: Healing
         CardType: Healing
         Filters:
@@ -328,14 +437,14 @@ Packs:
     - CardType: Player
       Count: 6
       Filters:
-        ZRating:
-          RangeStart: 71
-          RangeEnd: 88
-        Rare: 0
+        Rating:
+          RangeStart: 72
+          RangeEnd: 79
     Randomized:
     - Count: 12
       Weights:
-        Player: 34
+        Player: 23.54
+        Player80: 10.46
         Training: 22
         Healing: 13
         Coach: 1.5
@@ -346,10 +455,15 @@ Packs:
       - Category: Player
         CardType: Player
         Filters:
-          ZRating:
-            RangeStart: 73
+          Rating:
+            RangeStart: 74
+            RangeEnd: 79
+      - Category: Player80
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 80
             RangeEnd: 84
-        Rare: 0
       - Category: Training
         CardType: Training
         Filters:
@@ -378,26 +492,53 @@ Packs:
           Alternative: false
     - Count: 4
       Weights:
-        Player: 8
-        Training: 37
+        Player80: 5.12
+        Player85: 1.81
+        Player87: 0.92
+        Player90: 0.15
+        Training: 35.45
+        TeamChange: 1.55
         Healing: 8
         Coach: 1
         Stadium: 0.5
         Kit: 5
       Items:
-      - Category: Player
+      - Category: Player80
         CardType: Player
         Filters:
-          ZRating:
+          Rating:
             RangeStart: 80
-            RangeEnd: 100
-          Rare: 1
+            RangeEnd: 84
+      - Category: Player85
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 85
+            RangeEnd: 86
+      - Category: Player87
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 87
+            RangeEnd: 89
+      - Category: Player90
+        CardType: Player
+        Filters:
+          Rating:
+            RangeStart: 90
+            RangeEnd: 99
       - Category: Training
         CardType: Training
         Filters:
           Zcat:
             RangeStart: 4
             RangeEnd: 4
+      - Category: TeamChange
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 5
+            RangeEnd: 5
       - Category: Healing
         CardType: Healing
         Filters:
@@ -456,7 +597,8 @@ Packs:
             RangeEnd: 2
     - Count: 2
       Weights:
-        Training: 50
+        Training: 49.2
+        TeamChange: 0.8
         Training4: 5
         TrainingPos: 15
         Healing: 10
@@ -467,6 +609,12 @@ Packs:
           Zcat:
             RangeStart: 0
             RangeEnd: 2
+      - Category: TeamChange
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 5
+            RangeEnd: 5
       - Category: Training4
         CardType: Training
         Filters:
@@ -563,13 +711,45 @@ Packs:
   Loot:
     Guaranteed:
     - CardType: Player
-      Count: 1
-      Filters:
-        Legacy: true
-        Rating:
-          RangeStart: 80
-          RangeEnd: 99
-    - CardType: Player
       Count: 4
       Filters:
         Legacy: true
+        Rating:
+          RangeStart: 0
+          RangeEnd: 84
+    Randomized:
+    - Count: 1
+      Weights:
+        Player80: 65
+        Player85: 21
+        Player87: 11.5
+        Player90: 2.5
+      Items:
+      - Category: Player80
+        CardType: Player
+        Filters:
+          Legacy: true
+          Rating:
+            RangeStart: 80
+            RangeEnd: 84
+      - Category: Player85
+        CardType: Player
+        Filters:
+          Legacy: true
+          Rating:
+            RangeStart: 85
+            RangeEnd: 86
+      - Category: Player87
+        CardType: Player
+        Filters:
+          Legacy: true
+          Rating:
+            RangeStart: 87
+            RangeEnd: 89
+      - Category: Player90
+        CardType: Player
+        Filters:
+          Legacy: true
+          Rating:
+            RangeStart: 90
+            RangeEnd: 99

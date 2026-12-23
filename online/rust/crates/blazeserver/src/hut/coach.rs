@@ -5,9 +5,16 @@
 //! clears it from the cards that played.
 //!
 //! A club's head coach (its active squad's manager card) boosts every one of its players:
-//! `fcc_headcoachcards.amount` packs ten 3-bit boosts, the skater categories then the goalie ones.
+//! `fcc_headcoachcards.attribute` is a mask of ten categories, the skater's then the goalie's, and
+//! `amount` packs ten 3-bit values: a category in the mask gets its value less 2 (-2 to +5), any
+//! other none, as the game reads its coach cards (sub_82F72A38).
 //! They are added to each player card as it is read (Hut::card), never stored with it: an update
 //! of a card leaves `list_training_cards` alone (store.rs save_card).
+//!
+//! A coach card itself is sent with what the game draws it from (sub_82F991C8): its picture's number
+//! as TMID (heads_staff_<n>), its name as STRD, the mask and the amount as STAT 0 and 1, and RARE.
+//! They are the card set's, filled in as a card is read (`Hut::fill_coach`), so cards made without
+//! them need no change.
 
 use blaze_proto::types::{CardData, CardSubType};
 
@@ -19,8 +26,18 @@ pub const VALUES: usize = 10;
 pub const TRAINING_SLOTS: usize = 5;
 pub const MAX_TRAINING: i32 = 40;
 
-pub fn decode(amount: i32) -> [i32; VALUES] {
-    std::array::from_fn(|i| (amount >> (3 * i)) & 7)
+pub fn decode(mask: i32, amount: i32) -> [i32; VALUES] {
+    std::array::from_fn(|i| if mask >> i & 1 == 1 { ((amount >> (3 * i)) & 7) - 2 } else { 0 })
+}
+
+/// A row of fcc_headcoachcards.
+pub struct Coach {
+    pub mask: i32,
+    pub amount: i32,
+    pub picture: u32,
+    pub first_name: String,
+    pub last_name: String,
+    pub rare: u8,
 }
 
 /// A training card's amount on its slot (-1: every slot), each slot at most MAX_TRAINING.
@@ -42,13 +59,30 @@ pub fn add_to(card: &mut CardData, coach: &[i32; VALUES]) {
 }
 
 impl Hut {
-    /// Reads the club's coach again: after a sign-in load or a squad change.
-    pub async fn refresh_coach(&self, user: i64) -> R<()> {
-        let rows = self.db.rows("SELECT c.amount::int FROM hut_squad_info s \
-            JOIN hut_cards h ON h.card_id = s.manager AND h.user_id = s.user_id \
-            JOIN fcc_headcoachcards c ON c.carddbid = h.db_id WHERE s.user_id = $1::bigint AND s.active LIMIT 1", args![user]).await?;
-        let amount = rows.first().and_then(|r| r.get::<_, Option<i32>>(0)).unwrap_or(0);
-        self.coaches.lock().unwrap().insert(user, decode(amount));
+    /// A head coach's card as the game draws it; any other card is left alone.
+    pub fn fill_coach(&self, card: &mut CardData) {
+        if card.card_sub_type_id != CardSubType::CARDHOUSE_CARD_TYPE_STAFF_HEADCOACH {
+            return;
+        }
+        let Some(c) = self.coach_cards.get(&card.card_db_id) else { return };
+        card.team_id = c.picture;
+        card.list_strings = Some(vec![c.first_name.clone(), c.last_name.clone()]);
+        card.list_stats = Some(vec![c.mask, c.amount, 0, 0, 0, 0]);
+        card.rare_flag = c.rare;
+        card.grade = super::grade(card.rating, c.rare);
+    }
+
+    /// Reads the club's coach again: after a sign-in load or a squad change, and as its squad is loaded
+    /// (another player's club may not have signed in since this server started). `squad`: the one of its
+    /// squads about to be made active, 0 for the active one.
+    pub async fn refresh_coach(&self, user: i64, squad: i32) -> R<()> {
+        let rows = self.db.rows("SELECT c.attribute::int, c.amount::int FROM hut_squad_info s \
+            LEFT JOIN hut_cards h ON h.card_id = s.manager AND h.user_id = s.user_id \
+            LEFT JOIN fcc_headcoachcards c ON c.carddbid = h.db_id \
+            WHERE s.user_id = $1::bigint AND (s.active OR s.squad_id = $2::int) \
+            ORDER BY s.squad_id = $2::int DESC, s.active DESC LIMIT 1", args![user, squad]).await?;
+        let v = |i: usize| rows.first().and_then(|r| r.get::<_, Option<i32>>(i)).unwrap_or(0);
+        self.coaches.lock().unwrap().insert(user, decode(v(0), v(1)));
         Ok(())
     }
 

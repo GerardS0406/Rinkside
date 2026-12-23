@@ -44,6 +44,7 @@ public class UltimateTeamHost : IServerProvider
             UltimateTeam.JerseyNumbers = LoadJerseyNumbers(connectionString);
             UltimateTeam.KitUniforms = LoadKitUniforms(connectionString);
             UltimateTeam.BadgeTeams = LoadBadgeTeams(connectionString);
+            HutCoach.Cards = LoadCoachCards(connectionString);
             UltimateTeam.Initialize(connectionString, new UltimateTeamHost());
             var config = Program.ZamboniConfig;
             UltimateTeam.MinimumCredits = Math.Max(0, config.HutMinimumCredits);
@@ -292,6 +293,19 @@ public class UltimateTeamHost : IServerProvider
         return teams;
     }
 
+    private static Dictionary<uint, HutCoach.Coach> LoadCoachCards(string connectionString)
+    {
+        var coaches = new Dictionary<uint, HutCoach.Coach>();
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var cmd = new NpgsqlCommand("SELECT carddbid, attribute, amount, assetid, firstname, lastname, rare FROM fcc_headcoachcards", conn);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            coaches[(uint)reader.GetInt32(0)] = new HutCoach.Coach(reader.GetInt32(1), reader.GetInt32(2), (uint)reader.GetInt32(3),
+                reader.GetString(4), reader.GetString(5), (byte)reader.GetInt32(6));
+        return coaches;
+    }
+
     // Each team's home and away jersey numbers (fcc_kituniforms, tools/content/hut_cards.py).
     private static Dictionary<uint, (uint, uint)> LoadKitUniforms(string connectionString)
     {
@@ -365,7 +379,7 @@ public class UltimateTeamHost : IServerProvider
                 Logger.Info($"HUT: loaded {table} ({rows} rows) from {name}");
                 // A club's player card (sub types 0-5: the positions) whose player the new set
                 // lacks would stop HUT loading for that club. The others become as the new set
-                // has them (position, team, rating, rare flag, attributes, salary). Legacy cards
+                // has them (position, team, but a team a Change Team card gave it stays, rating, rare flag, attributes, salary). Legacy cards
                 // were numbered 40 << 24 | player, the game's legends design; they are 24 << 24.
                 if (table == "public.fcc_playercards")
                 {
@@ -388,7 +402,7 @@ public class UltimateTeamHost : IServerProvider
                         "  f.attribute3, f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[] " +
                         "FROM p JOIN fcc_playercards f ON f.carddbid = p.db_id WHERE h.card_id = p.card_id; " +
                         "DELETE FROM hut_cards WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards); " +
-                        "UPDATE hut_cards h SET team_id = f.teamid, sub_type = f.fieldpos, " +
+                        "UPDATE hut_cards h SET team_id = COALESCE(h.changed_team, f.teamid), sub_type = f.fieldpos, " +
                         "  preferred_position_id = f.preferredposition, rating = f.rating, rare_flag = f.rare, " +
                         "  attributes = ARRAY[f.attribute1, f.attribute2, f.attribute3, f.attribute4, " +
                         "  f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[], " +

@@ -65,6 +65,10 @@ public struct CardData
     [TdfMember("STAT")] 
     public List<int> mListStats;
     
+    // Head coaches: his first and last name (HutCoach.Fill); the game takes a player's from its roster.
+    [TdfMember("STRD")]
+    public List<string> mListStrings;
+
     [TdfMember("SUB")] 
     public CardSubType mCardSubTypeId;
     

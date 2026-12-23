@@ -743,6 +743,7 @@ and the headers listed in section 12 were read in full.
 | `online/client/gm-connected/gmc_team_select.cpp` | `sub_82BEA798 sub_82BEB4C0 sub_831AAEA8` |
 | `online/client/gm-connected/gmc_trace.cpp` | 17 league-reply functions `sub_82983458 ... sub_831AF0F0` (`NHL_GMC_TRACE`) |
 | `online/client/hut/hut_goalie.cpp`, `hut_store.cpp` | `sub_82FCF050`; `sub_82F74128` |
+| `online/client/hut/hut_legacy.cpp` | `sub_82B387A8`, `sub_82F7B0E0`, `sub_82F7EA00`, `sub_82F82DE0`, `sub_82F98DC8` |
 | `online/client/lobby/lobby_positions.cpp` | `sub_8313D6F0 sub_83147D20` |
 | `online/client/match/match_rules.cpp` | `sub_8313A320 sub_8313A340 sub_831408C0 sub_83481650` |
 | `online/client/spectating/observer.cpp` | 31 functions in `0x8313xxxx`-`0x8331xxxx` (netcode, queue manager, StartMatch `sub_8313E798`, multi comm `sub_83210B60`, ...) |

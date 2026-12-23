@@ -25,6 +25,9 @@ pub fn price_ceiling(c: &CardData) -> i32 {
     let player = c.card_sub_type_id.0 <= CardSubType::CARDHOUSE_CARD_TYPE_PLAYER_GK.0;
     let high = if player {
         match c.rating { 0..=69 => 1_500, 70..=74 => 3_000, 75..=79 => 7_500, 80..=84 => 25_000, 85..=89 => 60_000, _ => 150_000 }
+    } else if c.card_sub_type_id == super::CHANGE_TEAM {
+        // The rarest item, and a club wants one team's.
+        25_000
     } else {
         5_000
     };
@@ -120,11 +123,16 @@ impl Hut {
         // Formation and field zone (NHL 12's search) are not searched on.
         if q.category.0 >= 1 {
             let t = match q.category.0 {
+                8 => one(7),
                 12 => one(13),
                 13 => one(11),
                 15 => types(&super::TRAINING_PLAYER_TYPES),
                 16 => types(&super::TRAINING_GOALIE_TYPES),
                 17 => types(&super::TRAINING_POSITION_TYPES),
+                // The game's search offers captaincy and duration items too; there are none here.
+                18 => sub_types(&[CardSubType(79), CardSubType(80)]),
+                19 => one(super::CHANGE_TEAM.0),
+                22 => one(82),
                 26 => one(214),
                 23 => one(211),
                 24 => one(212),
