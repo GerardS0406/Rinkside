@@ -33,6 +33,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/network/online.h"
 
@@ -136,6 +137,12 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   SetOwnClubRules(base, g_session_club_rules.load(std::memory_order_relaxed));
   // Spectating (C8/C9): the game's RSOBS/RSREL/RSDLY/RSMODE/RSWCH attributes.
   nhl::observer::OnGame(game, [&](const char *name) { return Attribute(base, game, name); });
+  // Joining the match in progress: who takes which position next (RSJOIN, online/client/spectating/midjoin.h).
+  const std::string rsjoin = game ? Attribute(base, game, "RSJOIN") : std::string();
+  nhl::midjoin::Announce(rsjoin);
+  // A spectator choosing a position: the open ones (RSOPEN) and the claims Blaze holds (RSWAIT).
+  nhl::midjoin::OnSeats(game ? Attribute(base, game, "RSOPEN") : std::string(),
+                        game ? Attribute(base, game, "RSWAIT") : std::string(), rsjoin);
 }
 
 void EnableFormatBoard() { g_format_patch = true; }

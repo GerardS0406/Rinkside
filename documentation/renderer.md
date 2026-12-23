@@ -235,6 +235,7 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `hud_corner` | 0 TL, 1 TR (default), 2 BL, 3 BR | live | Counter > Position | `enum HudCorner`. |
 | `hud_box` | bool | live | Counter > Background box | |
 | `hud_details` | bool | live | Counter > Frame details | Adds slowest ms and the game's own fps/draws. |
+| `goal_cards` | bool, default on | live | Goal cards | The card over a player who scores in EASHL (`ShowGoalCards`); this screen only. |
 | `menu_theme` | `light` (default) / `dark` / `system` | live | Header theme picker | `enum MenuTheme`. `system` reads Windows' app theme (re-checked every 5 s). |
 | `fullscreen_menu` | bool, default off | live | Graphics > Menu > Full-screen menu | Also selects full-screen settings on supported screens. Independent of F11 and display mode. |
 | `menu_scale` | 60..160, default 100 | live | Menu size (80/90/100/110/125) | |
@@ -664,6 +665,7 @@ order, each row is a `RowBegin(label, help, control_width, restart)` / `RowEnd()
 | Chat | Background | 20/30/50/70/90 % | `chat_opacity`, `SetChatOpacity` |
 | Frame rate | Frame rate (Restart) | Game default (30/60), 60, 120, 144, 165, 240, Uncapped | `fps_cap` (values 0,60,120,144,165,240,-1) |
 | Frame rate | V-Sync (Restart) | toggle | SDK cvar `vsync` + `vsync` key |
+| Goal cards | Show goal cards | toggle | `ShowGoalCards` (`online/client/ui/nhl_scorer_banner.cpp`), key `goal_cards` (default on); live, this copy's screen only |
 | On-screen counter | FPS, Ping, Position, Background box, Frame details | toggles/combo | `DrawCounterSettings`; keys `show_fps`, `show_ping`, `hud_corner`, `hud_box`, `hud_details` |
 | Display | Display | Windowed/Borderless/Fullscreen | `set_display_mode_(mode)` (live, persisted by the app) |
 | Display | Render resolution | 720p/1080p/1440p | `SaveWindowSize` + `set_window_size_` |
@@ -832,6 +834,8 @@ game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds th
   season data" pop-up (`POPUP_SEASONS_DATA_FAILED`, no server keeps season data) never come. The line comes from `FetchOtpLine(tag, 4000, fresh=true)` (`?fresh=1`: the match server skips its OTP cache),
   polled every 2 s for up to 45 s until `last_game` differs from the line fetched at the match start. Logs
   `[level-card] shown over ...`, `... counted after K asks ...`, `[level-card] drawn`, `closed (screen ...)`.
+  When every opponent has left, the card shows over the box that says so, headed "YOU WIN!", with only the Game played and
+  Win rows; it goes when the box closes. The pad is held for its first 3.5 s, since the match ends in the middle of play.
   `NHL_LEVEL_CARD=0` turns it off; `NHL_LEVEL_CARD_TEST=<s>` (+ `NHL_LEVEL_CARD_TEST_LINE`) shows a preview card.
 
 * Placement: right above the scorer's head, projected each frame the way the game places its on-ice labels. The indicator

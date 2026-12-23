@@ -263,7 +263,10 @@ class Client {
   std::mutex mutex_;
   Profile profile_;
   Friends friends_;
-  std::string error_, action_;
+  LiveGames live_;
+  std::string error_, action_, join_status_;
+  std::string join_game_;  // the game join_status_ is about
+  std::chrono::steady_clock::time_point join_status_at_{};
   bool busy_ = false;
 
  private:
@@ -409,6 +412,94 @@ Friends GetFriends() {
   Client& c = TheClient();
   std::lock_guard lock(c.mutex_);
   return c.friends_;
+}
+
+namespace {
+LiveGame ParseLiveGame(const Json& g) {
+  LiveGame out;
+  const auto num = [](const Json& o, const char* k) { return o.contains(k) && o[k].is_number() ? o[k].get<int>() : 0; };
+  out.id = StringOr(g, "id");
+  out.mode = StringOr(g, "mode");
+  out.playing = g.value("playing", false);
+  out.minutes = num(g, "minutes");
+  out.capacity = num(g, "capacity");
+  if (const auto p = g.find("players"); p != g.end() && p->is_array())
+    for (const Json& e : *p)
+      if (e.is_object()) out.players.push_back(StringOr(e, "username"));
+  if (const auto s = g.find("score"); s != g.end() && s->is_object()) {
+    out.score = {StringOr(*s, "away"), StringOr(*s, "home"), StringOr(*s, "period"), StringOr(*s, "clock"),
+                 num(*s, "away_score"), num(*s, "home_score")};
+    out.board = StringOr(*s, "away") + " " + std::to_string(num(*s, "away_score")) + " - " +
+                std::to_string(num(*s, "home_score")) + " " + StringOr(*s, "home");
+    const std::string when = StringOr(*s, "period") + " " + StringOr(*s, "clock");
+    if (when.size() > 1) out.board += ", " + when;
+  }
+  if (const auto j = g.find("join"); j != g.end() && j->is_object()) {
+    out.joinable = j->value("ok", false);
+    out.in_progress = j->value("in_progress", false);
+    out.why = StringOr(*j, "why");
+    out.access = StringOr(*j, "access");
+    if (const auto o = j->find("open"); o != j->end() && o->is_array())
+      for (const Json& e : *o)
+        if (e.is_string()) out.open.push_back(e.get<std::string>());
+  } else {
+    out.why = "this game can't be joined";
+  }
+  return out;
+}
+}  // namespace
+
+void RefreshLiveGames() {
+  Client& c = TheClient();
+  c.Post([&c] {
+    Reply r = c.Call(L"GET", L"/api/lobbies");
+    if (r.status != 200 || !r.body.is_object()) return;
+    LiveGames live{true, {}};
+    if (const auto g = r.body.find("games"); g != r.body.end() && g->is_array())
+      for (const Json& e : *g)
+        if (e.is_object()) live.games.push_back(ParseLiveGame(e));
+    std::lock_guard lock(c.mutex_);
+    c.live_ = std::move(live);
+  });
+}
+
+LiveGames GetLiveGames() {
+  Client& c = TheClient();
+  std::lock_guard lock(c.mutex_);
+  return c.live_;
+}
+
+void JoinLiveGame(const std::string& game_id, const std::string& seat, const std::string& password) {
+  Client& c = TheClient();
+  {
+    std::lock_guard lock(c.mutex_);
+    c.join_status_ = "Joining...";
+    c.join_game_ = game_id;
+    c.join_status_at_ = std::chrono::steady_clock::now();
+  }
+  c.Post([&c, game_id, seat, password] {
+    Json body{{"gameId", game_id}, {"seat", seat}};
+    if (!password.empty()) body["password"] = password;
+    Reply r = c.Call(L"POST", L"/api/join", body.dump());
+    const std::string status = StringOr(r.body, "status");
+    REXLOG_INFO("[join] game {} seat '{}': {} {}", game_id, seat, r.status, r.status == 200 ? status : StringOr(r.body, "error"));
+    std::lock_guard lock(c.mutex_);
+    c.join_status_ = r.status == 200 ? (status == "no_client" ? "Your game isn't online yet: it joins once it is." : "Joining the game...")
+                     : r.status == 0 ? "Can't reach the RinkSide server."
+                                     : StringOr(r.body, "error", "The server said no.");
+    c.join_status_at_ = std::chrono::steady_clock::now();
+  });
+}
+
+std::string JoinStatus() {
+  Client& c = TheClient();
+  std::lock_guard lock(c.mutex_);
+  // It is about one press: gone once its game is, or after half a minute (by then the match has
+  // loaded and its own card says how the join goes).
+  const auto age = std::chrono::steady_clock::now() - c.join_status_at_;
+  const bool listed = std::any_of(c.live_.games.begin(), c.live_.games.end(), [&](const LiveGame& g) { return g.id == c.join_game_; });
+  if (age > std::chrono::seconds(30) || (age > std::chrono::seconds(6) && !listed)) c.join_status_.clear();
+  return c.join_status_;
 }
 
 std::string LastError() {
@@ -590,6 +681,7 @@ int WaitSpectateRequest(int wait_seconds, SpectateAsk* out) {
   const std::string game = r.body.is_object() ? StringOr(r.body, "gameId") : "";
   out->id = r.body.is_object() ? StringOr(r.body, "id") : "";
   out->mode = r.body.is_object() ? StringOr(r.body, "mode") : "";
+  out->seat = r.body.is_object() ? StringOr(r.body, "seat") : "";
   if (out->id.empty() || game.empty() || game.size() > 19 || game.find_first_not_of("0123456789") != std::string::npos)
     return 0;  // not an answer this game understands: treated as a failure
   out->game_id = std::strtoull(game.c_str(), nullptr, 10);

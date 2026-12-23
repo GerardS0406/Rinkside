@@ -5,7 +5,7 @@
 //! C# sends every frame of every connection under one static lock.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -60,9 +60,40 @@ pub struct Conn {
     tx: mpsc::Sender<Vec<u8>>,
     busy: Mutex<Busy>,
     close: watch::Sender<bool>,
+    ping: AtomicI32,
+}
+
+/// The connection's lowest round trip so far, in ms (-1: not known; only Linux tells). Its average
+/// also counts how long the game waits before it acknowledges: some 40 ms too much.
+#[cfg(target_os = "linux")]
+fn lowest_round_trip(s: &TcpStream) -> i32 {
+    use std::os::fd::AsRawFd;
+    // tcpi_min_rtt, in microseconds: this far into struct tcp_info (linux/tcp.h).
+    const MIN_RTT: usize = 148;
+    let mut info = [0u8; 256];
+    let mut len = info.len() as libc::socklen_t;
+    // SAFETY: the kernel writes at most `len` bytes into `info`; `s` keeps the socket open.
+    let r = unsafe { libc::getsockopt(s.as_raw_fd(), libc::IPPROTO_TCP, libc::TCP_INFO, info.as_mut_ptr().cast(), &mut len) };
+    if r != 0 || (len as usize) < MIN_RTT + 4 {
+        return -1;
+    }
+    match u32::from_ne_bytes(info[MIN_RTT..MIN_RTT + 4].try_into().unwrap()) {
+        u32::MAX => -1,
+        us => (us / 1000) as i32,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn lowest_round_trip(_: &TcpStream) -> i32 {
+    -1
 }
 
 impl Conn {
+    /// The player's ping to this server in ms, as of its last request (-1: not known).
+    pub fn ping(&self) -> i32 {
+        self.ping.load(Ordering::Relaxed)
+    }
+
     fn send(&self, frame: Vec<u8>) {
         if let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(frame) {
             log_warn!("Conn", "{}: {QUEUE} frames unsent, dropping the connection", self.id);
@@ -115,7 +146,7 @@ pub async fn serve(srv: Arc<Server>, stream: TcpStream, role: Role) {
     let (mut rd, wr) = stream.into_split();
     let (tx, rx) = mpsc::channel(QUEUE);
     let (close, closed) = watch::channel(false);
-    let conn = Arc::new(Conn { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), peer, local, tx, busy: Mutex::new(Busy { busy: false, held: Vec::new() }), close });
+    let conn = Arc::new(Conn { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), peer, local, tx, busy: Mutex::new(Busy { busy: false, held: Vec::new() }), close, ping: AtomicI32::new(-1) });
     log_info!("ProtoFireServer", "Connection({}) accepted from {peer}.", conn.id);
     let writer = tokio::spawn(write_loop(wr, rx, closed.clone()));
     if let Err(why) = read_loop(&srv, &conn, &mut rd, closed, role).await {
@@ -166,6 +197,7 @@ async fn read_loop(srv: &Arc<Server>, conn: &Arc<Conn>, rd: &mut tokio::net::tcp
                     continue;
                 }
                 conn.begin();
+                conn.ping.store(lowest_round_trip(rd.as_ref()), Ordering::Relaxed);
                 log_debug!("BlazeUtils", "<- req: {}", rpc(&h, conn.id));
                 match dispatch::dispatch(srv, conn, &h, &body, role).await {
                     Ok((error, reply)) => {
@@ -193,5 +225,29 @@ async fn read_loop(srv: &Arc<Server>, conn: &Arc<Conn>, rd: &mut tokio::net::tcp
             },
             _ = closed.changed() => return Ok(()),
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::lowest_round_trip;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    #[tokio::test]
+    async fn the_kernel_tells_a_connections_lowest_round_trip() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut game = TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+        let (mut server, _) = l.accept().await.unwrap();
+        let mut b = [0u8; 1];
+        for _ in 0..3 {
+            server.write_all(b"x").await.unwrap();
+            game.read_exact(&mut b).await.unwrap();
+            game.write_all(b"x").await.unwrap();
+            server.read_exact(&mut b).await.unwrap();
+        }
+        let ms = lowest_round_trip(&server);
+        println!("lowest round trip {ms} ms");
+        assert!((0..1000).contains(&ms), "{ms}");
     }
 }

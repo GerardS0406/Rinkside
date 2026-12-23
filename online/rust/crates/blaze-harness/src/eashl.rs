@@ -350,6 +350,23 @@ pub fn db(report: &Report, core: SocketAddr, fake: &FakeMatch, pg: &Pg) {
         report.check("EASHL: a lobby never started is noted but records nothing", noted == "1" && ra.starts_with("2-0-0|"), format!("{noted}, {ra}"));
         leave(&mut away, gid)?;
         leave(&mut home, gid)?;
+
+        // Matches every opponent left (state/walkover.rs): one as a centre, one as a goalie, one kept from before `post`,
+        // and one on a game whose report counts already.
+        let reported = pg.sql(&format!("SELECT min(game_id) FROM reports_otp WHERE user_id = {h} AND post IS NOT NULL")).map_err(e)?;
+        let centre = |c: &mut Client| stats(c, "StatPerformanceTracker", &[h as i128], &[("pos", 4)])
+            .map(|(_, v)| v.first().map(|x| [0, 5, 6].map(|i| x.1[i].parse::<i64>().unwrap_or(-1))).unwrap_or_default());
+        let before = centre(&mut home)?;
+        pg.sql(&format!("INSERT INTO eashl_games (game_id, created) VALUES (900001, 0), (900002, 0), (900003, 0); \
+            INSERT INTO eashl_walkovers (game_id, user_id, xp_game, xp_win, post) VALUES (900001, {h}, 50, 25, 4), (900002, {h}, 50, 25, 0), \
+            (900003, {h}, 50, 25, NULL), ({reported}, {h}, 50, 25, 4)")).map_err(e)?;
+        let after = centre(&mut home)?;
+        report.check("EASHL walkover: a centre's game and win, no loss", after == [before[0] + 1, before[1] + 1, before[2]], format!("{before:?} {after:?}"));
+        let (_, v) = stats(&mut home, "StatPerformanceTracker", &[h as i128], &[("pos", 0)])?;
+        report.check("EASHL walkover: a goalie's game and win, no loss", v.first().is_some_and(|x| [&x.1[28], &x.1[33], &x.1[34]] == ["1", "1", "0"]),
+            format!("{:?}", v.first().map(|x| &x.1[28..36])));
+        let (_, v) = stats(&mut home, "StatPerformanceTrackerRankedOTP", &[h as i128], &[("pos", 4)])?;
+        report.check("EASHL walkover: not a ranked game", v.first().is_some_and(|x| x.1[0] == "0" && x.1[5] == "0"), format!("{:?}", v.first().map(|x| &x.1[..9])));
         Ok(())
     });
 }

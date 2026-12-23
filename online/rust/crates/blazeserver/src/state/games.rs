@@ -44,6 +44,11 @@ pub const GM_ERR_GAME_FULL: u32 = 262148;
 pub const GM_ERR_PROTOCOL_MISMATCH: u32 = 655364;
 pub const GM_ERR_GAME_IN_PROGRESS: u32 = 720900;
 pub const GM_ERR_PERMISSION_DENIED: u32 = 1966084;
+pub const GM_ERR_INVALID_GAME_STATE_ACTION: u32 = 393220;
+pub const GM_ERR_SLOT_OCCUPIED: u32 = 917508;
+pub const GM_ERR_ALREADY_GAME_MEMBER: u32 = 6750212;
+pub const GM_ERR_JOIN_PLAYER_FAILED: u32 = 7077892;
+pub const GM_ERR_GAME_ENTRY_CRITERIA_FAILED: u32 = 7274500;
 pub const GM_ERR_UNKNOWN_MATCHMAKING_SESSION_ID: u32 = 13172740;
 pub const GM_ERR_NO_JOINABLE_GAMES: u32 = 13303812;
 
@@ -126,6 +131,10 @@ pub struct Game {
     pub match_started_at: Option<Instant>,
     pub last_played: Option<f64>,
     events: VecDeque<GameEvent>,
+    /// Joining the match in progress: positions and parts (midmatch.rs), and its joins' way to
+    /// the copies and the relay (midmatch_flow.rs). Afresh each time the game enters IN_GAME.
+    pub mid: super::midmatch::MidMatch,
+    pub flow: super::midmatch_flow::Flow,
     /// An RSWCH push is waiting (at most one a second).
     pub watch_push_pending: bool,
     topology_reported: bool,
@@ -153,8 +162,28 @@ impl Game {
         self.members.iter().chain(&self.observers).map(|m| &m.player)
     }
 
+    /// Those who came in during the match and are in it (observers to Blaze, midmatch_flow.rs).
+    pub fn joiners(&self) -> impl Iterator<Item = &Arc<Player>> {
+        self.observers.iter().map(|o| &o.player).filter(|p| self.mid.plays(p.id()))
+    }
+
+    /// Everyone playing: the members and the joiners.
+    pub fn humans(&self) -> impl Iterator<Item = &Arc<Player>> {
+        self.members.iter().map(|m| &m.player).chain(self.joiners())
+    }
+
+    /// A human's slot on the game's relay.
+    pub fn relay_slot(&self, id: i64) -> Option<u8> {
+        self.member_by_id(id).map(|m| m.entry.slot_id).or_else(|| self.flow.slot_of(id))
+    }
+
     pub fn uuid(&self) -> &str {
         self.data.uuid.as_deref().unwrap_or("")
+    }
+
+    /// Was this player in the game when its match began?
+    pub fn started_match(&self, id: i64) -> bool {
+        matches!(self.since_lobby().first(), Some(GameEvent::StateChanged { roster: Some(r), .. }) if r.iter().any(|p| p.player_id == id))
     }
 
     pub fn slots(&self) -> usize {
@@ -277,6 +306,11 @@ pub struct Gm {
 impl Gm {
     pub fn game_of(&self, p: &Player) -> Option<u64> {
         self.member_of.get(&p.conn.id).copied().filter(|id| self.games.get(id).is_some_and(|g| g.has(p)))
+    }
+
+    /// The game the player plays in, as a member or as one who came in during the match.
+    pub fn playing_in(&self, p: &Player) -> Option<u64> {
+        self.game_of(p).or_else(|| p.observer().map(|t| t.game_id).filter(|id| self.games.get(id).is_some_and(|g| g.joiners().any(|j| j.id() == p.id()))))
     }
 
     pub fn queued(&self, p: &Player) -> Option<&Queued> {
@@ -550,6 +584,8 @@ pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: To
         events: VecDeque::new(),
         watch_push_pending: false,
         topology_reported: false,
+        mid: Default::default(),
+        flow: Default::default(),
     });
     Some(id)
 }
@@ -703,7 +739,9 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
     note_team_select_split(&mut gm.split, game, leaver, reason);
     let game = gm.games.get_mut(&game_id).unwrap();
     let was_in_match = game.in_game_since.is_some() && member;
-    if let (Some(played), true, true) = (game.played_seconds(srv), game.members.len() == 2, member) {
+    let played_for = game.played_seconds(srv);
+    // Two starters with others who came in since are not a head-to-head: the match goes on.
+    if let (Some(played), true, true) = (game.played_seconds(srv), game.members.len() == 2 && game.joiners().next().is_none(), member) {
         let opponent = game.members.iter().find(|m| m.player.id() != leaver.id()).map(|m| m.player.clone()).unwrap();
         log_info!("ServerGame", "game {game_id}: {} {} {} after {played:.1} s of play{}", leaver.name,
             if kicked { "removed by" } else { "left" }, opponent.name, if kicked { ", no forfeit" } else { "" });
@@ -713,10 +751,20 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
         game.in_game_since = None;
         game.match_started_at = None;
     }
+    match game.mid.leave(leaver.id()) {
+        super::midmatch::Leave::CancelledQueue => log_info!("ServerGame", "game {game_id}: {} left before entering; the join is cancelled", leaver.name),
+        super::midmatch::Leave::LeftPlay => log_info!("ServerGame", "game {game_id}: {} left the match in progress", leaver.name),
+        super::midmatch::Leave::None => {}
+    }
+    super::walkover::settle(srv, game, played_for, gm.forfeits.forfeited(game_id));
     game.note(GameEvent::PlayerLeft(leaver.user.blaze_id, reason));
     let removed = NotifyPlayerRemoved { game_id, player_id: leaver.user.blaze_id, player_removed_reason: reason, player_removed_title_context: 0 };
+    let started = game.started_match(leaver.user.blaze_id);
     for w in game.watchers() {
-        notify(w, N_PLAYER_REMOVED, &removed, false);
+        match w.observer() {
+            Some(t) => t.player_left(w, started, leaver.user.blaze_id, reason),
+            _ => notify(w, N_PLAYER_REMOVED, &removed, false),
+        }
     }
     game.members.retain(|m| !Arc::ptr_eq(&m.player, leaver));
     if member {
@@ -727,6 +775,7 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
         gm.member_of.remove(&leaver.conn.id);
     }
     set_user_game(gm, leaver, game_id, false);
+    super::presence::SEATS_CHANGED.notify_one();  // or his next Join there is "you are in that game already"
     crate::components::vote_kick::left(srv, gm, game_id, leaver.id());
     crate::components::forfeit_vote::left(srv, gm, game_id, leaver.id());
 
@@ -734,7 +783,7 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
     if game.topology == Topology::Dedicated {
         // A dedicated game goes on until its last player leaves; a Versus match that lost a player
         // during play is over.
-        if game.members.is_empty() || (was_in_match && game.data.max_player_capacity <= 2) {
+        if game.humans().next().is_none() || (was_in_match && game.data.max_player_capacity <= 2) {
             end(srv, gm, game_id);
         } else {
             hand_over_admin(game, leaver);
@@ -743,6 +792,15 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
         end(srv, gm, game_id);
     }
     srv.lobby_changed();
+}
+
+/// The match's last player left it, and its starters went before: it is over (`remove`'s rule, for one
+/// who came in during the match).
+pub fn end_if_deserted(srv: &Arc<Server>, gm: &mut Gm, game_id: u64) {
+    if gm.games.get(&game_id).is_some_and(|g| g.topology == Topology::Dedicated && g.humans().next().is_none()) {
+        log_info!("ServerGame", "game {game_id}: nobody plays in it any more");
+        end(srv, gm, game_id);
+    }
 }
 
 /// A matchmade Versus game that splits in team select: the player left behind is marked, and its
@@ -794,7 +852,8 @@ fn hand_over_admin(game: &mut Game, leaver: &Player) {
 
 /// ServerGame.RemoveGame: every member told the game ends and that they are out of it.
 pub fn end(srv: &Arc<Server>, gm: &mut Gm, game_id: u64) {
-    let Some(game) = gm.games.remove(&game_id) else { return };
+    let Some(mut game) = gm.games.remove(&game_id) else { return };
+    super::midmatch_flow::end_match(srv, &mut game);
     srv.telemetry.event(game_id, "end", None, None, None);
     let names: Vec<&str> = game.members.iter().map(|m| m.player.name.as_str()).collect();
     super::events::push(srv, serde_json::json!({"kind": "game_ended", "game": game_id, "mode": super::presence::mode_of(&game),
@@ -811,6 +870,14 @@ pub fn end(srv: &Arc<Server>, gm: &mut Gm, game_id: u64) {
         notify(w, N_PLAYER_REMOVED, &NotifyPlayerRemoved {
             game_id, player_id: w.user.blaze_id, player_removed_reason: PlayerRemovedReason::GAME_DESTROYED, player_removed_title_context: 0,
         }, false);
+    }
+    // Those who watched it or came in during it are players in no game again: still its observers, they
+    // could join no other.
+    for o in &game.observers {
+        let mut t = o.player.observer.lock().unwrap();
+        if t.as_ref().is_some_and(|t| t.spectator && t.game_id == game_id) {
+            *t = None;
+        }
     }
     for m in &game.members {
         if gm.member_of.get(&m.player.conn.id) == Some(&game_id) {

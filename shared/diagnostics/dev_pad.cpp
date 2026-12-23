@@ -26,6 +26,8 @@
 //                       NHL_DEV_PAD_REAL=1 does from the start: a rig hands a person the
 //                       copy in front (NHL_INPUT_FOCUS=1) for what a script cannot play,
 //                       such as a shootout that would otherwise never end
+// NHL_DEV_PAD2=<command file> is the same for pad 1 (a second controller on this PC; never merged
+// with a real one).
 // Unset = pass-through.
 
 #include "shared/diagnostics/dev_pad.h"
@@ -76,19 +78,21 @@ struct Scripted {
   std::atomic<uint16_t> tick_button{0};
   std::atomic<uint32_t> tick_from{0}, tick_to{0};
 };
-Scripted g_pad;
+Scripted g_pads[2];
+thread_local uint32_t t_user = 0;  // the pad this worker thread plays
 // "real on|off": -1 = NHL_DEV_PAD_REAL decides, else 0 / 1.
 std::atomic<int> g_real{-1};
 
-const std::string& CommandFile() {
-  static const std::string path = [] {
-    const char* v = std::getenv("NHL_DEV_PAD");
+const std::string& CommandFile(uint32_t user) {
+  static const auto path = [](const char* name) {
+    const char* v = std::getenv(name);
     return std::string(v ? v : "");
-  }();
-  return path;
+  };
+  static const std::string paths[2] = {path("NHL_DEV_PAD"), path("NHL_DEV_PAD2")};
+  return paths[user];
 }
 
-void Bump() { g_pad.packet.fetch_add(1, std::memory_order_relaxed); }
+void Bump() { g_pads[t_user].packet.fetch_add(1, std::memory_order_relaxed); }
 
 void Hold(uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
@@ -112,7 +116,7 @@ void Shot(const std::string& name) {
       dst[3] = 255;
     }
   }
-  auto path = std::filesystem::path(CommandFile()).parent_path() / (name + ".png");
+  auto path = std::filesystem::path(CommandFile(t_user)).parent_path() / (name + ".png");
   nhl::replay::WritePng(path.string(), img.width, img.height, rgba.data());
   REXLOG_INFO("[dev-pad] shot {}", path.string());
 }
@@ -151,15 +155,15 @@ void Run(const std::string& line) {
     in >> n >> button >> len;
     const uint16_t bit = ButtonBit(button);
     if (bit) {
-      g_pad.tick_from = n;
-      g_pad.tick_to = n + len;
-      g_pad.tick_button = bit;
+      g_pads[t_user].tick_from = n;
+      g_pads[t_user].tick_to = n + len;
+      g_pads[t_user].tick_button = bit;
       n += len;
     }
     while (nhl::dev::BenchATicks() < n) Hold(1);
     if (bit) {
-      g_pad.tick_button = 0;
-      g_pad.packet.fetch_add(2, std::memory_order_relaxed);  // differs from both held and before
+      g_pads[t_user].tick_button = 0;
+      g_pads[t_user].packet.fetch_add(2, std::memory_order_relaxed);  // differs from both held and before
     }
   } else if (cmd == "shot") {
     std::string name;
@@ -189,7 +193,7 @@ void Run(const std::string& line) {
   } else if (cmd == "LT" || cmd == "RT") {
     uint32_t ms = 120;
     in >> ms;
-    auto& t = cmd == "LT" ? g_pad.lt : g_pad.rt;
+    auto& t = cmd == "LT" ? g_pads[t_user].lt : g_pads[t_user].rt;
     t = 255;
     Bump();
     Hold(ms);
@@ -199,7 +203,7 @@ void Run(const std::string& line) {
     int v = 0;
     uint32_t ms = 500;
     in >> v >> ms;
-    auto& a = cmd == "LX" ? g_pad.lx : cmd == "LY" ? g_pad.ly : cmd == "RX" ? g_pad.rx : g_pad.ry;
+    auto& a = cmd == "LX" ? g_pads[t_user].lx : cmd == "LY" ? g_pads[t_user].ly : cmd == "RX" ? g_pads[t_user].rx : g_pads[t_user].ry;
     a = int16_t(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
     Bump();
     Hold(ms);
@@ -210,19 +214,20 @@ void Run(const std::string& line) {
     in >> ms;
     nhl::probe::OnPress(bit);
     nhl::menu_probe::Log("press {:04x}", bit);
-    g_pad.buttons |= bit;
+    g_pads[t_user].buttons |= bit;
     Bump();
     Hold(ms);
     nhl::menu_probe::Log("release {:04x}", bit);
-    g_pad.buttons &= uint16_t(~bit);
+    g_pads[t_user].buttons &= uint16_t(~bit);
     Bump();
   } else {
     REXLOG_WARN("[dev-pad] unknown command: {}", line);
   }
 }
 
-void Worker() {
-  const std::string path = CommandFile();
+void Worker(uint32_t user) {
+  t_user = user;
+  const std::string path = CommandFile(user);
   const std::string taken = path + ".taken";
   REXLOG_INFO("[dev-pad] reading commands from {}", path);
   for (;;) {
@@ -252,19 +257,23 @@ void Worker() {
   }
 }
 
-bool Enabled() {
-  static const bool on = [] {
-    if (CommandFile().empty()) return false;
-    std::thread(Worker).detach();
+bool Enabled(uint32_t user) {
+  static const auto start = [](uint32_t u) {
+    if (CommandFile(u).empty()) return false;
+    std::thread(Worker, u).detach();
     return true;
-  }();
-  return on;
+  };
+  static const bool on[2] = {start(0), start(1)};
+  return user < 2 && on[user];
 }
 
 }  // namespace
 
+bool Connected(uint32_t user_index) { return user_index == 1 && Enabled(1); }
+
 bool GetState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_t* result) {
-  if (!Enabled() || user_index != 0) return false;
+  if (!Enabled(user_index)) return false;
+  const Scripted& pad = g_pads[user_index];
   auto* is = static_cast<rex::input::InputSystem*>(
       REX_KERNEL_STATE()->emulator()->input_system());
   static const bool merge_real = [] {
@@ -288,25 +297,27 @@ bool GetState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_t* res
   rex::input::X_INPUT_STATE real{};
   const int real_override = g_real.load(std::memory_order_relaxed);
   const bool merge = real_override < 0 ? merge_real : real_override != 0;
-  if (!merge || !focused || is->GetState(0, &real) != kXErrorSuccess)
+  if (user_index != 0 || !merge || !focused || is->GetState(0, &real) != kXErrorSuccess)
     std::memset(&real, 0, sizeof(real));
   std::memset(out, 0, sizeof(*out));
-  uint16_t tick_button = g_pad.tick_button.load();
+  uint16_t tick_button = pad.tick_button.load();
   if (tick_button) {
     const uint32_t t = nhl::dev::BenchATicks();
-    if (t < g_pad.tick_from.load() || t >= g_pad.tick_to.load()) tick_button = 0;
+    if (t < pad.tick_from.load() || t >= pad.tick_to.load()) tick_button = 0;
   }
-  out->packet_number = real.packet_number + g_pad.packet.load(std::memory_order_relaxed) + (tick_button ? 1 : 0);
-  out->gamepad.buttons = uint16_t(real.gamepad.buttons | g_pad.buttons.load() | tick_button);
-  nhl::probe::OnPadSampled(out->gamepad.buttons);
-  nhl::menu_probe::PadSampled(out->gamepad.buttons);
-  out->gamepad.left_trigger = std::max(real.gamepad.left_trigger, g_pad.lt.load());
-  out->gamepad.right_trigger = std::max(real.gamepad.right_trigger, g_pad.rt.load());
+  out->packet_number = real.packet_number + pad.packet.load(std::memory_order_relaxed) + (tick_button ? 1 : 0);
+  out->gamepad.buttons = uint16_t(real.gamepad.buttons | pad.buttons.load() | tick_button);
+  if (user_index == 0) {
+    nhl::probe::OnPadSampled(out->gamepad.buttons);
+    nhl::menu_probe::PadSampled(out->gamepad.buttons);
+  }
+  out->gamepad.left_trigger = std::max(real.gamepad.left_trigger, pad.lt.load());
+  out->gamepad.right_trigger = std::max(real.gamepad.right_trigger, pad.rt.load());
   auto axis = [](int16_t r, int16_t s) { return s ? s : r; };
-  out->gamepad.thumb_lx = axis(real.gamepad.thumb_lx, g_pad.lx.load());
-  out->gamepad.thumb_ly = axis(real.gamepad.thumb_ly, g_pad.ly.load());
-  out->gamepad.thumb_rx = axis(real.gamepad.thumb_rx, g_pad.rx.load());
-  out->gamepad.thumb_ry = axis(real.gamepad.thumb_ry, g_pad.ry.load());
+  out->gamepad.thumb_lx = axis(real.gamepad.thumb_lx, pad.lx.load());
+  out->gamepad.thumb_ly = axis(real.gamepad.thumb_ly, pad.ly.load());
+  out->gamepad.thumb_rx = axis(real.gamepad.thumb_rx, pad.rx.load());
+  out->gamepad.thumb_ry = axis(real.gamepad.thumb_ry, pad.ry.load());
   *result = kXErrorSuccess;
   return true;
 }

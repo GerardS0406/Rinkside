@@ -23,11 +23,14 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/c1.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/spectating/observer_modes.h"  // G2
 #include "online/client/diagnostics/probe.h"
 #include "online/client/match/live_score.h"
+#include "online/client/match/match_rules.h"
 #include "online/client/match/forfeit.h"
 #include "online/client/match/vote_kick.h"
 #include "online/client/social/voice.h"
@@ -293,9 +296,11 @@ extern "C" REX_FUNC(sub_8320FD20) {
   if (!On()) __imp__sub_8320FD20(ctx, base);
 }
 
-// GameInterface interceptor: no lineup/GameTeam/settings send or local copy.
+// GameInterface interceptor: no lineup/GameTeam/settings send or local copy. A joiner that took a
+// position is a player (midjoin): its pause-menu lineup and strategy changes go out like one's,
+// through its promoted relay connection (documentation/online/mid-match-join.md).
 extern "C" REX_FUNC(sub_832120B0) {
-  if (!On()) __imp__sub_832120B0(ctx, base);
+  if (!On() || nhl::midjoin::Playing()) __imp__sub_832120B0(ctx, base);
 }
 
 // Local GameTeam build (setup state 3, inner 2; caller ignores r3): copies this copy's own team
@@ -313,7 +318,7 @@ extern "C" REX_FUNC(sub_83216E30) {
 // Input driver: no build, send, direct push or checker. After the end-of-match switch the
 // feeder pushes empty records here instead (FeedIdle).
 extern "C" REX_FUNC(sub_8313A930) {
-  if (!On()) return __imp__sub_8313A930(ctx, base);
+  if (!On() || nhl::midjoin::Playing()) return __imp__sub_8313A930(ctx, base);
   nhl::observer::FeedIdle(ctx, base);
 }
 
@@ -337,6 +342,14 @@ extern "C" REX_FUNC(sub_83213168) {
 
 extern "C" REX_FUNC(sub_83216400) {
   const uint32_t setup = ctx.r3.u32;
+  if (!On()) {
+    // Only Team Play takes joins; the other modes' team source can be missing (team_source_guards.cpp).
+    if (nhl::online::TeamPlayGame()) nhl::midjoin::NoteMatchTeams();
+  } else if (const auto first = nhl::c1::Parse(nhl::observer::NewestSnap())) {
+    nhl::midjoin::TakeMatchTeams(ctx, base, first->teams);
+  } else {
+    REXLOG_WARN("[teams] no checkpoint yet: this copy keeps the two teams it has");
+  }
   g_setups.clear();
   t_building = true;
   __imp__sub_83216400(ctx, base);
@@ -393,7 +406,8 @@ extern "C" REX_FUNC(sub_83213C88) {
 // Multi comm receive: the observer gets no CombinedInputs, and without this every poll
 // would post drops of every player before StartMatch (r8 finding 2). The feeder replaces it.
 extern "C" REX_FUNC(sub_83210B60) {
-  if (!On()) __imp__sub_83210B60(ctx, base);
+  nhl::midjoin::BeforeReceive(base, ctx.r3.u32);
+  if (!On() || nhl::midjoin::Playing()) __imp__sub_83210B60(ctx, base);
 }
 
 // 2-player comm link-down (Versus/HUT): stock posts type-6 drops for slots 0 and 1
@@ -595,6 +609,7 @@ extern "C" REX_FUNC(sub_8331E750) {
 // StartMatch prep: the feeder starts from a clean state.
 extern "C" REX_FUNC(sub_8313E798) {
   g_camera_logged.store(false);
+  nhl::midjoin::Reset();
   nhl::det::SimRngStartMatch();
   CamGateMatchStart();
   FightRulesStartMatch();

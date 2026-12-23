@@ -8,7 +8,7 @@
 #
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\online_local.ps1 -GameRoot "C:\...\NHL Legacy\game"
-#   -Count <1..4>     copies to start (default 2)
+#   -Count <1..12>    copies to start (default 2)
 #   -Server <ipv4>    Blaze server address (default 127.0.0.1)
 #   -Trace <0|1|2>    NHL_ONLINE_TRACE (2 = also per-packet calls)
 #   -Tunnel <h:port>  route peer traffic through the match server's game tunnel
@@ -24,7 +24,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
-    [ValidateRange(1, 4)][int]$Count = 2,
+    [ValidateRange(1, 12)][int]$Count = 2,
     [string]$Server = "127.0.0.1",
     [int]$Trace = 1,
     [string]$Tunnel = "",
@@ -93,14 +93,18 @@ for ($i = 1; $i -le $Count; $i++) {
     $copyExe = [Environment]::GetEnvironmentVariable("NHL_TEST_P$($i)_EXE")
     $copyExe = if ($copyExe) { Join-Path $repo $copyExe } else { $exePath }
     if (-not (Test-Path $copyExe)) { throw "build of copy $i not found: $copyExe" }
-    $game = Start-Process -FilePath $copyExe -WorkingDirectory $dir -PassThru -ArgumentList @(
+    # $env:RINKSIDE_RIG_ARGS: extra settings for every copy, space-separated (e.g. a small window
+    # and no sound for long unattended runs: "--window_width 640 --window_height 360 --audio_mute");
+    # $env:RINKSIDE_RIG_LOW_PRIORITY=1 starts the copies below normal priority.
+    $rigArgs = if ($env:RINKSIDE_RIG_ARGS) { @($env:RINKSIDE_RIG_ARGS -split '\s+' | Where-Object { $_ }) } else { @() }
+    $game = Start-Process -FilePath $copyExe -WorkingDirectory $dir -PassThru -ArgumentList (@(
         "--game_data_root", "`"$GameRoot`"",
         "--user_data_root", "`"$(Join-Path $dir 'user')`"",
         "--cache_root", "`"$(Join-Path $dir 'cache')`"",
         "--log_file", "`"$(Join-Path $dir "nhllegacy_p$i.log")`""
-    )
+    ) + $rigArgs)
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
-    if ($light) { try { $game.PriorityClass = "BelowNormal" } catch { } }
+    if ($light -or $env:RINKSIDE_RIG_LOW_PRIORITY -eq "1") { try { $game.PriorityClass = "BelowNormal" } catch { } }
     $games[$i] = $game
     Write-Host "[online-local] started Player$i at 127.0.0.$($i + 1) (cwd $dir, $copyExe)"
     # Optional low-resource rig setting: avoid starting every renderer at once.

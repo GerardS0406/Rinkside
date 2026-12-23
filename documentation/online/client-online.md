@@ -50,6 +50,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | Create Game Session rows: Ejections, Skaters, Club Rules default (its row reads "Use EASHL Player": `tools/content/roster_default.py` `RENAMED_TEXTS`) | `online/client/lobby/session_settings.cpp` |
 | Each human starts at the position they picked (lobby sessions) | `online/client/lobby/lobby_positions.cpp` `OnAptTrace`, `Place`, `sub_8313D6F0` |
 | EASHL 3 on 3 mode, outdoor rink | `online/client/match/three_on_three.cpp` |
+| Local guests (a second controller on the same PC, online Versus) | `online/client/social/local_guests.cpp`; `shared/profile/profile.cpp` `SignInGuest` (section 5.2) |
 | Co-op Play a Friend (both friends on one side vs the CPU) | `match_rules.cpp` `CoopVersus`; `three_on_three.cpp` `sub_832F0240`; menus `online/client/lobby/coop_versus_assets.inc` (section 5.1) |
 | EASHL fights need both players' Y | `online/client/match/fight_rules.cpp` `sub_833C7BA0` |
 | 2-player input guards and Versus/HUT late input repeats | `online/client/netplay/versus_repeat.cpp` `sub_825831F0`, `sub_831454F8`, `sub_82598B60` |
@@ -212,7 +213,7 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
   forwards the host winsock error to the guest (`ForwardWsaError`), because the SDK returns SOCKET_ERROR without setting the
   guest's last error (a non-blocking connect/recv otherwise looks like a hard failure instead of WSAEWOULDBLOCK).
   Hooked this way: `WSAStartup/Cleanup`, `XNetStartup/Cleanup`, `shutdown`, `setsockopt`, `getsockopt`, `ioctlsocket`, `listen`,
-  `accept`, `getpeername`, `select`, `XNetDnsRelease`, `XNetQosListen/Release`, `XamShowSigninUI`, `XamShowMessageBoxUI(Ex)`,
+  `accept`, `getpeername`, `select`, `XNetDnsRelease`, `XNetQosListen/Release`, `XamShowMessageBoxUI(Ex)`,
   `XamUserAreUsersFriends`, `XamUserGetMembershipTierFromXUID`, `XamUserGetOnlineCountryFromXUID`, `XexCheckExecutablePrivilege`.
 - `NetDll_recv` / `NetDll_WSARecv`: also feed `nhl::lobby_pictures::SawNetworkData` (which online players' names the game received).
 - `NetDll_socket`: remembers datagram sockets (`g_dgram_sockets`) and starts the tunnel receiver.
@@ -246,7 +247,7 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
 | `XNetRandom`, `XNetCreateKey`, `XNetRegisterKey`, `XNetUnregisterKey` | Real random bytes (the SDK fills a constant 0xBB, making both peers' nonces equal); fake keys; register/unregister no-ops. |
 | `XNetQosServiceLookup`, `XNetQosLookup` | Return a fake successful `XNQOS` (`FakeQos`: 10 ms rtt, 5 MB/s). |
 | `XnpLogonGetStatus`, `XNetLogonGetMachineID`, `XNetLogonGetTitleID` | Logged on (0) when online, else `XONLINE_E_LOGON_NOT_LOGGED_ON`; machine id `0xFA...` from `Identity()`; title id from the kernel state. |
-| `XamUserGetSigninState` | Returns 2 (signed in to Live) for user 0 or 0xFF when online and the SDK reports any sign-in (nonzero). |
+| `XamUserGetSigninState` | Returns 2 (signed in to Live) for user 0 or 0xFF when online and the SDK reports any sign-in (nonzero), and for a local guest (section 5.2). |
 | `XamUserCheckPrivilege` | Everything allowed online. |
 
 ### Datagram path (peer game traffic)
@@ -369,7 +370,8 @@ Blaze game attributes feed the simulation rules (section 3).
 
 Mechanism (read the file's header comment for the table addresses): the game registers online settings 0..26 through
 `sub_831ECC80(settings, id, count, values[], labels[], any, any label)`. A setting registered later than a view is built is in no
-view, so RinkSide reuses unused Arena settings: **21** (`godTournyRND`, attribute `GodMatchupTournyRound`) becomes Ejections
+view, so RinkSide reuses unused Arena settings: **18** (`godStarLevel`) becomes Allow Mid-Game Joining (attribute `"MidJoins"`, default 1; see
+[mid-match-join.md](mid-match-join.md)), **21** (`godTournyRND`, attribute `GodMatchupTournyRound`) becomes Ejections
 (attribute `"Ejections"`, 0/1 labelled `TXT_OFF`/`TXT_ON`, default 0), and **20** (`godTournyID`) becomes Skaters (attribute `"Skaters"`,
 values 5 / 3 labelled `TXT_SKATERS_5` / `TXT_SKATERS_3`, default 5). Texts `TXT_EJECTIONS(_HELP)`, `TXT_SKATERS(_HELP)(_5/_3)` come from
 `tools/content/roster_default.py`.
@@ -377,11 +379,11 @@ values 5 / 3 labelled `TXT_SKATERS_5` / `TXT_SKATERS_3`, default 5). Texts `TXT_
 | Symbol | Role |
 |---|---|
 | `nhl::online::BeforeSettingRegistered(ctx, base)` | Called first by the `sub_831ECC80` hook in `online/client/match/period_length.cpp`. Sets Club Rules default (setting 8) to 1 once; remembers the TXT_OFF/ON keys from Created Plays (setting 6); rewrites registration args for settings 20 and 21. |
-| `DefineEjections`, `DefineSkaters` | Patch the game's read-only tables (`kKeys 0x83A968C8`, `kLabels 0x82179FC0`, `kHelp 0x8217A030`, `kDefaults 0x82179F50`, and every copy of the attribute table in `kAttributeTables[]`) with `VirtualProtect` through `StoreImage`; refuse (warn) if the slot is not the expected Arena setting. |
+| `Define`, `OffOn` (Ejections, Skaters, Allow Mid-Game Joining) | Patch the game's read-only tables (`kKeys 0x83A968C8`, `kLabels 0x82179FC0`, `kHelp 0x8217A030`, `kDefaults 0x82179F50`, and every copy of the attribute table in `kAttributeTables[]`) with `VirtualProtect` through `StoreImage`; refuse (warn) if the slot is not the expected Arena setting. |
 | `sub_831E99E8` (OTP views builder) | Sets `g_otp_views` while it runs. |
 | `sub_831E76E0(view, key, visible, enabled, ?, allowed, default)` | While `g_otp_views`: Club Rules (`CLBRULE`) default 0 -> 1 in session views (a default of -1 means a search "any" view and is left); after it, adds the Skaters row after `CLBRULE` and the Ejections row after `GPEN`. Also calls `RoomView` (trace) for `O_V_ROOM`. |
 | `sub_8327BD60` (settings adaptor SetContext) -> `StartClubRulesOn` | In `O_V_ROOM` / `OCS` views starts Club Rules at its default (on) each time the screen opens. |
-| `sub_8327BE20` (GetSettingsArray) -> `ShowEjections`, `ShowSkaters` | Copy flags bytes +12 (changeable), +13 (shown), +56/+57 (sent as attribute) from Penalties / Club Rules to the new settings; Skaters moves right after Club Rules, is hidden and reset to default when Club Rules is off, makes Period Length follow Skaters (3 on 3: 3 min; 5 on 5: 5), and caps Max Number of Players (`O_MAX`) at 8 for 3 on 3. `NHL_TEST_SKATERS=3` forces 3 once. |
+| `sub_8327BE20` (GetSettingsArray) -> `ShowEjections`, `ShowSkaters`, `ShowMidJoins` | Copy flags bytes +12 (changeable), +13 (shown), +56/+57 (sent as attribute) from Penalties / Club Rules to the new settings; Skaters moves right after Club Rules, is hidden and reset to default when Club Rules is off, makes Period Length follow Skaters (3 on 3: 3 min; 5 on 5: 5), and caps Max Number of Players (`O_MAX`) at 8 for 3 on 3. `NHL_TEST_SKATERS=3` forces 3 once. |
 | `sub_8326AAB0` (matchmaking CreateSession) | Re-applies `ShowEjections`/`ShowSkaters` right before the session is made; trace only otherwise. |
 | `sub_8326E018`, `sub_8326E078`, `sub_832C19B0` | Trace-only (`NHL_SESSION_TRACE=1`) wrappers. |
 
@@ -527,6 +529,25 @@ Two friends on one side of an Online Versus game against the CPU. Outside Team P
   OPTION_LEFT (random team), L1/R1 (league), SELECT (help); `_GetMaxControllersPerSide` is local guests per side (1, or 4 with guests).
 - Rig: `tools/e2e/coop_friend_versus.ps1` (co-op, and `-OneVsOne` for Play a Friend as before).
 
+## 5.2 Local guests (a second controller on the same PC)
+
+Two players on one PC, on one side, with one account. The game has it: at Versus team select LEFT / RIGHT (towards the
+player's own panel) on a free controller calls `Session.AddLocalGuest_Async`, which shows `OSDK_INSUFFICIENT_GUESTS` and then (its OK, `_LoginGuestController`)
+`CPreGame::LoginController` (`sub_83279D30`): Xbox's sign-in screen. A guest is not another Blaze player: he is `iNumGuests` /
+`guest<n>` in the attributes of the one signed-in player, so the server and the opponent's account list do not change.
+`online/client/social/local_guests.cpp` does what the sign-in screen did:
+- `sub_83279D30` notes the asking controller; `XamShowSigninUI`, called inside it, sends UI opened (0x9, 1), signs that controller in
+  as a guest (`nhl::profile::SignInGuest`), then sends sign-in changed (0xA, a mask of the users signed in: `sub_82ED9B78`) and UI closed (0x9, 0). `CPreGame` notes who is signed in at
+  the opening (`sub_832C5908`) and looks for the guest at the closing (`sub_832D0600`); the SDK's stub sends no opening and signs
+  nobody in, so the game kept asking. Any other caller still gets the stub.
+- What makes a user a guest (`shared/profile/profile.cpp`, `xnet.cpp`): `XamUserGetSigninInfo` flags bit 2 (`sub_8324A8F0`), a name that
+  ends in `)` (`sub_83279FD8`), a Live XUID with the guest number in bits 54-55 (`sub_82EC5E20`). So `<name, 12 letters>(<n>)`.
+- Guests are signed out when the online game is left (`SignOutLocalGuests`, from the chat pump): offline modes see controllers 2-4 as before.
+- No message first: `WithCoopVersusSwitch` (section 5.1, `framework.big`) wraps `AddLocalGuest_Async` to call `_LoginGuestController`
+  itself when the controller is not signed in. LEFT / RIGHT the other way takes the guest out again (`RemoveLocalGuest_Async`).
+- "Ignore extra controllers" (launcher, advanced controller settings; off by default) still hides controllers 2-4, so no guest can join with it on.
+- Rig: `tools/e2e/coop_friend_versus.ps1 -LocalGuest` (Player1 and his guest against Player2).
+
 ---
 
 # 6. `fight_rules.cpp` - EASHL fights need both players' Y
@@ -592,7 +613,7 @@ Players reported (2026-12) that 1v1 modes feel delayed with a good ping. Product
 - Like the pace fix, it is **not Sim**: only this copy's send times change, so copies with and without it share a match, and each player gets their own gain. Peer-hosted games are untouched, and so are team modes: `dist+0x5E4` reads clear in Team Play too, so the schedule runs only once an input has gone through `sub_82583778` (`Active()`). Without that test it took over Team Play and sent about nine inputs a tick (rig 2026-12-21, fixed before release).
 - Log, every 900 rounds: `[versus-phase] N rounds: input used X ms after its send (best Y), missed ticks, sends left out, lead`. With `NHL_VERSUS_PHASE=0` the same line reads `off:`, for comparison.
 - Result 2026-12-21 (local relay, two copies, simulated 28/44 ms round trips, 90 s of play each; press to simulated, mean of 22 presses): Player1 73 ms before (two runs: 77, 73), 62 with it; Player2 85 before, 72 with it; repeated inputs 2.2% before, 0.6% with it (0.6% too with 20 ms of jitter each way). Player2 frozen 0.5 s every 10 s: 0 catch-up rounds, Player2 83 ms with the freezes included. The two copies' digests were identical in those 90 s runs. One full match each way, final build, press to simulated, median of about 30 presses: Player1 81 ms off, 60 on; Player2 84 off, 73 on; repeated inputs 2.7% off, 1.5% on (faceoff pauses included). Full matches split for 36-38 s inside a stoppage (puck and presentation state; sync-check 0 differed) and match again at the faceoff, with the schedule on and with `NHL_VERSUS_PHASE=0` alike, so it is older than this change; cause open.
-- Not the cause, checked at the same time: the display lag the game adds online from uneven arrivals (`display_lag.cpp`, `[probe] display lag`) stayed at its 8 ms minimum in play, and the client's received-input queue at one record. Nor is peer hosting a way out: with a 38 ms direct round trip one player waited 70 ms and the other 26, since lockstep leaves the whole round trip with whichever copy samples first, so `PeerMarginMs` is unchanged.
+- Not the cause, checked at the same time: the display lag the game adds online from uneven arrivals (`display_lag.cpp`, `[probe] display lag`) stayed at its 8 ms minimum in play, and the client's received-input queue at one record. Nor is peer hosting a way out: with a 38 ms direct round trip one player waited 70 ms and the other 26, since lockstep leaves the whole round trip with whichever copy samples first, so peer hosting is only for players far from the server (`PeerFarMs`).
 
 ---
 

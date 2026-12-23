@@ -246,6 +246,10 @@ inline void SaveHudBox(bool v) { SaveSetting("hud_box", v ? "1" : "0"); }
 inline bool LoadHudDetails() { return LoadBool("hud_details", false); }
 inline void SaveHudDetails(bool v) { SaveSetting("hud_details", v ? "1" : "0"); }
 
+// The card over a player who scores in EASHL (online/client/ui/nhl_scorer_banner.cpp).
+inline bool LoadGoalCards() { return LoadBool("goal_cards", true); }
+inline void SaveGoalCards(bool v) { SaveSetting("goal_cards", v ? "1" : "0"); }
+
 // The F1 menu's look, as on the launcher and the website: 0 light, 1 dark,
 // 2 the system's (Windows' app theme).
 enum MenuTheme { kMenuLight = 0, kMenuDark = 1, kMenuSystem = 2 };

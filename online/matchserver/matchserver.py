@@ -472,6 +472,8 @@ MAX_DESYNC_TRACES = 1000
 # match's sync trace (one per match), a game's netstats.
 UPLOADS_PER_HOUR = {"reports": 10, "desync": 20, "netstats": 120, "gmcroster": 10}
 MAX_NETSTATS = 64 * 1024
+# A Blaze presence report: it grows with everybody online (60 players and 12 matches are ~4 KB).
+MAX_PRESENCE = 1024 * 1024
 # Telemetry posts per sender address per minute: a relay or Blaze host batches every 10 s and
 # at each match end, so this leaves room for many matches ending at once.
 TELEMETRY_POSTS_PER_MIN = 600
@@ -4842,9 +4844,9 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 raise self._too_large("request too large", n)
             return self.rfile.read(n)
 
-        def _body(self) -> dict:
+        def _body(self, limit: int = 4096) -> dict:
             try:
-                body = json.loads(self._raw_body(4096) or b"{}")
+                body = json.loads(self._raw_body(limit) or b"{}")
             except json.JSONDecodeError:
                 raise ApiError(400, "invalid JSON")
             if not isinstance(body, dict):
@@ -5606,7 +5608,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     except (KeyError, TypeError, ValueError):
                         raise ApiError(400, "bad lookup")
                 elif method == "POST" and path == "/api/server/presence":
-                    b = self._body()
+                    b = self._body(MAX_PRESENCE)
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")

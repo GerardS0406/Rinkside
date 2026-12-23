@@ -21,12 +21,24 @@ public class Player
     // Since the last stats line: inputs that replaced a pending Supersedable one.
     public int Folds { get; set; }
     public byte Slot { get; init; }
+    // A spectator who took a position (Dedicated.Promote). Their game still holds the index it
+    // watched under, which is no player's, so it reads an entry for every roster slot, its own
+    // too: each tick it is sent all of them.
+    public bool Promoted { get; init; }
     public byte InputsConsumedSinceLastTick { get; private set; }
 
     public Player(uint playerIdentifier, IPEndPoint endpoint, UdpClient serverUdpClient, Stopwatch clock)
     {
         PlayerIdentifier = playerIdentifier;
         ReliableConnection = new ReliableConnection(serverUdpClient, endpoint, clock);
+        IpEndpoint = endpoint;
+    }
+
+    // A spectator who takes a position in the match (Dedicated.Promote): their game's connection
+    // goes on as the player's.
+    public Player(IPEndPoint endpoint, ReliableConnection connection)
+    {
+        ReliableConnection = connection;
         IpEndpoint = endpoint;
     }
 

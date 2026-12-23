@@ -88,6 +88,7 @@ const SWITCHES = [
   ["#hudPingSwitch", "show_ping", true],
   ["#hudBoxSwitch", "hud_box", false],
   ["#hudDetailsSwitch", "hud_details", false],
+  ["#goalCardsSwitch", "goal_cards", true],
 ];
 
 try {

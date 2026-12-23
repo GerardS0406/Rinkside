@@ -119,7 +119,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   // F1 menu pages (the launcher's and the website's look, rinkside_style.h).
   void ApplyTheme();                          // light or dark, from theme_
   // The F1 menu's pages (tab_ holds one).
-  enum Page { kPageGraphics = 0, kPageFriends = 1, kPageProfile = 2, kPageVoice = 3, kPageDeveloper = 4, kPageMatch = 5, kPageGeneral = 6 };
+  enum Page { kPageGraphics = 0, kPageFriends = 1, kPageProfile = 2, kPageVoice = 3, kPageDeveloper = 4, kPageMatch = 5, kPageGeneral = 6, kPageLobbies = 7 };
   void DrawHeader(const std::vector<int>& pages, bool invite);  // logo, page tabs, theme picker
   void TrackMenuPlace(const ImGuiIO& io, float bar_bottom);  // top-bar drag, keep on screen, save
   int chat_theme_ = 0;    // nhl::ChatTheme, the Chat section's choice
@@ -131,6 +131,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawGeneralTab();
   void DrawGraphicsTab();
   void DrawFriendsTab();
+  void DrawLobbiesTab();  // the games going on, to join (nhl_overlay_lobbies.cpp)
   void DrawVoiceTab();
   void DrawMatchTab();  // in a match: its players, to mute (voice and chat)
   // Prompts shown while the menu is closed; true while they hold the controller.
@@ -244,6 +245,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   double system_checked_ = -1e9;
   bool was_visible_ = false;       // opened this frame: refresh the account tabs
   double friends_polled_at_ = -1e9;  // ImGui time of the last friends refresh
+  double lobbies_polled_at_ = -1e9;  // and of the Lobbies page's list
   char add_friend_[32] = {};
   bool dev_stick_scan_fired_ = false;  // latches the one-shot scan trigger
   bool tunables_live_ = false;         // overrides written live (friend games only)

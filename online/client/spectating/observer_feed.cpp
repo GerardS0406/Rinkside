@@ -20,7 +20,7 @@
 // once a second. Frames are decoded only as the merge needs them, so a long backlog costs
 // neither a stall nor memory. While the sim is more than 2 s behind LIVE the guest clock runs
 // x8 (rex::chrono::Clock, as shared/app/fast_boot.cpp on exp/launch-speed) and the render thread is
-// throttled; it is back at x1 within 1 s of LIVE. The OCUQ never holds more than kMaxAhead
+// slightly throttled; it is back at x1 within 1 s of LIVE. The OCUQ never holds more than kMaxAhead
 // records (plan 6.1 fallback; its own capacity is 400, r8 finding 9).
 //
 // End of match (r8 finding 25, open question 9): at the end-of-match switch (facade+0xCC == 9)
@@ -43,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -55,7 +56,11 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/midjoin.h"
+#include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/observer.h"
+#include "online/client/diagnostics/probe.h"
+#include "online/client/social/chat.h"
 #include "online/client/spectating/observer_modes.h"  // G2
 
 REX_EXTERN(__imp__sub_83367988);
@@ -83,13 +88,19 @@ constexpr uint32_t kMaxAhead = 600;       // records queued in the OCUQ, at most
 constexpr size_t kDepth = 32;             // decoded records kept ready per slot
 constexpr uint32_t kIdleFrames = 4;       // end of match: keep this many frames queued
 constexpr double kFastScale = 8.0;
-constexpr auto kThrottle = std::chrono::milliseconds(50);  // per render frame while fast
+// Per render frame while fast. The sim steps a bounded number of records per rendered frame (one in a
+// stoppage), so the sleep must leave more than 30 frames a second even on a loaded PC: at 50 ms a
+// joiner's copy replayed a stoppage at 13 records a second and fell further behind live (2026-12-20).
+constexpr auto kThrottle = std::chrono::milliseconds(4);
 
 // Stream thread -> game thread.
 std::mutex g_mutex;
 std::deque<TickFrame> g_frames;
 std::deque<nhl::observer::LobbyFrame> g_lobby;  // C3b, in stream order
 std::vector<uint8_t> g_snap;                    // the newest faceoff checkpoint (SNAP), by its X
+std::map<uint32_t, std::vector<uint8_t>> g_snaps;  // the last kSnapsKept, by X (the restore's agreement)
+constexpr size_t kSnapsKept = 16;
+std::vector<std::pair<uint8_t, std::string>> g_owners;  // OWNER frames since the last TICK
 std::atomic<uint32_t> g_live{0};
 
 // A checkpoint's X (online/client/spectating/c1.h: "RSC1", version, X, ...).
@@ -106,6 +117,7 @@ struct Queued {
 SlotRules g_rules;
 std::array<std::deque<Queued>, 12> g_queue;
 std::array<int32_t, 12> g_map;
+std::array<int32_t, 12> g_left;  // by relay slot: the game index of the player who left it, -1 none
 uint32_t g_pushed_n = 0;  // relay tick of the last record pushed
 bool g_over = false;
 bool g_started = false;  // a StartMatch has installed the OCUQ
@@ -201,6 +213,11 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&none), sizeof none);
     std::vector<uint8_t> buf;
     uint64_t frames = 0;
+    {
+      std::lock_guard lock(g_mutex);
+      g_owners.clear();
+    }
+    nhl::midjoin::ClearOwners();
     for (;;) {
       uint8_t len_bytes[4];
       if (!ReadExact(s, len_bytes, 4)) break;
@@ -220,15 +237,24 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
         g_lobby.push_back(std::move(lobby));
       } else if (nhl::observer::ParseTick(buf.data(), len, f)) {
         ++frames;
+        f.owners = std::exchange(g_owners, {});
         g_frames.push_back(std::move(f));
       } else if (buf[0] == 4 && len >= 13) {
         // The relay sends the newest first, then each again in the log: keep the newest.
         std::vector<uint8_t> snap(buf.begin() + 1, buf.end());
+        if (!g_snaps.count(SnapX(snap))) {
+          g_snaps[SnapX(snap)] = snap;
+          if (g_snaps.size() > kSnapsKept) g_snaps.erase(g_snaps.begin());
+        }
         if (g_snap.empty() || SnapX(snap) > SnapX(g_snap)) {
           REXLOG_INFO("[observer] stream checkpoint for record {} ({} bytes)", SnapX(snap), snap.size());
           g_snap = std::move(snap);
         }
-      } else if (buf[0] <= 4) {
+      } else if (buf[0] == 5 && len > 2) {
+        g_owners.emplace_back(buf[1], std::string(buf.begin() + 2, buf.end()));
+      } else if (buf[0] == 6 && len > 2 && len >= 2u + buf[1]) {
+        nhl::midjoin::KeepPro(std::string(buf.begin() + 2, buf.begin() + 2 + buf[1]), {buf.begin() + 2 + buf[1], buf.end()});
+      } else if (buf[0] <= 6) {
         REXLOG_WARN("[observer] malformed frame type {} ({} bytes)", buf[0], len);
       }
     }
@@ -278,8 +304,39 @@ void CheckTail(uint8_t* base, uint8_t slot, uint32_t size) {
   }
 }
 
+// The longest slot queue before the current frame's inputs went in (ApplyFrame).
+size_t g_blanks = 0;
+// Live join: the pre-game record the sim is parked on (JoinAct::kPushAgain), and the game indices
+// whose human left in the records dropped on the way to the starting checkpoint (PushEarlyDrops).
+Record g_parked{};
+uint32_t g_early_drops = 0;
+uint32_t g_gone = 0;  // of those, all so far: the merge no longer waits for them
+int g_admit_logs = 0;  // midjoin: the first merges with a joined slot
+
 void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
-  const int32_t g = in.slot < 12 ? g_map[in.slot] : -1;
+  int32_t g = in.slot < 12 ? g_map[in.slot] : -1;
+  // A player who joined the match in progress (midjoin.cpp): live from this tick, behind one
+  // blank record for each earlier tick the other queues still hold.
+  if (g < 0 && in.slot < 12 && !in.drop) {
+    g = nhl::midjoin::FeedAdmit(ctx, base, in.slot, g_left[in.slot]);
+    if (g >= 0 && g < 12) {
+      g_map[in.slot] = g;
+      g_left[in.slot] = -1;
+      g_gone &= ~(1u << g);
+      g_queue[g].clear();
+      std::memset(REX_RAW_ADDR(g_mem + kPrev + 0x100 * uint32_t(g)), 0, 0x100);
+      Queued blank{{}, 0};
+      blank.r[0] = 0xFC;
+      blank.r[3] = 2;
+      blank.r[4] = uint8_t(g);
+      // Each with its round's tick: a round's is read from its lowest slot, which a leaver's can be. At 0
+      // the copy took itself for a whole match behind and ran at x8 (run ch3 2026-12-21).
+      for (size_t i = 0; i < g_blanks; ++i) {
+        blank.n = n - uint32_t(g_blanks - i);
+        g_queue[g].push_back(blank);
+      }
+    }
+  }
   if (g < 0 || g >= 12) {
     static bool logged = false;
     if (!logged) REXLOG_WARN("[observer] relay slot {} has no game index: its input is ignored", in.slot);
@@ -293,6 +350,8 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
     r[0xA] = uint8_t((1u << g) >> 8);
     r[0xB] = uint8_t(1u << g);
     REXLOG_INFO("[observer] relay slot {} (game index {}) dropped at tick {}", in.slot, g, n);
+    g_map[in.slot] = -1;
+    g_left[in.slot] = g;
   } else {
     if (in.bytes.size() > kMaxWire) {
       REXLOG_WARN("[observer] {}-byte input from slot {} skipped", in.bytes.size(), in.slot);
@@ -314,25 +373,51 @@ void Queue(PPCContext& ctx, uint8_t* base, const Contribution& in, uint32_t n) {
     c.r5.u64 = g_mem + kOut;
     sub_83145230(c, base);
     std::memcpy(r.data(), REX_RAW_ADDR(g_mem + kOut), kRecord);
+    // midjoin (rig): what a joined slot sends, every 60 relay ticks: its position mask and pads.
+    if (nhl::midjoin::Playing() && n % 60 == 0) {
+      std::string pads;
+      for (size_t i = 0x6C; i < 0x6C + 0x30; ++i) pads += fmt::format("{:02x}", r[i]);
+      REXLOG_INFO("[midjoin] slot {} tick {}: mask {:02x}{:02x} flags {:02x}{:02x}{:02x}{:02x} pads {}", g, n, r[6], r[7], r[0xC + 8 * g],
+                  r[0xD + 8 * g], r[0xE + 8 * g], r[0xF + 8 * g], pads);
+    }
   }
   g_queue[g].push_back(q);
 }
 
-// Takes one frame from the stream; false when none is waiting.
-bool ApplyFrame(PPCContext& ctx, uint8_t* base) {
+// Takes one frame from the stream; false when none may be taken now.
+bool ApplyFrame(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   TickFrame f;
   {
     std::lock_guard lock(g_mutex);
     if (g_frames.empty()) return false;
+    // A leaver's slot with its next player: only once the sim has made the leaving, whose record it may
+    // still have ahead of it (up to kMaxAhead of them while it catches up). It would close the slot again.
+    for (const nhl::observer::TickEntry& e : g_frames.front().entries)
+      if (e.slot < 12 && g_map[e.slot] < 0 && g_left[e.slot] >= 0 &&
+          int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * uint32_t(g_left[e.slot]))) != -1 &&
+          !nhl::midjoin::FeedSkips(uint32_t(g_left[e.slot])))
+        return false;
     f = std::move(g_frames.front());
     g_frames.pop_front();
   }
   ++g_frames_done;
   // G2: Versus/HUT take the 2-player comm's rules (observer_versus.cpp).
   const bool pair = nhl::observer::PairComm(base);
+  g_blanks = 0;
+  for (const auto& q : g_queue) g_blanks = std::max(g_blanks, q.size());
+  for (const auto& [slot, join] : f.owners) nhl::midjoin::NoteOwner(slot, join);
+  for (const nhl::observer::TickEntry& e : f.entries)
+    if (e.slot < 12 && g_map[e.slot] < 0) {
+      nhl::midjoin::JoinerStart(ctx, base, g_left[e.slot]);  // the joiner's copy: the relay lists its slot
+      break;
+    }
   for (const Contribution& c : pair ? nhl::observer::ApplyPair(f) : g_rules.Apply(f)) Queue(ctx, base, c, f.n);
   return true;
 }
+
+}  // namespace
+uint32_t nhl::observer::LiveTick() { return g_live.load(std::memory_order_relaxed); }
+namespace {
 
 uint32_t QueuedRecords(uint8_t* base, uint32_t ocuq) { return REX_LOAD_U32(ocuq + kOcuqFrames) / 2; }
 
@@ -356,9 +441,15 @@ void ReleaseLobby(uint32_t sim, bool all) {
   }
 }
 
+// NHL_TEST_SLOW_PC=<seconds> (rigs): this copy never catches up, and gives up after that long.
+int SlowTest() {
+  static const int n = [] { const char* v = std::getenv("NHL_TEST_SLOW_PC"); return v ? std::atoi(v) : 0; }();
+  return n;
+}
+
 void SetFast(bool fast) {
   if (g_fast.exchange(fast) == fast) return;
-  rex::chrono::Clock::set_guest_time_scalar(fast ? kFastScale : 1.0);
+  rex::chrono::Clock::set_guest_time_scalar(fast && !SlowTest() ? kFastScale : 1.0);
   REXLOG_INFO("[observer] guest clock x{} (relay tick {}, live {})", fast ? kFastScale : 1.0, g_pushed_n,
               g_live.load(std::memory_order_relaxed));
 }
@@ -386,6 +477,28 @@ void PushLeave(PPCContext& ctx, uint8_t* base, uint32_t ocuq, const std::vector<
   REXLOG_INFO("[observer] leaving: every player dropped locally (mask {:#x})", mask);
 }
 
+// A human who left before this copy's starting checkpoint: their drop is among the records it
+// drops, but its sim must still make it (the queue marked gone, the lineup entry the CPU's), or the
+// merge waits for that slot for good. Pushed on the record the sim is parked on, now. False while the
+// OCUQ is full.
+bool PushEarlyDrops(PPCContext& ctx, uint8_t* base, uint32_t ocuq) {
+  const uint32_t r = g_mem + kMerge;
+  std::memcpy(REX_RAW_ADDR(r), g_parked.data(), kRecord);
+  REX_STORE_U8(r, 0xFC);
+  REX_STORE_U8(r + 3, 2);
+  for (uint32_t i = 0; i < 12; ++i)
+    if (g_early_drops & (1u << i)) std::memset(REX_RAW_ADDR(r + 0xC + 8 * i), 0, 8);
+  REX_STORE_U16(r + 0xA, uint16_t(g_early_drops));
+  PPCContext c = GuestCall(ctx, base);
+  c.r3.u64 = ocuq;
+  c.r4.u64 = r;
+  sub_8313DA90(c, base);
+  if (!(c.r3.u32 & 0xFF)) return false;
+  REXLOG_INFO("[observer] left before this copy's checkpoint: mask {:#x} dropped now", g_early_drops);
+  g_early_drops = 0;
+  return true;
+}
+
 }  // namespace
 
 namespace nhl::observer {
@@ -405,22 +518,65 @@ void StartStream(const std::string& token, const std::string& relay, bool wait) 
     g_frames.clear();
     g_lobby.clear();
     g_snap.clear();
+    g_snaps.clear();
     g_live.store(0);
   }
   g_started = g_over = g_leave_sent = false;  // HYPOTHESIS: called on the thread that runs the feeder (the net pump's)
   std::thread(StreamThread, g_gen.load(), relay, token, wait).detach();
 }
 
-void SetSlotMap(const std::array<int32_t, 12>& map) { g_map = map; }
+void SetSlotMap(const std::array<int32_t, 12>& map) {
+  g_map = map;
+  g_left.fill(-1);
+}
 
 std::vector<uint8_t> NewestSnap() {
   std::lock_guard lock(g_mutex);
   return g_snap;
 }
 
+std::vector<uint8_t> SnapFor(uint32_t x, uint32_t& newest) {
+  std::lock_guard lock(g_mutex);
+  newest = g_snap.empty() ? 0 : SnapX(g_snap);
+  const auto it = g_snaps.find(x);
+  return it == g_snaps.end() ? std::vector<uint8_t>{} : it->second;
+}
+
 void NormalSpeed() { SetFast(false); }
 
 bool CatchingUp() { return g_fast.load(std::memory_order_relaxed); }
+
+bool SendJoinReady() {
+  std::lock_guard lock(g_socket_mutex);
+  if (g_socket == INVALID_SOCKET) return false;
+  const char j = 'J';
+  return send(g_socket, &j, 1, 0) == 1;
+}
+
+bool SendOwnPro(const std::vector<uint8_t>& player) {
+  // 'P', u16 length, the player.
+  std::string message = "P";
+  message += char(uint8_t(player.size()));
+  message += char(uint8_t(player.size() >> 8));
+  message.append(player.begin(), player.end());
+  std::lock_guard lock(g_socket_mutex);
+  if (g_socket == INVALID_SOCKET) return false;
+  return send(g_socket, message.data(), int(message.size()), 0) == int(message.size());
+}
+
+bool SendSeatRequest(const std::string& seat) {
+  // 'S', u8 n, n bytes: ask for an open position ("H:RW"); n = 0 withdraws the request (the
+  // relay passes it to Blaze, online/zamboni/ZamboniDedicated/ObserverStream.cs).
+  if (seat.size() > 16) return false;
+  std::string message = "S";
+  message += char(seat.size());
+  message += seat;
+  std::lock_guard lock(g_socket_mutex);
+  if (g_socket == INVALID_SOCKET) return false;
+  if (send(g_socket, message.data(), int(message.size()), 0) != int(message.size())) return false;
+  nhl::midjoin::SeatAsked();
+  return true;
+}
 
 void ResetFeed() {
   g_rules.Reset();
@@ -428,7 +584,9 @@ void ResetFeed() {
   for (auto& q : g_queue) q.clear();
   g_records = g_frames_done = 0;
   g_pushed_n = 0;
+  NoteBehind(0);
   g_stuck_logged = g_over = false;
+  g_early_drops = g_gone = 0;
   g_started = true;
   JoinReset();
   {
@@ -449,10 +607,10 @@ void ResetFeed() {
 void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   if (!g_mem) return;
   const uint32_t ocuq = REX_LOAD_U32(kOcuq);
-  const uint32_t count = std::min<uint32_t>(REX_LOAD_U32(qm + kQmCount), 12);
+  const uint32_t count = std::min<uint32_t>(REX_LOAD_U32(qm + kQmCount), 12), epoch = nhl::midjoin::FeedEpoch();
   std::vector<uint32_t> slots;
   for (uint32_t i = 0; i < count; ++i)
-    if (int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * i)) != -1) slots.push_back(i);
+    if (!(g_gone & (1u << i)) && !nhl::midjoin::FeedSkips(i) && int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * i)) != -1) slots.push_back(i);
   if (slots.empty() || !ocuq) return;
   if (LeaveRequested()) return PushLeave(ctx, base, ocuq, slots);
   auto shortest = [&] {
@@ -462,8 +620,12 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   };
 
   for (;;) {
-    while (shortest() < kDepth && ApplyFrame(ctx, base)) {
+    if (g_early_drops && !PushEarlyDrops(ctx, base, ocuq)) break;
+    while (shortest() < kDepth && ApplyFrame(ctx, base, qm)) {
     }
+    // A slot joined in those frames (midjoin.cpp FeedAdmit): its queue was padded to the others'
+    // depth, so nothing may be merged without it. The next pass takes it in.
+    if (nhl::midjoin::FeedEpoch() != epoch) break;
     if (shortest() == 0 || QueuedRecords(base, ocuq) >= kMaxAhead) break;
 
     const uint32_t merged = g_mem + kMerge, a = g_mem + kFoldA, b = g_mem + kOut;
@@ -491,7 +653,16 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
     const JoinAct act = JoinGate(base, g_queue[slots[0]].front().n, merged, QueuedRecords(base, ocuq));
     if (act == JoinAct::kHold) break;
     if (act == JoinAct::kDrop) {
-      for (uint32_t i : slots) g_queue[i].pop_front();
+      for (uint32_t i : slots) {
+        if (REX_LOAD_U16(merged + 0xA) & (1u << i)) {
+          g_early_drops |= 1u << i;
+          nhl::midjoin::FeedForget(int32_t(i));  // came and left before the checkpoint: never seated here
+        }
+        g_queue[i].pop_front();
+      }
+      g_gone |= g_early_drops;
+      std::erase_if(slots, [](uint32_t i) { return (g_gone >> i) & 1; });
+      if (slots.empty()) break;
       continue;
     }
     PPCContext c = GuestCall(ctx, base);
@@ -500,7 +671,18 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
     sub_8313DA90(c, base);
     if (!(c.r3.u32 & 0xFF)) break;  // full: the same heads go next time
     g_pushed_n = g_queue[slots[0]].front().n;
-    if (act == JoinAct::kPushAgain) continue;
+    if (slots.size() > 2 && g_admit_logs < 40) {
+      ++g_admit_logs;
+      REXLOG_INFO("[midjoin] feeder record {}: relay ticks{}", nhl::probe::StreamIndex(), [&] {
+        std::string s;
+        for (uint32_t i : slots) s += fmt::format(" {}:{}", i, g_queue[i].front().n);
+        return s;
+      }());
+    }
+    if (act == JoinAct::kPushAgain) {
+      std::memcpy(g_parked.data(), REX_RAW_ADDR(merged), kRecord);
+      continue;
+    }
     for (uint32_t i : slots) g_queue[i].pop_front();
     if (++g_records % kLogEvery == 0) {
       std::lock_guard lock(g_mutex);
@@ -514,7 +696,29 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   const uint32_t sim = g_pushed_n > queued ? g_pushed_n - queued : 0;
   if (g_pushed_n) ReleaseLobby(sim, false);
   NoteBehind(g_live.load(std::memory_order_relaxed) > sim ? g_live.load(std::memory_order_relaxed) - sim : 0);
-  SetFast(!g_over && FastForward(g_fast.load(), g_live.load(std::memory_order_relaxed), sim));
+  const uint32_t live = g_live.load(std::memory_order_relaxed) + (SlowTest() ? 300 : 0);
+  SetFast(!g_over && FastForward(g_fast.load(), live, sim));
+  // Live: the sim within a second of the newest tick the relay may send, at x1.
+  // A slow PC can hold one to two seconds behind and get no closer: live too, once it has for ten seconds. It
+  // waited for good before ("Almost there...", run cx3 2026-12-22).
+  using Clock = std::chrono::steady_clock;
+  static Clock::time_point near_since{}, fast_since{};
+  const auto now = Clock::now();
+  const bool going = g_pushed_n > 0 && !g_over;
+  if (!going || live > sim + kFastFrom) near_since = {};
+  else if (near_since == Clock::time_point{}) near_since = now;
+  const bool holds = near_since != Clock::time_point{} && now - near_since > std::chrono::seconds(10);
+  nhl::midjoin::OnFeed(ctx, base, going && ((!g_fast.load() && live <= sim + 30) || holds));
+  // And one that falls further behind says so and leaves, instead of a card that never goes.
+  if (!going || !g_fast.load() || holds) fast_since = {};
+  else if (fast_since == Clock::time_point{}) fast_since = now;
+  if (fast_since != Clock::time_point{} && now - fast_since > std::chrono::seconds(SlowTest() ? SlowTest() : 240)) {
+    fast_since = {};
+    if (nhl::midjoin::Playing() || (FromWebsiteWatch() && !nhl::midjoin::WantsSeat())) return;
+    REXLOG_WARN("[observer] still {} records behind after four minutes: leaving", live > sim ? live - sim : 0);
+    nhl::chat::PostMatchNotice("This PC could not catch up", "You left the match. Close other programs and try again");
+    RequestLeave();
+  }
 }
 
 void FeedIdle(PPCContext& ctx, uint8_t* base) {
@@ -551,12 +755,20 @@ void NoteOwnSync(uint8_t* base, uint32_t record) {
   std::lock_guard lock(g_sync_mutex);
   const auto found = g_sync.Own(LoadSync(base, record));
   LogMismatches(found, g_sync.Compared());
+  // Records come every 10 ticks counted from the last restore: a copy a tick off makes them at other
+  // game times, and none is ever compared (run t1 2026-12-20 passed as in step that way).
+  static uint32_t own = 0;
+  static uint64_t compared = 0;
+  if (g_sync.Compared() != compared) own = 0, compared = g_sync.Compared();
+  if (++own == 60)
+    REXLOG_WARN("[observer] sync mismatch: 60 records in a row at game times no player has one for ({} compared before)",
+                compared);
 }
 
 }  // namespace nhl::observer
 
-// PlaybackUpdate (render task, once per render frame in a match): while the sim catches up,
-// the render thread draws a frame every 50 ms at most, leaving the CPU to the sim.
+// PlaybackUpdate (render task, once per render frame in a match): while the sim catches up, the
+// render thread gives the sim a little of the CPU each frame.
 extern "C" REX_FUNC(sub_83367988) {
   if (g_fast.load(std::memory_order_relaxed)) std::this_thread::sleep_for(kThrottle);
   __imp__sub_83367988(ctx, base);

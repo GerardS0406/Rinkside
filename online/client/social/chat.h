@@ -104,4 +104,14 @@ bool CanSend();
 // every minute on a thread of its own, started by the first call.
 std::string UpdateNotice(std::string* title = nullptr);
 
+// Match news for the top-right corner, below the update notice: "<gamertag> joined the match"
+// when a player takes a position in the match in progress (online/client/spectating/midjoin.cpp). Any thread.
+// Each shows for a few seconds and fades; several stack, newest last.
+struct MatchNotice {
+  uint32_t id = 0;  // increases with each notice
+  std::string title, body;
+};
+void PostMatchNotice(std::string title, std::string body);
+std::vector<MatchNotice> MatchNotices();  // the latest few (render thread drops what it showed)
+
 }  // namespace nhl::chat

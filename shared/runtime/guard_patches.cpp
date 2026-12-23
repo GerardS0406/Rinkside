@@ -97,7 +97,13 @@ GUARD_PATCH(82A8F938)
 GUARD_PATCH(82E98720)
 GUARD_PATCH(82BD23F0)
 GUARD_PATCH(82A2F470)
-GUARD_PATCH(827136F8)
+// sub_827136F8 is owned by heap_overflow.cpp; its body runs here.
+REX_EXTERN(__imp__sub_827136F8);
+REX_EXTERN(guarded_sub_827136F8);
+void AllocationWalkBody(PPCContext& ctx, uint8_t* base) {
+  if (GuardPatchesOn()) return guarded_sub_827136F8(ctx, base);
+  __imp__sub_827136F8(ctx, base);
+}
 // sub_834665C0 is owned by shared/gameplay/camera_director_lock.cpp; its body runs through ObserverCameraRefresh
 // (online/client/spectating/observer_camera.cpp), which calls CameraRefreshBody below.
 REX_EXTERN(__imp__sub_834665C0);

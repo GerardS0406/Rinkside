@@ -61,7 +61,7 @@
 #   -PostGame <n>      with -ToEnd: after the end, n rounds of (window capture p<N>_win_post_<i>, pad shot p<N>_post_<i>, A) 4 s apart on
 #                      both copies (the post-game screens, e.g. a level up)
 #   -Direct            (implies -Versus, -Tunnel) the matched pair plays peer hosted over the direct path
-#                      (online/client/network/direct_path.h): Blaze's PeerMarginMs -1000 (RINKSIDE_PEER_MARGIN_MS)
+#                      (online/client/network/direct_path.h): Blaze's PeerFarMs 0 (RINKSIDE_PEER_FAR_MS)
 #                      makes it pick peer hosted whenever the direct probe answers, and NHL_DIRECT=force
 #                      sends direct on this PC (where the tunnel is as fast). Checks Blaze chose peer
 #                      hosted and both copies sent game traffic direct. Use with -ToEnd -PeriodMinutes 1.
@@ -85,12 +85,81 @@
 #   -Database <conn>   PostgreSQL for Blaze (online_test.ps1 -Database): EASHL stats and levels
 #   -ClassicMenu       the game files have the menus from before the revamp (#95): the lobby
 #                      is Community > Lobby
+#   -FullScreenMenu    the copies use the full-screen RinkSide menu (opt-in for players; -SessionGrid,
+#                      -PointerMenu and -CustomLobby test it and turn it on). Without it they use the
+#                      menu every player has by default: Player2 joins from the room's member row.
+#   -JoinerStick       with -WatchAt and a mid-match join (documentation/online/mid-match-join.md): once the relay
+#                      makes Player3 a player, Player3's pad skates the left stick around (~40 s)
+#   -JoinerMenu        with -WatchAt: Player3 joins from its spectator controls (BACK, RIGHT to Home RW, A;
+#                      screenshots p3_jm_*) 10 s after its copy plays live, and once it plays, opens
+#                      the player pause menu and walks its items (screenshots p3_pm_*)
+#   -RoomReentry       Player3 leaves the Team Play Lobby room and enters it again, by the main menu,
+#                      straight from the room list and with A pressed twice, with Player1 and
+#                      Player2 staying in it; the run fails if it does not get in or a popup comes up.
+#   -RoomWays "<w>,.." with -RoomReentry: the ways in, in order: first [<ms>] (from the main menu, the
+#                      first entry), menu, list, double <ms>, menu double <ms> (A twice, <ms> apart)
+#   -RoomFormed        with -RoomReentry: Player3 first enters once Player1 and Player2 share a
+#                      session, as in the 2026-12-20 "room is no longer available" report
+#   -RoomCount         Player3 waits in the Team Play Lobby room while Player1 creates its lobby and
+#                      Player2 joins it: Player3 must see one row, Player1's, labelled 1/12 then 2/12
+#                      (Blaze's "band" lines). Window shots p3_win_count_one / p3_win_count_two.
+#   -JoinFromLobby     with -WatchAt: instead of the website's Watch, Player3 goes to EASHL > Lobby >
+#                      Team Play Lobby that many seconds into play, A on Player1 (listed in their match),
+#                      Join Game Session, OK; its position chooser opens by itself and it takes Home RW
+#                      (-ChooseSeat). Screenshots p3_lb_*. Blaze needs joins on (-Env
+#                      RINKSIDE_TEST_SEAT=Nobody:H:RW, a seat nobody claims).
+#   -ChooseSeat <seat> with -JoinFromLobby or -JoinerMenu: the position Player3 steers its chooser to
+#                      (default H:RW): LEFT / RIGHT for the away / home team, DOWN through that team's
+#                      open positions, by the copy's "[seat] choosing" lines (PickSeat), then A
+#   -JoinSeat <seat>   with -WatchAt: Player3 presses Join as the launcher's or the F1 menu's Lobbies list
+#                      does (POST /api/join {gameId, seat}) instead of Watch: "H:RW", or "any" (the
+#                      chooser opens in the match). Blaze needs joins on (-Env RINKSIDE_TEST_SEAT=Nobody:H:RW).
+#                      -JoinPassword sends a lobby password; -JoinRefused <text> expects the server to
+#                      refuse with that text (and Player3 never to play).
+#   -RejoinAfterQuit   with -JoinSeat <seat> and -JoinerQuitAfter: a fourth copy (Player4) presses Join
+#                      for the quitter's seat once the lobby list shows it open again (checked).
+#   -ColdJoin          with -JoinSeat: Player3's game is closed when Join is pressed for it (as
+#                      the launcher's Join with no game running), then started; it must take the
+#                      join once signed in.
+#   -SecondJoinDelay <s> with -SecondJoinLate: that many seconds after Player3 plays (default 0)
+#   -Player2QuitAt <s> with a mid-match join: Player2's game is killed that many seconds into play
+#   -LateFirstInput    one player's packets reach the relay 100 ms late, so the two players' first
+#                      inputs land in different ticks (a joiner's copy must still pair them as the
+#                      players' do: documentation/online/mid-match-join.md, "The start gate")
+#   -SecondJoinLate    with -SecondJoiner: Player4 presses Join only once Player3 plays (its copy
+#                      then starts from a checkpoint with Player3 in the match).
+#   -SecondJoiner <seat> with -JoinSeat: a fourth copy (Player4) presses Join for <seat> at the same
+#                      moment as Player3 ("any" for the chooser). The same seat as -JoinSeat: exactly
+#                      one gets it, the other's chooser opens by itself and the rig takes its first
+#                      open position (A); either way both must end up playing, in different slots.
+#   -JoinerStrategy    with a mid-match join: 15 s after Player3 plays, Player3 and Player1 press the
+#                      d-pad's strategy and line calls (UP, RIGHT, LEFT, DOWN, each twice) mid-play
+#   -JoinerQuitAfter <s> with a mid-match join: this many seconds after Player3 plays, its game is
+#                      killed (a joiner who quits or crashes mid-match: the relay drops the slot, Blaze
+#                      counts a loss and the position opens again)
+#   -Churn "<steps>"   players join, leave and come back in one match, step by step (rig\churn.ps1), with
+#                      a whistle every 12 s or so (NHL_TEST_WHISTLE): a join takes seconds, not a minute.
+#                      Example: -Copies 4 -Churn "join 3 H:LW, 4 A:RD; leave 1; join 1 A:C; kill 3; boot 3"
+#   -MidJoinsOff       the host turns Allow Mid-Game Joining off on the create screen (with -Churn "refused 3 H:LW mid-game")
+#   -Copies <n>        with -Churn: game copies (default 4; Player1 and Player2 start the match)
+#   -SameSide          Player2 picks Player1's side (home) instead of the other
+#   -Picks "<p1>,<p2>" the positions the two pick on side select (C, RW, LW, RD, LD, G; default C,C).
+#                      Players pick any position and any team: a rig of two centres on the first two
+#                      teams never saw a mid-match join mix up positions, builds, teams and name tags.
+#   -ChangeTeams <n>   Player1 changes to the team n down the list from the default, Player2 n + 1 down;
+#                      both take their team's next jersey
+#   -ThreeOnThree      Player1's session is EASHL 3 on 3 (NHL_TEST_SKATERS=3: Skaters 3, 8 players)
 #   -InviteKeyCheck    (Team Play, implies -Tunnel) Player1 presses the left stick in the main
 #                      menu, the room, side select and the loading screen: RinkSide's invite
 #                      list must open at side select only ("[online] invite friends" in its
 #                      log; B closes it). One verdict per screen, shots p_inv_*.png.
 #   -PointerMenu       Two copies use pointer, keyboard and pad through team and jersey selection.
-#   -CustomLobby       Two copies create and join a password-protected lobby.
+#   -CustomLobby       Two copies create and join a password-protected lobby. With -WatchAt they go on
+#                      to a match in it (joins need the password "bbb": pass -JoinPassword bbb; a
+#                      wrong password and none are refused, checked).
+#   -FriendsOnly       with -JoinSeat: the match counts as an invite-only session once it starts
+#                      (Blaze RINKSIDE_TEST_FRIENDS_ONLY=1); Player3 is Player1's friend, and a
+#                      stranger's Join is refused (checked).
 #   -SessionGrid       Three copies. Player2 browses a 5v5 and a 3v3 and joins the latter.
 #   -FormatSwitch      Two copies exercise settings, host setup, reselecting sides and expanding.
 #   -JoinerInvite      (Team Play, implies -Tunnel) a third copy (Player3, Player2's friend) waits in
@@ -124,15 +193,44 @@ param(
     [int]$PeriodMinutes = 0,
     [switch]$Tunnel,
     [switch]$ClassicMenu,
+    [switch]$FullScreenMenu,
+    [switch]$JoinerStick,
+    [switch]$JoinerMenu,
+    [switch]$JoinFromLobby,
+    [switch]$RoomCount,
+    [switch]$RoomReentry,
+    [string]$RoomWays = "",
+    [switch]$RoomFormed,
+    [string]$ChooseSeat = "H:RW",
+    [string]$JoinSeat = "",
+    [string]$JoinPassword = "",
+    [string]$JoinRefused = "",
+    [string]$SecondJoiner = "",
+    [switch]$RejoinAfterQuit,
+    [switch]$SecondJoinLate,
+    [switch]$LateFirstInput,
+    [int]$SecondJoinDelay = 0,
+    [int]$Player2QuitAt = -1,
+    [switch]$ColdJoin,
+    [switch]$ThreeOnThree,
+    [switch]$JoinerStrategy,
+    [int]$JoinerQuitAfter = -1,
+    [switch]$SameSide,
+    [string]$Picks = "C,C",
+    [int]$ChangeTeams = 0,
     [switch]$Slots,
     [int]$SwitchAt = -1,
     [switch]$ToEnd,
     [switch]$Leave,
+    [string]$Churn = "",
+    [ValidateRange(3, 12)][int]$Copies = 4,
+    [switch]$MidJoinsOff,
     [int]$PostGame = 0,
     [switch]$BlazeApi,
     [string]$Database = "",
     [switch]$PointerMenu,
     [switch]$CustomLobby,
+    [switch]$FriendsOnly,
     [switch]$SessionGrid,
     [switch]$FormatSwitch,
     [switch]$InviteKeyCheck,
@@ -146,6 +244,7 @@ param(
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = "Stop"
+if ($RoomReentry) { $RoomCount = $true }
 if ($InviteKeyCheck -or $JoinerInvite) { $Tunnel = $true }   # the invite list is a tunnel (online) feature
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
 if ($SwitchAt -ge 0) { $Slots = $true }
@@ -155,18 +254,25 @@ if ($ChatCheck) {
     # (run chat-check-1209-vs2: Player2 kicked after 31 s): the chat checks need the real end.
     $env:NHL_DEDICATED_LAGKICK = "0"
 }
+if ($LateFirstInput) {
+    $env:NHL_DEDICATED_LAG = "127.0.0.3,delay=100,dir=up"
+    $env:NHL_DEDICATED_TICKLOG = Join-Path (New-Item -ItemType Directory -Force $Out).FullName "ticklog"
+    Remove-Item (Join-Path $env:NHL_DEDICATED_TICKLOG "tick-*.jsonl") -ErrorAction SilentlyContinue
+} else { Remove-Item Env:NHL_DEDICATED_LAG, Env:NHL_DEDICATED_TICKLOG -ErrorAction SilentlyContinue }
 # The switch without -ToEnd: -Seconds is the play after the switch.
 if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
 if ($DirectCut -ge 0) { $Direct = $true }
-if ($Direct) { $Versus = $true; $Tunnel = $true; $env:RINKSIDE_PEER_MARGIN_MS = "-1000" } else { Remove-Item Env:RINKSIDE_PEER_MARGIN_MS -ErrorAction SilentlyContinue }
+if ($Direct) { $Versus = $true; $Tunnel = $true; $env:RINKSIDE_PEER_FAR_MS = "0" } else { Remove-Item Env:RINKSIDE_PEER_FAR_MS -ErrorAction SilentlyContinue }
 if ($PeerTunnel) { $Versus = $true; $Tunnel = $true; $env:RINKSIDE_VERSUS_PEER = "1" } else { Remove-Item Env:RINKSIDE_VERSUS_PEER -ErrorAction SilentlyContinue }
 if ($Shootout) { $Versus = $true }   # the Versus flow, Online Shootout instead of Online Versus Play
 $gated = -not ($Versus -or $ClassicMenu)
 # Versus walks the same gated menus to its room: fixed presses lost one on the main menu and
 # landed on Online Versus's quick match (run custom-debug-2026-11-27\relay-versus).
 $gatedMenu = -not $ClassicMenu
+$fullMenu = $gatedMenu -and ($FullScreenMenu -or $SessionGrid -or $PointerMenu -or $CustomLobby)
+if ($Churn) { $WatchAt = 0 }
 $watch = $WatchAt -ge 0
-$copies = if ($watch -or $JoinerInvite -or $SessionGrid) { 1, 2, 3 } else { 1, 2 }
+$copyList = if ($Churn) { 1..$Copies } elseif ($watch -and ($SecondJoiner -or $RejoinAfterQuit)) { 1, 2, 3, 4 } elseif ($watch -or $JoinerInvite -or $SessionGrid -or $RoomCount) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
 # -ObserverJoinAt, then catches up: 60 s of play would end before it is live.
 if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 180 }
@@ -178,6 +284,7 @@ $shots = Join-Path $Out "shots"
 New-Item -ItemType Directory -Force $shots | Out-Null
 $shots = (Resolve-Path $shots).Path   # .NET (window captures) resolves against its own current folder
 . (Join-Path $PSScriptRoot "logscan.ps1")
+. (Join-Path $PSScriptRoot "rig\churn.ps1")
 
 $summary = Join-Path $Out "summary.txt"
 function Say([string]$s) {
@@ -206,11 +313,51 @@ function Send([int]$n, [string[]]$lines) {
     $pad = Join-Path $ol "p$n\pad.txt"
     for ($try = 1; ; $try++) {   # the game empties the file while it runs, so it can be locked briefly
         # (an IOException, or "Stream was not readable" when the game holds it mid-rewrite)
-        try { Add-Content -Path $pad -Value ($lines -join "`r`n"); return }
+        # Append-only (Add-Content also reads the file for its encoding, which the game's hold refused
+        # for over 6 s in run r63).
+        try {
+            $bytes = [Text.Encoding]::ASCII.GetBytes(($lines -join "`r`n") + "`r`n")
+            $fs = [IO.File]::Open($pad, "Append", "Write", "ReadWrite, Delete")
+            try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+            return
+        }
         catch { if ($try -ge 60) { throw }; Start-Sleep -Milliseconds 100 }   # up to 6 s (run direct-2: 2 s was not enough)
     }
 }
 function Both([string[]]$lines) { Send 1 $lines; Send 2 $lines }
+# Play moves go to a copy one step at a time (Feed), not as one 8 s chunk: the pad takes its whole
+# file at once, so a chunk queued as an intermission opened kept skating its stick and pressing A
+# in the pause menu, down to Quit and Yes (run r09: the match ended after the first period). While
+# a copy's online overlay is up (intermission or shared pause, which end by themselves) its queue
+# waits.
+$script:feedQ = @{}; $script:feedAt = @{}; $script:ovlFrom = @{}; $script:ovlUp = @{}; $script:feedHeld = @{}
+function OverlayUp([int]$n) {
+    $size = LogSize $n
+    if (-not $ovlFrom.ContainsKey($n) -or $size -lt $ovlFrom[$n]) { $script:ovlFrom[$n] = 0 }   # new or rotated log
+    $text = LogFrom $n $ovlFrom[$n]
+    $script:ovlFrom[$n] = $size
+    $m = [regex]::Matches($text, "Handle_OnlineOverlay :: sAction = (SHOW|HIDE)")
+    if ($m.Count) { $script:ovlUp[$n] = $m[$m.Count - 1].Groups[1].Value -eq "SHOW" }
+    $ovlUp[$n] -eq $true
+}
+function StepMs([string]$step) {
+    $w = $step -split " "
+    if ($w[0] -eq "wait") { return [int]$w[1] }
+    if ($w[0] -match "^[LR][XY]$") { return [int]$w[2] }
+    if ($w[0] -eq "shot") { return 0 }
+    200
+}
+function Feed([int]$n) {
+    if (OverlayUp $n) {
+        if (-not $feedHeld[$n]) { Say "Player$n is in an intermission or shared pause: its moves wait" }
+        $script:feedHeld[$n] = $true; return
+    }
+    $script:feedHeld[$n] = $false
+    if (-not $feedQ[$n].Count -or $clock.Elapsed.TotalMilliseconds -lt $feedAt[$n]) { return }
+    $step = $feedQ[$n][0]; $script:feedQ[$n] = @($feedQ[$n] | Select-Object -Skip 1)
+    if ($step -notlike "wait *") { Send $n @($step) }
+    $script:feedAt[$n] = $clock.Elapsed.TotalMilliseconds + (StepMs $step)
+}
 function Shot([string]$name) { Both @("shot $name") }
 # Draw calls per frame from [nhl-vk-fps]: title ~63, menus ~90-180, on the ice 1000+.
 function Draws([int]$n) {
@@ -277,13 +424,107 @@ function ObserverShot {
     Send 3 @("shot p3_obs_$([int]$clock.Elapsed.TotalSeconds)")
 }
 $obsStarted = $false
+$joinAnswer = ""
+$joinAnswer4 = ""
+$probeWrong = ""; $probeNone = ""
+$rejoinSent = $false; $rejoinPolled = -99; $reopenedAt = -1; $lateSent = $false
+$reoffered = @{ 3 = $false; 4 = $false }
+$stratSent = $false
+$joinNoticeShot = $false
+$duringNext = 0
+$joinStartAt = -1
+$playsAt = -1
+$firstPlaysAt = -1
+$player2Quit = $false
+$quitDone = $false
+$stickSent = $false
+$jmSent = $false
+$liveAt = -1
+$pmSent = $false
 # -WatchAt: once signed in (it may be late, after the first-run prompts), Player3 goes past the
 # welcome message and idles in the main menu, where the game takes an accepted invite.
 $p3MenuAt = -1
+$p4MenuAt = -1
 function P3ToMenu {
+    if (($SecondJoiner -or $RejoinAfterQuit) -and $p4MenuAt -lt 0 -and (Blaze "Player4: logged in")) {
+        Send 4 @("wait 8000", "shot p_04_main")
+        $script:p4MenuAt = $clock.Elapsed.TotalSeconds
+    }
     if (-not $watch -or $p3MenuAt -ge 0 -or -not (Blaze "Player3: logged in")) { return }
     Send 3 @("wait 8000", "shot p_03_main")
     $script:p3MenuAt = $clock.Elapsed.TotalSeconds
+}
+# POST /api/join as the launcher's or the F1 menu's Join does: "ok <status>" or "refused <body>".
+function JoinAs([string]$name, [string]$game, [string]$seat, [string]$password = $JoinPassword) {
+    $api = "http://127.0.0.1:8470/api"
+    try { Invoke-RestMethod "$api/register" -Method Post -ContentType "application/json" -TimeoutSec 10 -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json) | Out-Null } catch { }
+    $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
+        -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json)).token
+    $body = @{ gameId = $game; seat = $(if ($seat -eq "any") { "" } else { $seat }) }
+    if ($password) { $body.password = $password }
+    try {
+        $answer = Invoke-RestMethod "$api/join" -Method Post -ContentType "application/json" -TimeoutSec 15 `
+            -Headers @{ Authorization = "Bearer $token" } -Body ($body | ConvertTo-Json)
+        return "ok $($answer.status)"
+    } catch {
+        return "refused $($_.ErrorDetails.Message)"
+    }
+}
+# -SecondJoiner: the joiner whose position went to the other gets the chooser; it takes the first open one.
+# -JoinSeat any: the chooser opens for the one joiner too (run r22: nobody confirmed it).
+function Reoffer {
+    foreach ($n in 3, 4) {
+        if (($SecondJoiner -or $JoinSeat -eq "any") -and -not $reoffered[$n] -and (Has (Join-Path $ol "p$n/nhllegacy_p$n.log") "\[seat\] (the position asked for went to someone else|joined from the lobby list: choosing)")) {
+            $script:reoffered[$n] = $true
+            Send $n @("wait 1500", "shot p$($n)_reoffer", "A", "wait 1500", "shot p$($n)_reoffer_asked")
+            Say "Player$n lost its position to the other joiner: takes the chooser's first open one"
+        }
+    }
+}
+# -JoinerQuitAfter: Player3's game is killed that long after it plays.
+function JoinerQuit {
+    if ($JoinerQuitAfter -ge 0 -and $playsAt -lt 0 -and (Blaze "Observer \[?@Player3.* plays in slot")) { $script:playsAt = $clock.Elapsed.TotalSeconds }
+    if ($JoinerQuitAfter -ge 0 -and $playsAt -ge 0 -and -not $quitDone -and
+        $clock.Elapsed.TotalSeconds - $playsAt -ge $JoinerQuitAfter) {
+        Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" |
+            Where-Object { $_.CommandLine -like "*nhllegacy_p3.log*" } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        $script:quitDone = $true
+        Say "Player3's game killed mid-match ($JoinerQuitAfter s after it played)"
+    }
+    if ($SecondJoinLate -and $firstPlaysAt -lt 0 -and (Blaze "Observer \[?@Player3.* plays in slot")) { $script:firstPlaysAt = $clock.Elapsed.TotalSeconds }
+    if ($SecondJoinLate -and -not $lateSent -and $firstPlaysAt -ge 0 -and $clock.Elapsed.TotalSeconds - $firstPlaysAt -ge $SecondJoinDelay) {
+        $game = (LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "game (\d+): play started").Groups[1].Value
+        $script:joinAnswer4 = JoinAs "Player4" $game $SecondJoiner
+        $script:lateSent = $true
+        Say "Player3 plays: Player4 pressed Join ($SecondJoiner) on game $game ($joinAnswer4)"
+    }
+    # -RejoinAfterQuit: the lobby list shows the seat open again, then Player4 takes it.
+    if ($RejoinAfterQuit -and $quitDone -and -not $rejoinSent -and $clock.Elapsed.TotalSeconds - $rejoinPolled -ge 3) {
+        $script:rejoinPolled = $clock.Elapsed.TotalSeconds
+        $game = (LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "game (\d+): play started").Groups[1].Value
+        try { $list = Invoke-RestMethod "http://127.0.0.1:8470/api/lobbies" -TimeoutSec 5 } catch { return }
+        $g = @($list.games | Where-Object { "$($_.id)" -eq $game }) | Select-Object -First 1
+        if ($g -and @($g.join.open) -contains $JoinSeat) {
+            $script:reopenedAt = $clock.Elapsed.TotalSeconds
+            $script:joinAnswer4 = JoinAs "Player4" $game $JoinSeat
+            $script:rejoinSent = $true
+            Say "the lobby list shows $JoinSeat open again: Player4 pressed Join ($joinAnswer4)"
+        }
+    }
+}
+# -Player2QuitAt: one of the two who started the match is killed that long into play, so whoever
+# joins later starts from a checkpoint without them.
+function Player2Quit {
+    if ($Player2QuitAt -lt 0 -or $player2Quit -or $clock.Elapsed.TotalSeconds - $playStart -lt $Player2QuitAt) { return }
+    Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*nhllegacy_p2.log*" } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    $script:player2Quit = $true
+    Say "Player2's game killed mid-match"
+}
+# The joiners playing now (-ToEnd sends them the players' moves, intermission A presses included).
+function JoinersPlaying {
+    @(3, 4 | Where-Object { $copyList -contains $_ -and -not ($_ -eq 3 -and $quitDone) -and (Blaze "Observer \[?@Player$_.* plays in slot") })
 }
 # Then it presses Watch on the website (the match server's POST /api/spectate).
 function Watch {
@@ -291,9 +532,39 @@ function Watch {
     $api = "http://127.0.0.1:8470/api"
     $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
         -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
-    $answer = Invoke-RestMethod "$api/spectate" -Method Post -ContentType "application/json" -TimeoutSec 10 `
-        -Headers @{ Authorization = "Bearer $token" } -Body (@{ gameId = $game } | ConvertTo-Json)
-    Say "Player3 pressed Watch on game $game ($($answer.status))"
+    if ($JoinSeat) {
+        if ($JoinPassword) {
+            # A private game: someone with a wrong password, or none, is turned away (no game of theirs runs).
+            $script:probeWrong = JoinAs "Stranger1" $game $JoinSeat "not-$JoinPassword"
+            $script:probeNone = JoinAs "Stranger2" $game $JoinSeat " "
+            Say "a wrong password: $probeWrong; no password: $probeNone"
+        }
+        if ($FriendsOnly) {
+            $script:probeWrong = JoinAs "Stranger1" $game $JoinSeat
+            Say "a stranger: $probeWrong"
+        }
+        if ($ColdJoin) {
+            Get-CimInstance Win32_Process -Filter "Name = 'nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*nhllegacy_p3.log*" } |
+                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Pause 2
+            Say "Player3's game closed"
+        }
+        $script:joinAnswer = JoinAs "Player3" $game $JoinSeat
+        Say "Player3 pressed Join ($JoinSeat) on game $game ($joinAnswer)"
+        if ($ColdJoin) {
+            # The launcher then starts the game; the request waits for it (SPECTATE_TTL).
+            & (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Exe $Exe -Count 3 -Only 3 -DevPad -Accounts ",,$token" | Out-Null
+            Say "Player3's game started"
+        }
+        if ($SecondJoiner -and -not $SecondJoinLate) {
+            $script:joinAnswer4 = JoinAs "Player4" $game $SecondJoiner
+            Say "Player4 pressed Join ($SecondJoiner) on game $game ($joinAnswer4)"
+        }
+    } else {
+        $answer = Invoke-RestMethod "$api/spectate" -Method Post -ContentType "application/json" -TimeoutSec 10 `
+            -Headers @{ Authorization = "Bearer $token" } -Body (@{ gameId = $game } | ConvertTo-Json)
+        Say "Player3 pressed Watch on game $game ($($answer.status))"
+    }
     $script:obsStarted = $true
     $script:obsShotAt = $clock.Elapsed.TotalSeconds
 }
@@ -314,12 +585,25 @@ function Until([string]$what, [int]$max, [scriptblock]$cond) {
 }
 # Copy n's log from byte $from on (the game keeps writing it; "" while it can't be read).
 function LogOf([int]$n) { Join-Path $ol "p$n\nhllegacy_p$n.log" }
-function LogSize([int]$n) { try { (Get-Item (LogOf $n) -ErrorAction Stop).Length } catch { 0 } }
+# A log goes on in a new file every 5 MB (.1 the one before, .2 before that): read as one, or a long match's later
+# lines sit before the place the last look ended (run ch3 2026-12-21: a hand-over went unseen).
+function LogParts([int]$n) {
+    $log = LogOf $n
+    @(foreach ($k in 9..1) { $log -replace "\.log$", ".$k.log" }) + $log | Where-Object { Test-Path $_ }
+}
+function LogSize([int]$n) { $size = 0L; foreach ($f in LogParts $n) { try { $size += (Get-Item $f -ErrorAction Stop).Length } catch { } }; $size }
 function LogFrom([int]$n, [long]$from) {
-    try {
-        $fs = [IO.File]::Open((LogOf $n), "Open", "Read", "ReadWrite, Delete")
-        try { $null = $fs.Seek($from, "Begin"); (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
-    } catch { "" }
+    $text = ""
+    foreach ($f in LogParts $n) {
+        try {
+            $fs = [IO.File]::Open($f, "Open", "Read", "ReadWrite, Delete")
+            try {
+                if ($from -lt $fs.Length) { $null = $fs.Seek($from, "Begin"); $text += (New-Object IO.StreamReader $fs).ReadToEnd(); $from = 0 }
+                else { $from -= $fs.Length }
+            } finally { $fs.Dispose() }
+        } catch { }
+    }
+    $text
 }
 # Sends $press to copies $who, then waits until each one's log after its press matches $until:
 # the front end's trace (NHL_APT_TRACE) names a screen's file as it opens and logs
@@ -519,7 +803,10 @@ function ToRoom([int[]]$who) {
     Go "direct room list" $who @("wait 1200", "Y") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete" 20
     foreach ($n in $who) {
         $route = ((LogFrom $n $start[$n]) -split 'roomlistscreen\.big',2)[0]
-        if ([regex]::Matches($route, 'onKeyDown\(\)').Count -ne 1 -or $route -notmatch 'gLoadRoomListCb') {
+        # Under load one Y can log two key-downs ~30 ms apart (runs r41-r43): fine while the
+        # room list opened once.
+        $keys = [regex]::Matches($route, 'onKeyDown\(\)').Count
+        if ($keys -lt 1 -or $keys -gt 2 -or [regex]::Matches($route, 'gLoadRoomListCb').Count -ne 1) {
             throw "Player$n did not open Lobby with a single Y event"
         }
     }
@@ -528,6 +815,66 @@ function ToRoom([int[]]$who) {
     # Versus Lobby is the first room: back up (the DOWN proved the list takes input).
     if ($Versus) { Press $who "UP" "RoomListScreen\] localEventHandler_Navigating: keyCode = 38," }
     Go "in the room" $who @("shot p_04_rooms", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
+}
+# Player3 goes in and out of the room (-RoomReentry), one -RoomWays entry each.
+function ReenterRoom([int]$entered) {
+    # Ways in: "menu" (out to the main menu, Lobby again), "list" (back one screen, A on the
+    # same row), "double" (as "list", A pressed twice).
+    $first = $entered; $i = 0
+    $ways = if ($RoomWays) { $RoomWays -split "," } else { "menu", "list", "double 300", "menu double 100", "menu double 300", "menu double 500", "list", "menu" }
+    foreach ($way in $ways) {
+        $i++
+        $joins = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player3: joinRoom").Count
+        Pause 2
+        $from = LogSize 3
+        if ($way -like "first*") {
+            # From the main menu, where Player3 has waited: Lobby, then A (twice, <N> ms apart).
+            Send 3 (@("Y", "wait 2500", "DOWN", "wait 600", "A 80") + $(if ($way -match "(\d+)") { @("wait $($Matches[1])", "A 80") }))
+            Pause 9
+        } elseif ($way -eq "menu") {
+            Send 3 @("B", "wait 3000", "B", "wait 3000")
+            Pause 7
+            try { ToRoom 3 } catch { Say "$_" }
+        } elseif ($way -like "menu double*") {
+            Send 3 @("B", "wait 3000", "B", "wait 3000", "Y", "wait 2500", "A 80", "wait $($way.Split(' ')[2])", "A 80")
+            Pause 15
+        } else {
+            Send 3 (@("B", "wait 2500", "A 80") + $(if ($way -like "double*") { @("wait $($way.Split(' ')[1])", "A 80") }))
+            Pause 7
+        }
+        Send 3 @("shot p_re_$i")
+        WindowShot 3 "reentry_$i"
+        $in = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player3: joinRoom").Count -gt $joins
+        $popup = (LogFrom 3 $from) -match "Flow popup change: true|showBasic"
+        Say "way $i ($way): entered $in, popup $popup"
+        if ($in -and -not $popup) { $entered++ }
+        if ($popup) { Send 3 @("A", "wait 1000") }
+    }
+    Verdict "Player3 entered the room every time" ($entered -eq $ways.Count + $first) "$entered of $($ways.Count + $first)"
+}
+# Steers Player $n's position chooser to $seat ("H:RW") by its "[seat] choosing <seat>" lines: LEFT /
+# RIGHT to the away / home team, DOWN through that team's open positions; then a shot ($tag) and A.
+# True when it reached $seat (else A takes whatever is chosen).
+function PickSeat([int]$n, [string]$seat, [string]$tag) {
+    $now = ""
+    for ($k = 0; $k -lt 14; $k++) {
+        $all = [regex]::Matches((LogFrom $n 0), "\[seat\] choosing (\S+)")
+        $seen = $all.Count
+        $now = if ($seen) { $all[$seen - 1].Groups[1].Value } else { "" }
+        if ($now -eq $seat) { break }
+        if (-not $now) { Pause 0.5; continue }   # not open yet
+        $key = if ($now[0] -ne $seat[0]) { if ($seat[0] -eq "A") { "LEFT" } else { "RIGHT" } } else { "DOWN" }
+        Send $n @($key)
+        # The copy's line can come 1.5 s after the press on a busy PC (run r56: a second press
+        # then stepped past the seat): wait longer, and settle before reading again.
+        $end = $clock.Elapsed.TotalSeconds + 4
+        while ($clock.Elapsed.TotalSeconds -lt $end -and [regex]::Matches((LogFrom $n 0), "\[seat\] choosing ").Count -eq $seen) { Start-Sleep -Milliseconds 100 }
+        Pause 0.5
+    }
+    Pause 1
+    WindowShot $n "${tag}_chooser"   # the chooser is RinkSide's overlay: only a window capture has it
+    Send $n @("shot ${tag}_seat", "A")
+    return $now -eq $seat
 }
 # Presses $button on each copy until its log shows $handled (a press can come too early and be
 # dropped), so a dropped press is retried instead of shifting every later one.
@@ -729,10 +1076,15 @@ try {
     # every copy's profile is past the first-run prompts (it never ends before them).
     # The welcome and room gates wait for [asset-open] lines too: set here, not left to the shell.
     if ($PointerMenu -or $CustomLobby) { $env:NHL_TILE_TRACE = "1"; $env:NHL_DEV_PAD_KBM = "1"; $env:NHL_MENU_KBM_LOG = "1" }
-    if ($gatedMenu) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1"; $env:NHL_FULLSCREEN_MENU = "1" }   # the RinkSide menu is opt-in
-    if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
+    if ($gatedMenu) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1" }
+    # The full-screen RinkSide menu is opt-in for players: off unless a step tests it.
+    $env:NHL_FULLSCREEN_MENU = if ($fullMenu) { "1" } else { "0" }
+    if ($Churn) { $env:NHL_TEST_WHISTLE = "45" }
+    $env:NHL_3V3_TRACE = "1"  # who is on the ice and in the box: a bench or box verdict needs it
+    if (-not $Observer -and @($copyList | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
+    if ($FriendsOnly) { $env:RINKSIDE_TEST_FRIENDS_ONLY = "1" }
     foreach ($kv in ($Env -split "," | Where-Object { $_ })) {
         $k, $v = $kv -split "=", 2
         Set-Item -Path "Env:$k" -Value $v
@@ -742,15 +1094,20 @@ try {
     if ($DirectCut -ge 0) { $env:NHL_DIRECT_CUT_AFTER = "$DirectCut" }
     # Blaze (and the relays in its process) take observers with this key (Program.InitConfig).
     if ($Observer -or $watch) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
+    if ($ThreeOnThree) { $env:NHL_TEST_SKATERS = "3" }
     # Blaze's attribute alone leaves the game clock at 20 minutes a period: every copy also caps it.
     if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes"; $env:NHL_TEST_PERIOD_SECONDS = "$(60 * $PeriodMinutes)" }
     # The match server's watcher lists and Watch button use Blaze's API with the same key.
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:($Versus -and -not $PeerTunnel) -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database -BlazeApi:$BlazeApi | Out-Null
+    # The game appends to its log across runs: a check would match an earlier run's lines (run r13:
+    # Player4's "choosing a position" from a past run made the rig press A before its chooser opened).
+    foreach ($n in $copyList) { Remove-Item (Join-Path $ol "p$n\nhllegacy_p$n*.log") -ErrorAction SilentlyContinue }
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:($Versus -and -not $PeerTunnel) -Tunnel:$Tunnel -Count $copyList.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database -BlazeApi:$BlazeApi | Out-Null
     Say "started"
-    if ($JoinerInvite) {   # Player2 and Player3 friends (a request each way makes them friends)
+    if ($JoinerInvite -or $FriendsOnly) {   # Player2 (-FriendsOnly: Player1) and Player3 friends (a request each way makes them friends)
         $api = "http://127.0.0.1:8470"
-        foreach ($pair in @(@("Player2", "Player3"), @("Player3", "Player2"))) {
+        $friend = if ($FriendsOnly) { "Player1" } else { "Player2" }
+        foreach ($pair in @(@($friend, "Player3"), @("Player3", $friend))) {
             $token = (Invoke-RestMethod "$api/api/login" -Method Post -ContentType "application/json" -Body (@{ username = $pair[0]; password = "online-test" } | ConvertTo-Json)).token
             $r = Invoke-RestMethod "$api/api/friends" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body (@{ username = $pair[1] } | ConvertTo-Json)
             Say "$($pair[0]) befriends $($pair[1]): $($r.status)"
@@ -764,7 +1121,7 @@ try {
     # the game is ready; the menus draw 85+ a frame, the title ~62.
     $last = @{ 1 = -9; 2 = -9; 3 = -9 }
     Until "past the title" 150 {
-        foreach ($n in $copies) {
+        foreach ($n in $copyList) {
             $legal = Has (Join-Path $ol "p$n\nhllegacy_p$n.log") "\[db-open\] db\\nhlng\.db"
             if (-not $legal) { Send $n @("A 100"); continue }
             $d = Draws $n
@@ -773,14 +1130,14 @@ try {
                 Send $n @("START"); $last[$n] = $clock.Elapsed.TotalSeconds
             }
         }
-        @($copies | Where-Object { (Draws $_) -lt 85 }).Count -eq 0
+        @($copyList | Where-Object { (Draws $_) -lt 85 }).Count -eq 0
     }
     # A profile that never finished the first-run prompts (gamer type, gameplay style, controller
     # settings, favorite team, tutorial) stops there and never goes online, whether or not its
     # folder exists: answer them for a copy not signed in soon after the title.
     $end = $clock.Elapsed.TotalSeconds + 30
-    while ($clock.Elapsed.TotalSeconds -lt $end -and @($copies | Where-Object { -not (Blaze "Player$($_): logged in") }).Count -gt 0) { Pause 0.5 }
-    foreach ($n in $copies) {
+    while ($clock.Elapsed.TotalSeconds -lt $end -and @($copyList | Where-Object { -not (Blaze "Player$($_): logged in") }).Count -gt 0) { Pause 0.5 }
+    foreach ($n in $copyList) {
         if (-not (Blaze "Player$($n): logged in")) {
             Say "Player$n at the first-run prompts"
             Send $n @("A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A")
@@ -919,24 +1276,51 @@ try {
             Go "list" 2 @("wait 1200","Y") "roomlistscreen\.big[\s\S]*onAnimateInComplete" 20
             Pause 2
             WindowShot 2 "custom"
-            LobbyInput 2 323 260
+            # A click can be lost on a busy PC (run r17): up to three.
+            for ($k = 0; $k -lt 3 -and (LogFrom 2 0) -notmatch "RSgrid:password"; $k++) { LobbyInput 2 323 260; Pause 3 }
+            # Then the pad: DOWN to the locked lobby (the second row), A (runs r17, r18: clicks never landed).
+            if ((LogFrom 2 0) -notmatch "RSgrid:password") { Say "the click did not open the password prompt: the pad"; Send 2 @("DOWN", "wait 600", "A"); Pause 3 }
             Until "password" 7 { (LogFrom 2 0) -match "RSgrid:password" }
             LobbyInput 2 0 0 "bbb"
             Pause 1
             WindowShot 2 "password"
             LobbyInput 2 325 523
+            Pause 3
+            if (-not (Blaze "Player2: joinRoom")) { Say "the click did not submit the password: the pad"; Send 2 @("START") }
             Until "joined custom lobby" 15 { (Blaze '"aaa": Player2 joined') -and (LogFrom 2 0) -match "RSgrid:open" }
             Pause 1
             WindowShot 2 "joined"
-            $ok = $true
-            Say "done"
-            return
+            # With joiners (-WatchAt): the match is made in this locked room, so joining it mid-match
+            # needs the room's password (documentation/online/mid-match-join.md, "Who may join").
+            if (-not $watch) {
+                $ok = $true
+                Say "done"
+                return
+            }
+        } else {
+        if ($SessionGrid -or $RoomCount) { ToRoom (@(1, 2) + $(if (-not $RoomFormed) { 3 })) } else { ToRoom 1, 2 }
         }
-        if ($SessionGrid) { ToRoom 1, 2, 3 } else { ToRoom 1, 2 }
-        Until "both in the room (Blaze)" 10 { (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom") }
+        Until "both in the room (Blaze)" 10 { (Blaze "Player1: (joinRoom|createRoom)") -and (Blaze "Player2: joinRoom") }
         InviteKey "room" $false
+        if ($RoomReentry -and -not $RoomFormed) { ReenterRoom 1; $ok = $true; Say "done (room re-entry)"; return }
         WindowShot 2 "empty_sessions"
+        $created = LogSize 1
         Go "Player1's create session screen" 1 @("shot p_05_room", "X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
+        if ($MidJoinsOff) {
+            # Steered by the screen's own trace: down to the row, then RIGHT once (it starts on).
+            $rows = { [regex]::Matches((LogFrom 1 $created), "(?m)\] highlightRow: row\.txtSetting\.text = ([^,]+),") | ForEach-Object { $_.Groups[1].Value } }
+            for ($i = 0; @(& $rows)[-1] -ne "Allow Mid-Game Joining"; $i++) {
+                if ($i -ge 14) { WindowShot 1 "create_rows"; throw "create screen: no Allow Mid-Game Joining row ($(@(& $rows) -join ' / '))" }
+                $was = @(& $rows).Count
+                Send 1 @("DOWN")
+                for ($w = 0; @(& $rows).Count -le $was -and $w -lt 20; $w++) { Start-Sleep -Milliseconds 250 }
+            }
+            Verdict "Allow Mid-Game Joining is under Use EASHL Player" ((@(& $rows) -join "|") -match "Use EASHL Player\|(Skaters\|)?Allow Mid-Game Joining") (@(& $rows) -join " / ")
+            WindowShot 1 "create_midjoins_on"
+            Send 1 @("RIGHT", "wait 800")
+            Pause 1.5
+            WindowShot 1 "create_midjoins_off"
+        }
         Send 1 @("A")                  # Create Session (defaults: Unranked)
     } else {
         $sent = @{}
@@ -954,16 +1338,21 @@ try {
     if (-not $Versus) {
     Until "session created" 30 { Blaze "Player1: (createGame|resetDedicatedServer)" }
     Shot "p_05b_created"
+    if ($RoomCount) {
+        Until "Player1's lobby labelled 1/12" 15 { Blaze "game \d+ band '5v5  1/12'" }
+        Pause 2
+        if (-not $RoomFormed) { WindowShot 3 "count_one" }
+    }
     if ($SessionGrid) {
         Go "second host in session settings" 3 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
-        Until "first session visible" 10 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ 5v5 1 12" }
+        Until "first session visible" 10 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ 5v5 +1/12 1 12" }
         Pause 1
         WindowShot 2 "one_session"
         foreach ($i in 1..6) { Send 3 @("DOWN"); Pause 0.5 }
         Send 3 @("RIGHT","wait 750","A")
         Until "two formats in one snapshot" 15 {
             $events = ((LogFrom 2 0) -split "\r?\n" | Where-Object { $_ -match "RSgrid:" }) -join " "
-            $events -match 'RSgrid:game \d+ 5v5 1 12 (?:(?!RSgrid:).)*RSgrid:game \d+ 3v3 1 8'
+            $events -match 'RSgrid:game \d+ 5v5 +1/12 1 12 (?:(?!RSgrid:).)*RSgrid:game \d+ 3v3 +1/8 1 8'
         }
         Send 2 @("RIGHT")
         Until "grid moved right" 5 { (LogFrom 2 0) -match "RSgrid:\?RIGHT" }
@@ -972,15 +1361,29 @@ try {
     # joins about 16 s after creation, as the old script did. Some Versus joins end in
     # "This game session is no longer available" at either delay, with the old script too.
     $settle = if ($Versus) { 9000 } else { 2000 }
-    if ($gatedMenu) {
+    if ($fullMenu) {
         Until "open session in Player2's browser" 12 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ (3v3|5v5) " }
         Pause 1
         WindowShot 2 "sessions"
         Go "Player2's join prompt" 2 @("A") "Flow popup change: true"
         WindowShot 2 "join_session"
         Send 2 @("A")
+    } elseif ($gatedMenu) {
+        # The room's first row is Player1's lobby ("5v5  1/12"): A, Join Game Session, OK.
+        Pause 2
+        WindowShot 2 "room_lobby"
+        Go "Player2's member menu" 2 @("A") "\[asset-open\] \S*\\actionpopup\.big"
+        Go "Player2's join prompt" 2 @("A") "Flow popup change: true"
+        WindowShot 2 "join_session"
+        Send 2 @("A")
     } else { Send 2 @("wait $settle", "A", "wait 3000", "A", "wait 3000", "A") }
     Until "joined" 30 { Blaze "Player2: connection to Player2 CONNECTED" }
+    if ($RoomCount) {
+        Until "Player1's lobby labelled 2/12" 15 { Blaze "game \d+ band '5v5  2/12'" }
+        Pause 2
+        if (-not $RoomFormed) { WindowShot 3 "count_two" }
+    }
+    if ($RoomFormed) { ReenterRoom 0; $ok = $true; Say "done (room re-entry)"; return }
     if ($SessionGrid) {
         Until "joined the selected 3v3 session" 25 {
             (LogFrom 2 0) -match "Skaters '3'[\s\S]*nhlsideselectscreen\.big[\s\S]*onAnimateInComplete"
@@ -1062,12 +1465,19 @@ try {
             $ok = $true; Say "done (joiner invite)"; return
         }
         $from = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
-        Send 1 @("shot p_06_sides", "LEFT", "wait 800", "A"); Send 2 @("shot p_06_sides", "RIGHT", "wait 800", "A")
+        $down = @($Picks -split "," | ForEach-Object { , (@("DOWN", "wait 400") * [array]::IndexOf(@("C", "RW", "LW", "RD", "LD", "G"), $_.Trim())) })
+        Send 1 (@("shot p_06_sides", "LEFT", "wait 800") + $down[0] + "A")
+        Send 2 (@("shot p_06_sides", $(if ($SameSide) { "LEFT" } else { "RIGHT" }), "wait 800") + $down[1] + "A")
         Until "sides picked" 20 { @(1, 2 | Where-Object { -not ((LogFrom $_ $from[$_]) -match "Player1, key = _GI" -and (LogFrom $_ $from[$_]) -match "Player2, key = _GI") }).Count -eq 0 }
+        if ($ChangeTeams) {
+            Pause 1.5
+            foreach ($n in 1, 2) { Send $n (@("Y", "wait 2000") + (@("DOWN", "wait 500") * ($ChangeTeams + $n - 1)) + @("A", "wait 2000", "X", "wait 1500", "DOWN", "wait 700", "shot p_07_jersey", "A", "wait 1500", "shot p_07_picked")) }
+            Pause (11 + 0.7 * ($ChangeTeams + 1))
+        }
     } else {
         $sides = @("wait 5000", "shot p_06_sides", "PAD", "wait 2500", "A", "wait 5000", "shot p_07_lineups", "A",
             "wait 4000", "mark lineups")
-        Send 1 ($sides -replace "^PAD$", "LEFT"); Send 2 ($sides -replace "^PAD$", "RIGHT")
+        Send 1 ($sides -replace "^PAD$", "LEFT"); Send 2 ($sides -replace "^PAD$", $(if ($SameSide) { "LEFT" } else { "RIGHT" }))
         Until "past the lineups" 40 { (Marked 1 "lineups") -and (Marked 2 "lineups") }
     }
     # Position Lock: Set Ready (position: Any). The server moves both copies off the lineups
@@ -1100,6 +1510,15 @@ try {
         if ($clock.Elapsed.TotalSeconds - $script:skip -ge 2) { Both @("A"); $script:skip = $clock.Elapsed.TotalSeconds }
         Blaze "game \d+: play started"
     }
+    if ($Versus -and $BlazeApi) {
+        # A match in progress takes joins only in Team Play (mid-match-join.md): the list and /api/join say no.
+        Pause 12   # Blaze posts its games every 5 s
+        try {
+            $g = @((Invoke-RestMethod "http://127.0.0.1:8470/api/lobbies" -TimeoutSec 5).games) | Select-Object -First 1
+            $versusJoin = $g.join
+            $versusAnswer = JoinAs "Player3" "$($g.id)" "any"
+        } catch { Say "lobbies: $_" }
+    }
     }
     Shot "p_09_play"
     if ($Slots) {   # slot a's process, for its exit code
@@ -1110,7 +1529,8 @@ try {
     # Each copy skates its player around (different patterns, so the inputs differ).
     $moves = @{ 1 = @("LX 24000 1500", "LY 24000 1500", "A", "LX -24000 1500", "LY -24000 1500", "X")
                 2 = @("LY -24000 1200", "LX -24000 1200", "X", "LX -24000 600", "LY 24000 1200", "LX 24000 1200", "A", "LX 24000 600") }  # never at P1's press: the probe times any pad's
-    if ($ToEnd -or $SwitchAt -ge 0) {
+    $moves[3] = $moves[1]; $moves[4] = $moves[2]   # joiners, once they play (-ToEnd)
+    if ($Churn) { Churn } elseif ($ToEnd -or $SwitchAt -ge 0) {
         # 8 s of moves at a time, so little is left queued when the match ends (or the players
         # leave); the A presses take the intermissions too.
         $script:sentAt = -99; $script:chunk = 0
@@ -1119,6 +1539,15 @@ try {
         $end = if ($ToEnd) { "the match's end (both reports in)" } else { "$Seconds s of play after the switch" }
         Until $end ($(if ($ToEnd) { $Seconds } else { $SwitchAt + $Seconds }) + 30) {
             NoticeShots
+            if ($watch) {
+                # A whole match with joins (-ToEnd): the list joins (-JoinSeat / -SecondJoiner) or Watch.
+                P3ToMenu
+                if (-not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and $p3MenuAt -ge 0 -and
+                    $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10 -and
+                    (-not $SecondJoiner -or ($p4MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p4MenuAt -ge 10))) { Watch }
+                Reoffer
+                JoinerQuit
+            }
             $after = if ($switched -ge 0) { $clock.Elapsed.TotalSeconds - $switched } else { -1 }
             # Without -ToEnd no chunk may run past the leave (the pause menu would get its presses).
             if ($clock.Elapsed.TotalSeconds - $sentAt -ge 8 -and ($ToEnd -or $switched -lt 0 -or $after + 8 -le $Seconds)) {
@@ -1130,14 +1559,15 @@ try {
                 $attempts = @(@("LY 32767 1500", "RY -32767 400", "RY 32767 200", "wait 5900"),
                               @("LY 32767 2000", "LX 32767 400", "RY -32767 400", "RY 32767 200", "wait 5000"),
                               @("LY 32767 2000", "LX -32767 400", "RY 32767 250", "wait 5350"))
-                foreach ($n in 1, 2) {
+                foreach ($n in @(1, 2) + @(JoinersPlaying)) {
                     $chunkMoves = if ($ToEnd -and $chunk % 2 -eq 1) { $attempts[(($chunk - 1) / 2 + $n) % 3] }
                                   else { $moves[$n] + @("wait 1760") }
                     if ($n -eq $HandsOn) { continue }   # a person plays this copy
-                    Send $n ($chunkMoves + $(if ($chunk % 8 -eq 7) { @("shot p$($n)_play_$chunk") } else { @() }))
+                    $script:feedQ[$n] = @($chunkMoves + $(if ($chunk % 8 -eq 7) { @("shot p$($n)_play_$chunk") } else { @() }))
                 }
                 $script:sentAt = $clock.Elapsed.TotalSeconds; $script:chunk++
             }
+            foreach ($n in @($feedQ.Keys)) { Feed $n }
             if ($ChatCheck -and $chatPlayFrom -lt 0 -and $clock.Elapsed.TotalSeconds - $playStart -ge 20) { ChatInPlay }
             if ($SwitchAt -ge 0 -and $switched -lt 0 -and $clock.Elapsed.TotalSeconds - $playStart -ge $SwitchAt) {
                 SwitchSlots
@@ -1170,15 +1600,103 @@ try {
             $plan += $moves[$n] + @("wait 1760")   # 8 s a loop
             if ($i % 8 -eq 7) { $plan += "shot p$($n)_play_$i" }
         }
-        Send $n ($plan + @("shot p_10_end", "mark done"))
+        $script:feedQ[$n] = @($plan + @("shot p_10_end", "mark done"))
     }
     $playStart = $clock.Elapsed.TotalSeconds
-    Until "the end of play" ($Seconds + 30) {
+    Until "the end of play" ($Seconds * 2 + 120) {   # intermissions hold the moves (Feed)
         if ($Observer -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $ObserverJoinAt) { StartObserver }
         P3ToMenu
+        Player2Quit
         if ($watch -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and
-            $p3MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10) { Watch }
+            $p3MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10) {
+            if ($JoinFromLobby -and $gated) {
+                # As Player2 joined: the room, Player1 (in the match) > Join Game Session > OK, each
+                # press once the screen takes it.
+                $script:joinStartAt = $clock.Elapsed.TotalSeconds
+                ToRoom 3
+                # The row's label is the room script's (WithSessionGrid, every 500 ms), drawn by RinkSide's
+                # menus: a window capture after it has run shows it as players see it.
+                Pause 2
+                WindowShot 3 "p3_lb_1_room"
+                Go "Player3's game menu" 3 @("shot p3_lb_1_room", "A") "\[asset-open\] \S*\\actionpopup\.big"
+                Go "Player3's join prompt" 3 @("shot p3_lb_2_member", "A") "Flow popup change: true"
+                Send 3 @("shot p3_lb_3_join", "A", "wait 8000", "shot p3_lb_4_joined")
+                $script:obsStarted = $true
+                $script:obsShotAt = $clock.Elapsed.TotalSeconds
+                Say "Player3 asked to join mid-game from the Team Play Lobby room"
+            } elseif ($JoinFromLobby) {
+                # From the main menu (P3ToMenu) to the Team Play Lobby room, as the players went.
+                # Longer gaps between Player3's presses: on a busy PC a DOWN 0.8 s after the last was
+                # sometimes lost and the walk ended in Search Clubs (runs 69, 76).
+                Send 3 (($toRoom[5..($toRoom.Count - 1)] -replace "^wait 800$", "wait 1600" -replace "^wait 1500$", "wait 2500") + @("wait 6000", "shot p3_lb_1_room", "A", "wait 3000",
+                    "shot p3_lb_2_member", "A", "wait 3000", "shot p3_lb_3_join", "A", "wait 8000", "shot p3_lb_4_joined"))
+                $script:obsStarted = $true
+                $script:obsShotAt = $clock.Elapsed.TotalSeconds
+                $script:joinStartAt = $clock.Elapsed.TotalSeconds
+                Say "Player3 goes to the Team Play Lobby room to join mid-game"
+            } elseif (-not $SecondJoiner -or ($p4MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p4MenuAt -ge 10)) { Watch }
+        }
+        Reoffer
+        if ($JoinFromLobby -and $obsStarted -and -not $jmSent -and
+            (Has (Join-Path $ol "p3/nhllegacy_p3.log") "\[seat\] joined from the game browser")) {
+            Send 3 @("wait 2000", "shot p3_lb_5_choose")
+            $reached = PickSeat 3 $ChooseSeat "p3_lb_6"
+            Send 3 @("wait 1500", "shot p3_lb_7_asked", "wait 6000", "shot p3_lb_8_held")
+            $script:jmSent = $true
+            Say "Player3's chooser opened: steered to $ChooseSeat ($reached), A"
+        }
         ObserverShot
+        # The players' windows (overlay included) every 10 s for 2 minutes from Player3's join:
+        # what the lobby sees while a spectator joins and catches up (shots, p<N>_during_<s>.png).
+        if ($watch -and $joinStartAt -ge 0) {
+            $since = [int]($clock.Elapsed.TotalSeconds - $joinStartAt)
+            if ($since -le 120 -and $since -ge $duringNext) {
+                foreach ($n in 1, 2) { WindowShot $n "during_$since" }
+                $script:duringNext = $since + 10
+            }
+        }
+        # The "<gamertag> joined the match" card (top right, 6 s) on every copy.
+        if ($watch -and -not $joinNoticeShot -and (Blaze "plays in slot")) {
+            Pause 1.5
+            foreach ($n in 1, 2, 3) { WindowShot $n "joined" }
+            $script:joinNoticeShot = $true
+        }
+        if ($JoinerStrategy -and -not $stratSent -and (Blaze "plays in slot")) {
+            $calls = @("wait 15000", "shot p_strat_0")
+            foreach ($b in "UP", "RIGHT", "LEFT", "DOWN", "UP", "RIGHT", "LEFT", "DOWN") { $calls += @($b, "wait 2500") }
+            Send 3 ($calls + @("shot p_strat_1"))
+            Send 1 ($calls -replace "^wait 15000$", "wait 16000")
+            $script:stratSent = $true
+            Say "Player3 and Player1 call strategies and lines on the d-pad"
+        }
+        JoinerQuit
+        if ($JoinerStick -and -not $stickSent -and (Blaze "plays in slot")) {
+            $moves = foreach ($k in 1..5) { "LX 32767 2000"; "LY 32767 2000"; "LX -32767 2000"; "LY -32767 2000" }
+            Send 3 $moves
+            Send 1 $moves   # the same on a player who was there from the start, for comparison
+            $script:stickSent = $true
+            Say "Player3 is a player: skating"
+        }
+        # -JoinerMenu: the join from the spectator pause menu (Resume, Camera, Join Match, ...).
+        if ($JoinerMenu -and $obsStarted -and -not $jmSent -and $liveAt -lt 0 -and
+            (Has (Join-Path $ol "p3/nhllegacy_p3.log") "\[observer\] guest clock x1")) { $script:liveAt = $clock.Elapsed.TotalSeconds }   # not fast boot's "guest clock x1" (run r68)
+        if ($JoinerMenu -and $obsStarted -and -not $jmSent -and $liveAt -ge 0 -and
+            $clock.Elapsed.TotalSeconds - $liveAt -ge 10) {
+            # BACK opens the chooser, PickSeat steers it (online/client/spectating/seat_request.cpp PickButton).
+            Send 3 @("shot p3_jm_0_live", "BACK", "wait 1500", "shot p3_jm_1_choose")
+            $null = PickSeat 3 $ChooseSeat "p3_jm_2"
+            Send 3 @("wait 1500", "shot p3_jm_3_asked", "wait 4000", "shot p3_jm_4_held")
+            $script:jmSent = $true
+            Say "Player3 asked for a position from its spectator controls"
+        }
+        # -JoinerMenu: the joiner's player pause menu, item by item, then back to play.
+        if ($JoinerMenu -and $stickSent -and -not $pmSent -and (Blaze "plays in slot")) {
+            $walk = @("wait 45000", "START", "wait 1500", "shot p3_pm_0")
+            foreach ($k in 1..7) { $walk += @("DOWN", "wait 500", "shot p3_pm_$k") }
+            Send 3 ($walk + @("B", "wait 800", "B"))
+            $script:pmSent = $true
+        }
+        foreach ($n in @($feedQ.Keys)) { Feed $n }
         Marked 1 "done"
     }
     if ($Leave) { LeaveMatch }
@@ -1194,10 +1712,12 @@ try {
     Start-Sleep -Seconds 2
     # Games and servers are down: free the lock before anything below can fail.
     if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
-    foreach ($n in 1, 2, 3) {
-        if ($n -eq 3 -and -not ($obsStarted -or $watch -or $SwitchAt -ge 0 -or $JoinerInvite -or $SessionGrid)) { continue }
+    foreach ($n in $(if ($Churn) { $copyList } else { 1, 2, 3, 4 })) {
+        if (-not $Churn -and $n -eq 3 -and -not ($obsStarted -or $watch -or $SwitchAt -ge 0 -or $JoinerInvite -or $SessionGrid)) { continue }
+        if ($n -eq 4 -and $copyList -notcontains 4) { continue }
         $d = Join-Path $ol "p$n"
-        Copy-Item (Join-Path $d "nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue
+        # The game starts a new log at 5 MB (nhllegacy_pN.1.log is the one before): long runs need both.
+        Copy-Item (Join-Path $d "nhllegacy_p$n.log"), (Join-Path $d "nhllegacy_p$n.1.log") $Out -ErrorAction SilentlyContinue
         foreach ($csv in Get-ChildItem (Join-Path $d "probe_*.*") -ErrorAction SilentlyContinue) {
             Copy-Item $csv.FullName (Join-Path $Out "p$($n)_$($csv.Name)")
         }
@@ -1253,19 +1773,95 @@ try {
     if (-not $Versus) {
         $rosters = @{}
         foreach ($n in 1, 2) {
-            $lines = @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[match-roster\] game id \d+ slot \d+ (team \d+:.*)" -ErrorAction SilentlyContinue |
+            $lines = @(Select-String -Path @((Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") | Where-Object { Test-Path $_ }) -Pattern "\[match-roster\] game id \d+ slot \d+ (team \d+:.*)" -ErrorAction SilentlyContinue |
                        ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Last 2)
             $rosters[$n] = $lines -join "`n"
         }
         $same = $rosters[1] -and $rosters[1] -eq $rosters[2]
         $detail = if (-not $rosters[1] -or -not $rosters[2]) { "a copy logged no [match-roster]" }
                   elseif (-not $same) { "Player1 " + ($rosters[1] -replace "`n", " | ").Substring(0, [Math]::Min(160, $rosters[1].Length)) + " ... Player2 " + ($rosters[2] -replace "`n", " | ").Substring(0, [Math]::Min(160, $rosters[2].Length)) }
-        Verdict "both copies built the same teams ([match-roster])" $same $detail
+        if (-not $Churn) { Verdict "both copies built the same teams ([match-roster])" $same $detail }   # a starter who came back builds them with the joiners' players in
         $outOfStep = 0
         foreach ($n in 1, 2) {
-            $outOfStep += @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[sync-check\] record .*out of step|\[sync-vote\].*out of step" -ErrorAction SilentlyContinue).Count
+            $outOfStep += @(Select-String -Path @((Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") | Where-Object { Test-Path $_ }) -Pattern "\[sync-check\] record .*out of step|\[sync-vote\].*out of step" -ErrorAction SilentlyContinue).Count
         }
         Verdict "no copy out of step ([sync-check] / [sync-vote])" ($outOfStep -eq 0) "$outOfStep line(s)"
+        # A stoppage gate opened only by its fallback: one copy never showed it done (a joiner's
+        # copy that published nothing stalled every stoppage 90 s, run r31).
+        $fallbacks = @()
+        foreach ($n in 1, 2) {
+            $fallbacks += @(Select-String -Path @((Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") | Where-Object { Test-Path $_ }) -Pattern "\[story-barrier\] (\S+): .*\(fallback" -ErrorAction SilentlyContinue |
+                           ForEach-Object { "Player$n " + $_.Matches[0].Groups[1].Value })
+        }
+        Verdict "no stoppage waited for its fallback ([story-barrier])" ($fallbacks.Count -eq 0) (($fallbacks | Select-Object -First 4) -join ", ")
+        # The relay's own vote sees every slot, a joiner's too, which the players' logs do not
+        # call out (run r47: a rejoiner out of step 37 times, the players' verdict passed).
+        $relayDesync = @(Select-String -Path (Join-Path $Out "blaze.log") -Pattern "DESYNC .* out of step" -ErrorAction SilentlyContinue)
+        # -Churn: only one that lasted (rig/churn.ps1); the clock of an open one runs on after the match, so it counts.
+        $lasting = if ($Churn) { @(DesyncSpells (Join-Path $Out "blaze.log") | Where-Object { $_ -gt 20000 }).Count } else { $relayDesync.Count }
+        Verdict "no player out of step at the relay (DESYNC)" ($lasting -eq 0) "$($relayDesync.Count) line(s)"
+        if ($Churn) {
+            # What a joiner's copy cannot see for itself: the teams, whose entry it takes, whose tag it draws.
+            $logs = @(Get-ChildItem (Join-Path $Out "nhllegacy_p*.log"))
+            $all = @($logs | Select-String -Pattern "\[teams\] (this match|from the players): (.*)" | ForEach-Object { $_.Matches[0].Groups[2].Value })
+            $kinds = @($all | Sort-Object -Unique)
+            Verdict "every copy played the same two teams and jerseys ([teams])" ($all.Count -ge 3 -and $kinds.Count -eq 1) "$($all.Count) copies: $($kinds -join ' / ')"
+            # The first line tells two teams' data apart; a hand-over logs the lines the club's players made instead.
+            $data = @($logs | Select-String -Pattern "team (\d first line from its team data: .*)" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Where-Object { $_ -notmatch "C 1 RW 2 LW 0 RD 13 LD 12" })
+            Verdict "every copy played with the same team data" ($data.Count -ge 6 -and @($data | Sort-Object -Unique).Count -eq 2) (@($data | Sort-Object -Unique) -join ' / ')
+            # The files a match loads name its arena, ice, jerseys, logos and gear: a joiner sees what the players see. The fans' clothes are each copy's own draw.
+            $files = @{}
+            foreach ($log in $logs) {
+                $files[$log.Name] = @(Select-String -Path $log -Pattern "asset-open\] (rendering\\\S+)" | ForEach-Object { $_.Matches[0].Groups[1].Value } |
+                                      Where-Object { $_ -match "logo|jersey|arena|rink|ice|uniform" -and $_ -notmatch "\\crowd\\" } | Sort-Object -Unique)
+            }
+            $other = @(); $mine = $files["nhllegacy_p1.log"]
+            foreach ($name in $files.Keys) { if ($files[$name].Count) { $other += @(Compare-Object $mine $files[$name] | ForEach-Object { "$name $($_.SideIndicator) $($_.InputObject)" }) } }
+            Verdict "every copy loaded the same jerseys, logos and arena" ($mine.Count -ge 50 -and $other.Count -eq 0) "$($mine.Count) files; $(($other | Select-Object -First 4) -join ', ')"
+            $taken = @($logs | Select-String -Pattern "team \d entry \d had owner")
+            Verdict "nobody was given a position a human was playing" ($taken.Count -eq 0) "$($taken.Count) line(s)"
+            $tags = @{}
+            foreach ($log in $logs) {
+                foreach ($m in Select-String -Path $log -Pattern "indicator label for gamertag (Player\d+)") { $tags["$($log.BaseName)"] = @($tags["$($log.BaseName)"]) + $m.Matches[0].Groups[1].Value | Where-Object { $_ } | Sort-Object -Unique }
+            }
+            Say "name tags drawn: $(($tags.Keys | Sort-Object | ForEach-Object { "$_ [$($tags[$_] -join ' ')]" }) -join ', ')"
+        }
+        # A copy whose sim thread is held at a faceoff keeps its last cut-in camera while the others play
+        # (run s11: 4745 ms, "zoomed in on the ice" at a period's start); [versus-pace] logs how long.
+        $held = 0
+        foreach ($n in 1, 2) {
+            $late = @(Select-String -Path (Join-Path $Out "nhllegacy_p$n*.log") -Pattern "\[versus-pace\] send clock (\d+) ms behind" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+            if ($late) { $held = [Math]::Max($held, ($late | Measure-Object -Maximum).Maximum) }
+        }
+        Verdict "no player's copy was held up in play ([versus-pace])" ($held -lt 2500) "longest $held ms"
+        # A human whose skater the game left out of its lines (the penalty kill of run u3, a player's report).
+        $benched = @(Select-String -Path (Join-Path $Out "nhllegacy_p1*.log") -Pattern "a human sat on the bench for 10 s of play: .*" -ErrorAction SilentlyContinue)
+        Verdict "no human sat on the bench while a CPU played ([lines])" ($benched.Count -eq 0) $(if ($benched) { "$($benched.Count) times, first $($benched[0].Matches[0].Value)" })
+        $short = @(Select-String -Path (Join-Path $Out "nhllegacy_p1*.log") -Pattern "a team is a skater short: .*" -ErrorAction SilentlyContinue)
+        Verdict "both teams played with their strength ([lines])" ($short.Count -eq 0) $(if ($short) { "$($short.Count) times, first $($short[0].Matches[0].Value)" })
+    }
+    # A joiner replays the players' records: its sim must match theirs at every compared record, and
+    # it must make each earlier joiner's hand-over on the record the players made it. The room of
+    # 2026-12-20: a second joiner made the first one's 418 records late, split, and never got in,
+    # while this rig's runs with the same mismatches passed.
+    if ($watch -and -not $Versus) {
+        $handed = @{}
+        foreach ($n in $copyList) {
+            $files = @((Join-Path $Out "nhllegacy_p$n.1.log"), (Join-Path $Out "nhllegacy_p$n.log") | Where-Object { Test-Path $_ })
+            if (-not $files) { continue }
+            $handed[$n] = @(Select-String -Path $files -Pattern "\[midjoin\] record (\d+): team \d entry \d is (?!.*repeated from)" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+            if ($n -le 2) { continue }
+            $split = @(Select-String -Path $files -Pattern "\[observer\] sync mismatch|play is (live|stopped)" -ErrorAction SilentlyContinue)
+            if ($Churn) { $live = $true; $split = @($split | Where-Object { if ($_.Line -match "play is (live|stopped)") { $live = $Matches[1] -eq "live"; $false } else { $live } }) }
+            else { $split = @($split | Where-Object { $_.Line -match "sync mismatch" }) }
+            Verdict "Player$n replayed the match in step ([observer] sync mismatch)" ($split.Count -eq 0) "$($split.Count) line(s)$(if ($split) { ', first ' + ($split[0].Line -replace '.*mismatch ', '').Substring(0, 60) })"
+        }
+        foreach ($n in @($handed.Keys | Where-Object { $_ -ne 1 } | Sort-Object)) {
+            $late = @($handed[$n] | Where-Object { $handed[1] -notcontains $_ })
+            # A copy that joined twice also logs its first look at the match; the marathon checks the live ones.
+            if ($Churn) { continue }
+            Verdict "Player$n made every hand-over on Player1's record" ($late.Count -eq 0) "Player$n $($handed[$n] -join ' '); Player1 $($handed[1] -join ' ')"
+        }
     }
     if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
     if ($SwitchAt -ge 0) {
@@ -1286,6 +1882,10 @@ try {
         $want = if ($Direct -or $PeerTunnel) { "CLIENT_SERVER_PEER_HOSTED" } else { "CLIENT_SERVER_DEDICATED" }
         $got = GameTopology (Join-Path $Out "blaze.log")
         $asked = Select-String -Path (Join-Path $Out "blaze.log") -Pattern "topology asked .*" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($BlazeApi) {
+            Verdict "the lobby list offers no join into a Versus match" ($versusJoin -and -not $versusJoin.ok) "$($versusJoin.why)"
+            Verdict "Join into the Versus match is refused" ($versusAnswer -like "refused*") $versusAnswer
+        }
         Verdict "the game's topology is $want" ($got -eq $want) "$(if ($got) { $got } else { 'no topology line' }); $(if ($asked) { $asked.Matches[0].Value })"
     }
     if ($Direct) {
@@ -1298,6 +1898,158 @@ try {
             }
         }
     }
+    if ($watch -and $JoinSeat -and $JoinPassword) {
+        Verdict "a wrong password is refused" ($probeWrong -like "refused*") $probeWrong
+        Verdict "no password is refused" ($probeNone -like "refused*") $probeNone
+    }
+    if ($watch -and $JoinSeat -and $FriendsOnly) {
+        Verdict "a stranger is refused" ($probeWrong -like "refused*only friends*") $probeWrong
+        Verdict "the match was friends only" ([bool](Blaze "friends only \(RINKSIDE_TEST_FRIENDS_ONLY\)"))
+    }
+    if ($watch -and $RejoinAfterQuit) {
+        Verdict "the quitter's position $JoinSeat reopened in the lobby list" ($reopenedAt -ge 0) $(if ($reopenedAt -ge 0) { "at $([int]$reopenedAt) s" })
+        Verdict "Player4 took the quitter's position $JoinSeat" ([bool](Blaze "player=@?Player4 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")) $joinAnswer4
+    }
+    if ($RoomCount -and -not $RoomReentry) {
+        $first = [regex]::Match((Get-Content -Raw (Join-Path $repo "out\online-test\blaze\blaze.log")), "game (\d+) band '5v5  1/12'")
+        $same = $first.Success -and (Blaze "game $($first.Groups[1].Value) band '5v5  2/12'")
+        Verdict "Player1's lobby went from 1/12 to 2/12 as Player2 joined" $same
+        # Both are plain members until Player2 joins; then Player2's row folds into Player1's lobby.
+        Verdict "Player3's room folded Player2 into Player1's lobby row" ([bool](Blaze "room \d+: Player3 sees .*\+Player1\b") -and [bool](Blaze "room \d+: Player3 sees .*-Player2\b"))
+    }
+    if ($watch -and $JoinFromLobby) {
+        # A room shows each game as one row, its first player's (rooms.rs sync): Player2 plays in
+        # Player1's match, so Player3's room never lists Player2.
+        $row = Blaze "room \d+: Player3 sees .*\+Player1\b"
+        $second = Blaze "room \d+: Player3 sees .*\+Player2\b"
+        Verdict "Player3's room showed the match as one row (Player1, not Player2)" ([bool]$row -and -not $second)
+    }
+    if ($watch -and $JoinRefused) {
+        Verdict "the server refused Player3's join ($JoinRefused)" ($joinAnswer -like "refused*$JoinRefused*") $joinAnswer
+        Verdict "Player3 never played" (-not (Blaze "Observer \[?@Player3.* plays in slot"))
+    } elseif ($watch -and -not $Churn -and -not ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3") -and $copyList -contains 3) {
+        # The website's Watch only watches: the watcher spectates and never takes a position.
+        $watching = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Player3: spectating game \d+"
+        $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
+        Verdict "Watch only watched (Player3 spectated, took no position)" ([bool]$watching -and -not $plays) $(if ($plays) { "played in slot $($plays.Groups[1].Value)" })
+    } elseif ($watch -and ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3")) {
+        $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
+        Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })
+        # The card's countdown: never up, and each number close to the wait that followed.
+        $shown = @(); $live = $null
+        foreach ($m in (Select-String -Path (Join-Path $ol "p3/nhllegacy_p3.log") -Pattern "^\[(\S+ \S+?)\].*\[join-card\] (?:(-?\d+) s to go|catch-up cover (off))" -ErrorAction SilentlyContinue)) {
+            $t = [datetime]::Parse($m.Matches[0].Groups[1].Value)
+            if ($m.Matches[0].Groups[3].Success) { if ($shown) { $live = $t; break } }
+            elseif ([int]$m.Matches[0].Groups[2].Value -gt 0) { $shown += ,@($t, [int]$m.Matches[0].Groups[2].Value) }
+        }
+        if ($live) {
+            $rise = 0; $off = 0
+            for ($i = 0; $i -lt $shown.Count; $i++) {
+                if ($i) { $rise = [Math]::Max($rise, $shown[$i][1] - $shown[$i - 1][1]) }
+                $off = [Math]::Max($off, [Math]::Abs($shown[$i][1] - ($live - $shown[$i][0]).TotalSeconds))
+            }
+            # Four copies replay slower on one PC than the usual speed the estimate starts from.
+            $within = if ($copyList.Count -gt 3) { 12 } else { 7 }
+            Verdict "Player3's countdown never went up and was within $within s" ($rise -le 0 -and $off -le $within) "$(($shown | ForEach-Object { $_[1] }) -join ' '); up $rise, off by $([Math]::Round($off, 1)) s"
+        }
+        $listed = @(Select-String -Path (Join-Path $Out "blaze.log") -Pattern "room \d+: the list shows (\d+)" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+        if ($listed) { Verdict "the room list counted the joiner too" (($listed | Measure-Object -Maximum).Maximum -ge 3) "$($listed -join ', ')" }
+        # "sent" too: the closed game's held poll counts as an open game for a while.
+        if ($ColdJoin) { Verdict "Join pressed with Player3's game closed: the game started after took it" (($joinAnswer -like "ok *") -and [bool]$plays) $joinAnswer }
+        if ($SecondJoiner) {
+            $plays4 = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player4.* plays in slot (\d+)"
+            Verdict "Player4 took a position mid-match" ([bool]$plays4) $(if ($plays4) { "slot $($plays4.Groups[1].Value)" })
+            Verdict "the two joiners play in different slots" ($plays -and $plays4 -and $plays.Groups[1].Value -ne $plays4.Groups[1].Value)
+            if ($SecondJoiner -eq $JoinSeat -and $JoinSeat -ne "any") {
+                $got = @(3, 4 | Where-Object { Blaze "player=@?Player$_ seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play" })
+                Verdict "exactly one joiner got $JoinSeat" ($got.Count -eq 1) "Player$($got -join ', Player')"
+                Verdict "the other joiner chose again" ($reoffered[3] -or $reoffered[4])
+            }
+        }
+        if ($ToEnd) {
+            # The match's results (midmatch_results.rs): each joiner there at the end "came in" (a win
+            # counts, a loss does not), a joiner who quit "left".
+            $res = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "\[MidMatch\]\[INFO\]: game \d+: (\d+ (came in|left).*)"
+            $line = if ($res) { $res.Groups[1].Value } else { "" }
+            $cameIn = ([regex]::Matches($line, "came in")).Count
+            $want = @(3, 4 | Where-Object { $copyList -contains $_ -and -not ($_ -eq 3 -and $quitDone) -and (Blaze "Observer \[?@Player$_.* plays in slot") }).Count
+            Verdict "results: $want joiner(s) came in" ($cameIn -eq $want) $line
+            if ($quitDone) { Verdict "results: the joiner who quit left" ($line -match "left") $line }
+        }
+        # The catch-up (x8 from the last faceoff) is hidden behind the join card, gone before the joiner plays.
+        $p3log = foreach ($f in "nhllegacy_p3.1.log", "nhllegacy_p3.log") { $x = Join-Path $Out $f; if (Test-Path $x) { Get-Content $x } }
+        $on = @($p3log | Select-String "\[join-card\] catch-up cover on").Count
+        $off = @($p3log | Select-String "\[join-card\] catch-up cover off").Count
+        # A killed joiner (-JoinerQuitAfter) may die with the cover on (a later catch-up, e.g. at a period start).
+        Verdict "Player3's catch-up was covered, then shown live" ($on -ge 1 -and $off -ge $on - [int][bool]$quitDone) "$on on, $off off"
+        $end = @(Select-String -Path (Join-Path $Out "nhllegacy_p[34]*.log") -Pattern "camera: the wrong end in play" -ErrorAction SilentlyContinue).Count
+        # A pause menu a rig's moves open does not count: the log line is for the first 8 s only.
+        $covered = @(Select-String -Path (Join-Path $Out "nhllegacy_p[34]*.log") -Pattern "a screen still covers this copy 8 s after" -ErrorAction SilentlyContinue).Count
+        Verdict "no screen left open over a joiner's game" ($covered -eq 0) $(if ($covered) { "$covered time(s)" })
+        Verdict "the joiners' cameras look from their own end" ($end -eq 0) $(if ($end) { "$end time(s)" })
+        # Each copy counts an intermission's 30 s itself: a joiner still catching up must show what Player1 shows.
+        $counts = foreach ($p in 1, 3, 4) {
+            , @(Select-String -Path (Join-Path $Out "nhllegacy_p$p*.log") -Pattern "^\[(\S+ \S+?)\] .*Handle_UpdateCountdown :: sCnt = (\d+)" -ErrorAction SilentlyContinue |
+                ForEach-Object { , @([datetime]$_.Matches[0].Groups[1].Value, [int]$_.Matches[0].Groups[2].Value) })
+        }
+        $apart = 0; $compared = 0
+        foreach ($joiner in $counts[1], $counts[2]) {
+            foreach ($c in $joiner) {
+                $first = $counts[0] | Where-Object { $_[0] -le $c[0] -and ($c[0] - $_[0]).TotalSeconds -lt 1.5 } | Select-Object -Last 1
+                if ($first) { $compared++; $apart = [Math]::Max($apart, [Math]::Abs($first[1] - $c[1])) }
+            }
+        }
+        if ($compared) { Verdict "the joiners' pause countdown is the players'" ($apart -le 3) "within $apart s over $compared readings" }
+        if ($JoinSeat -and $JoinSeat -ne "any" -and $SecondJoiner -ne $JoinSeat) {
+            Verdict "Player3 got $JoinSeat" (Blaze "player=@?Player3 seat=$([regex]::Escape($JoinSeat)) slot=\d+: in play")
+        }
+    }
+    if ("$Env" -notmatch "NHL_C1_TEST_RATING") {
+        $ratings = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "our skater ratings differed" -ErrorAction SilentlyContinue)
+        # -Churn: two goalies' three words whose human left, on a copy that just loads: set right before its first tick.
+        if ($Churn) { $ratings = @($ratings | Where-Object { $_.Line -notmatch "\(skater:words\)( (18|38):3)+\s*$" }) }
+        Verdict "every copy had the same skater ratings at each faceoff" ($ratings.Count -eq 0) $(if ($ratings) { $ratings[0].Line })
+    }
+    # A joiner a record off plays on until a CPU skater reacts to an input a tick late: caught here at once.
+    $players = @{}
+    Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[c1\] X (\d+), records up to it:(.*)" -ErrorAction SilentlyContinue |
+        ForEach-Object { $players[$_.Matches[0].Groups[1].Value] = $_.Matches[0].Groups[2].Value.Trim() }
+    $starts = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[join\] X (\d+), records up to it:(.*)" -ErrorAction SilentlyContinue)
+    $off = @($starts | Where-Object { $players[$_.Matches[0].Groups[1].Value] -ne $_.Matches[0].Groups[2].Value.Trim() })
+    if ($starts) { Verdict "every joiner started on the players' record X" ($off.Count -eq 0) $(if ($off) { "$($off[0].Line) / players:$($players[$off[0].Matches[0].Groups[1].Value])" } else { "$($starts.Count) join(s)" }) }
+    if ($LateFirstInput) {
+        # Each relay slot's first tick with an input of its own (k 1 is none): apart, or the run proves nothing.
+        $first = @{}
+        $log = Get-ChildItem (Join-Path $env:NHL_DEDICATED_TICKLOG "tick-*.jsonl") -ErrorAction SilentlyContinue | Select-Object -Last 1
+        if ($log) {
+            foreach ($line in [IO.File]::ReadLines($log.FullName)) {
+                if ($line -notmatch '"k":"tick"') { continue }
+                $t = $line | ConvertFrom-Json
+                foreach ($entry in $t.e) { if ($entry.k -ne 1 -and -not $first.ContainsKey([int]$entry.s)) { $first[[int]$entry.s] = $t.n } }
+                if ($first.Count -ge 2) { break }
+            }
+        }
+        Verdict "the players' first inputs landed in different ticks" ($first.Count -ge 2 -and $first[0] -ne $first[1]) "slot 0 at $($first[0]), slot 1 at $($first[1])"
+    }
+    # The player each joiner brought: the same one, on the same record, in every copy that was there.
+    $seated = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[pro\] record (\d+): (\d:\d:\S+) plays (team \d skater \d+ .+)$" -ErrorAction SilentlyContinue)
+    if ($JoinSeat -and -not $JoinRefused) {
+        $by = $seated | Group-Object { $_.Matches[0].Groups[2].Value }
+        $apart = @($by | Where-Object { @($_.Group | ForEach-Object { $_.Matches[0].Groups[3].Value.Trim() } | Select-Object -Unique).Count -ne 1 })
+        $none = @($seated | Where-Object { $_.Line -match "as he was" })
+        Verdict "every copy seated the same player for each joiner" ($seated.Count -and -not $apart -and -not $none) $(if ($none) { $none[0].Line } elseif ($apart) { ($apart[0].Group | ForEach-Object { $_.Line }) -join " / " } else { ($by | ForEach-Object { "$($_.Name) on $($_.Count) copies" }) -join ", " })
+        $late = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[pro\] skater \d+'s model is not in after" -ErrorAction SilentlyContinue)
+        $built = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[pro\] skater \d+'s model rebuilt in (\d+) ms" -ErrorAction SilentlyContinue)
+        Verdict "every copy rebuilt the joiners' models" ($built.Count -ge $seated.Count -and -not $late) "$($built.Count) of $($seated.Count), slowest $(($built | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Maximum).Maximum) ms"
+    }
+    # A joiner that cannot find X waits for the next faceoff, over and over (run e1 2026-12-21: four minutes).
+    $missed = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[join\] no X for checkpoint" -ErrorAction SilentlyContinue)
+    if ($JoinSeat) { Verdict "every joiner found its first faceoff" ($missed.Count -eq 0) $(if ($missed) { "$($missed.Count) missed; $($missed[0].Line.Substring(0, 160))" }) }
+    # Two players' copies may still differ by a few ticks when they first agree, at the opening faceoff.
+    $opening = Select-String -Path (Join-Path $Out "nhllegacy_p1.log") -Pattern "captured: X (\d+) " -ErrorAction SilentlyContinue | Select-Object -First 1
+    $random = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "our random tick count" -ErrorAction SilentlyContinue |
+        Where-Object { -not $opening -or $_.Line -notmatch "checkpoint X $($opening.Matches[0].Groups[1].Value):" })
+    Verdict "every copy drew the same random numbers at each faceoff" ($random.Count -eq 0) $(if ($random) { $random[0].Line })
     Verdict "run completed" $ok
     Say "stopped; results in $Out"
     $pass = @($verdicts | Where-Object { $_ -like "FAIL*" }).Count -eq 0

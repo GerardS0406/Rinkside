@@ -68,6 +68,10 @@ internal class Program
             GameServerProvider.PlayStarted += GameServerEvents.PlayStarted;
             // Relays in this process say which address an observer's hello came from.
             ZamboniDedicated.ObserverStream.Hello += Observers.NoteHello;
+            // Mid-match joins (MidMatchFlow): the players' lineups, and the joins the relays made.
+            ZamboniDedicated.ObserverStream.Lineup += GameServerEvents.Lineup;
+            ZamboniDedicated.ObserverStream.SeatRequest += GameServerEvents.SeatRequest;
+            ZamboniDedicated.Dedicated.Joined += GameServerEvents.Joined;
             var gameServerProvider = new GameServerProvider();
             Slots.RelaysAlive = () => gameServerProvider.Servers.Count;
             tasks.Add(gameServerProvider.Start());

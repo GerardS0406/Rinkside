@@ -6,7 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\online_test.ps1
 #   -Role1 / -Role2 <dev|donator>   give Player1 / Player2 a gamertag role
 #   -Rating1 / -Rating2 <elo>       start them at this rating, already placed
-#   -Count <2..4>                   game copies (Player1..PlayerN), default 2
+#   -Count <2..12>                  game copies (Player1..PlayerN), default 2
 #   -Database <conn>                the Blaze server's PostgreSQL (EASHL clubs, HUT), e.g.
 #                                   "Host=127.0.0.1;Port=5433;Username=postgres;Database=rinkside"
 #   -Server <ipv4>                  the address the games reach the Blaze server at (a test proxy)
@@ -48,7 +48,7 @@ param(
     [int]$Rating1 = 0,
     [int]$Rating2 = 0,
     [string]$GameRoot = "",
-    [ValidateRange(2, 4)][int]$Count = 2,
+    [ValidateRange(2, 12)][int]$Count = 2,
     [switch]$Otp,
     [switch]$VersusRelay,
     [switch]$Tunnel,
@@ -101,7 +101,7 @@ MatchServerUrl: $api
 MatchServerKey: $key
 # Every test game counts for the EASHL level (the production start date may be after today).
 EashlLevelSince: 2000-01-01
-"@ + $(if ($BlazeApi) { "`nObserverKey: $key`n" } else { "" }) + $(if ($Database) { "`nDatabaseConnectionString: $Database`n" } else { "" }) + $(if ($Server) { "`nListenIp: 127.0.0.1`n" } else { "" }) + $(if ($Otp) { @"
+"@ + $(if ($BlazeApi) { "`nObserverKey: $key`nMidMatchJoins: true`n" } else { "" }) + $(if ($Database) { "`nDatabaseConnectionString: $Database`n" } else { "" }) + $(if ($Server) { "`nListenIp: 127.0.0.1`n" } else { "" }) + $(if ($Otp) { @"
 
 StartLocalGameServerProvider: true
 GameServerProviders:
@@ -109,7 +109,7 @@ GameServerProviders:
     Ip: auto
     PingSitePort: 17502
     ZProtocolPort: $($p.Provider)
-"@ } else { "" }) + $(if ($VersusRelay) { "`nVersusOnGameServer: true`n" } elseif ($env:RINKSIDE_VERSUS_PEER -eq "1") { "`nVersusOnGameServer: false`n" } else { "" }) + $(if ($env:RINKSIDE_OBSERVER_ALIAS -eq "1") { "`nObserverAliasSlot: true`n" } else { "" }) + $(if ($env:RINKSIDE_PEER_MARGIN_MS) { "`nPeerMarginMs: $($env:RINKSIDE_PEER_MARGIN_MS)`n" } else { "" }) + $(if ($env:RINKSIDE_TEST_READY_COUNTDOWN) { "`nConfig:`n  OSDK_MAX_PER_OTP_SIDE: '6'`n  OSDK_OTP_READY_COUNTDOWN_TIMER: '$($env:RINKSIDE_TEST_READY_COUNTDOWN)'`n" } else { "" }) +
+"@ } else { "" }) + $(if ($VersusRelay) { "`nVersusOnGameServer: true`n" } elseif ($env:RINKSIDE_VERSUS_PEER -eq "1") { "`nVersusOnGameServer: false`n" } else { "" }) + $(if ($env:RINKSIDE_OBSERVER_ALIAS -eq "1") { "`nObserverAliasSlot: true`n" } else { "" }) + $(if ($env:RINKSIDE_PEER_FAR_MS) { "`nPeerFarMs: $($env:RINKSIDE_PEER_FAR_MS)`n" } else { "" }) + $(if ($env:RINKSIDE_TEST_PING_MS) { "`nTestPingMs: $($env:RINKSIDE_TEST_PING_MS)`n" } else { "" }) + $(if ($env:RINKSIDE_TEST_READY_COUNTDOWN) { "`nConfig:`n  OSDK_MAX_PER_OTP_SIDE: '6'`n  OSDK_OTP_READY_COUNTDOWN_TIMER: '$($env:RINKSIDE_TEST_READY_COUNTDOWN)'`n" } else { "" }) +
     $(if ($slot) { @"
 
 Slot: $slot

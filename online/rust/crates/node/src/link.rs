@@ -140,6 +140,13 @@ fn dispatch(node: &Arc<Node>, v: Value, results: &mpsc::Sender<Value>) {
             }
             return;
         }
+        // Mid-match join: the relay places this spectator at a faceoff once its game is live, or forgets it.
+        Some(t @ ("promote" | "cancel_promote")) => {
+            if let (Ok(guid), Some(name)) = (uuid(&v), v["name"].as_str()) {
+                node.relay_cmd(&guid, json!({"cmd": t, "name": name}));
+            }
+            return;
+        }
         // Vote kick: the game's other players voted the player in this slot out. No reply.
         Some("kick") => {
             if let (Ok(guid), Some(slot)) = (uuid(&v), v["slot"].as_u64().filter(|s| *s < 256)) {

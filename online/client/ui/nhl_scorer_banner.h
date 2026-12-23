@@ -16,6 +16,10 @@
 
 namespace nhl::ui {
 
+// F1 > Graphics > Goal cards (saved as goal_cards): off draws no card on this screen. UI thread.
+bool GoalCardsShown();
+void ShowGoalCards(bool shown);
+
 class NhlScorerBanner : public rex::ui::ImGuiDialog {
  public:
   explicit NhlScorerBanner(rex::ui::ImGuiDrawer* drawer);

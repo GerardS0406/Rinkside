@@ -13,6 +13,7 @@
 // r28 >= 20 (the same lookup sub_836141B8 uses to pick its texture).
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/midjoin.h"
 #include "shared/diagnostics/hang_watchdog.h"
 #include "online/client/profile/name_tags.h"
 #include "online/client/match/scorer_banner.h"
@@ -308,7 +309,8 @@ float LoadFloat(uint8_t *base, uint32_t at) {
 
 extern "C" REX_FUNC(sub_83665BC0) {
   const uint32_t self = ctx.r3.u32, view = ctx.r4.u32;
-  __imp__sub_83665BC0(ctx, base);
+  // A mid-match joiner's copy: its teammates' and opponents' arrow colours (online/client/spectating/midjoin.cpp).
+  nhl::midjoin::DrawArrows(ctx, base, __imp__sub_83665BC0);
   nhl::scorer_banner::NoteIndicators(ctx, base, self, view);  // where players are on screen, for the scorer card
   nhl::hang::TestStall();  // NHL_HANG_TEST only: a frozen render thread for the freeze report rig
   const int hold_ms = HoldMs();

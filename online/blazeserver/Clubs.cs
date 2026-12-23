@@ -30,6 +30,7 @@ public static class Clubs
     {
         if (!Enabled) return;
         using var conn = Open();
+        Exec(conn, MidMatchResults.CreateTable);
         Exec(conn, @"
             CREATE TABLE IF NOT EXISTS clubs (
                 club_id BIGSERIAL PRIMARY KEY,

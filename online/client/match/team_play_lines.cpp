@@ -1,4 +1,6 @@
 #include "online/client/match/team_play_lines.h"
+#include "online/client/match/match_rules.h"
+#include "online/client/spectating/midjoin.h"
 #include "shared/gameplay/skater_state.h"
 
 #include <algorithm>
@@ -215,7 +217,67 @@ static void TestLineChange(PPCContext& at, uint8_t* base) {
 
 }  // namespace
 
+// Rigs (tools/e2e/otp_match.ps1): 300 ticks of play with a human out of the box whose player is off the ice,
+// or with a team that has fewer skaters on than its strength (0x83C87508 +444).
+void WatchBench(uint8_t* base) {
+  static int off[2][5] = {};
+  if (!nhl::online::InOnlineGame() || !ReadPlayState(base).live()) return;
+  const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
+  for (int team = 0; gd && team < 2; ++team) {
+    const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team));
+    const std::vector<int> on = SkatersOn(base, team);
+    static int few[2] = {};
+    const uint32_t strength = REX_LOAD_U32(0x83C87508 + 444 + 4 * uint32_t(team));
+    if (on.empty() || on.size() >= strength)
+      few[team] = 0;
+    else if (++few[team] == 300)
+      REXLOG_WARN("[lines] a team is a skater short: team {} has {} on the ice, strength {}", team, on.size(), strength);
+    for (uint32_t entry = 0; lineup && entry < 5; ++entry) {
+      int& ticks = off[team][entry];
+      const int held = int32_t(REX_LOAD_U32(lineup + 48 * entry + 0x28));
+      if (REX_LOAD_U32(lineup + 48 * entry) == 0xFFFFFFFFu || held < 0 || held >= 20 || on.empty() ||
+          REX_LOAD_U8(Penalty(team, held) + 2) || std::find(on.begin(), on.end(), held) != on.end()) {
+        ticks = 0;
+      } else if (++ticks == 300) {
+        std::string ice;
+        for (const int r : on) ice += fmt::format(" {}", r);
+        std::string box;  // team:roster, seconds left, counts toward the strength, place in the stack
+        for (int t = 0; t < 2; ++t)
+          for (int r = 0; r < 20; ++r)
+            if (const uint32_t p = Penalty(t, r); REX_LOAD_U8(p + 2))
+              box += fmt::format(" {}:{} {} s{}{}", t, r, REX_LOAD_U32(p + 4), REX_LOAD_U8(p + 1) ? "" : " (no strength)",
+                                 REX_LOAD_U8(p + 3) ? " (stacked)" : "");
+        REXLOG_WARN("[lines] a human sat on the bench for 10 s of play: team {} entry {} roster {}, on the ice{}; "
+                    "in the box:{}", team, entry, held, ice, box.empty() ? " nobody" : box);
+      }
+    }
+  }
+}
+
+// OTP Club Rules on: a mid-match joiner may have been given whichever CPU was on the ice in his
+// position or, on a penalty kill, anywhere (midjoin.cpp Give). At the whistle he holds his position's
+// first-line player again; the game gives him that player at the faceoff, and the lines keep a human
+// on (overtime.cpp HumansFirst).
+void HoldFirstLine(uint8_t* base) {
+  if (nhl::online::ThreeOnThree() || nhl::online::LobbySessionClubRules() != 1 || !nhl::midjoin::AnyJoined()) return;
+  if (ReadPlayState(base).sitcom != 5) return;
+  constexpr uint32_t kFirstLine[5] = {1, 2, 0, 13, 12};  // lineup entries C, RW, LW, RD, LD
+  const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
+  for (uint32_t team = 0; gd && team < 2; ++team) {
+    const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team);
+    for (uint32_t e = 0; lineup && e < 5; ++e) {
+      const uint32_t at = lineup + 48 * e, held = REX_LOAD_U32(at + 0x28);
+      if (REX_LOAD_U32(at) == 0xFFFFFFFFu || held >= 20 || held == kFirstLine[e]) continue;
+      if (REX_LOAD_U8(Penalty(int(team), int(held)) + 2)) continue;  // in the box as that player: until it ends
+      REX_STORE_U32(at + 0x28, kFirstLine[e]);
+      REXLOG_INFO("[lines] whistle: team {} entry {} holds roster {} again (was {})", team, e, kFirstLine[e], held);
+    }
+  }
+}
+
 void UpdateLines(PPCContext& ctx, uint8_t* base) {
+  WatchBench(base);
+  HoldFirstLine(base);
   TestLineChange(ctx, base);
   FollowLines(ctx, base);
 }

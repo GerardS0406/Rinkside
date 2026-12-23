@@ -264,6 +264,11 @@ impl NodeLink {
                     gameserver::observer_hello(srv, &g, name, ip);
                 }
             }
+            Some("lineup" | "seat_request" | "joined" | "observer_loaded") => {
+                if let Some(g) = self.owns(node, f) {
+                    gameserver::mid_match_event(srv, &g, f);
+                }
+            }
             Some("instance_ended") => {
                 // Still mapped: the node holds the crashed instance's port until Blaze destroys it.
                 if let (Some(g), true) = (self.owns(node, f), f["abnormal"] == true) {
@@ -368,6 +373,14 @@ impl NodeLink {
         let uuid = uuid.to_ascii_lowercase();
         if let Some(node) = self.node_of(&uuid) {
             node.send(json!({"t": "revoke", "uuid": uuid, "name": name}));
+        }
+    }
+
+    /// Mid-match join: the node's relay places (promote) or forgets (cancel_promote) a spectator.
+    pub async fn promote(&self, uuid: &str, name: &str, t: &str) {
+        let uuid = uuid.to_ascii_lowercase();
+        if let Some(node) = self.node_of(&uuid) {
+            node.send(json!({"t": t, "uuid": uuid, "name": name}));
         }
     }
 

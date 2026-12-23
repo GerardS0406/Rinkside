@@ -29,7 +29,8 @@ impl Dedicated {
         for (r, _) in inputs {
             // One input per other player in the roster, in slot order; alone, none (a made-up
             // entry crashed the remaining game of a Versus match).
-            let others: Vec<&Input> = inputs.iter().filter(|(i, _)| i != r).map(|(_, input)| input).collect();
+            let promoted = self.players[*r].as_ref().unwrap().promoted;
+            let others: Vec<&Input> = inputs.iter().filter(|(i, _)| i != r || promoted).map(|(_, input)| input).collect();
             let p = self.players[*r].as_mut().unwrap();
             p.conn.send(&Out::Combined { consumed: p.consumed, rv, others: &others });
             p.consumed = 0;

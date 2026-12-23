@@ -1184,6 +1184,7 @@
     hudPing: gfxSwitch("#hudPingSwitch", "hud_ping"),
     hudBox: gfxSwitch("#hudBoxSwitch", "hud_box"),
     hudDetails: gfxSwitch("#hudDetailsSwitch", "hud_details"),
+    goalCards: gfxSwitch("#goalCardsSwitch", "goal_cards"),
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
   const voiceSwitch = Switch($("#voiceSwitch"), (on) => call("set_voice_enabled", { on }));
@@ -1349,8 +1350,10 @@
       sel.hudCorner.set(["Top left", "Top right", "Bottom left", "Bottom right"], S.hud_corner);
       gfxSw.hudBox.set(S.hud_box);
       gfxSw.hudDetails.set(S.hud_details);
+      gfxSw.goalCards.set(S.goal_cards);
     }
     show($("#hudSec"), S.installed && !S.apple_silicon);
+    show($("#goalSec"), S.installed && !S.apple_silicon);
     show($("#voiceSec"), S.installed && !S.apple_silicon);
     if (S.installed) {
       voiceSwitch.set(S.voice_enabled);
@@ -1619,8 +1622,69 @@
       ? `<div class="lb-versus">${sides.map(([name, list], i) => `<div class="lb-side${i ? " right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${lbPeople(list)}</div>`)
           .join('<span class="lb-vs">VS</span>')}</div>`
       : lbPeople(players);
-    return `<article class="lb-card"><div class="lb-head"><span class="lb-kind" style="--kind-c:${GAME_MODES[(g.mode || "").split(" (")[0]] || "var(--ink-2)"}">${esc(g.mode)}</span>${state}</div>${board}${who}</article>`;
+    return `<article class="lb-card"><div class="lb-head"><span class="lb-kind" style="--kind-c:${GAME_MODES[(g.mode || "").split(" (")[0]] || "var(--ink-2)"}">${esc(g.mode)}</span>${state}</div>${board}${who}${lbJoin(g)}</article>`;
   }
+  // Join (documentation/online/mid-match-join.md): a lobby being set up, or a free position in a
+  // match in progress; a private game asks for its password. Why not, when it can't be joined.
+  // The choices outlive the list's redraws (it's rebuilt when the games change).
+  const joinChoice = {};
+  const seatTeam = (seat) => (seat || "").split(":")[0];
+  // The two teams ("A" away, "H" home), by name once the scoreboard says who plays; one with no open position can't be picked.
+  function teamOptions(g, c) {
+    const open = g.join.open || [], sc = g.score || {};
+    if (c.team && !open.some((s) => seatTeam(s) === c.team)) c.team = "";
+    return `<option value="">Any team</option>${[["A", "Away", sc.away], ["H", "Home", sc.home]].map(([key, side, abbr]) => {
+      const full = !open.some((s) => seatTeam(s) === key);
+      return `<option value="${key}"${c.team === key ? " selected" : ""}${full ? " disabled" : ""}>${esc(NHL_TEAMS[abbr] ? `${NHL_TEAMS[abbr]} (${side.toLowerCase()})` : side)}${full ? ", full" : ""}</option>`;
+    }).join("")}`;
+  }
+  // The open positions of the chosen team, of either without one. A chosen position somebody took
+  // meanwhile goes back to "Any position".
+  function seatOptions(g, c) {
+    const open = (g.join.open || []).filter((s) => !c.team || seatTeam(s) === c.team);
+    const posts = LINE.filter((p) => open.some((s) => s.split(":")[1] === p));
+    if (c.post && !posts.includes(c.post)) c.post = "";
+    return `<option value="">Any position</option>${posts.map((p) => `<option value="${p}"${c.post === p ? " selected" : ""}>${p}</option>`).join("")}`;
+  }
+  // The seat to ask for ("H:LW"); "" leaves it to the server.
+  function chosenSeat(g, c) {
+    if (!c.team && !c.post) return "";
+    const open = (g.join.open || []).filter((s) => !c.team || seatTeam(s) === c.team);
+    return open.find((s) => s.split(":")[1] === c.post) || (c.team && open[0]) || "";
+  }
+  function lbJoin(g) {
+    const j = g.join;
+    const me = (S.username || "").toLowerCase();
+    if (!j || !S.signed_in || (g.players || []).some((p) => (p.username || "").toLowerCase() === me)) return "";
+    const access = { password: "Password", friends: "Friends only" }[j.access] || "Public";
+    if (!j.ok) return `<p class="lb-join no"><span>${access}</span>Can't join: ${esc(j.why || "not open right now")}</p>`;
+    const c = joinChoice[g.id] || {};
+    const seats = j.in_progress ? `<select aria-label="Team" data-join-team="${esc(g.id)}">${teamOptions(g, c)}</select><select aria-label="Position" data-join-seat="${esc(g.id)}">${seatOptions(g, c)}</select>` : "";
+    const pass = j.access === "password" ? `<input type="password" data-join-pass="${esc(g.id)}" placeholder="Lobby password" value="${esc(c.password || "")}">` : "";
+    return `<div class="lb-join"><span>${access}</span>${seats}${pass}<button type="button" class="btn small" data-join="${esc(g.id)}">${j.in_progress ? "Join match" : "Join lobby"}</button></div>`;
+  }
+  const lobbyGame = (id) => ((S.lobbies && S.lobbies.games) || []).find((g) => String(g.id) === String(id));
+  const joinSelect = (kind, id) => [...document.querySelectorAll(`#lbGames [data-join-${kind}]`)].find((x) => x.getAttribute(`data-join-${kind}`) === String(id));
+  $("#lbGames").addEventListener("input", (e) => {
+    const { joinTeam, joinSeat, joinPass } = e.target.dataset;
+    const id = joinTeam || joinSeat || joinPass;
+    if (!id) return;
+    const c = (joinChoice[id] = joinChoice[id] || {});
+    if (joinPass) { c.password = e.target.value; return; }
+    if (joinSeat) c.post = e.target.value;
+    else {
+      c.team = e.target.value;
+      const g = lobbyGame(id), sel = joinSelect("seat", id);
+      if (g && g.join && sel) sel.innerHTML = seatOptions(g, c);
+    }
+    e.target.blur();
+  });
+  $("#lbGames").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-join]");
+    if (!b) return;
+    const c = joinChoice[b.dataset.join] || {}, g = lobbyGame(b.dataset.join);
+    call("join_game", { game: b.dataset.join, seat: g && g.join ? chosenSeat(g, c) : "", password: c.password || "" });
+  });
   function lbRoom(r) {
     const [kind, color] = ROOM_KINDS[r.kind] || ROOM_KINDS.player;
     const n = (r.members || []).length;
@@ -1635,7 +1699,18 @@
     const loading = !d && !S.lobbies_failed;
     rebuild($("#lbQueues"), JSON.stringify(d && d.queues), () => ((d && d.queues) || []).map((q) =>
       `<span class="lb-queue"><span class="pulse" aria-hidden="true"></span><b>${int(q.players)}</b> searching for ${esc(q.mode)}</span>`).join(""));
-    rebuild($("#lbGames"), JSON.stringify([d && d.games, S.lobbies_failed]), () => loading ? none("Loading.")
+    // Not while a password or position is being chosen there: the redraw would drop it.
+    const choosing = $("#lbGames").contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName);
+    // The open positions still follow the match while a password is typed.
+    if (choosing) (d ? d.games : []).forEach((g) => {
+      if (!g.join) return;
+      const c = joinChoice[g.id] || {};
+      [["team", teamOptions], ["seat", seatOptions]].forEach(([kind, options]) => {
+        const sel = joinSelect(kind, g.id);
+        if (sel && sel !== document.activeElement) rebuild(sel, JSON.stringify([g.join.open, c.team]), () => options(g, c));
+      });
+    });
+    else rebuild($("#lbGames"), JSON.stringify([d && d.games, S.lobbies_failed, S.username]), () => loading ? none("Loading.")
       : !d ? none("Couldn't reach the server. It tries again in a few seconds.")
       : d.games.length ? d.games.map(lbGame).join("") : none("No games right now."));
     rebuild($("#lbRooms"), JSON.stringify([d && d.rooms, S.lobbies_failed]), () => loading ? none("Loading.")

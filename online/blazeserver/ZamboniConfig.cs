@@ -63,13 +63,15 @@ public class ZamboniConfig
     // Online Team Play: one player's lag slows only their own game. Off: Versus is peer
     // hosted, as before. On needs clients with the Versus repeat (versus_repeat.cpp, default on).
     public bool VersusOnGameServer { get; set; } = true;
-    // A matched head-to-head pair (Versus, Shootout, HUT) plays peer hosted instead when their
-    // games reach each other directly faster than each reaches the server: the match server's
-    // tunnel has them ping each other (/api/server/peer-probe, online/client/network/direct_path.cpp), and
-    // the direct round trip must be PeerMarginMs under both players' round trips to the server.
-    // Peer hosted, their traffic goes direct and back through the tunnel by itself if that stops.
+    // A matched head-to-head pair (Versus, Shootout, HUT) plays peer hosted instead when either
+    // player's round trip to the server is PeerFarMs or more: another continent, the far coast, a bad
+    // route. The match server's tunnel has the two games ping each other (/api/server/peer-probe,
+    // online/client/network/direct_path.cpp); the direct path must be no longer than the way through
+    // the server. Two players near the server play on it: there a late input repeats, peer hosted it
+    // freezes both games. Their traffic goes direct and back through the tunnel by itself if that stops.
+    // The Rust server also makes createGame's two-player lobbies this way, by the host's own distance.
     public bool PeerWhenFaster { get; set; } = true;
-    public int PeerMarginMs { get; set; } = 10;
+    public int PeerFarMs { get; set; } = 60;
 
     // Relay and game telemetry to the match server (TelemetryForwarder; needs the URL and key below).
     public bool Telemetry { get; set; } = true;
@@ -111,6 +113,9 @@ public class ZamboniConfig
     // Joining a match in progress (IN_GAME) is refused. Off: allowed, as the relay admits such
     // a joiner; every attempt is logged either way ("ingame-join ... outcome=...").
     public bool RefuseInGameJoins { get; set; } = false;
+    // Joining an EASHL match in progress by taking an open position, in at the next faceoff
+    // (MidMatch.cs; documentation/online/mid-match-join.md). Off: such a match can only be watched.
+    public bool MidMatchJoins { get; set; } = false;
     // A join that fails (no free slot, the game server refusing it) takes the player back out
     // of the game. Off: the player stays half in the game, as before.
     public bool RollBackFailedJoins { get; set; } = true;

@@ -265,7 +265,6 @@ NHL_SERVICE_HOOK(__imp__XMsgCancelIORequest) {
   }
   ctx.r3.u64 = 0;
 }
-NHL_TRACE_IMPORT(XamShowSigninUI, 1)
 NHL_TRACE_IMPORT(XamShowMessageBoxUI, 1)
 NHL_TRACE_IMPORT(XamShowMessageBoxUIEx, 1)
 NHL_TRACE_IMPORT(XamUserAreUsersFriends, 1)

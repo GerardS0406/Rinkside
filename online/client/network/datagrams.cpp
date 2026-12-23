@@ -25,6 +25,7 @@
 #endif
 #include "online/client/network/direct_path.h"
 #include "online/client/network/peer_address.h"
+#include "online/client/spectating/observer.h"
 
 // xsocket.h declares enums named like winsock's AF_INET / SOCK_* macros.
 #pragma push_macro("AF_INET")
@@ -584,6 +585,19 @@ int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buff
 
 int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* data, uint32_t length,
                  uint32_t to) {
+  // Rig only (NHL_TEST_DROP_FIRST_DATAGRAM=1): a joiner's first packet is lost, as when it reaches the
+  // relay before the relay knows the joiner (online/client/spectating/late_start.cpp).
+  static const bool drop_first = [] {
+    const char* v = std::getenv("NHL_TEST_DROP_FIRST_DATAGRAM");
+    return v && *v == '1';
+  }();
+  if (drop_first && nhl::observer::On()) {
+    static std::atomic<uint32_t> dropped{0};
+    if (dropped.exchange(socket) != socket) {
+      REXLOG_WARN("[udp] test: first packet of {:08X} dropped", socket);
+      return int(length);
+    }
+  }
   const uint8_t* sa = base + to;
   sockaddr_in addr{};
   addr.sin_family = AF_INET;

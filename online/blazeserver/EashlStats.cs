@@ -24,12 +24,14 @@ public static class EashlStats
 
     // A stat: its index and name, and how it is counted from the player's OTP club games: the
     // games, the sum of a report column, the games a condition on the report holds in (Column is
-    // the condition), or (Last10) its average over the last 10 games at Pos.
+    // the condition), the pro's wins (Column says the pro won) and losses (the games at Scope where
+    // Column, the test for no win, holds), both by the pro's part in the match (MidMatchResults: a
+    // leaver lost, a pro who came in during it cannot lose), or (Last10) its average over the last 10 games at Pos.
     // Xp: the player level's XP (Level below), summed over the games since EashlLevelSince; LastXp: one
     // part of the latest such game's XP (Column: "id" its game id, "game", "win", "grade", "stats").
-    private enum Kind { Games, Sum, Where, Last10, Xp, LastXp }
+    private enum Kind { Games, Sum, Wins, Losses, Where, Last10, Xp, LastXp }
 
-    private record Stat(int Index, string Name, Kind Kind, string Column = "", int Pos = 0);
+    private record Stat(int Index, string Name, Kind Kind, string Column = "", int Pos = 0, string Scope = "");
 
     // Unscoped: asked for by club, not position (the club roster), counted over every skater position.
     // Ranked: only the ranked (true) or unranked (false) games; null = every game.
@@ -43,15 +45,19 @@ public static class EashlStats
     private static Stat Sum(int index, string name, string column) => new(index, name, Kind.Sum, column);
     private static Stat Games(int index, string name) => new(index, name, Kind.Games);
     private static Stat Where(int index, string name, string condition) => new(index, name, Kind.Where, condition);
+    private static Stat Wins(int index, string name, string column) => new(index, name, Kind.Wins, column);
+    private static Stat Losses(int index, string name, string scope, string winless) => new(index, name, Kind.Losses, winless, Scope: scope);
 
     // The game reports a win (swin, gwin, got for a goalie's overtime loss) but never a loss:
     // slos and glos are always 0. A loss is a counted game the pro did not win.
-    private const string SkaterLoss = "post <> 0 AND COALESCE(swin, 0) = 0";
-    private const string GoalieLoss = "post = 0 AND COALESCE(gwin, 0) = 0 AND COALESCE(got, 0) = 0";
+    private const string SkaterWinless = "COALESCE(swin, 0) = 0";
+    private const string GoalieWinless = "COALESCE(gwin, 0) = 0 AND COALESCE(got, 0) = 0";
+    private const string SkaterLoss = "post <> 0 AND " + SkaterWinless;
+    private const string GoalieLoss = "post = 0 AND " + GoalieWinless;
 
     private static readonly Stat[] Tracker =
     {
-        Games(0, "SkaterGamesPlayed"), Sum(5, "SkaterWins", "swin"), Where(6, "SkaterLosses", SkaterLoss),
+        Games(0, "SkaterGamesPlayed"), Wins(5, "SkaterWins", "swin"), Losses(6, "SkaterLosses", "post <> 0", SkaterWinless),
         Sum(7, "Goals", "sgls"), Sum(8, "Assists", "sass"), Sum(9, "GameWinningGoals", "sgwg"),
         Sum(10, "PowerplayGoals", "sppg"), Sum(11, "ShorthandedGoals", "sshg"), Sum(12, "PlusMinus", "splu"),
         Sum(13, "PenaltyMinutes", "spim"), Sum(14, "Offsides", "soff"), Sum(15, "Fights", "sfgt"),
@@ -59,7 +65,7 @@ public static class EashlStats
         Sum(19, "Hits", "shit"), Sum(20, "BlockedShots", "sbs"), Sum(21, "Shots", "ssht"),
         Sum(22, "DekeAttempts", "sdkm"), Sum(23, "SuccessfulDekes", "sdek"), Sum(24, "Turnovers", "sgva"),
         Sum(25, "Takeaways", "stak"), Sum(26, "GoodShots", "sscc"), Sum(27, "GoalsScreeningGoalie", "sscg"),
-        Games(28, "GoalieGamesPlayed"), Sum(33, "GoalieWins", "gwin"), Where(34, "GoalieLosses", GoalieLoss),
+        Games(28, "GoalieGamesPlayed"), Wins(33, "GoalieWins", "gwin"), Losses(34, "GoalieLosses", "post = 0", GoalieWinless),
         Sum(35, "OvertimeLosses", "got"), Sum(36, "ShotsAgainst", "gsht"), Sum(37, "Saves", "gsav"),
         Sum(38, "Shutouts", "gso"), Sum(39, "ShutoutPeriods", "gsop"), Sum(40, "GoalieMinutes", "gmin"),
         Sum(41, "DesperationSaves", "gdsv"), Sum(42, "BreakawayShots", "gbsh"), Sum(43, "BreakawaySaves", "gbsv"),
@@ -437,6 +443,8 @@ public static class EashlStats
         {
             Kind.Games => "COUNT(*)",
             Kind.Sum => $"COALESCE(SUM({Col(s.Column)}), 0)",
+            Kind.Wins => MidMatchResults.Wins(Col(s.Column)),
+            Kind.Losses => MidMatchResults.Losses(s.Scope, Cond(s.Column)),
             Kind.Where => $"COUNT(*) FILTER (WHERE {Cond(s.Column)})",
             Kind.Xp => $"COALESCE(SUM({GameXp(Col)}) FILTER (WHERE created_at >= TIMESTAMP '{LevelSince()}'), 0)",
             Kind.LastXp => $"COALESCE((SELECT {GameXpPart(Col, s.Column)} FROM reports_otp WHERE user_id = @uid AND {played} " +

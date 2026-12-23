@@ -13,11 +13,13 @@
 
 #include "online/client/profile/account.h"
 #include "online/client/network/online.h"
+#include "online/client/spectating/midjoin.h"
 
 namespace nhl::level_card {
 namespace {
 
 constexpr std::string_view kScreenMark = "changeMainScreen() [sScreenId, objContextData] ";
+constexpr std::string_view kLeftBox = "[stdPopup] showByObj: message = YourOpponentHasLeftTheMatch";
 constexpr double kWaitFor = 45.0;  // seconds to wait for the server to count the match
 constexpr auto kPollEvery = std::chrono::seconds(2);
 
@@ -117,7 +119,7 @@ void Poll(uint64_t serial, std::string tag, long long known_game) {
   }).detach();
 }
 
-void Show(const std::string& reason) {
+void Show(const std::string& reason, bool walkover = false) {
   const std::string tag = Gamertag();
   std::lock_guard lock(g_mutex);
   if (g_card) return;
@@ -125,6 +127,7 @@ void Show(const std::string& reason) {
   c.serial = ++g_serial;
   c.gamertag = tag;
   c.shown_at = Now();
+  c.walkover = walkover;
   if (g_start_line && g_start_tag == tag) c.before = g_start_line;
   g_card = c;
   g_team_play_seen = false;
@@ -145,6 +148,11 @@ void Hide(const std::string& reason) {
   REXLOG_INFO("[level-card] closed ({}) after {:.1f} s", reason, Now() - g_card->shown_at);
   g_card.reset();
   g_polling = 0;
+}
+
+bool HasWalkoverCard() {
+  std::lock_guard lock(g_mutex);
+  return g_card && g_card->walkover;
 }
 
 // A Team Play match started: the line as it stands, for the card's "before".
@@ -218,6 +226,8 @@ void OnAptTrace(std::string_view text) {
     }
   }
   if (started) NoteMatchStart();
+  if (text.find(kLeftBox) != std::string_view::npos && midjoin::OpponentsLeft()) return Show("the opponents-left box", true);
+  if (text.find("[stdPopup] close()") != std::string_view::npos && HasWalkoverCard()) return Hide("the opponents-left box closed");
   const size_t at = text.find(kScreenMark);
   if (at == std::string_view::npos) return;
   std::string_view id = text.substr(at + kScreenMark.size());
@@ -233,6 +243,12 @@ void OnAptTrace(std::string_view text) {
     Show(std::string(id));
   else if (!native && showing)
     Hide("screen " + std::string(id));
+}
+
+bool HoldsInput() {
+  // The match ends in the middle of play, with the player's thumb on A.
+  std::lock_guard lock(g_mutex);
+  return g_card && g_card->walkover && Now() - g_card->shown_at < 3.5;
 }
 
 std::optional<Card> Current() {

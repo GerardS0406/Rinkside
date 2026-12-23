@@ -1,9 +1,10 @@
-//! Presence to the match server (C# `Presence.cs`): every 5 s when it changed, else every 20 s,
+//! Presence to the match server (C# `Presence.cs`): every 5 s when it changed or a match is on, else every 20 s,
 //! `{players, rooms, games, slot, draining}`: each signed-in player's status ("In menus",
 //! "Queue: Ranked", "Lobby: Team Play", "Playing Versus"), the lobby rooms with who is in them,
 //! and the games going on (an EASHL club game's players grouped by club, with the database on).
 //! The answer's `outdated` and `banned` names are kept and those players signed out, unless they are
 //! playing; its `chat_muted` names (and the banned) get no game chat through (messaging.rs).
+//! Its `boards` (each match's period and clock) go on the lobby rooms' rows (game_lists.rs `band`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
@@ -49,7 +50,7 @@ pub fn status_of(gm: &Gm, p: &Player) -> String {
         let ranked = q.req.game_settings.0 & GameSettings::Ranked.0 != 0;
         return format!("Queue: {}", mode_name(&rule(&q.req, "OSDK_gameMode"), &rule(&q.req, "ClubRules"), ranked, None));
     }
-    if let Some(g) = gm.game_of(p).and_then(|id| gm.games.get(&id)) {
+    if let Some(g) = gm.playing_in(p).and_then(|id| gm.games.get(&id)) {
         let mode = mode_name(g.attr("OSDK_gameMode").unwrap_or(""), g.attr("ClubRules").unwrap_or(""), g.is_ranked(), Some(g.attr("Skaters").unwrap_or("")));
         return if g.data.game_state == GameState::IN_GAME { format!("Playing {mode}") } else { format!("Lobby: {mode}") };
     }
@@ -83,9 +84,11 @@ async fn club_groups(db: &crate::db::Db, players: &[(i64, String)]) -> Result<Js
 }
 
 /// The games going on, for the website.
-fn games(gm: &Gm) -> Vec<Json> {
+fn games(srv: &Server, gm: &Gm) -> Vec<Json> {
     gm.games.values().filter_map(|g| {
-        let mut players: Vec<&str> = g.members.iter().filter_map(|m| m.entry.player_name.as_deref()).filter(|n| !n.is_empty()).collect();
+        // With those who came in during the match: a match whose starters have all left goes on, and is joined.
+        let mut players: Vec<&str> = g.members.iter().filter_map(|m| m.entry.player_name.as_deref())
+            .chain(g.joiners().map(|p| p.name.as_str())).filter(|n| !n.is_empty()).collect();
         if players.is_empty() {
             return None;
         }
@@ -100,9 +103,13 @@ fn games(gm: &Gm) -> Vec<Json> {
             "capacity": if d.slot_capacities.as_ref().is_some_and(|c| !c.is_empty()) { caps } else { d.max_player_capacity as u32 },
             "players": players,
             "clubs": null,
+            "join": super::midmatch_flow::join_info(srv, g),
         }))
     }).collect()
 }
+
+/// A match's open or held positions changed: the lobby lists hear of it now, not at the next tick.
+pub static SEATS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 pub async fn run(srv: Arc<Server>) {
     if srv.cfg.match_server_url.is_empty() || srv.cfg.match_server_key.is_empty() {
@@ -114,14 +121,17 @@ pub async fn run(srv: Arc<Server>) {
     let mut tick = tokio::time::interval(Duration::from_secs(5));
     tick.tick().await;
     loop {
-        tick.tick().await;
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = SEATS_CHANGED.notified() => {}
+        }
         let (mut body, club) = {
             let gm = srv.gm.lock().unwrap();
             // Observers are no players.
             let players: BTreeMap<String, String> = srv.players().iter()
                 .filter(|p| !p.name.is_empty() && !p.name.starts_with('@'))
                 .map(|p| (p.name.clone(), status_of(&gm, p))).collect();
-            (json!({"players": players, "rooms": crate::components::rooms::presence_snapshot(), "games": games(&gm), "slot": srv.cfg.slot,
+            (json!({"players": players, "rooms": crate::components::rooms::presence_snapshot(), "games": games(&srv, &gm), "slot": srv.cfg.slot,
                 "draining": srv.draining.load(Ordering::SeqCst)}), club_games(&gm))
         };
         if let Some(db) = &srv.db {
@@ -148,8 +158,10 @@ pub async fn run(srv: Arc<Server>) {
                 }
             }
         }
+        // A match's clock in the lobby rooms comes back in the answer: every 5 s while one is on.
+        let playing = body["games"].as_array().is_some_and(|a| a.iter().any(|g| g["playing"] == true));
         let body = body.to_string();
-        if body == last && last_at.is_some_and(|t| t.elapsed() < RESEND) {
+        if !playing && body == last && last_at.is_some_and(|t| t.elapsed() < RESEND) {
             continue;
         }
         match matchserver::post_presence(&srv.cfg, body.clone()).await {
@@ -181,6 +193,10 @@ fn listed(srv: &Arc<Server>, reply: &str) {
     let banned = names(&reply, "banned");
     *srv.outdated.lock().unwrap() = upper(&outdated);
     *srv.chat_muted.lock().unwrap() = upper(&names(&reply, "chat_muted"));
+    let boards = reply.get("boards").and_then(Json::as_object).map(|b| b.iter()
+        .filter_map(|(id, text)| Some((id.parse::<u64>().ok()?, text.as_str()?.chars().take(16).collect::<String>())))
+        .collect()).unwrap_or_default();
+    crate::components::game_lists::set_boards(srv, boards);
     let banned_upper = upper(&banned);
     *srv.banned.lock().unwrap() = banned_upper.clone();
     let mut seen = std::collections::HashSet::new();
@@ -191,7 +207,7 @@ fn listed(srv: &Arc<Server>, reply: &str) {
         let Some(p) = srv.player_by_name(&name) else { continue };
         let playing = {
             let gm = srv.gm.lock().unwrap();
-            gm.game_of(&p).and_then(|id| gm.games.get(&id)).is_some_and(|g| g.data.game_state == GameState::IN_GAME)
+            gm.playing_in(&p).and_then(|id| gm.games.get(&id)).is_some_and(|g| g.data.game_state == GameState::IN_GAME)
         };
         if playing {
             continue;

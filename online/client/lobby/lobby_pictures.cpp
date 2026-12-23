@@ -131,6 +131,12 @@ constexpr FieldSpec kCardFields[] = {
     {270.3f, -1.4f, 42.0f, 26.0f, 2, CardText::kLabel},   // GP
     {264.3f, 26.6f, 55.0f, 28.4f, 2, CardText::kValue},   // games
 };
+// The lobby room's game rows ("Player1's Lobby   5v5  2/12", lobby_menu_assets.inc), by the name, and where.
+struct LobbyRow {
+  float x = 0, y = 0;
+  Clock::time_point at;
+};
+std::unordered_map<std::string, LobbyRow> g_lobby_rows;  // under g_mutex
 uint32_t g_last_card_layout = 0;  // the gamertag field SawCard last took (under g_mutex)
 std::string g_last_card_key;
 std::unordered_map<std::string, SeenCard> g_cards;                       // square's place -> last draw
@@ -194,6 +200,25 @@ const std::string* PlayerOf(const std::string& text) {
     if (auto it = g_players.find(text.substr(0, cut)); it != g_players.end()) name = &it->first;
   }
   return name && Heard(*name) ? name : nullptr;
+}
+
+// A lobby room row that shows its game, or showed it a moment ago: no picture. The game writes the row
+// again with the plain name at each list update, so one would come and go and move the text.
+bool IsLobbyRow(const std::string& text, float x, float y) {  // under g_mutex
+  constexpr const char* kLobby = "'s Lobby   ";
+  const auto now = Clock::now();
+  if (const size_t cut = text.find(kLobby); cut != std::string::npos) {
+    if (g_lobby_rows.size() >= 256) g_lobby_rows.clear();
+    g_lobby_rows[text.substr(0, cut)] = {x, y, now};
+    return true;
+  }
+  const auto row = g_lobby_rows.find(text);
+  if (row == g_lobby_rows.end() || now - row->second.at > std::chrono::seconds(2) ||
+      std::fabs(row->second.x - x) > 2 || std::fabs(row->second.y - y) > 2)
+    return false;
+  static const bool log = std::getenv("NHL_LOBBY_PICTURES_LOG") != nullptr;
+  if (log) REXLOG_INFO("[lobby-pictures] the lobby row of {} lost its label", text);
+  return true;
 }
 
 // In a match (playing, its voice/Match session, or the scoreboard up): no verified
@@ -753,7 +778,7 @@ extern "C" REX_FUNC(sub_825AF628) {
     const float alpha = std::clamp(Float(base, state + 68) / 100.0f, 0.0f, 1.0f);
     const bool sane = info.font > 1 && info.font < 200 && sx > 0.05f && sy > 0.05f && std::isfinite(tx) &&
                       std::isfinite(ty) && std::isfinite(alpha);
-    const std::string* name = sane ? PlayerOf(info.text) : nullptr;
+    const std::string* name = sane && !IsLobbyRow(info.text, tx, ty) ? PlayerOf(info.text) : nullptr;
     // Where the text itself is (the box can be much wider): its width is estimated
     // from the font, as the layout doesn't keep it.
     const int align = int(info.field_flags & 3);  // 0 left, 1 right, 2 centre

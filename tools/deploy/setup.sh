@@ -173,6 +173,18 @@ slot_config() {  # <slot> <core port> <API port> <relay callback port> <provider
 }
 slot_config a 16767 8082 3939 3737 17600 17650
 slot_config b 16768 8083 3941 3738 17650 17700
+# Spectating (the lobby's In Progress rows, Watch) runs on the relays only with an observer key
+# (/opt/nhl/observer.key, made once), and EASHL mid-match joins (documentation/online/mid-match-join.md: a Lobby
+# room's Mid-Game rows) need it plus MidMatchJoins, in both slots. Left as they are when a slot's
+# config sets them.
+[ -f /opt/nhl/observer.key ] || python3 -c "import secrets; print(secrets.token_hex(24))" > /opt/nhl/observer.key
+chmod 600 /opt/nhl/observer.key
+for d in $sa /opt/nhl/slots/b; do
+  grep -q '^ObserverKey:' $d/zamboni-config.yml ||
+    echo "ObserverKey: $(cat /opt/nhl/observer.key)" >> $d/zamboni-config.yml
+  grep -q '^MidMatchJoins:' $d/zamboni-config.yml ||
+    echo "MidMatchJoins: true" >> $d/zamboni-config.yml
+done
 # The redirector answers every sign-in with the core port in slots/active (read each time).
 if [ ! -f /opt/nhl/redirector/zamboni-config.yml ]; then
   (umask 077

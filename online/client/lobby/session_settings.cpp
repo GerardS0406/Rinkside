@@ -60,6 +60,7 @@ REX_EXTERN(__imp__sub_831E99E8);
 namespace {
 
 constexpr uint32_t kEjections = 21;      // godTournyRND
+constexpr uint32_t kMidJoins = 18;      // godStarLevel: Allow Mid-Game Joining (Blaze midmatch_flow.rs takes_joins)
 constexpr uint32_t kSkaters = 20;        // godTournyID: Skaters (5 or 3 a side, online/client/match/three_on_three.cpp)
 constexpr uint32_t kCreatedPlays = 6;
 constexpr uint32_t kPeriodLength = 1;  // minutes: 3 (online/client/match/period_length.cpp), 5, 10, 15, 20
@@ -72,6 +73,7 @@ constexpr uint32_t kAttributeTables[] = {0x839ACBC8, 0x839C99B0, 0x839CEC40, 0x8
 thread_local bool g_otp_views = false;
 std::atomic<bool> g_ready{false};       // setting 21 is Ejections
 std::atomic<bool> g_skaters_ready{false};  // setting 20 is Skaters
+std::atomic<bool> g_mid_joins_ready{false};  // setting 18 is MidJoins
 uint32_t g_off = 0, g_on = 0;           // the TXT_OFF / TXT_ON keys (Created Plays' labels)
 
 bool Trace() {
@@ -134,42 +136,39 @@ std::string Text(uint8_t *base, uint32_t va) {
   return s;
 }
 
-// Setting 21's texts, default and attribute become Ejections' (before it is registered).
-bool DefineEjections(uint8_t *base) {
-  if (!IsText(base, LoadWord(base, kKeys + 4 * kEjections), "godTournyRND")) {
-    REXLOG_WARN("[session-settings] setting {} is not Arena's tournament round: no Ejections row", kEjections);
+// A setting of EA SPORTS Arena's becomes RinkSide's: its texts, default and attribute, before it is
+// registered. `key` and `was`: the names it has in the game, to be sure of it.
+bool Define(uint8_t *base, uint32_t id, const char *key, const char *was, const char *name, const char *text,
+            const char *text_help, uint32_t deflt) {
+  if (!IsText(base, LoadWord(base, kKeys + 4 * id), key)) {
+    REXLOG_WARN("[session-settings] setting {} is not Arena's {}: no {} row", id, key, name);
     return false;
   }
-  const uint32_t attribute = GuestText("Ejections"), label = GuestText("TXT_EJECTIONS"),
-                 help = GuestText("TXT_EJECTIONS_HELP");
+  const uint32_t attribute = GuestText(name), label = GuestText(text), help = GuestText(text_help);
   if (!attribute || !label || !help) return false;
   for (const uint32_t table : kAttributeTables)
-    if (IsText(base, LoadWord(base, table + 4 * kEjections), "GodMatchupTournyRound") &&
-        IsText(base, LoadWord(base, table + 4 * 8), "ClubRules"))
-      StoreImage(base, table + 4 * kEjections, attribute);
-  StoreImage(base, kLabels + 4 * kEjections, label);
-  StoreImage(base, kHelp + 4 * kEjections, help);
-  StoreImage(base, kDefaults + 4 * kEjections, 0);
+    if (IsText(base, LoadWord(base, table + 4 * id), was) && IsText(base, LoadWord(base, table + 4 * 8), "ClubRules"))
+      StoreImage(base, table + 4 * id, attribute);
+  StoreImage(base, kLabels + 4 * id, label);
+  StoreImage(base, kHelp + 4 * id, help);
+  StoreImage(base, kDefaults + 4 * id, deflt);
   return true;
 }
 
-// Setting 20 (Arena's tournament id) becomes Skaters: 5 or 3 a side, its texts TXT_SKATERS /
-// TXT_SKATERS_HELP, values labelled TXT_SKATERS_5 / TXT_SKATERS_3 (tools/content/roster_default.py),
-// attribute "Skaters", default 5.
-bool DefineSkaters(uint8_t *base) {
-  if (!IsText(base, LoadWord(base, kKeys + 4 * kSkaters), "godTournyID")) {
-    REXLOG_WARN("[session-settings] setting {} is not Arena's tournament id: no Skaters row", kSkaters);
-    return false;
-  }
-  const uint32_t attribute = GuestText("Skaters"), label = GuestText("TXT_SKATERS"), help = GuestText("TXT_SKATERS_HELP");
-  if (!attribute || !label || !help) return false;
-  for (const uint32_t table : kAttributeTables)
-    if (IsText(base, LoadWord(base, table + 4 * kSkaters), "GodMatchupTournyID") &&
-        IsText(base, LoadWord(base, table + 4 * 8), "ClubRules"))
-      StoreImage(base, table + 4 * kSkaters, attribute);
-  StoreImage(base, kLabels + 4 * kSkaters, label);
-  StoreImage(base, kHelp + 4 * kSkaters, help);
-  StoreImage(base, kDefaults + 4 * kSkaters, 5);
+// Registers a setting with the values 0 and 1, labelled Off and On.
+bool OffOn(PPCContext &ctx, uint8_t *base) {
+  const uint32_t list = GuestAlloc(16);
+  if (!list) return false;
+  uint8_t *p = base + list;
+  StoreWord(p, 0);
+  StoreWord(p + 4, 1);
+  StoreWord(p + 8, g_off);
+  StoreWord(p + 12, g_on);
+  ctx.r5.u64 = 2;
+  ctx.r6.u64 = list;
+  ctx.r7.u64 = list + 8;
+  ctx.r8.u64 = 0;  // a list of values, no "any"
+  ctx.r9.u64 = 0;
   return true;
 }
 
@@ -192,7 +191,7 @@ void BeforeSettingRegistered(PPCContext &ctx, uint8_t *base) {
     return;
   }
   if (id == kSkaters) {
-    if (!DefineSkaters(base)) return;
+    if (!Define(base, kSkaters, "godTournyID", "GodMatchupTournyID", "Skaters", "TXT_SKATERS", "TXT_SKATERS_HELP", 5)) return;
     const uint32_t list = GuestAlloc(16), five = GuestText("TXT_SKATERS_5"), three = GuestText("TXT_SKATERS_3");
     if (!list || !five || !three) return;
     uint8_t *p = base + list;
@@ -209,19 +208,19 @@ void BeforeSettingRegistered(PPCContext &ctx, uint8_t *base) {
     REXLOG_INFO("[session-settings] setting {} registered as Skaters (5 / 3)", kSkaters);
     return;
   }
-  if (id != kEjections || !g_off || !g_on || !DefineEjections(base)) return;
-  const uint32_t list = GuestAlloc(16);
-  if (!list) return;
-  uint8_t *p = base + list;
-  StoreWord(p, 0);
-  StoreWord(p + 4, 1);
-  StoreWord(p + 8, g_off);
-  StoreWord(p + 12, g_on);
-  ctx.r5.u64 = 2;
-  ctx.r6.u64 = list;
-  ctx.r7.u64 = list + 8;
-  ctx.r8.u64 = 0;  // a list of values, no "any"
-  ctx.r9.u64 = 0;
+  if (!g_off || !g_on) return;
+  if (id == kMidJoins) {
+    if (!Define(base, kMidJoins, "godStarLevel", "GodSkillMatchupLevel", "MidJoins", "RS_MID_JOINS", "RS_MID_JOINS_HELP", 1) ||
+        !OffOn(ctx, base))
+      return;
+    g_mid_joins_ready = true;
+    REXLOG_INFO("[session-settings] setting {} registered as MidJoins (off / on)", kMidJoins);
+    return;
+  }
+  if (id != kEjections || !Define(base, kEjections, "godTournyRND", "GodMatchupTournyRound", "Ejections", "TXT_EJECTIONS",
+                                  "TXT_EJECTIONS_HELP", 0) ||
+      !OffOn(ctx, base))
+    return;
   g_ready = true;
   REXLOG_INFO("[session-settings] setting {} registered as Ejections (off / on)", kEjections);
 }
@@ -284,6 +283,17 @@ extern "C" REX_FUNC(sub_831E76E0) {
     __imp__sub_831E76E0(ctx, base);
     REXLOG_INFO("[session-settings] view {:08X}: Skaters (5) under OTP Club Rules", view);
   }
+  if (session && g_mid_joins_ready && IsText(base, key, "CLBRULE")) {
+    ctx.r3.u64 = view;
+    ctx.r4.u64 = LoadWord(base, kKeys + 4 * kMidJoins);
+    ctx.r5.u64 = r5;
+    ctx.r6.u64 = r6;
+    ctx.r7.u64 = r7;
+    ctx.r8.u64 = 0;
+    ctx.r9.u64 = 1;
+    __imp__sub_831E76E0(ctx, base);
+    REXLOG_INFO("[session-settings] view {:08X}: MidJoins (on) under OTP Club Rules", view);
+  }
   if (session && g_ready && IsText(base, key, "GPEN")) {
     ctx.r3.u64 = view;
     ctx.r4.u64 = LoadWord(base, kKeys + 4 * kEjections);
@@ -328,9 +338,9 @@ REX_EXTERN(__imp__sub_8327BD60);
 
 // The settings adaptor's SetContext (sub_8327BD60): a screen opens a group's view. A setting's
 // value object (setting +52) holds its value count (+48), current value (+52) and default
-// (+56). Club Rules' default is 1 (DefineEjections), but a session's settings keep the value
+// (+56). Club Rules' default is 1 (BeforeSettingRegistered), but a session's settings keep the value
 // of the last one; opening a Team Play session's settings (O_V_ROOM, OCS) starts Club Rules
-// at its default again (on), which the player can still turn off there.
+// at its default again (on), which the player can still turn off there. So does Allow Mid-Game Joining.
 void StartClubRulesOn(uint8_t *base, uint32_t adaptor_settings) {
   if (!Enabled() || !adaptor_settings) return;
   const uint32_t g = REX_LOAD_U32(adaptor_settings + 24), v = REX_LOAD_U32(adaptor_settings + 28);
@@ -340,11 +350,11 @@ void StartClubRulesOn(uint8_t *base, uint32_t adaptor_settings) {
   const uint32_t n = REX_LOAD_U32(g + 36), data = REX_LOAD_U32(g + 32);
   for (uint32_t i = 0; i < n && i < 64 && data; ++i) {
     const uint32_t e = REX_LOAD_U32(data + 4 * i);
-    if (!IsText(base, e + 20, "CLBRULE")) continue;
+    if (!IsText(base, e + 20, "CLBRULE") && !(g_mid_joins_ready && IsText(base, e + 20, "godStarLevel"))) continue;
     const uint32_t value = REX_LOAD_U32(e + 52);
-    if (!value || REX_LOAD_U32(value + 48) != 2 || REX_LOAD_U32(value + 56) != 1) return;
+    if (!value || REX_LOAD_U32(value + 48) != 2 || REX_LOAD_U32(value + 56) != 1) continue;
     REX_STORE_U32(value + 52, 1);
-    if (Trace()) REXLOG_INFO("[session-settings] {}: OTP Club Rules start on", name);
+    if (Trace()) REXLOG_INFO("[session-settings] {}: {} starts on", name, Text(base, e + 20));
   }
 }
 
@@ -423,8 +433,8 @@ void ShowSkaters(uint8_t *base, uint32_t adaptor_settings) {
   static uint32_t seen_value = 0, seen_skaters = 0;
   if (value != seen_value) seen_value = value, seen_skaters = value ? REX_LOAD_U32(value + 52) : 0;
   if (!on && value) REX_STORE_U32(value + 52, REX_LOAD_U32(value + 56));
-  // NHL_TEST_SKATERS=3 (rigs): a session this copy creates is 3 on 3 (once per run, so the row still
-  // changes by hand).
+  // NHL_TEST_SKATERS=3 (rigs, scripts/otp_match.ps1 -ThreeOnThree): a session this copy creates is 3 on 3
+  // (once per run, so the row still changes by hand).
   {
     static const bool test_three = [] { const char *v = std::getenv("NHL_TEST_SKATERS"); return v && *v == '3'; }();
     static bool applied = false;
@@ -458,10 +468,39 @@ void ShowSkaters(uint8_t *base, uint32_t adaptor_settings) {
     REXLOG_INFO("[session-settings] {}: Skaters {} (value {})", name, on ? "shown" : "hidden", SettingValue(skaters, base));
 }
 
+// Allow Mid-Game Joining (setting 18) in a Team Play session's settings: right under Skaters, with OTP Club
+// Rules' flags while that is on (only those matches can be joined in progress), else hidden and not sent.
+void ShowMidJoins(uint8_t *base, uint32_t adaptor_settings) {
+  if (!Enabled() || !g_mid_joins_ready || !adaptor_settings) return;
+  const uint32_t g = REX_LOAD_U32(adaptor_settings + 24), v = REX_LOAD_U32(adaptor_settings + 28);
+  const std::string name = v ? Text(base, v + 52) : "";
+  if (!g || (name != "O_V_ROOM" && name != "OCS")) return;
+  const uint32_t n = REX_LOAD_U32(g + 36), data = REX_LOAD_U32(g + 32);
+  uint32_t rules = 0, joins = 0, at_rules = 0, at_joins = 0, above = 0;
+  for (uint32_t i = 0; i < n && i < 64 && data; ++i) {
+    const uint32_t e = REX_LOAD_U32(data + 4 * i);
+    if (IsText(base, e + 20, "CLBRULE")) rules = e, at_rules = i;
+    if (IsText(base, e + 20, "godTournyID")) above = i;
+    if (IsText(base, e + 20, "godStarLevel")) joins = e, at_joins = i;
+  }
+  if (!rules || !joins) return;
+  // Below Skaters where that row is under Club Rules (ShowSkaters), else below Club Rules itself.
+  const uint32_t want = (above == at_rules + 1 ? above : at_rules) + 1;
+  if (at_joins > want) {
+    for (uint32_t i = at_joins; i > want; --i) REX_STORE_U32(data + 4 * i, REX_LOAD_U32(data + 4 * (i - 1)));
+    REX_STORE_U32(data + 4 * want, joins);
+  }
+  const bool on = SettingValue(rules, base) == 1;
+  for (const uint32_t at : {12u, 13u, 56u, 57u}) REX_STORE_U8(joins + at, on ? REX_LOAD_U8(rules + at) : 0);
+  if (Trace())
+    REXLOG_INFO("[session-settings] {}: MidJoins {} (value {})", name, on ? "shown" : "hidden", SettingValue(joins, base));
+}
+
 REX_EXTERN(__imp__sub_8327BE20);
 extern "C" REX_FUNC(sub_8327BE20) {
   ShowEjections(base, ctx.r3.u32);
   ShowSkaters(base, ctx.r3.u32);
+  ShowMidJoins(base, ctx.r3.u32);
   __imp__sub_8327BE20(ctx, base);
 }
 
@@ -478,6 +517,7 @@ extern "C" REX_FUNC(sub_8326AAB0) {
   const uint32_t settings_adaptor = REX_LOAD_U32(0x83C1AB7C);
   ShowEjections(base, settings_adaptor ? REX_LOAD_U32(settings_adaptor + 96) : 0);
   ShowSkaters(base, settings_adaptor ? REX_LOAD_U32(settings_adaptor + 96) : 0);
+  ShowMidJoins(base, settings_adaptor ? REX_LOAD_U32(settings_adaptor + 96) : 0);
   __imp__sub_8326AAB0(ctx, base);
 }
 

@@ -30,6 +30,7 @@
 #include <rex/logging.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "shared/runtime/heap_overflow.h"
 
 namespace {
 
@@ -93,7 +94,7 @@ std::unique_lock<std::recursive_timed_mutex> CameraContextFreed(uint8_t* base, u
 
 extern "C" REX_FUNC(sub_82714390) {
   const uint32_t ptr = ctx.r3.u32;
-  if (ptr == 0) return;
+  if (ptr == 0 || HeapOverflowForget(ptr) == HeapBlock::kFreed) return;
   const auto camera_lock = CameraContextFreed(base, ptr, uint32_t(ctx.lr));
   bool corrupt = false;
   const uint32_t g = REX_LOAD_U32(kFramework);

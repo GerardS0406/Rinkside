@@ -131,6 +131,7 @@ can check from outside what the unit tests patch inside. A port of the match ser
 | `LOBBIES_CACHE_TTL`, `PLAYERS_CACHE_TTL`, `PLAYERS_REBUILD_MIN`, `ONLINE_CACHE_TTL` | response caches: 1 s, 5 s, 1 s, 2 s |
 | `LOBBIES_INPUTS` | posts that invalidate the `/api/lobbies` cache: presence, live, telemetry |
 | `MAX_REPORT`, `MAX_REPORTS`, `MAX_DESYNC_TRACES`, `MAX_NETSTATS`, `UPLOADS_PER_HOUR` | 4 MB, 200 logs kept, 1000 traces kept, 64 KB, per-hour caps `{reports 10, desync 20, netstats 120}` |
+| `MAX_PRESENCE` | 1 MB: a Blaze presence report grows with everybody online (60 players and 12 matches are ~4 KB, the limit of the other JSON bodies) |
 | `TELEMETRY_POSTS_PER_MIN` | 600 per sender address |
 | `SPECTATES_PER_ACCOUNT`, `SPECTATE_WINDOW` | 10 Watch presses per 300 s per account |
 | `MAX_SERVER_POSTS` | 10000 remembered idempotent answers |
@@ -447,7 +448,7 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 
 | File | Purpose |
 |---|---|
-| `web/index.html` | single-page website (~1600 lines of inline CSS/JS): hero with live count; sections `#online`, `#lobbies` (games, Watch button, 2D rink via `EventSource` on `/api/rink/<id>/stream`), `#standings`, `#clubs`, `#results`, `#start`, `#discord`; sign-in/account/friends cards; profile view at `/player/<name>` (client-side route). Calls `/api/online`, `/api/lobbies`, `/api/summary`, `/api/leaderboard`, `/api/eashl`, `/api/players/<name>[/history|/vs/..]`, `/api/me`, `/api/login`, `/api/friends`, `/api/discord/*`, `/api/account/username`, `/api/password`, `/api/spectate`, `/api/spectate/status`. Session in `localStorage` key `rs-session`; theme key `rs-theme`. Meta tags are rewritten per player by `_player_page` |
+| `web/index.html` | single-page website (~1600 lines of inline CSS/JS): hero with live count; sections `#online` (ranks, online and in-game counts, no names), `#lobbies` (games, Watch button, 2D rink via `EventSource` on `/api/rink/<id>/stream`), `#standings`, `#clubs`, `#results`, `#start`, `#discord`; sign-in/account/friends cards; profile view at `/player/<name>` (client-side route). Calls `/api/online`, `/api/lobbies`, `/api/summary`, `/api/leaderboard`, `/api/eashl`, `/api/players/<name>[/history|/vs/..]`, `/api/me`, `/api/login`, `/api/friends`, `/api/discord/*`, `/api/account/username`, `/api/password`, `/api/spectate`, `/api/spectate/status`. Session in `localStorage` key `rs-session`; theme key `rs-theme`. Meta tags are rewritten per player by `_player_page` |
 | `web/admin.html` | admin dashboard (tabs Overview, Matches, Players, Log); calls `/api/admin/*` (me, overview, history, matches, club-games, players, role, verified, reset-username, reset-avatar, moderation, ban, unban, mute, unmute, restart, log); Players tab has Reset Username / Picture buttons (confirm first), a Status column (Banned / Chat muted / Voice muted), a "Banned or muted" filter and a Moderate dialog |
 | `web/favicon.png`, `logo.svg`, `rinkside.png`, `og-image.png` (default share picture), `l.png`, `r.png` | brand and icon images |
 | `web/ranks/*.png` | rank badges (`rookie`, `prospect`, `starter`, `all-star`, `hall-of-fame`), also used by the share card and bot thumbnails |

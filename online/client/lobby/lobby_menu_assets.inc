@@ -172,7 +172,7 @@ Bytes WithLobbyForm(const Bytes &original, bool create) {
 // Publish only metadata for distinct games in the room subscription.
 Bytes WithSessionGrid(const Bytes &original) {
   AptFile file(original);
-  Require(file, {"custom_LocalEventHandler","m_arrUsers","GetLobbyGame","onJoinSelected",
+  Require(file, {"custom_LocalEventHandler","custom_SetUserRowAtributes","m_arrUsers","GetLobbyGame","onJoinSelected",
                  "getSelectedUser","custom_PostOnExitScreen","m_iSelectedUser"}, "lobby room");
   const size_t at = file.Aligned();
   Script a(file, at);
@@ -210,10 +210,67 @@ Bytes WithSessionGrid(const Bytes &original) {
     a.End(exit);
     a.Op({K::kSetMember});
 
+    // The server shows each game as one member row (online/rust/crates/blazeserver rooms.rs);
+    // "Player1's Lobby   " and the game's label (its `band`: "5v5  2/12", "5v5  2nd 12:34") go in the row's wide name
+    // field: the skill field the stock row patch uses shows only its first word.
+    a.Reg(3).S("rsLabelRow");
+    const auto label = a.Begin({"index"},9);
+    {
+      const auto plain = a.Label(), done = a.Label();
+      a.Reg(3).Set(5);
+      a.Reg(2).Mem("rsRooms").Set(8);
+      a.Reg(8).Mem("m_arrUsers").Reg(5).Reg(8).Mem("m_userOffset").Op({K::kAdd,K::kGetMember}).Set(6);
+      a.Reg(6).Op({K::kNot});
+      a.Branch(K::kIf,done);
+      a.Reg(8).S("player").Reg(5).Op({K::kAdd,K::kGetMember}).Set(4);
+      a.Reg(4).Op({K::kNot});
+      a.Branch(K::kIf,done);
+      a.Reg(6).Mem("gameid").Set(7);
+      a.Reg(7).Int(0).Op({K::kGreater,K::kNot});
+      a.Branch(K::kIf,plain);
+      a.Reg(7).Int(1).Int(0).Var("osdk").Mem("api").Mem("Adaptor").S("GetLobbyRoom").Op({K::kCallMethod});
+      a.S("GetLobbyGame").Op({K::kCallMethod}).Int(0).Op({K::kGetMember}).Set(7);
+      a.Reg(7).Op({K::kNot});
+      a.Branch(K::kIf,plain);
+      a.Reg(7).Mem("band").Op({K::kUndefined,K::kEquals});
+      a.Branch(K::kIf,plain);
+      a.Reg(4).Mem("txtGamertag").S("text").Reg(6).Mem("name").S("'s Lobby   ").Op({K::kAdd}).Reg(7).Mem("band");
+      a.Op({K::kAdd,K::kSetMember});
+      a.Reg(4).Mem("txtSkillLevel").S("_visible").Op({K::kFalse,K::kSetMember});
+      a.Branch(K::kJump,done);
+      a.Bind(plain);
+      // Out of a game since the rows were drawn: the plain gamertag again.
+      a.Reg(4).Mem("txtGamertag").S("text").Reg(6).Mem("name").Op({K::kSetMember});
+      a.Bind(done);
+    }
+    a.End(label);
+    a.Op({K::kSetMember});
+    // Each list update writes every row again with the plain name: labelled in the same step, or it
+    // shows until the next tick.
+    a.Reg(3).S("rsSetRow").Reg(3).Mem("custom_SetUserRowAtributes").Op({K::kSetMember});
+    a.Reg(3).S("custom_SetUserRowAtributes");
+    const auto drawn = a.Begin({"index","attributes"},5);
+    a.Reg(4).Reg(3).Int(2).Reg(2).Mem("rsRooms").CallPop("rsSetRow");
+    a.Reg(3).Int(1).Reg(2).Mem("rsRooms").CallPop("rsLabelRow");
+    a.End(drawn);
+    a.Op({K::kSetMember});
+
     a.Reg(2).S("rsRoomsTimer").Int(500);
     const auto tick = a.Begin({},9);
     const auto loop = a.Label(), next = a.Label(), done = a.Label();
     const auto skipPoll = a.Label();
+    {
+      // Redone every tick, so a game list that arrives after the rows, and a match's clock, show too.
+      const auto row = a.Label(), rowDone = a.Label();
+      a.Int(0).Set(5);
+      a.Bind(row);
+      a.Reg(5).Int(8).Op({K::kLess,K::kNot});   // VISIBLE_USERS
+      a.Branch(K::kIf,rowDone);
+      a.Reg(5).Int(1).Reg(2).Mem("rsRooms").CallPop("rsLabelRow");
+      a.Reg(5).Op({K::kIncrement}).Set(5);
+      a.Branch(K::kJump,row);
+      a.Bind(rowDone);
+    }
     a.S("RSgrid:?poll").Op({0x26});
     CoopAllowed(a);
     a.Op({K::kNot});
@@ -237,10 +294,8 @@ Bytes WithSessionGrid(const Bytes &original) {
     a.Branch(K::kIf,next);
     a.Reg(7).Mem("bPrivate");
     a.Branch(K::kIf,next);
-    a.Reg(7).Mem("RSLIVE").S("1").Op({K::kEquals});
-    a.Branch(K::kIf,next);
     a.S("RSgrid:game ").Reg(6).Op({K::kAdd});
-    for (const char* field : {"band","iNumPlayers","iMaxPlayers"})
+    for (const char* field : {"band","iNumPlayers","iMaxPlayers","RSLIVE","RSNOPEN"})
       a.S(" ").Op({K::kAdd}).Reg(7).Mem(field).Op({K::kAdd});
     a.Op({0x26});
     a.Bind(next);

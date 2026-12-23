@@ -30,6 +30,8 @@ public static class GameServerEvents
     {
         var game = Game(uuid);
         if (game == null) return false;
+        // A spectator who took this slot mid-match (MidMatchFlow): no participant to Blaze.
+        if (game.MidMatchFlow.SlotLeft(game, slot)) return true;
         var playerId = game.ReplicatedGamePlayers.Values.ToList().FirstOrDefault(player => player.mSlotId == slot).mPlayerId;
         var serverPlayer = ServerManager.GetServerPlayerByUserId(playerId);
         if (serverPlayer == null) return false;
@@ -51,6 +53,38 @@ public static class GameServerEvents
     {
         if (Game(uuid) is { } game && System.Net.IPAddress.TryParse(ip, out var address))
             Observers.NoteHello(game.ReplicatedGameData.mGameId, name, address);
+    }
+
+    public static void SeatRequest(Guid uuid, string name, string text)
+    {
+        if (Game(uuid) is { } game) game.MidMatchFlow.SeatRequest(game, name, text);
+    }
+
+    public static void SeatRequest(ulong gameId, string name, string text)
+    {
+        if (ServerManager.GetServerGame(gameId) is { } game) game.MidMatchFlow.SeatRequest(game, name, text);
+    }
+
+    // Mid-match join (MidMatchFlow): a player's lineup at a faceoff, and a spectator who took a
+    // slot (null: the relay gave the join up). By relay game id for relays in this process.
+    public static void Lineup(Guid uuid, string text)
+    {
+        if (Game(uuid) is { } game) game.MidMatchFlow.Lineup(game, text);
+    }
+
+    public static void Lineup(ulong gameId, string text)
+    {
+        if (ServerManager.GetServerGame(gameId) is { } game) game.MidMatchFlow.Lineup(game, text);
+    }
+
+    public static void Joined(Guid uuid, string name, byte? slot)
+    {
+        if (Game(uuid) is { } game) game.MidMatchFlow.Joined(game, name, slot);
+    }
+
+    public static void Joined(ulong gameId, string name, byte? slot)
+    {
+        if (ServerManager.GetServerGame(gameId) is { } game) game.MidMatchFlow.Joined(game, name, slot);
     }
 
     // The game's relay, or the host it ran on, failed (plan 7.6 rule 1): void, no forfeit.
@@ -75,6 +109,9 @@ public sealed class NodeLinkProvider : IGameServerLink
             PlayerLeaving = (uuid, slot) => GameServerEvents.PlayerLeaving(uuid, slot),
             PlayStarted = GameServerEvents.PlayStarted,
             ObserverHello = GameServerEvents.ObserverHello,
+            SeatRequest = GameServerEvents.SeatRequest,
+            Lineup = GameServerEvents.Lineup,
+            Joined = GameServerEvents.Joined,
             ServerFailure = GameServerEvents.ServerFailure,
             Log = message => Logger.Info(message)
         };

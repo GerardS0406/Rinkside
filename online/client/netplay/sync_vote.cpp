@@ -30,6 +30,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/social/chat.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/diagnostics/probe.h"
 
@@ -39,6 +40,7 @@ REX_EXTERN(__imp__sub_8320ECA0);
 
 namespace {
 
+uint32_t differed = 0;  // records whose game state or time differ (not just the tag)
 constexpr uint32_t kRecords = 1280, kRecordSize = 12;
 constexpr uint32_t kReadIndex = 0x2D03C;  // ring: the record being compared is the next one
 constexpr uint32_t kLocalSlot = 3444;     // manager: this copy's player slot
@@ -75,10 +77,9 @@ extern "C" REX_FUNC(sub_8320E8C0) {
   __imp__sub_8320E8C0(ctx, base);
   const uint32_t result = ctx.r3.u32;
   const uint32_t manager = g_manager.load();
-  static uint32_t compared = 0, differed = 0;
+  static uint32_t compared = 0;
   if (result >= 1 && result <= 4) {
     ++compared;
-    if (result >= 2) ++differed;
     // The first line proves the check runs; 100 is about 33 s of live play (one record per ~10 A ticks).
     if (compared == 1 || compared % 100 == 0)
       REXLOG_INFO("[sync-check] {} records compared, {} differed ({})", compared, differed, Where());
@@ -92,10 +93,37 @@ extern "C" REX_FUNC(sub_8320E8C0) {
 
   const uint32_t index = (REX_LOAD_U32(ring + kReadIndex) + 1) % kRecords;
   auto record = [&](int32_t player) { return ring + (uint32_t(player) * kRecords + index) * kRecordSize; };
+  // The game state and game time only. The tag byte is each copy's own frame count
+  // (online/zamboni/ZamboniDedicated/SyncVote.cs): a copy that joined the match in progress
+  // (online/client/spectating/midjoin.cpp) counts from its join, so its tags never match the others' though
+  // its game does (run 62: every record of the joiner "differed", all digests identical).
+  // Records are matched by game time, as the relay's vote does: a joiner's records sit at other
+  // ring indices than the players' (it filled its ring from its join; run 63: every record of the
+  // joiner "differed" from record 200 on while every copy's digest matched and the relay's vote,
+  // keyed by game time, had it in step). So another player's record for the local record's game
+  // time is looked up near the index; a player with no record for that time is not judged here.
+  constexpr int32_t kSearch = 96;
+  // Only once a joiner entered the match: without one every ring is filled alike and the index
+  // compare is the game's own.
+  const bool by_time = nhl::midjoin::AnyJoined();
   auto same = [&](int32_t a, int32_t b) {
-    const uint32_t ra = record(a), rb = record(b);
-    return REX_LOAD_U8(ra) == REX_LOAD_U8(rb) && REX_LOAD_U32(ra + 4) == REX_LOAD_U32(rb + 4) &&
-           REX_LOAD_U32(ra + 8) == REX_LOAD_U32(rb + 8);
+    const uint32_t ra = record(a);
+    const uint32_t state = REX_LOAD_U32(ra + 4), time = REX_LOAD_U32(ra + 8);
+    if (!by_time) {
+      const uint32_t rb = record(b);
+      // An empty record (state and time 0): a joiner's first record, before this copy has seen it
+      // enter (run r05 2026-12-20: one record "out of step" at every hand-over). Not comparable.
+      if (REX_LOAD_U32(rb + 4) == 0 && REX_LOAD_U32(rb + 8) == 0) return true;
+      return REX_LOAD_U32(rb + 4) == state && REX_LOAD_U32(rb + 8) == time;
+    }
+    for (int32_t d = 0; d <= kSearch; ++d)
+      for (const int32_t sign : {1, -1}) {
+        if (d == 0 && sign < 0) continue;
+        const uint32_t i = (index + kRecords + uint32_t(sign * d)) % kRecords;
+        const uint32_t rb = ring + (uint32_t(b) * kRecords + i) * kRecordSize;
+        if (REX_LOAD_U32(rb + 8) == time) return REX_LOAD_U32(rb + 4) == state;
+      }
+    return true;  // no record for this time near the index: not comparable here
   };
 
   int players = 0, agree = 0;
@@ -106,12 +134,20 @@ extern "C" REX_FUNC(sub_8320E8C0) {
     ++players;
     const uint32_t r = record(player);
     values += fmt::format(" {}:{:02x}/{:08x}/{}", i, uint32_t(REX_LOAD_U8(r)), REX_LOAD_U32(r + 4), REX_LOAD_U32(r + 8));
-    if (same(player, local)) {
+    if (same(local, player)) {
       ++agree;
     } else {
       odd += (odd.empty() ? "" : ",") + std::to_string(i);
     }
   }
+
+  // Every player's game agrees (only tags differ, or a joiner's records sit at other indices):
+  // not a desync, with any number of players; two players must not rewind for it.
+  if (agree == players) {
+    ctx.r3.u64 = 1;
+    return;
+  }
+  ++differed;
 
   // Once a copy drifts every record of it differs: log the first of a run only.
   static uint32_t last_index = ~0u;
@@ -125,10 +161,11 @@ extern "C" REX_FUNC(sub_8320E8C0) {
     return;
   }
   if (index != (last_index + 1) % kRecords)
-    REXLOG_WARN("[sync-vote] record {} (tag {}): this copy (slot {}) agrees with {}/{} players, "
+    REXLOG_WARN("[sync-vote] record {} (game time {}, state {:08X}): this copy (slot {}) agrees with {}/{} players, "
                 "slot(s) {} differ: no rewind (the relay drops whoever is out of step) "
                 "(players tag/state/time:{}; {})",
-                index, uint32_t(REX_LOAD_U8(record(local))), local_slot, agree, players, odd, values, Where());
+                index, REX_LOAD_U32(record(local) + 8), REX_LOAD_U32(record(local) + 4), local_slot, agree, players,
+                odd, values, Where());
   last_index = index;
   ctx.r3.u64 = 1;
 }

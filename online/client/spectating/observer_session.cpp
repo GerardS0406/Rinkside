@@ -25,23 +25,25 @@
 // Blaze game (a RemovePlayer of itself, which C8 allows) and back to the menus. The native under
 // Apt's _LeaveSession would be the direct way; its address was not found statically.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <deque>
 #include <string>
 
 #include <rex/logging.h>
 
 #include "shared/performance/frame_pacing.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/network/online.h"
 
 namespace {
 
-constexpr int kTicksPerSecond = 30;  // relay ticks (records) per second
 
 const bool g_env = [] {
   const char* v = std::getenv("NHL_OBSERVER");
@@ -52,6 +54,7 @@ std::atomic<bool> g_active{g_env};
 std::atomic<bool> g_leave{false};
 std::atomic<int> g_delay{-1}, g_watchers{0};
 std::atomic<uint32_t> g_behind{0};
+std::atomic<int> g_left{-1};  // CatchUpSecondsLeft
 std::mutex g_mutex;
 nhl::observer::SpectateSession g_session{g_env};
 std::string g_mode = [] {  // under g_mutex
@@ -82,8 +85,10 @@ constexpr int64_t kPendingLimitMs = 60000;  // a join that shows nothing by then
 std::atomic<uint32_t> g_game{0};            // the pump's current Blaze game
 std::atomic<int64_t> g_pump_ms{INT64_MIN / 2};
 std::atomic<bool> g_pending{false};
+std::atomic<bool> g_refused{false};  // RemoteSpectateRefused
 std::atomic<int64_t> g_pending_since{0};
 std::atomic<bool> g_go{false};  // the joined game's RSGO
+std::atomic<bool> g_from_watch{false};  // this spectating began with the website's Watch
 std::atomic<uint16_t> g_relay_port{0};  // the current game's RSREL port
 
 // Off for this game; the caller holds g_mutex.
@@ -95,6 +100,7 @@ void TurnOff(const char* why) {
   nhl::observer::NormalSpeed();
   nhl::observer::ResetCamera();
   g_behind.store(0);
+  g_left.store(-1);
 }
 
 }  // namespace
@@ -111,7 +117,10 @@ void Abort(const char* why) {
 void OnGame(uint32_t game, const std::function<std::string(const char*)>& attribute) {
   g_watchers.store(game ? Number(attribute("RSWCH"), 0) : 0, std::memory_order_relaxed);
   const bool go = game && attribute("RSGO") == "1";
-  if (g_go.exchange(go, std::memory_order_relaxed) != go) REXLOG_INFO("[observer] RSGO {}", go);
+  if (g_go.exchange(go, std::memory_order_relaxed) != go) {
+    if (go) nhl::midjoin::GoComes();
+    REXLOG_INFO("[observer] RSGO {}", go);
+  }
   const std::string rel = game ? attribute("RSREL") : "";
   const size_t colon = rel.rfind(':');
   const uint16_t port = colon == std::string::npos ? 0 : uint16_t(std::atoi(rel.c_str() + colon + 1));
@@ -120,6 +129,7 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
   g_pump_ms.store(NowMs(), std::memory_order_relaxed);
   std::lock_guard lock(g_mutex);
   const std::string token = game ? attribute("RSOBS") : "";
+  const bool from_watch = game && g_pending.load();
   if (game && g_pending.load()) {
     g_pending.store(false);
     REXLOG_INFO("[observer] remote spectate: game {:08X} joined {}", game,
@@ -134,6 +144,7 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
         return;
       }
       ResetRole();
+      g_from_watch.store(from_watch);
       g_mode = mode;
       g_leave.store(false);
       g_delay.store(Number(attribute("RSDLY"), -1));
@@ -169,11 +180,54 @@ std::string Mode() {
 
 bool LeaveRequested() { return g_leave.load(std::memory_order_relaxed); }
 
-void NoteBehind(uint32_t ticks) { g_behind.store(ticks, std::memory_order_relaxed); }
+// The wait a joiner sees: how fast the replay gained on live play over the last seconds says how
+// long the rest takes. The match time behind (until 2026-12-20) said neither, and rose while the
+// copy loaded.
+void NoteBehind(uint32_t ticks) {
+  struct Sample {
+    int64_t ms;
+    uint32_t ticks;
+  };
+  static std::deque<Sample> seen;  // the feeder's thread
+  static double left = -1;
+  const uint32_t was = g_behind.exchange(ticks, std::memory_order_relaxed);
+  const int64_t now = NowMs();
+  // A jump either way (the starting checkpoint, an intermission) says nothing about the replay's speed.
+  // The number stands (run d1: it went from 1 s to 7 after an intermission, f1: from 1 to 10).
+  if (ticks + 200 < was || ticks > was + 200) {
+    REXLOG_INFO("[observer] {} records behind, was {}", ticks, was);
+    seen.clear();
+  }
+  if (!ticks && left >= 0) {  // live, or a new match (ResetFeed)
+    REXLOG_INFO("[observer] caught up");
+    seen.clear();
+    left = -1;
+    g_left.store(-1);
+  }
+  if (!seen.empty() && now - seen.back().ms < 200) return;
+  const double step = seen.empty() ? 0 : double(now - seen.back().ms) / 1000;
+  seen.push_back({now, ticks});
+  while (now - seen.front().ms > 8000) seen.pop_front();
+  const double span = double(now - seen.front().ms) / 1000;
+  const double gained = double(seen.front().ticks) - double(ticks);
+  // Held or loading: the last number stands. None before 2 s: the first ones are the fastest (run p1:
+  // 15 s said for 34).
+  if (span < (left < 0 ? 2 : 0.5) || gained < 2) return;
+  // The replay's first second is slow, and its speed alone gave 49 s for a wait of 11 (run t1b). So
+  // the measured speed is averaged with half a second of a usual one (100 records a second, runs t1b-t4; more of it
+  // said 6 s for 23 on a computer that gains 22 a second, run f1).
+  const double estimate = std::max(0.0, double(ticks) - 30) / ((gained + 50) / (span + 0.5));
+  // It counts down with the clock and drifts towards the newest estimate: always down, slower when
+  // the wait turns out longer (at 0.4 of the clock) and faster when shorter (at most 3 times).
+  const double due = left - step;
+  left = left < 0 ? estimate : std::clamp(due + 0.2 * (estimate - due), left - 3 * step, left - 0.4 * step);
+  g_left.store(std::max(1, int(left + 0.5)));
+}
 
 // C9.
 bool Active() { return On(); }
-int SecondsBehindLive() { return On() ? int(g_behind.load(std::memory_order_relaxed) / kTicksPerSecond) : 0; }
+uint32_t BehindTicks() { return On() ? g_behind.load(std::memory_order_relaxed) : 0; }
+int CatchUpSecondsLeft() { return On() ? g_left.load(std::memory_order_relaxed) : -1; }
 int DelaySeconds() { return On() ? g_delay.load(std::memory_order_relaxed) : -1; }
 int WatchersOnThisGame() { return g_watchers.load(std::memory_order_relaxed); }
 const char* LiveGamesHint() { return nullptr; }
@@ -183,6 +237,7 @@ SpectateRequest RequestSpectate(uint64_t gameId) {
   if (On() || g_game.load() || nhl::frame_pacing::InGameplay() || g_pending.load()) return SpectateRequest::Busy;
   if (gameId == 0 || gameId > 0xFFFFFFFFull) return SpectateRequest::Failed;  // Blaze 3 game ids are 32-bit
   g_pending_since.store(NowMs());
+  g_refused.store(false);
   g_pending.store(true);
   nhl::online::AcceptGameInvite(uint32_t(gameId));
   return SpectateRequest::Started;
@@ -190,7 +245,14 @@ SpectateRequest RequestSpectate(uint64_t gameId) {
 
 bool GoToMatch() { return On() && g_go.load(std::memory_order_relaxed); }
 
+bool FromWebsiteWatch() { return g_from_watch.load(std::memory_order_relaxed); }
+
 uint16_t RelayPort() { return g_relay_port.load(std::memory_order_relaxed); }
+
+void RemoteSpectateRefused() {
+  if (g_pending.exchange(false)) g_refused.store(true);
+}
+bool TakeRefused() { return g_refused.exchange(false); }
 
 bool RemoteSpectatePending() {
   if (!g_pending.load()) return false;

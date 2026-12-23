@@ -1,4 +1,5 @@
 #include "shared/renderer/core/nhl_overlay.h"
+#include "shared/renderer/core/nhl_team_logo.h"
 
 #include <imgui.h>
 
@@ -508,6 +509,22 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
 // window has focus).
 #include "shared/renderer/core/nhl_frontend.inc"
 
+static int ScorebugClub(std::string_view abbreviation) {
+  // The scorebug's short forms of the clubs list's abbreviations.
+  static constexpr std::pair<std::string_view, std::string_view> kShort[] = {
+      {"LA", "LAK"}, {"SJ", "SJS"}, {"TB", "TBL"}, {"NJ", "NJD"}, {"ARI", "UTA"}, {"PHX", "UTA"}, {"VEG", "VGK"}};
+  for (const auto& [short_form, full] : kShort)
+    if (abbreviation == short_form) abbreviation = full;
+  return ClubIndex(abbreviation);
+}
+
+std::string TeamLogoPath(std::string_view abbreviation) { return ClubLogo(ScorebugClub(abbreviation)); }
+
+std::string TeamNickname(std::string_view abbreviation) {
+  const int club = ScorebugClub(abbreviation);
+  return club < 0 ? std::string() : std::string(kClubNames[club]);
+}
+
 // Set each frame before FeedMenuKeys: a controller button or stick is in use.
 static bool g_pad_touched = false;
 
@@ -865,7 +882,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   const bool dev = dev_overlays && std::strcmp(dev_overlays, "1") == 0;
   // The pages shown: Match only while in an online match, Developer only with NHL_DEV_OVERLAYS.
   // tab_ is a page id (kPage*), so a page coming or going doesn't move the one shown.
-  std::vector<int> pages{kPageGraphics, kPageFriends, kPageProfile, kPageVoice};
+  std::vector<int> pages{kPageGraphics, kPageFriends, kPageLobbies, kPageProfile, kPageVoice};
   if (full_settings_) pages.insert(pages.begin(), kPageGeneral);
   if (nhl::voice::GetStatus().in_match && !full_settings_) pages.push_back(kPageMatch);
   if (dev) pages.push_back(kPageDeveloper);
@@ -938,6 +955,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       case kPageGeneral: DrawGeneralTab(); break;
       case kPageGraphics: DrawGraphicsTab(); break;
       case kPageFriends: DrawFriendsTab(); break;
+      case kPageLobbies: DrawLobbiesTab(); break;
       case kPageProfile: DrawProfileTab(); break;
       case kPageVoice: DrawVoiceTab(); break;
       case kPageMatch: DrawMatchTab(); break;
@@ -1027,6 +1045,7 @@ void NhlEnhancementsDialog::DrawHeader(const std::vector<int>& pages, bool invit
       case kPageGeneral: tabs.push_back("General"); break;
       case kPageGraphics: tabs.push_back("Graphics"); break;
       case kPageFriends: tabs.push_back(invite ? "Friends (invite)" : "Friends"); break;
+      case kPageLobbies: tabs.push_back("Lobbies"); break;
       case kPageProfile: tabs.push_back("Profile"); break;
       case kPageVoice: tabs.push_back("Voice"); break;
       case kPageMatch: tabs.push_back("Match"); break;
@@ -1354,6 +1373,12 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   }
 
   DrawCounterSettings();
+
+  rinkside::Section("Goal cards");
+  RowBegin("Show goal cards", "The card over the player who scores in EASHL. Only your screen changes.", ToggleWidth());
+  bool goal_cards = nhl::ui::GoalCardsShown();
+  if (rinkside::Toggle("##goal_cards", &goal_cards)) nhl::ui::ShowGoalCards(goal_cards);
+  RowEnd();
 
   rinkside::Section("Display");
   if (set_display_mode_ && display_mode_) {

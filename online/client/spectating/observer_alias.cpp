@@ -32,6 +32,8 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/diagnostics/probe.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer_modes.h"
 #include "online/client/network/online.h"
 
@@ -82,6 +84,8 @@ void SetAliased(bool on) {
     REXLOG_INFO("[observer] full lobby: index 12 aliases player 12's, who stays remote on this copy");
 }
 
+bool IsAliased() { return Aliased(); }
+
 }  // namespace nhl::observer
 
 // Type-2 receiver (r3 GameInterfaceOnline, whose +8 is gd; r4 message, r5 sender slot).
@@ -104,13 +108,21 @@ extern "C" REX_FUNC(sub_832170E0) {
 // Drop handler (r3 QueueManager, r4 dropped slot).
 extern "C" REX_FUNC(sub_831423E0) {
   const uint32_t gd = REX_LOAD_U32(kGameData);
-  if (!Aliased() || !gd) return __imp__sub_831423E0(ctx, base);
-  WithFreeIndex(base, gd, [&] { __imp__sub_831423E0(ctx, base); });
+  nhl::midjoin::Dump(base, "before drop");
+  nhl::probe::DumpSoon(300);
+  nhl::midjoin::Dropping(true);
+  if (!Aliased() || !gd) __imp__sub_831423E0(ctx, base);
+  else WithFreeIndex(base, gd, [&] { __imp__sub_831423E0(ctx, base); });
+  nhl::midjoin::Dropping(false);
+  nhl::midjoin::Dump(base, "after drop");
 }
 
 // Flag test (r3 flag block, r4 slot, r5 mask): true if the slot's flags carry the mask.
 extern "C" REX_FUNC(sub_8360C910) {
-  if (nhl::observer::On() && ctx.r4.u32 == REX_LOAD_U8(kLocalSlot) && ctx.r3.u32 == REX_LOAD_U32(kNis) + 0x14 &&
+  // Not for one who took a position: his Resume is his own (run rp1: the page waited for everyone's, so it
+  // never closed and START opened no menu again).
+  if (nhl::observer::On() && !nhl::midjoin::Playing() && ctx.r4.u32 == REX_LOAD_U8(kLocalSlot) &&
+      ctx.r3.u32 == REX_LOAD_U32(kNis) + 0x14 &&
       std::binary_search(kOwnFlagTests.begin(), kOwnFlagTests.end(), uint32_t(ctx.lr))) {
     // The FE leaves an intermission or a pause (sub-state 3) only once its own entry shows 0x4
     // and then every valid one does (sub_829EF0F8: 0x829EF1CC, 0x829EF1FC, then game+0x30 = the

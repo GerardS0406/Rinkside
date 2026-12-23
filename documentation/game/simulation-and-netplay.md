@@ -56,6 +56,8 @@ Digests for debugging (NHL_PROBE builds): `online/client/diagnostics/probe_diges
 | Goalie interference called only if a goal follows | `shared/gameplay/goalie_interference.cpp`, `shared/gameplay/goalie_interference.gen.cpp` |
 | Lock-free atomics in the game allocator | `shared/runtime/freelist_lock.cpp` (`NHL_FREELIST_LOCK`) |
 | Crash guard for free() through a corrupt allocator | `shared/runtime/heap_guard.cpp` `sub_82714390` |
+| Crash guard for a damaged AI object at the match load | `shared/runtime/ai_tuning_guard.cpp` `sub_8332AF40` |
+| Closing a movie never waits for ever | `shared/media/movie_shutdown.cpp` `sub_8278AFD8`, `sub_827BEC68` |
 | Crash guard for the FE script value stack | `shared/runtime/script_stack_guard.cpp` `sub_8249F0C0`, `sub_8249F160` |
 | FPS cap / present interval / GPU wait poll | `shared/performance/frame_pacing.cpp`, `shared/performance/frame_pacing.h` |
 | Intel P-core pinning, 1 ms timer | `shared/performance/cpu_affinity.cpp` |
@@ -290,6 +292,7 @@ Two features in one file. State: `g_three_on_three` (NHL overtime being played),
 
 **NHL overtime (offline and online, regular season):** 5 minutes of 3 on 3 then shootout; a penalty gives the other team a skater (4 on 3, 5 on 3); the game's own rule was 4 on 4 (2014-15). Game state AD 0x83C87508: +444/+448 skaters on ice per team (`sub_83381AE8` get, `sub_83381B00` set), +432 overtime phase.
 - `sub_8331B508()`: the overtime strength, called at overtime start and at stoppages in overtime for 4 on 4 tie breaks only; hook sets 3 on 3 plus the edge of any power play (at most 5), sets `g_three_on_three`. Under `WholeGame()` it calls `SetBoxStrength` instead.
+- `sub_833849E8(team)`: how many skaters a Team Play lineup line gets (`sub_8314D5B0`: 5, 4 or 3). The game counts the first stored line's players; a lobby roster's power-play units have no RW, so in 5 on 5 the team on the power play had 4 skaters (2026-12-21, joiner or not), and a team whose player was boxed as a period ended kept 5, which left him no place when his penalty ran out. The hook answers the team's strength. `WatchBench` (`team_play_lines.cpp`) logs a team that plays short of it; the rig fails on that line.
 - `sub_83311140(team)`: a penalty; in 3 on 3 overtime the team above 3 loses a skater, else the other team gains one (up to 5), else the original runs.
 - `sub_83311BA8`, `sub_8331E470`: reset to 5 on 5 / new game; clear `g_three_on_three`.
 - Test env: `NHL_OT_TEST_PENALTY=1` (overtime starts as if away took a penalty), `NHL_OT_TEST_START=1` (play with the overtime strength from the first line choice).

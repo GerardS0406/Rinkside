@@ -4,6 +4,7 @@
 // XUID a stable per-name offline XUID, so each account is its own profile.
 // Unset: every override passes straight through to the SDK.
 
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <cstdlib>
@@ -14,7 +15,6 @@
 #include <rex/logging.h>
 #ifdef __APPLE__
 #include <rex/xam/user_profile.h>
-#include "shared/profile/profile.h"
 #include "generated/default/nhllegacy_init.h"
 #include "shared/app/macos/kernel_import.h"
 #else
@@ -24,6 +24,7 @@
 #include <rex/types.h>
 
 #include "online/client/network/online.h"
+#include "shared/profile/profile.h"
 
 #ifndef __APPLE__
 namespace rex::kernel::xam {
@@ -106,7 +107,34 @@ void StoreBE64(uint8_t* p, uint64_t v) {
   std::memcpy(p, &v, 8);
 }
 
+std::atomic<uint32_t> g_guests{0};  // bit n: user n is signed in as a guest
+
+// The game takes a user for a guest by the closing parenthesis (sub_83279FD8), and by the guest number in
+// bits 54-55 of a Live XUID (sub_82EC5E20).
+std::string GuestName(uint32_t user) {
+  return Get().name.substr(0, 12) + "(" + std::to_string(user) + ")";
+}
+uint64_t GuestXuid(uint32_t user) { return Get().xuid | (uint64_t(user) << 54); }
+
+void StoreName(uint8_t* dst, uint32_t cap, const std::string& name) {
+  std::memset(dst, 0, cap);
+  std::memcpy(dst, name.data(), std::min<size_t>(name.size(), cap - 1));
+}
+
 }  // namespace
+
+bool nhl::profile::IsGuest(uint32_t user) { return user >= 1 && user <= 3 && (g_guests.load() >> user & 1); }
+
+bool nhl::profile::SignInGuest(uint32_t user) {
+  if (user < 1 || user > 3 || !Get().active) return false;
+  g_guests.fetch_or(1u << user);
+  REXLOG_INFO("[profile] controller {} signed in as guest '{}' (xuid {:016X})", user + 1, GuestName(user), GuestXuid(user));
+  return true;
+}
+
+uint32_t nhl::profile::SignedInMask() { return 1u | g_guests.load(); }
+
+bool nhl::profile::SignOutGuests() { return g_guests.exchange(0) != 0; }
 
 #ifdef __APPLE__
 void nhl::profile::BindContentUser() {
@@ -119,6 +147,11 @@ void nhl::profile::BindContentUser() {
 
 REX_HOOK_RAW(__imp__XamUserGetName) {
   const Profile& p = Get();
+  if (nhl::profile::IsGuest(ctx.r3.u32) && ctx.r4.u32 && ctx.r5.u32) {
+    StoreName(base + ctx.r4.u32, std::min<uint32_t>(ctx.r5.u32, 16), GuestName(ctx.r3.u32));
+    ctx.r3.u64 = 0;
+    return;
+  }
   if (!p.active || ctx.r3.u32 != 0 || !ctx.r4.u32 || !ctx.r5.u32) {
 #ifdef __APPLE__
     static auto original = KernelImport("__imp__XamUserGetName");
@@ -145,6 +178,16 @@ REX_HOOK_RAW(__imp__XamUserGetSigninInfo) {
   rex::ppc::HostToGuestFunction<&rex::kernel::xam::XamUserGetSigninInfo_entry>(ctx, base);
 #endif
   const Profile& p = Get();
+  if (nhl::profile::IsGuest(user) && info) {
+    std::memset(base + info, 0, 0x28);
+    StoreBE64(base + info, GuestXuid(user));
+    const uint32_t guest = std::byteswap(2u);  // XUSER_INFO_FLAG_GUEST; signed in to Live is 2 as well
+    std::memcpy(base + info + 0x8, &guest, 4);
+    std::memcpy(base + info + 0xC, &guest, 4);
+    StoreName(base + info + 0x18, 16, GuestName(user));
+    ctx.r3.u64 = 0;
+    return;
+  }
   if (!p.active || user != 0 || !info || ctx.r3.u32 != 0) return;
   StoreBE64(base + info, p.xuid);
   if (nhl::online::Enabled()) {
@@ -165,5 +208,10 @@ REX_HOOK_RAW(__imp__XamUserGetXUID) {
   rex::ppc::HostToGuestFunction<&rex::kernel::xam::XamUserGetXUID_entry>(ctx, base);
 #endif
   const Profile& p = Get();
+  if (nhl::profile::IsGuest(user) && out) {
+    StoreBE64(base + out, GuestXuid(user));
+    ctx.r3.u64 = 0;
+    return;
+  }
   if (p.active && user == 0 && out && ctx.r3.u32 == 0) StoreBE64(base + out, p.xuid);
 }

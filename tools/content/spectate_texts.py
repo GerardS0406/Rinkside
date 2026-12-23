@@ -13,6 +13,10 @@ TEXTS = {
     "RS_GB_LIVE": "In Progress",
     "RS_GB_LIVE_WATCHING": "In Progress - <0> Watching",
     "RS_SPECTATE": "Spectate",
+    # A match from the room that takes mid-match joins (Blaze's RSMID, RSNOPEN: open positions).
+    "RS_GB_MIDGAME": "Mid-Game - <0> Open",
+    "RS_GB_MIDGAME_FULL": "Mid-Game - Full",
+    "RS_GB_JOIN_MIDGAME": "Join Mid-Game",
     # The tag under the scorebug while spectating, and its controls line.
     "RS_SPECTATING": "SPECTATING",
     "RS_SPEC_LIVE": "LIVE",
@@ -27,26 +31,62 @@ TEXTS = {
     "RS_PREV_PLAYER": "Previous Player",
     "RS_STOP_SPECTATING": "Stop Spectating",
     "RS_STOP_SPECTATING_CONFIRM": "Stop spectating this match and return to the menus?",
+    # Create Session, under Use EASHL Player (online/client/lobby/session_settings.cpp).
+    "RS_MID_JOINS": "Allow Mid-Game Joining",
+    "RS_MID_JOINS_HELP": "On: players can join open positions while the game is being played. Off: nobody can join once it has started.",
+    # Joining the match from the spectator's pause menu (online/client/spectating/seat_request.cpp): the
+    # positions are RS_SEAT_<i>, i = team * 6 + (G LD RD LW C RW), team 0 home.
+    "RS_JOIN_MATCH": "Join Match",
+    # Instead of YourOpponentHasLeftTheMatch when a side of a Team Play match is empty (version_refusal.cpp).
+    "RS_OPPONENTS_LEFT": "All opponents have left the game. You win!",
+    "RS_JOIN_CANCEL": "Cancel Join",
+    **{f"RS_SEAT_{t * 6 + i}": f"{side} {pos}"
+       for t, side in enumerate(("Home", "Away"))
+       for i, pos in enumerate(("Goalie", "Left Defense", "Right Defense", "Left Wing", "Center", "Right Wing"))},
+    # The controls line under the tag (RS_LEGEND_<n>, online/client/spectating/spectate_ui_assets.h SpectateState::legend;
+    # <0> a position). The host reads these buttons itself (src/online/observer_camera.cpp).
+    "RS_LEGEND_0": "LB/RB  Camera     Y  Next Player",
+    "RS_LEGEND_1": "LB/RB  Camera     Y  Next Player     BACK  Join Match",
+    # Choosing (<1> the position, <2> the team, <3> its humans now): UP/DOWN the team,
+    # LEFT/RIGHT the position on it.
+    "RS_LEGEND_2": "Team: <2> (<3> playing)  UP/DOWN     Position: <1>  LEFT/RIGHT     A  Join     B  Cancel",
+    "RS_TEAM_0": "Home",
+    "RS_TEAM_1": "Away",
+    **{f"RS_POS_{t * 6 + i}": pos
+       for t in range(2)
+       for i, pos in enumerate(("Goalie", "Left Defense", "Right Defense", "Left Wing", "Center", "Right Wing"))},
+    "RS_LEGEND_3": "Asking for <0>...     BACK  Cancel",
+    "RS_LEGEND_4": "<0>: you join at the next faceoff     BACK  Cancel",
+    "RS_LEGEND_5": "Joining as <0>...",
+    "RS_LEGEND_6": "That position is no longer open     BACK  Join Match",
+    "RS_LEGEND_7": "Match full: watching until a position opens     LB/RB  Camera",
     # Players' pause menu.
     "RS_N_WATCHING": "<0> Watching",
     # Its Forfeit item (team games, online/client/match/forfeit.h) and the confirm.
     "RS_FORFEIT": "Forfeit",
     "RS_FORFEIT_CONFIRM": "Are you sure you want to start a vote to forfeit?",
-    # The website's Watch button.
-    "RS_JOINING_SPECTATE": "Joining match to spectate...",
-    "RS_SPECTATE_FAILED": "The match could not be joined. It may have ended, or it does not allow spectators.",
-    # Blaze refused a new game: a draining slot or an outdated game (online/client/network/version_refusal.cpp,
-    # whose English fallback must match).
+    # Blaze refused a new game: a draining slot or an outdated game (online/client/network/version_refusal.cpp).
     "RS_VERSION_OUT_OF_SYNC": "Client version and server version out of sync, please update your game.",
 }
 
 
+# Wordings an earlier pack shipped, replaced by TEXTS' (a pack built on top of one gets the new one).
+PREVIOUS = {
+    "RS_LEGEND_2": ("Join as  < <0> >     A  Confirm     B  Cancel",),
+}
+
+
 def spectate_texts(text):
-    """Adds the missing TEXTS to `text` (a loc.LocFile). The number of texts added."""
+    """Adds the missing TEXTS to `text` (a loc.LocFile), and replaces one of our earlier
+    wordings (PREVIOUS) with the current one; any other text there (a translation) stays.
+    The number of texts added or replaced."""
     codes = text._codes(text.tree)
     added = 0
     for key, value in TEXTS.items():
-        if text.get(key) or not all(c in codes for c in (key + value).encode("utf-8")):
+        have = text.get(key)
+        if have and have not in PREVIOUS.get(key, ()):
+            continue
+        if not all(c in codes for c in (key + value).encode("utf-8")):
             continue
         text.set(key, value)
         added += 1

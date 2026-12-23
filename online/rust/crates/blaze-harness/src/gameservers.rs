@@ -28,11 +28,11 @@ const LOOPBACK: i128 = 0x7F00_0001;
 const VOTE_KICK: u32 = 0x766B636B;
 const PORTS: u16 = 8;
 
-fn e<E: std::fmt::Display>(x: E) -> String {
+pub fn e<E: std::fmt::Display>(x: E) -> String {
     x.to_string()
 }
 
-fn sign(core: SocketAddr, name: &str, xuid: u64) -> Result<Client, String> {
+pub fn sign(core: SocketAddr, name: &str, xuid: u64) -> Result<Client, String> {
     let (c, steps) = client::sign_in(core, name, xuid).map_err(e)?;
     match steps.iter().find(|(_, r)| r.error != 0) {
         Some((step, r)) => Err(format!("{name}: {step} answered {}", error_name(r.error))),
@@ -59,7 +59,7 @@ fn udp_bound(port: u16) -> bool {
     [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST].into_iter().any(|ip| UdpSocket::bind((ip, port)).is_err())
 }
 
-fn until(timeout: Duration, f: impl Fn() -> bool) -> bool {
+pub fn until(timeout: Duration, f: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         if f() {
@@ -78,7 +78,7 @@ fn open_game() -> Struct {
     client::create_game("3", 12).with("GSET", 15u32)
 }
 
-fn game_id(n: &Struct) -> i128 {
+pub fn game_id(n: &Struct) -> i128 {
     n.strukt("GAME").and_then(|g| g.int("GID")).unwrap_or(-1)
 }
 
@@ -90,15 +90,15 @@ fn host_address(setup: &Struct) -> Option<(u8, i128, Option<i128>)> {
     Some((u.member, s.int("PORT")?, s.int("IP")))
 }
 
-fn roster(setup: &Struct) -> Vec<Struct> {
+pub fn roster(setup: &Struct) -> Vec<Struct> {
     setup.list("PROS").unwrap_or(&[]).iter().filter_map(|v| v.as_struct().cloned()).collect()
 }
 
-fn attrs(setup: &Struct) -> Vec<(String, String)> {
+pub fn attrs(setup: &Struct) -> Vec<(String, String)> {
     setup.strukt("GAME").map(|g| map_strings(g, "ATTR")).unwrap_or_default()
 }
 
-fn has(a: &[(String, String)], k: &str, v: &str) -> bool {
+pub fn has(a: &[(String, String)], k: &str, v: &str) -> bool {
     a.iter().any(|(x, y)| x == k && y == v)
 }
 
@@ -108,7 +108,7 @@ fn join(c: &mut Client, gid: i128) -> Result<u32, String> {
     Ok(r.error)
 }
 
-fn leave(c: &mut Client, gid: i128) -> Result<u32, String> {
+pub fn leave(c: &mut Client, gid: i128) -> Result<u32, String> {
     let id = c.id;
     let r = c.call("GameManager.removePlayer", &Struct::new().with("GID", gid).with("PID", id).with("REAS", REMOVED_PLAYER_LEFT)).map_err(e)?;
     Ok(r.error)
@@ -218,6 +218,7 @@ pub fn run(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key: &str)
         s.spawn(|| report.section("provider", || local_provider(report, exe, out, fake, key)));
         s.spawn(|| report.section("provider address", || unreachable_public(report, exe, out, fake, key)));
         s.spawn(|| report.section("node link", || node_link(report, exe, out, fake, key)));
+        s.spawn(|| report.section("versus lobby", || versus_lobby(report, exe, out, fake, key)));
         s.spawn(|| crate::lobby::port_alerts(report, exe, out, fake));
     });
 }
@@ -253,6 +254,35 @@ fn unreachable_public(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch,
     report.check("provider address: relays at an address this machine cannot reach: a join still reaches the provider",
         r.error == 0 && relay.is_some_and(|(_, _, ip)| ip == Some(0xC000_0201)) && err == 0,
         format!("{} relay {relay:?}, join {} in {} ms", error_name(r.error), error_name(err), started.elapsed().as_millis()));
+    Ok(())
+}
+
+/// A head-to-head lobby (createGame, a friend invite) plays on the game server when its host is near
+/// it, peer hosted when the host is far; a team lobby always on the server.
+fn versus_lobby(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key: &str) -> Result<(), String> {
+    for (i, (ping, slots, peer)) in [(30, 2, false), (75, 2, true), (110, 2, true), (110, 12, false)].into_iter().enumerate() {
+        let ports = free_ports(PORTS, 13 + 9 * i as u32)?;
+        let more = vec!["VersusOnGameServer: true".into(), format!("TestPingMs: {ping}")];
+        let blaze = Blaze::start(exe, &out.join(format!("blaze-v{i}")), &settings(fake, key, Some((ports, ports + PORTS)), more)).map_err(e)?;
+        let mut h = sign(blaze.core, &format!("vl_host{i}"), 6001 + 2 * i as u64)?;
+        let r = h.call("GameManager.createGame", &client::create_game(if slots == 2 { "1" } else { "3" }, slots)).map_err(e)?;
+        let gid = r.body.int("GID").unwrap_or(-1);
+        let mut g = sign(blaze.core, &format!("vl_guest{i}"), 6002 + 2 * i as u64)?;
+        let joined = join(&mut g, gid)?;
+        let setup = g.wait_note("GameManager.NotifyGameSetup", 10 * S, |n| game_id(n) == gid).ok_or("no NotifyGameSetup")?;
+        let host = setup.strukt("GAME").and_then(|d| d.strukt("THST")).and_then(|t| t.int("HPID"));
+        let addresses = roster(&setup).iter().filter(|p| p.get("PNET").is_some()).count();
+        let relay = attrs(&setup).iter().any(|(k, _)| k == "RSREL");
+        // Peer hosted, the two games are told to open their direct path; else traffic stays in the tunnel.
+        let pair = serde_json::json!({"a": 6001 + 2 * i, "b": 6002 + 2 * i});
+        let probed = fake.wait("/api/server/peer-probe", std::time::Duration::from_secs(2), |c| c.body == pair).is_some();
+        report.check(&format!("lobby for {slots}, host {ping} ms away: direct path {}", if peer { "opened" } else { "not asked for" }),
+            probed == peer, format!("probed {probed}"));
+        let want = if peer { (Some(h.id as i128), 2, false) } else { (Some(123), 0, true) };
+        report.check(&format!("lobby for {slots}, host {ping} ms away: {}", if peer { "peer hosted" } else { "on the game server" }),
+            r.error == 0 && joined == 0 && (host, addresses, relay) == want,
+            format!("{} host {host:?}, {addresses} addresses, relay {relay}", error_name(joined)));
+    }
     Ok(())
 }
 
