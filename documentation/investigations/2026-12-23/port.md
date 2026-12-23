@@ -60,6 +60,38 @@ For audio, the staged game used a disposable profile with `voice=1`,
 and zero concealed frames. The optional WAV dump had nonzero signal.
 This exercises the shared codec and SDL output without opening a microphone.
 
+## Follow-up on joining an active game
+
+A Mac client received the live stream and open seats but never entered
+`StartMatch`. The shared menu code was compiled, yet the call to load its
+state template sat inside the Windows cache-lock branch. The stream alone
+cannot take the client past the lobby. The online menu has to see `go`.
+
+Reviewed platform conditionals in the combined source list and its local
+includes, then compared the startup, file-open, controller and overlay calls
+in the two host implementations. The follow-up changes cover these paths.
+
+- Initialize the spectator template after either platform handles its lock.
+  The [Mac checks](../../macos.md) read the mounted movie in two states
+  on fresh and cached launches.
+- Pass the active profile root to the shared roster and PWHL save migration
+  code. Its existing backup and eligibility checks still apply.
+- Use the shared camera diagnostic and the intermission and leftover-screen
+  signals for local controller confirmation. Keep invite clicks out of the
+  stock friends screen and check for gameplay before opening the picker.
+- Feed player-name sightings from both receive imports to the shared lobby
+  picture code. AppKit draws pictures, initials and verified badges in the
+  space reserved by the game. Use the shared GM Connected ice and outdoor
+  three-on-three decal transforms on Metal.
+
+The host file provider accepts replacements of the registered file size.
+The Windows loose-tree path can also resize individual menu logo archives.
+That presentation difference remains, as do differences in the native
+card customization and chat controls. The local checks cover the state
+delivery path. A real relay session and the visual layout in a live lobby
+still need verification. The server, late-join state machine, and shared
+catch-up logic are unchanged.
+
 ## Scope still to verify
 
 No Windows executable or mixed-platform session ran here. Use the baseline

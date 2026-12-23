@@ -25,6 +25,7 @@
 #include "shared/frontend/favorite_schedule.h"
 #include "shared/frontend/modern_teams.h"
 #include "online/client/spectating/spectate_ui.h"
+#include "online/client/spectating/spectate_ui_assets.h"
 #include "online/client/spectating/observer.h"
 #include "shared/input/ps_buttons.h"
 #include "shared/app/macos/netplay.h"
@@ -38,7 +39,10 @@
 #include "shared/frontend/ice_partners.h"
 #include <fstream>
 #include "online/client/gm-connected/gmc32.h"
+#include "online/client/gm-connected/gmc_ice.h"
+#include "online/client/match/match_rules.h"
 #include "offline/mods/mods.h"
+#include "offline/rosters/roster_upgrade.h"
 
 bool NhlSkipMissingJobCallback(PPCRegister& target) {
   if (target.u32 != 0) {
@@ -85,11 +89,31 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesyste
   file.seekg(0);
   if (!file.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) return {};
   if (folder == "icesurface") {
-    const auto partner = nhl::online::IcePartnerFile(path.filename().string());
+    auto name = path.filename().string();
+    SDL_strlwr(name.data());
+    if (nhl::online::GmcIce() && name.starts_with("ice_hotspot_")) {
+      // Both halves of the rink, including the French variant of the ad.
+      const unsigned id = nhl::online::GmcIceLogoId();
+      for (unsigned piece : {0u, 1u}) {
+        for (unsigned ad : {id, id + 1}) {
+          if (name == "ice_hotspot_" + std::to_string(piece) + "_" + std::to_string(ad) + "_cm.rx2")
+            if (auto data = nhl::branding::GmcIceLogo(bytes)) return data;
+        }
+      }
+    }
+    const bool outdoor = nhl::online::ThreeOnThreeOutdoorIce();
+    const auto partner = nhl::online::IcePartnerFile(name);
     if (partner != nhl::branding::IcePartner::kNone) {
       auto data = nhl::branding::IcePartnerLogo(bytes, partner);
-      if (data) REXLOG_INFO("[ice] partner logo ready for {}", path.filename().string());
-      return data;
+      if (data && outdoor) data = nhl::branding::OntoOutdoorIce(*data);
+      if (data) {
+        REXLOG_INFO("[ice] partner logo ready for {}", name);
+        return data;
+      }
+    }
+    if (outdoor && (name == "ice_hotspot_0_0_cm.rx2" || name == "ice_hotspot_1_0_cm.rx2" ||
+                    name == "centerlogo_510_cm.rx2")) {
+      if (auto data = nhl::branding::OntoOutdoorIce(bytes)) return data;
     }
   }
   return nhl::branding::PatchArenaTextures(bytes);
@@ -137,6 +161,25 @@ bool SetBenchmarkInput(SDL_Joystick* pad, std::string_view command, bool pressed
   return button != SDL_GAMEPAD_BUTTON_INVALID && SDL_SetJoystickVirtualButton(pad, button, pressed);
 }
 
+// Offline smoke run. A static rsstate.big also opens successfully, so check the
+// actual bytes across two game states through the same mount the title reads.
+bool CheckSpectatorState(rex::filesystem::IFileSystem& files) {
+  auto matches = [&](int watchers) {
+    nhl::branding::SpectateState state;
+    state.watchers = watchers;
+    auto expected = nhl::branding::SpectateStateMovie(state);
+    auto opened = files.Open(R"(cache:\fe\ion\game\rinkside\rsstate.big)", {});
+    if (!expected || !opened) return false;
+    std::vector<uint8_t> bytes(expected->size());
+    auto read = opened->file->Read(bytes, 0);
+    return read && *read == bytes.size() && bytes == *expected;
+  };
+  nhl::observer::OnGame(1, [](std::string_view key) { return key == "RSWCH" ? "1" : ""; });
+  const bool changed = matches(1);
+  nhl::observer::OnGame(0, {});
+  return changed && matches(0);
+}
+
 class NhlLegacyMetalApp final : public rex::app::TitleApp {
  public:
   NhlLegacyMetalApp() : TitleApp("nhllegacy", kPPCImageConfig) {}
@@ -165,6 +208,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     if (error) return std::unexpected(rex::Error(rex::ErrorCategory::kIO, error.message()));
     nhl::language::Initialize(user);
     nhl::schedule::Initialize(user);
+    nhl::roster_upgrade::Initialize(user);
     // Keep local data patches and optional mod folders out of public matchmaking.
     const char* installed = std::getenv("RINKSIDE_ROSTER_ROOT");
     const bool online_roster = installed && *installed;
@@ -214,7 +258,13 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
         !mounted) {
       return mounted;
     }
-    return files.Link("cache:", kCacheDevice);
+    if (auto linked = files.Link("cache:", kCacheDevice); !linked) return linked;
+    if (std::getenv("NHL_TEST_SPECTATE_UI") && !nhl::online::Enabled()) {
+      if (!CheckSpectatorState(files))
+        return std::unexpected(rex::Error(rex::ErrorCategory::kIO, "Spectator state overlay unavailable"));
+      REXLOG_INFO("[macOS] Spectator state verified");
+    }
+    return {};
   }
 
   void OnRun() override {

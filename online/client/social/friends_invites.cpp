@@ -14,8 +14,8 @@
 #include "shared/app/macos/network_workers.h"
 #else
 #include <rex/system/xenumerator.h>
-#include "shared/performance/frame_pacing.h"
 #endif
+#include "shared/performance/frame_pacing.h"
 #include "online/client/match/attention.h"
 #include "online/client/match/session_state.h"
 
@@ -640,12 +640,8 @@ void CloseInvitePicker() { g_picker_open.store(false); }
 
 bool LeftStickInvites() {
   // Only on an online game-setup screen: not the menus, a loading screen or a match.
-#ifdef __APPLE__
-  return Cfg().enabled && Tunneled() && g_in_inviteable_game_setup.load();
-#else
   return Cfg().enabled && Tunneled() && g_in_inviteable_game_setup.load(std::memory_order_relaxed) &&
          !nhl::frame_pacing::InGameplay();
-#endif
 }
 
 bool HasInviteSession() {

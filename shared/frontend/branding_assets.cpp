@@ -1092,6 +1092,9 @@ void PrepareAssets(const std::filesystem::path &root,
 #else
   if (instance)
     ReleaseMutex(instance); // fails harmlessly when the wait above timed out
+#endif
+#ifndef NHL_OFFLINE_ONLY
+  // The live menu state needs its in-memory template even on a cache hit.
   LoadSpectateStateBase(root);
 #endif
   // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve

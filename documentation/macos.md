@@ -501,6 +501,17 @@ Run `python3 tools/e2e/macos_smoke.py` from the checkout. It checks code signing
 and ARM64 slices, launches the packaged client, presses A through an SDL virtual
 controller, checks the saved language and distinct 720p Metal frames, then exits.
 It also checks the generated splash, title and intro files for stock artwork.
+The smoke and performance scripts set `NHL_TEST_SPECTATE_UI=1` for offline
+runs. Before the game starts, the client simulates one watcher and then zero.
+It opens `cache:\fe\ion\game\rinkside\rsstate.big` for each and compares the
+bytes with the expected menu movie. Look for `[macOS] Spectator state verified`
+on each launch, including after `generated files reused` on the second
+performance run. This check requires no match, account or relay.
+
+For a live late join, look for `RSGO true`, then `[spectate-ui] menus told: on true go true`
+and `[observer] feeder reset at StartMatch`. The lobby event is intentionally
+suppressed while the online menu starts the match. Test crossing an
+intermission and choosing a free position as separate steps.
 The script prints the directory under `out/` containing the log, PPM frames and
 isolated profile. To check another installation or app, pass `--game` or `--app`.
 The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.

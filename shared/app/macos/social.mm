@@ -12,6 +12,7 @@
 #include "shared/performance/perf_mode.h"
 #include "shared/renderer/core/nhl_settings.h"
 #include "online/client/network/online.h"
+#include "online/client/lobby/lobby_pictures.h"
 #include "online/client/match/scorer_banner.h"
 #include "online/client/profile/level_card.h"
 #include "online/client/spectating/spectate_ui.h"
@@ -114,6 +115,47 @@ void Label(NSString* text, NSRect r, CGFloat size, unsigned color = white,
   [text drawInRect:r withAttributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:Color(color),
                                        NSParagraphStyleAttributeName:style}];
 }
+// The guest has already moved each name to leave a gap for its picture.
+// Map the title's 720p coordinates into Metal's aspect-fit viewport.
+void DrawLobbyPictures(const std::vector<lobby_pictures::Label>& labels, CGFloat w, CGFloat h) {
+  const CGFloat scale = std::min(w / 1280, h / 720);
+  const CGFloat left = (w - 1280 * scale) / 2, top = (h - 720 * scale) / 2;
+  constexpr int side = lobby_pictures::kPicturePixels;
+  for (const auto& item : labels) {
+    const CGFloat d = item.size * scale, cy = top + item.y * scale;
+    const NSRect box = NSMakeRect(left + item.x * scale, cy - d / 2, d, d);
+    [NSGraphicsContext saveGraphicsState];
+    auto context = NSGraphicsContext.currentContext.CGContext;
+    CGContextSetAlpha(context, item.alpha);
+    CGContextBeginTransparencyLayer(context, nullptr);
+    if (item.verified) {
+      const CGFloat badge = item.badge_size * scale;
+      const NSRect mark = NSMakeRect(left + item.badge_x * scale, cy - badge / 2, badge, badge);
+      Fill(mark, ice, 1, badge / 2);
+      Label(@"✓", mark, badge * .76, dark, NSFontWeightHeavy, NSTextAlignmentCenter);
+    }
+    [[NSBezierPath bezierPathWithOvalInRect:box] addClip];
+    Fill(box, dark, 1, 0);
+    if (item.picture && item.picture->rgba.size() == side * side * 4) {
+      NSBitmapImageRep* image = [[NSBitmapImageRep alloc]
+          initWithBitmapDataPlanes:nullptr pixelsWide:side pixelsHigh:side bitsPerSample:8 samplesPerPixel:4
+          hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
+          bytesPerRow:side * 4 bitsPerPixel:32];
+      if (image.bitmapData) {
+        std::copy(item.picture->rgba.begin(), item.picture->rgba.end(), image.bitmapData);
+        [image drawInRect:box fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                 fraction:1 respectFlipped:YES hints:nil];
+      }
+    } else {
+      NSString* name = Text(item.name);
+      if (name.length)
+        Label([name substringWithRange:[name rangeOfComposedCharacterSequenceAtIndex:0]], box, d * .68,
+              white, NSFontWeightBold, NSTextAlignmentCenter);
+    }
+    CGContextEndTransparencyLayer(context);
+    [NSGraphicsContext restoreGraphicsState];
+  }
+}
 constexpr int rows = 7;
 struct Effect { NSString* __unsafe_unretained label; uint32_t mask; };
 constexpr Effect effects[] = {
@@ -151,6 +193,7 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
   std::optional<scorer_banner::Banner> goal;
   std::optional<level_card::Card> level;
   spectate_ui::JoinCard join;
+  std::vector<lobby_pictures::Label> pictures;
   Uint64 nextPerformanceRefresh;
   Uint64 nextRefresh, nextLobby, lastRevision, nextToast;
   std::vector<Hit> hits;
@@ -403,9 +446,12 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
 }
 - (void)tick {
   const auto now = SDL_GetTicks();
+  const bool playing = socialEnabled && chat::InMatch();
   // Read the shared Windows/Mac presentation state without guest work on the AppKit thread.
   if (now >= nextCards) {
-    const bool visible = goal || level || joining;
+    const bool visible = goal || level || joining || !pictures.empty();
+    if (socialEnabled && !playing) pictures = lobby_pictures::Current();
+    else pictures.clear();
     if (auto latest = scorer_banner::Latest()) {
       if (lastGoal != latest->serial) {
         lastGoal = latest->serial;
@@ -417,10 +463,9 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
     level = level_card::Current();
     join = {};
     joining = socialEnabled && spectate_ui::JoinCardNow(&join);
-    if (visible || goal || level || joining) self.needsDisplay = YES;
-    nextCards = now + (goal ? 16 : 100);
+    if (visible || goal || level || joining || !pictures.empty()) self.needsDisplay = YES;
+    nextCards = now + (goal ? 16 : pictures.empty() ? 100 : 33);
   }
-  const bool playing = socialEnabled && chat::InMatch();
   const auto current = socialEnabled ? chat::CurrentRoom() : Room::kNone;
   if (current != room) {
     room = current;
@@ -533,6 +578,7 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
     Label(title,box,15,primary ? dark : white,NSFontWeightBold,NSTextAlignmentCenter);
     hits.push_back({box,action,-1});
   };
+  if (!pictures.empty()) DrawLobbyPictures(pictures, w, h);
   if (panel == Panel::None && joining) {
     if (join.cover) Fill(NSMakeRect(0,0,w,h),dark,1,0);
     const auto& c = join.chooser;

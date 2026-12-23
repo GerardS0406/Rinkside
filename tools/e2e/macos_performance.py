@@ -12,6 +12,7 @@ def run(app, game, profile, name, commands, initial, expected):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("NHL_", "RINKSIDE_", "REX_", "XE_METAL_"))}
     env.update(RINKSIDE_GAME=str(game), RINKSIDE_PROFILE=str(profile), NHL_VPAD_STDIN="1",
+               NHL_TEST_SPECTATE_UI="1",
                RINKSIDE_DISPLAY_MODE="0", RINKSIDE_FPS_CAP="-1", XE_METAL_DISPLAY_SYNC="0",
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="1")
     log = profile / (name + ".log")
@@ -47,6 +48,8 @@ def run(app, game, profile, name, commands, initial, expected):
                 client.kill()
                 client.wait()
     report = log.read_text(errors="replace")
+    if "[macOS] Spectator state verified" not in report:
+        raise RuntimeError(f"Missing live spectator state after {name}, see {log}")
     if initial not in report or "[social] panel=5" not in report or "Metal GPU FAULT" in report:
         raise RuntimeError(f"Unexpected initial settings or panel, see {log}")
     saved = settings.read_text()
