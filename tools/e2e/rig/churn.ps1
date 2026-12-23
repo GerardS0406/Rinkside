@@ -8,6 +8,7 @@
 #   leave <n>[, <n>...]                leaves by the pause menu, together; each must be back in the menus
 #   kill <n>                           its game is killed; boot <n> starts it again, to the main menu
 #   menu <n>                           that copy must get back to the menus by itself (A for popups)
+#   lobby <n>                          from the main menu to the Team Play Lobby (the menus take buttons)
 #   repause <n>                        opens the pause menu, resumes, and must open it again
 #   chat <n>                           says a line, which everybody else who plays must get
 #   pause <n>                          START right after the next goal (NHL_TEST_GOALS), and leaves the pause open
@@ -26,6 +27,7 @@
 #                                      menu <n> then takes a spectator back to the menus
 # A step fails the run at once: a copy out of step, a join that never comes in, a black screen.
 $script:churnLeft = @{}
+$script:churnEnd = @{}   # each log's size as "finish" began: the menus after it, not before
 $script:churnBeen = @{}   # in a match before
 $script:churnLive = @{}
 function CopyProcess([int]$n) {
@@ -284,6 +286,7 @@ function Churn {
             "finish" {
                 $playing = PlayingNow
                 $from = @{}; foreach ($n in $playing) { $from[$n] = LogSize $n }
+                $over = @{}; foreach ($n in $copyList) { $over[$n] = LogSize $n }
                 foreach ($n in $copyList) { $script:churnIn[$n] = $false }
                 ChurnUntil "end of the match" 1500 {
                     foreach ($n in $playing) {
@@ -292,6 +295,7 @@ function Churn {
                     }
                     @($playing | Where-Object { (LogFrom $_ $from[$_]) -notmatch "\[chat\] match over" }).Count -eq 0
                 }
+                foreach ($n in $copyList) { $script:churnEnd[$n] = $over[$n] }
                 for ($k = 0; $k -lt [int]$rest / 4; $k++) {
                     foreach ($n in $copyList) { WindowShot $n ("finish_{0:00}" -f $k) }
                     if ($k % 3 -eq 2) { foreach ($n in $playing) { Send $n @("A") } }   # the end screens, one by one
@@ -313,7 +317,12 @@ function Churn {
                 if ($answer -notmatch "refused.*$([regex]::Escape($why))") { throw "Player$n's join was not refused with '$why': $answer" }
                 Say "Player$n's join was refused: $answer"
             }
-            "menu" { ChurnMenu ([int]$rest) 0 }
+            "menu" { ChurnMenu ([int]$rest) $(if ($churnEnd[[int]$rest]) { $churnEnd[[int]$rest] } else { 0 }) }
+            "lobby" {   # the menus take the pad: up to the Team Play Lobby
+                $until = $clock.Elapsed.TotalSeconds + 8
+                while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
+                ToRoom ([int]$rest)
+            }
             "chat" {   # a player's line reaches everybody else who plays
                 $n = [int]$rest; $from = @{}
                 $others = @(PlayingNow | Where-Object { $_ -ne $n }); foreach ($m in $others) { $from[$m] = LogSize $m }
