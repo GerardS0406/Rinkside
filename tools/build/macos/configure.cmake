@@ -51,6 +51,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/social/chat_filter.cpp
     online/client/social/chat_hooks.cpp
     online/client/social/friends_invites.cpp
+    online/client/social/local_guests.cpp
     shared/app/language.cpp
     shared/input/pad_tuning.cpp
     shared/diagnostics/dev_bench_seed.cpp
@@ -115,5 +116,5 @@ target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_D
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)
 target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos
     "-framework AppKit" "-framework CoreGraphics" "-framework CoreFoundation")
-set_source_files_properties(online/client/social/friends_invites.cpp online/client/network/xnet.cpp online/client/network/datagrams.cpp
+set_source_files_properties(online/client/social/friends_invites.cpp online/client/social/local_guests.cpp online/client/network/xnet.cpp online/client/network/datagrams.cpp
     PROPERTIES INCLUDE_DIRECTORIES "${REXSDK_DIR}/src")

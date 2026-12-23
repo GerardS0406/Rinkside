@@ -34,6 +34,7 @@
 #endif
 
 #include "online/client/social/chat.h"
+#include "online/client/social/local_guests.h"
 #include "online/client/network/game_registry.h"
 #include "online/client/match/forfeit.h"
 #include "online/client/match/vote_kick.h"
@@ -173,6 +174,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
     REXLOG_INFO("[chat] {} (game object {:08X}, game id {})", connected ? "in a game: chat on" : "no game: chat off",
                 game, game_id);
     was_connected = connected;
+    if (!connected) nhl::online::SignOutLocalGuests();
   }
 #if defined(NHL_HAVE_VULKAN_BACKEND) || defined(__APPLE__)
   nhl::online::SetInGame(connected);  // friend games (online/client/network/online.h)

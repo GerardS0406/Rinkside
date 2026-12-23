@@ -50,6 +50,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | Create Game Session rows: Ejections, Skaters, Club Rules default (its row reads "Use EASHL Player": `tools/content/roster_default.py` `RENAMED_TEXTS`) | `online/client/lobby/session_settings.cpp` |
 | Each human starts at the position they picked (lobby sessions) | `online/client/lobby/lobby_positions.cpp` `OnAptTrace`, `Place`, `sub_8313D6F0` |
 | EASHL 3 on 3 mode, outdoor rink | `online/client/match/three_on_three.cpp` |
+| Local guests (a second controller on the same PC, online Versus) | `online/client/social/local_guests.cpp`; `shared/profile/profile.cpp` `SignInGuest` (section 5.2) |
 | Co-op Play a Friend (both friends on one side vs the CPU) | `match_rules.cpp` `CoopVersus`; `three_on_three.cpp` `sub_832F0240`; menus `online/client/lobby/coop_versus_assets.inc` (section 5.1) |
 | EASHL fights need both players' Y | `online/client/match/fight_rules.cpp` `sub_833C7BA0` |
 | 2-player input guards and Versus/HUT late input repeats | `online/client/netplay/versus_repeat.cpp` `sub_825831F0`, `sub_831454F8`, `sub_82598B60` |
@@ -212,7 +213,7 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
   forwards the host winsock error to the guest (`ForwardWsaError`), because the SDK returns SOCKET_ERROR without setting the
   guest's last error (a non-blocking connect/recv otherwise looks like a hard failure instead of WSAEWOULDBLOCK).
   Hooked this way: `WSAStartup/Cleanup`, `XNetStartup/Cleanup`, `shutdown`, `setsockopt`, `getsockopt`, `ioctlsocket`, `listen`,
-  `accept`, `getpeername`, `select`, `XNetDnsRelease`, `XNetQosListen/Release`, `XamShowSigninUI`, `XamShowMessageBoxUI(Ex)`,
+  `accept`, `getpeername`, `select`, `XNetDnsRelease`, `XNetQosListen/Release`, `XamShowMessageBoxUI(Ex)`,
   `XamUserAreUsersFriends`, `XamUserGetMembershipTierFromXUID`, `XamUserGetOnlineCountryFromXUID`, `XexCheckExecutablePrivilege`.
 - `NetDll_recv` / `NetDll_WSARecv`: also feed `nhl::lobby_pictures::SawNetworkData` (which online players' names the game received).
 - `NetDll_socket`: remembers datagram sockets (`g_dgram_sockets`) and starts the tunnel receiver.
@@ -246,7 +247,7 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
 | `XNetRandom`, `XNetCreateKey`, `XNetRegisterKey`, `XNetUnregisterKey` | Real random bytes (the SDK fills a constant 0xBB, making both peers' nonces equal); fake keys; register/unregister no-ops. |
 | `XNetQosServiceLookup`, `XNetQosLookup` | Return a fake successful `XNQOS` (`FakeQos`: 10 ms rtt, 5 MB/s). |
 | `XnpLogonGetStatus`, `XNetLogonGetMachineID`, `XNetLogonGetTitleID` | Logged on (0) when online, else `XONLINE_E_LOGON_NOT_LOGGED_ON`; machine id `0xFA...` from `Identity()`; title id from the kernel state. |
-| `XamUserGetSigninState` | Returns 2 (signed in to Live) for user 0 or 0xFF when online and the SDK reports any sign-in (nonzero). |
+| `XamUserGetSigninState` | Returns 2 (signed in to Live) for user 0 or 0xFF when online and the SDK reports any sign-in (nonzero), and for a local guest (section 5.2). |
 | `XamUserCheckPrivilege` | Everything allowed online. |
 
 ### Datagram path (peer game traffic)
@@ -527,6 +528,23 @@ Two friends on one side of an Online Versus game against the CPU. Outside Team P
 - RE notes (1:8 team select read with `tools/re/apt_disasm.py`): `_NonLeagueLocalEventHandlerNormalPlayer` handles UP/DOWN (team),
   OPTION_LEFT (random team), L1/R1 (league), SELECT (help); `_GetMaxControllersPerSide` is local guests per side (1, or 4 with guests).
 - Rig: `tools/e2e/coop_friend_versus.ps1` (co-op, and `-OneVsOne` for Play a Friend as before).
+
+## 5.2 Local guests (a second controller on the same PC)
+
+Two players on one PC, on one side, with one account. The game has it: at Versus team select LEFT / RIGHT (towards the
+player's own panel) on a free controller calls `Session.AddLocalGuest_Async`, which shows `OSDK_INSUFFICIENT_GUESTS` and then
+`CPreGame::LoginController` (`sub_83279D30`): Xbox's sign-in screen. A guest is not another Blaze player: he is `iNumGuests` /
+`guest<n>` in the attributes of the one signed-in player, so the server and the opponent's account list do not change.
+`online/client/social/local_guests.cpp` does what the sign-in screen did:
+- `sub_83279D30` notes the asking controller; `XamShowSigninUI`, called inside it, sends UI opened (0x9, 1), signs that controller in
+  as a guest (`nhl::profile::SignInGuest`), then sends sign-in changed (0xA, a mask of the users signed in: `sub_82ED9B78`) and UI closed (0x9, 0). `CPreGame` notes who is signed in at
+  the opening (`sub_832C5908`) and looks for the guest at the closing (`sub_832D0600`); the SDK's stub sends no opening and signs
+  nobody in, so the game kept asking. Any other caller still gets the stub.
+- What makes a user a guest (`shared/profile/profile.cpp`, `xnet.cpp`): `XamUserGetSigninInfo` flags bit 2 (`sub_8324A8F0`), a name that
+  ends in `)` (`sub_83279FD8`), a Live XUID with the guest number in bits 54-55 (`sub_82EC5E20`). So `<name, 12 letters>(<n>)`.
+- Guests are signed out when the online game is left (`SignOutLocalGuests`, from the chat pump): offline modes see controllers 2-4 as before.
+- "Ignore extra controllers" (launcher, advanced controller settings) still hides controllers 2-4, so no guest can join with it on.
+- Rig: `tools/e2e/coop_friend_versus.ps1 -LocalGuest` (Player1 and his guest against Player2).
 
 ---
 

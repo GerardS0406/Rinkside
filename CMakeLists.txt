@@ -226,6 +226,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
         online/client/network/xnet.cpp
         online/client/profile/sign_in.cpp
         online/client/social/friends_invites.cpp
+        online/client/social/local_guests.cpp
         online/client/ui/seasons_menu.cpp
         shared/rosters/guest_roster.cpp
         online/client/match/attention.cpp
