@@ -54,7 +54,11 @@ if ($light) {
     $env:NHL_VK_WINDOW = "640x360"
     # The guest's video mode follows the window but is at least 640x480: 4:3, which squeezed the
     # picture and put every overlay beside what it belongs to. As a full HD window's.
-    $env:RINKSIDE_RIG_ARGS = "$env:RINKSIDE_RIG_ARGS --video_mode_width 1920 --video_mode_height 1080".Trim()
+    # Once: a rig that starts copies twice in one session would pass them twice, and the game then
+    # drops its whole command line (no game folder, the real save folder).
+    if ($env:RINKSIDE_RIG_ARGS -notmatch "--video_mode_width") {
+        $env:RINKSIDE_RIG_ARGS = "$env:RINKSIDE_RIG_ARGS --video_mode_width 1920 --video_mode_height 1080".Trim()
+    }
     $env:NHL_VK_SS = "1"
     $env:NHL_VK_SHADOW_FILTER = "0"
     $env:NHL_VK_SHADOW_BLUR = "0"
