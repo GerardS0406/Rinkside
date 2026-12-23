@@ -12,6 +12,7 @@
 
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/spectating/midjoin_pro.h"
+#include "online/client/spectating/midjoin_teams.h"
 
 struct PPCContext;
 
@@ -78,6 +79,8 @@ struct Checkpoint {
   // What the stoppages leave behind in globals the archive does not hold (kStoppage), behind the tag "STP1".
   std::array<uint32_t, 6> stoppage{};
   bool has_stoppage = false;
+  // The match's teams and jerseys, behind the tag "TMS1" at the end (midjoin_teams.h).
+  nhl::midjoin::MatchTeams teams;
   // The main RNG at R, behind the tag "RNG1" at the end (online/client/netplay/sim_rng.cpp).
   nhl::det::SimRngState rng;
 };

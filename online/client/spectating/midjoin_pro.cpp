@@ -28,6 +28,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/diagnostics/probe.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 
 REX_EXTERN(__imp__sub_836B09C8);
@@ -472,5 +473,8 @@ extern "C" REX_FUNC(sub_8362E888) {
   g_stamp.store(ctx.r3.u32, std::memory_order_release);
   __imp__sub_8362E888(ctx, base);
 }
-extern "C" REX_FUNC(sub_836B09C8) { UpdateModel(ctx, base, {108, 112, __imp__sub_836B09C8, false}); }
+extern "C" REX_FUNC(sub_836B09C8) {
+  nhl::midjoin::RefreshTags(ctx, base);
+  UpdateModel(ctx, base, {108, 112, __imp__sub_836B09C8, false});
+}
 extern "C" REX_FUNC(sub_836651C8) { UpdateModel(ctx, base, {96, 100, __imp__sub_836651C8, true}); }

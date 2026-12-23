@@ -125,6 +125,8 @@ void WatchOnly();
 std::string SeatText(int index);  // 11 -> "H:RW"
 void ResetSeats();
 
+// The gamertags over the humans, once somebody joined (midjoin_tags.cpp). Render thread.
+void RefreshTags(PPCContext& ctx, uint8_t* base);
 // The indicator arrows' draw (sub_83665BC0, `draw` the original): on a joined copy, the other
 // humans' arrows get a player's colours for the draw (teammates' colour, opponents grey).
 void DrawArrows(PPCContext& ctx, uint8_t* base, void (*draw)(PPCContext&, uint8_t*));

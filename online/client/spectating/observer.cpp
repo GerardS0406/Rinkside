@@ -23,12 +23,14 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/c1.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/spectating/observer_modes.h"  // G2
 #include "online/client/diagnostics/probe.h"
 #include "online/client/match/live_score.h"
+#include "online/client/match/match_rules.h"
 #include "online/client/match/forfeit.h"
 #include "online/client/match/vote_kick.h"
 #include "online/client/social/voice.h"
@@ -340,6 +342,14 @@ extern "C" REX_FUNC(sub_83213168) {
 
 extern "C" REX_FUNC(sub_83216400) {
   const uint32_t setup = ctx.r3.u32;
+  if (!On()) {
+    // Only Team Play takes joins; the other modes' team source can be missing (team_source_guards.cpp).
+    if (nhl::online::TeamPlayGame()) nhl::midjoin::NoteMatchTeams(ctx, base);
+  } else if (const auto first = nhl::c1::Parse(nhl::observer::NewestSnap())) {
+    nhl::midjoin::TakeMatchTeams(ctx, base, first->teams);
+  } else {
+    REXLOG_WARN("[teams] no checkpoint yet: this copy keeps the two teams it has");
+  }
   g_setups.clear();
   t_building = true;
   __imp__sub_83216400(ctx, base);

@@ -6,6 +6,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/midjoin_teams.h"
 #include "shared/runtime/guard_helpers.h"
 
 // --- A team-for-side ActionScript native (GM Connected draft, 0.30.0: koi) ---
@@ -84,6 +85,7 @@ extern "C" REX_FUNC(sub_82AB7250) {
   static const int test = [] { const char* v = std::getenv("NHL_TEST_NULL_TEAM_SETTER"); return v ? std::atoi(v) : 0; }();
   static std::atomic<int> calls{0};
   const int n = calls.fetch_add(1) + 1;
+  nhl::midjoin::NoteTeam(ctx.r4.u32, ctx.r5.u32);
   if (n == 1)
     REXLOG_INFO("[null-guard] team-for-side setter first called (side {}, team {}, from {:08X})", ctx.r4.s32,
                 ctx.r5.s32, uint32_t(ctx.lr));

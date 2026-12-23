@@ -520,6 +520,7 @@ constexpr char kPenaltiesTag[4] = {'P', 'E', 'N', '1'};
 constexpr char kGaussTag[4] = {'G', 'A', 'U', '1'};
 constexpr uint32_t kGauss = 0x83C87110;  // u8: one is kept; +4 float: it
 constexpr char kStoppageTag[4] = {'S', 'T', 'P', '1'};
+constexpr char kTeamsTag[4] = {'T', 'M', 'S', '1'};
 // The injured skaters' handling at a stoppage (sub_833D9578: +0 its state, 3 = done; +4, +8 its timers), asked before
 // play goes on: done on the players' copies, a newcomer's would start it. And where the last stoppage was (x, y, z).
 constexpr std::array<uint32_t, 6> kStoppage{0x83C7292C, 0x83C72930, 0x83C72934, 0x83C1FC70, 0x83C1FC74, 0x83C1FC78};
@@ -729,6 +730,10 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     out.insert(out.end(), kStoppageTag, kStoppageTag + 4);
     for (const uint32_t w : c.stoppage) Put32(out, w);
   }
+  if (c.teams.set) {
+    out.insert(out.end(), kTeamsTag, kTeamsTag + 4);
+    for (const uint32_t id : {c.teams.team[0], c.teams.team[1], c.teams.uniform[0], c.teams.uniform[1]}) Put32(out, id);
+  }
   return out;
 }
 
@@ -841,6 +846,11 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
     r.at += 4;
     for (uint32_t& w : c.stoppage) w = r.U32();
     c.has_stoppage = r.ok;
+  }
+  if (r.ok && r.at + 20 <= bytes.size() && std::memcmp(bytes.data() + r.at, kTeamsTag, 4) == 0) {
+    r.at += 4;
+    for (uint32_t* id : {&c.teams.team[0], &c.teams.team[1], &c.teams.uniform[0], &c.teams.uniform[1]}) *id = r.U32();
+    c.teams.set = r.ok;
   }
   return c;
 }
@@ -1054,6 +1064,7 @@ nhl::c1::Checkpoint Take(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t 
   for (size_t i = 0; i < kStoppage.size(); ++i) c.stoppage[i] = REX_LOAD_U32(kStoppage[i]);
   c.pros = nhl::midjoin::SeatedPros();
   c.left = nhl::midjoin::LeftSkaters();
+  c.teams = nhl::midjoin::TeamsOfMatch();
   return c;
 }
 
