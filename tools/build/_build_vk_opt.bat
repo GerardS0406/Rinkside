@@ -14,8 +14,9 @@ REM   (-flto=thin + lld; whole-program opt over the ~13.4M-line recompiled guest
 REM   code). NOTE: use a PORTABLE arch, NOT -march=native. native on an AMD dev box
 REM   enables SSE4a, and LLVM then emits EXTRQ/INSERTQ (66 0F 78), which #UD ->
 REM   0xC000001D on Intel CPUs (confirmed from an end-user crash dump). x86-64-v3
-REM   matches the SDK's FFX build. PGO (the bigger lever) layers on via the
-REM   _build_vk_pgogen.bat -> _build_vk_pgo.bat flow.
+REM   matches the SDK's FFX build.
+REM PGO: when tools\build\pgo\nhllegacy.profdata exists the build uses it (captured by
+REM   _build_vk_pgogen.bat + tools\e2e\pgo_capture.ps1); NHL_PGO=0 builds without it.
 call "%~dp0_env.bat" || exit /b 1
 set "VKSDK=%REXGLUE_SDK_INSTALL%"
 set "BDIR=%REPO_ROOT%/out/build/win-amd64-vk-opt"
@@ -25,6 +26,8 @@ REM build dir's cached value) names the lib. Other optimized builds only warn.
 set "RX2FFI_ARG="
 if defined RX2FFI_LIB set RX2FFI_ARG="-DRX2FFI_LIB=%RX2FFI_LIB%"
 if not defined RX2FFI_REQUIRE set "RX2FFI_REQUIRE=OFF"
+set "PGO_PROFILE="
+if not "%NHL_PGO%"=="0" if exist "%REPO_ROOT%\tools\build\pgo\nhllegacy.profdata" set "PGO_PROFILE=%REPO_ROOT:\=/%/tools/build/pgo/nhllegacy.profdata"
 if "%1"=="configure" (
   REM Base config stays RelWithDebInfo so the prebuilt SDK's "rd"-suffixed imported
   REM libs (snappyrd.lib, etc.) resolve and the perf-instrumentation ABI matches the
@@ -39,6 +42,7 @@ if "%1"=="configure" (
     -DCMAKE_EXE_LINKER_FLAGS="-flto=thin -fuse-ld=lld %THINLTO_LINK_FLAGS%" ^
     %CCACHE_ARGS% ^
     %RX2FFI_ARG% -DNHLLEGACY_REQUIRE_RX2FFI=%RX2FFI_REQUIRE% ^
+    "-DNHLLEGACY_PGO_PROFILE=%PGO_PROFILE%" ^
     -DCMAKE_PREFIX_PATH=%VKSDK% ^
     -DNHLLEGACY_VULKAN_BACKEND=ON ^
     -DNHLLEGACY_BUILD_TRACE_TOOLS=OFF

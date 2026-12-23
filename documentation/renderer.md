@@ -352,6 +352,39 @@ turns it off. Check: a Play Now match with a fresh cache (`tools/e2e/bench_playn
 `NHL_VK_READBACK_DUMP_DIR=<dir>`; decode the dumps with `tools/e2e/composite_readback_compare.py`'s `load()` and
 count the 512x512 / 1024x512 ones that are all zero (must be 0).
 
+### 3.4 Cheaper render target passes (host render target path)
+
+`tools/sdk/rexglue-rt-cheaper-passes.patch` removes emulation passes around the game's small targets
+without changing a pixel. Cvar `cheaper_render_target_passes`: `auto` (default) turns it on only for Intel
+integrated GPUs, `on` / `off` force it. Intel UHD at 720p (2026-12-22, focused, on mains, 4 interleaved runs a
+side, shipped against patched SDK): 55.2 to 67.3 fps, median frame 18.23 to 14.98 ms, p99 20.20 to 16.79 ms. The log says which: `Cheaper render target passes: off (auto)`. NVIDIA is
+left out on purpose: on an RTX 2050 (2026-12-22, focused, 4 interleaved runs a side) the GPU was less busy (87% to
+72%), but the average frame rate stayed the same (133.6 and 132.8 fps) and the median frame got longer (7.31 to
+7.95 ms). AMD and Intel Arc cards have not been measured:
+
+* **Constant depth** (cvar `forward_constant_depth_clears`): the game clears a target with a 4x MSAA
+  rectangle of half its size, then draws at 2x. Moving that depth between the two layouts was a full copy.
+  `RenderTargetCache` now remembers which EDRAM tiles hold a single known value (D24S8, depth exactly 0 or
+  1, one stencil value, whole tile rows) and clears the new target with `vkCmdClearAttachments`. Any other
+  depth or stencil write to those tiles forgets the value. If only the stencil is known, only the stencil
+  passes are replaced.
+* **Rectangle rows** (cvar `claim_only_rectangle_rows`): a 640x360 target's last tile row has a clear
+  rectangle of its own. It used to move the whole target to 1x MSAA and back; now rows of tiles more than two
+  pixels above the rectangle stay where they are.
+* **Direct resolve** (cvar `direct_host_resolve`): a resolve was image -> EDRAM buffer -> shared memory. When
+  one render target with the resolve's pitch and MSAA (1x or 2x) covers the whole range, and it is 8888 or
+  D24S8 at 1x draw scale, one compute pass does both. Anything else, including 1080p and higher scales, takes
+  the old path.
+
+At 1080p (1.5x) and other scales the constant depth and rectangle row parts still apply; only the direct resolve
+falls back. None of it runs on the interlock path (`NHL_VK_RT_PATH=fsi`), which has no host render targets to copy.
+
+To switch off one part only, set its cvar to false. To check them in play (slow; compared on the GPU, results
+logged every 500 operations as `[nhl-direct-resolve]` and `[nhl-depth-forward]`, both must end with
+`different 0`): `NHL_VK_DIRECT_RESOLVE_CHECK=1` runs the old resolve too and compares,
+`NHL_VK_DEPTH_FORWARD_CHECK=1` reads the depth buffer a clear stands in for.
+`NHL_VK_GPU_PROFILE=1` lists these passes by name (resolve dump, depth transfer, texture load, ...).
+
 ## 4. Input gate: `shared/renderer/core/nhl_input_gate.h`
 
 Two `inline std::atomic<bool>` globals in namespace `nhl`:

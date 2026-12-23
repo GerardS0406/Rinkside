@@ -618,6 +618,57 @@ set_source_files_properties(${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} ${_nhl_no_pc
 set_property(SOURCE ${_nhl_pch_sources} APPEND PROPERTY
     COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/shared/app/pch_fixup.h")
 
+# Profile-guided optimization: a profile captured by tools/e2e/pgo_capture.ps1 (_build_vk_opt.bat
+# passes tools/build/pgo/nhllegacy.profdata when it exists). It only steers inlining, layout and
+# register use. Static functions are named without their source path, so the profile fits any
+# checkout. A new profile rebuilds every source. Functions changed since the capture are built as
+# without a profile; a profile this clang cannot read is left out with a warning.
+# nhl_profile_id.txt names the compiler and the generated code (file names and sizes) of a build;
+# pgo_capture.ps1 stores it beside the profile, so a stale profile is reported here.
+set(NHLLEGACY_PGO_PROFILE "" CACHE FILEPATH "Merged .profdata to optimize the game with")
+set(_nhl_profile_id "")
+foreach(_f IN LISTS REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
+    get_filename_component(_n "${_f}" NAME)
+    get_filename_component(_f "${_f}" ABSOLUTE)
+    file(SIZE "${_f}" _s)
+    string(APPEND _nhl_profile_id "${_n}:${_s};")
+endforeach()
+string(SHA256 _nhl_profile_id "${_nhl_profile_id}")
+string(REGEX MATCH "^[0-9]+" _v "${CMAKE_CXX_COMPILER_VERSION}")
+set(_nhl_profile_id "clang ${_v} code ${_nhl_profile_id}")
+file(WRITE "${CMAKE_BINARY_DIR}/nhl_profile_id.txt" "${_nhl_profile_id}\n")
+set(_nhl_pgo_ok OFF)
+if(NHLLEGACY_PGO_PROFILE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    file(WRITE "${CMAKE_BINARY_DIR}/pgo_check.cpp" "int main() { return 0; }\n")
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -O2 "-fprofile-use=${NHLLEGACY_PGO_PROFILE}"
+        -c "${CMAKE_BINARY_DIR}/pgo_check.cpp" -o "${CMAKE_BINARY_DIR}/pgo_check.obj"
+        RESULT_VARIABLE _r OUTPUT_QUIET ERROR_VARIABLE _e)
+    if(_r EQUAL 0)
+        set(_nhl_pgo_ok ON)
+        set(_id "")
+        if(EXISTS "${NHLLEGACY_PGO_PROFILE}.id")
+            file(STRINGS "${NHLLEGACY_PGO_PROFILE}.id" _id LIMIT_COUNT 1)
+        endif()
+        if(_id STREQUAL _nhl_profile_id)
+            message(STATUS "PGO: ${NHLLEGACY_PGO_PROFILE}")
+        else()
+            message(WARNING "PGO: the profile was captured from other generated code or another clang "
+                "(${_id}; this build: ${_nhl_profile_id}). Changed functions are built without it; "
+                "recapture with tools/e2e/pgo_capture.ps1.")
+        endif()
+    else()
+        message(WARNING "PGO: building without the profile, this clang cannot use it: ${_e}")
+    endif()
+endif()
+if(_nhl_pgo_ok)
+    target_compile_options(nhllegacy PRIVATE "-fprofile-use=${NHLLEGACY_PGO_PROFILE}"
+        "SHELL:-mllvm -static-func-full-module-prefix=false"
+        -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date)
+    get_target_property(_nhl_pgo_sources nhllegacy SOURCES)
+    list(FILTER _nhl_pgo_sources INCLUDE REGEX "[.](cpp|cc|c)$")
+    set_property(SOURCE ${_nhl_pgo_sources} APPEND PROPERTY OBJECT_DEPENDS "${NHLLEGACY_PGO_PROFILE}")
+endif()
+
 # Dev build: line tables only for the generated sources, which were most of its
 # compile time. Stack traces keep function names and line numbers; locals and
 # types go. The code is the same (documentation/workflows/build-speed-src.md).
