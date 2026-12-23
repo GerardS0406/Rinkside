@@ -368,9 +368,7 @@ void IsLive(Script &a, unsigned reg) {
 template <class F>
 void WatchButton(Script &a, int index, const char *label, F callback) {
   const std::string n = std::to_string(index);
-  a.S("btnLabel" + n);
-  if (std::string_view(label).starts_with("RS_")) Ltxt(a, label);
-  else a.S(label);
+  a.S("btnLabel" + n).S(label);  // a key: the button looks its own text up (the message's text it does not)
   a.S("callbackFunction" + n);
   callback();
   a.S("param" + n).Op({K::kNull});
@@ -402,7 +400,7 @@ void AskToWatch(Script &a, unsigned text, A attribute, D drop_in, W watch, C can
   head(2);
   WatchButton(a, 0, "RS_SPECTATE", watch);
   WatchButton(a, 1, "OSDK_CANCEL", cancel);
-  a.Int(13).Op({K::kInitObject}).Int(1).Reg(2).Mem("gStdPopup");
+  a.Int(13).Op({K::kInitObject}).Int(1).Reg(2).Mem("EA_ZONE").Mem("gStdPopup");
   show();
   a.Branch(K::kJump, shown);
   a.Bind(open);
@@ -412,7 +410,7 @@ void AskToWatch(Script &a, unsigned text, A attribute, D drop_in, W watch, C can
   WatchButton(a, 0, "RS_DROP_IN", drop_in);
   WatchButton(a, 1, "RS_SPECTATE", watch);
   WatchButton(a, 2, "OSDK_CANCEL", cancel);
-  a.Int(16).Op({K::kInitObject}).Int(1).Reg(2).Mem("gStdPopup");
+  a.Int(16).Op({K::kInitObject}).Int(1).Reg(2).Mem("EA_ZONE").Mem("gStdPopup");
   show();
   a.Bind(shown);
 }
@@ -708,6 +706,7 @@ Bytes WithLiveGames(const Bytes &original) {
 //         g.gLockStartButton(true);
 //         g.EA_ZONE.gScreenFlowManager.setFlowState(0); g.EA_ZONE.gScreenFlowManager.setFlowSubState(0);
 //         g.EA_ZONE.gSM.clearStack(); g.EA_ZONE.gSM.changeMainScreen(g.SCREEN.MISC.BLANK);
+//         trace("RSgrid:quit");
 //       }
 //       var p = h._parent.bg || h._parent.mcClockText;   // under the scorebug
 //       if (p) { h._x = p._x; h._y = p._y + p._height + 4; }
@@ -806,6 +805,13 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
       a.Int(0).Int(1).Reg(2).Mem("EA_ZONE").Mem("gScreenFlowManager").CallPop("setFlowSubState");
       a.Int(0).Reg(2).Mem("EA_ZONE").Mem("gSM").CallPop("clearStack");
       a.Reg(2).Mem("SCREEN").Mem("MISC").Mem("BLANK").Int(1).Reg(2).Mem("EA_ZONE").Mem("gSM").CallPop("changeMainScreen");
+      // The menus only run once their zone is the current one: opening the pause menu does that for a player.
+      const unsigned menus = a.Label();
+      a.Int(0).Reg(2).S("gGetCurrentZone").Op({K::kCallMethod});
+      a.Branch(K::kIf, menus);
+      a.Op({K::kTrue}).Int(1).Reg(2).CallPop("enable3D");
+      a.Bind(menus);
+      a.S("RSgrid:quit").Op({0x26});
       a.Bind(left);
       a.Reg(3).Mem("_parent").Set(5);
       a.Reg(5).Mem("bg").Op({K::kDup});

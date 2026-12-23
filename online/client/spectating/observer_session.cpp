@@ -56,8 +56,8 @@ std::atomic<bool> g_active{g_env};
 // past kMenuLeaveMs, or before the match is up, LeaveRequested starts the way out below.
 std::atomic<int64_t> g_leave_at{0};
 constexpr int64_t kMenuLeaveMs = 8000;
-constexpr int64_t kScriptQuitMs = 1500;  // the script looks once a second
-std::atomic<bool> g_quit{false};
+// The script looks once a second and says when it has quit; the game's own quit follows at once.
+std::atomic<bool> g_quit{false}, g_script_quit{false};
 std::atomic<int64_t> g_match_ms{0};  // the match's state last ran (sub_829EE838)
 std::atomic<int> g_delay{-1}, g_watchers{0};
 std::atomic<uint32_t> g_behind{0};
@@ -195,10 +195,9 @@ bool LeaveRequested() {
 bool Leaving() { return On() && g_leave_at.load(std::memory_order_relaxed) != 0; }
 bool TakeQuit() {
   g_match_ms.store(NowMs(), std::memory_order_relaxed);
-  const int64_t at = g_leave_at.load(std::memory_order_relaxed);
-  if (!at || !On() || NowMs() - at < kScriptQuitMs || LeaveRequested() || g_quit.exchange(true)) return false;
-  return true;
+  return Leaving() && g_script_quit.load(std::memory_order_relaxed) && !LeaveRequested() && !g_quit.exchange(true);
 }
+void ScriptQuit() { g_script_quit.store(true); }
 
 // The wait a joiner sees: how fast the replay gained on live play over the last seconds says how
 // long the rest takes. The match time behind (until 2026-12-20) said neither, and rose while the
@@ -284,6 +283,7 @@ bool RemoteSpectatePending() {
 void RequestLeave() {
   if (!On() || g_leave_at.load()) return;
   g_quit.store(false);
+  g_script_quit.store(false);
   g_leave_at.store(NowMs() - g_match_ms.load() < 2000 ? NowMs() : NowMs() - 2 * kMenuLeaveMs);
   REXLOG_INFO("[observer] leave requested");
   NormalSpeed();

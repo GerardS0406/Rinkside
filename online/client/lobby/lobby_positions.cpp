@@ -309,6 +309,7 @@ void RoomTrace(std::string_view line) {
   if (line == "?wipe") { g_reply = BroadcastWipeActive(); return; }
 #endif
   if (line == "?sony") { g_reply = SonyPrompts(); return; }
+  if (line == "quit") { nhl::observer::ScriptQuit(); return; }  // Stop Spectating (spectate_ui_assets.inc)
   if (line.starts_with("watch ")) {  // Spectate, in the room or the game browser (spectate_ui_assets.inc)
     uint64_t id = 0;
     std::from_chars(line.data() + 6, line.data() + line.size(), id);

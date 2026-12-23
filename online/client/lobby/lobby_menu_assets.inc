@@ -260,8 +260,7 @@ void AddRoomWatching(Script &a) {
       const auto stock = a.Label(), loop = a.Label(), other = a.Label(), after = a.Label(), next = a.Label(), end = a.Label();
       auto put = [&](auto item) { item(); a.Int(1).Reg(4).CallPop("push"); };
       auto ours = [&] {
-        a.S("ID").S("RS_WATCH_SESSION").S("label");
-        Ltxt(a, "RS_WATCH_SESSION");
+        a.S("ID").S("RS_WATCH_SESSION").S("label").S("RS_WATCH_SESSION");  // the row's own code looks the text up
         a.S("enabled").Op({K::kTrue}).Int(3).Op({K::kInitObject});
       };
       a.Reg(3).Set(4);

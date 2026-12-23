@@ -103,6 +103,8 @@ bool LeaveRequested();
 bool Leaving();
 // From the match's state, every tick. True once per request, when the match's script has quit: the game's own quit is due.
 bool TakeQuit();
+// The match's script has quit.
+void ScriptQuit();
 // For the feeder: how far the sim is behind LIVE, in relay ticks.
 void NoteBehind(uint32_t ticks);
 // Role and camera state that must not outlive a game (observer.cpp, observer_camera.cpp).
