@@ -158,6 +158,11 @@ fn to_message(m: ClubMessageRow) -> ClubMessage {
     }
 }
 
+/// The club a signed-in player is in (its session's), or None.
+pub fn club_of(_srv: &Server, player: i64) -> Option<u32> {
+    online_club().lock().unwrap().get(&player).copied()
+}
+
 /// A player's session tells everyone which club the player is in (0: none).
 pub fn set_session_club(srv: &Server, p: &Player, club: u32) {
     {

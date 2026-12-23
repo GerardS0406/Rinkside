@@ -382,6 +382,15 @@ internal class GameManager : GameManagerBase.Server
 
         // C8: a player joining a match in progress that takes spectators watches it instead.
         var joiner = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        // A position asked for in an EASHL match in progress (RSSEAT, e.g. "H:LW"): held for the
+        // player now, played from the next faceoff (MidMatch.cs). Until then they watch the match.
+        if (joiner != null && request.mPlayerAttribs?.GetValueOrDefault("RSSEAT") is { } asked)
+            return JoinSeat(serverGame, joiner, asked, request);
+        // Rigs (scripts/otp_match.ps1; the lobby screens are not built): that player's Watch asks
+        // for the position instead.
+        if (joiner != null && ServerGame.TestSeat is { } test && test.Name == joiner.UserIdentification.mName &&
+            serverGame.ReplicatedGameData.mGameState == GameState.IN_GAME)
+            return JoinSeat(serverGame, joiner, test.Seat, request);
         if (joiner != null && ServerManager.GetServerGame(joiner) == null &&
             request.mGameProtocolVersionString == serverGame.ReplicatedGameData.mGameProtocolVersionString &&
             Observers.Spectatable(serverGame, Program.ZamboniConfig, DateTimeOffset.UtcNow))
@@ -601,6 +610,11 @@ internal class GameManager : GameManagerBase.Server
         if (list.Player.Observer is { } ticket) return data.mGameId == ticket.GameId;
         if (list.RoomId != 0)
         {
+            // A match made from this room stays on its list while it is played: its players left
+            // the room when it started, so no member is in it, yet it can be watched and, with
+            // open positions, joined (documentation/online/mid-match-join.md, "The lobby"). A match in progress is
+            // never OpenToBrowsing; Spectatable goes by the lobby's settings (a private one is out).
+            if (FromRoomInProgress(game, list.RoomId)) return true;
             if (!data.mGameSettings.HasFlag(GameSettings.OpenToBrowsing) &&
                 !game.ServerPlayers.ContainsKey(list.Player.UserIdentification.mAccountId)) return false;
             var members = roomMembers ?? RoomMembers(list.RoomId);
@@ -623,6 +637,27 @@ internal class GameManager : GameManagerBase.Server
         }
         return true;
     }
+
+    // The players of each room's matches in progress (FromRoomInProgress), by room id
+    // (RoomsComponent.RefreshPlaying lists them in the room).
+    public static Dictionary<uint, List<ServerPlayer>> InProgressByRoom()
+    {
+        var byRoom = new Dictionary<uint, List<ServerPlayer>>();
+        foreach (var game in ServerManager.GetServerGames().Values)
+        {
+            if (!uint.TryParse(game.ReplicatedGameData.mGameAttribs?.GetValueOrDefault("OSDK_roomId"), out var room) ||
+                room == 0 || !FromRoomInProgress(game, room)) continue;
+            if (!byRoom.TryGetValue(room, out var list)) byRoom[room] = list = new();
+            list.AddRange(game.ServerPlayers.Values);
+        }
+        return byRoom;
+    }
+
+    // A match in progress made from the room (its OSDK_roomId), on a relay that takes spectators.
+    private static bool FromRoomInProgress(ServerGame game, ulong roomId) =>
+        game.ReplicatedGameData.mGameState == GameState.IN_GAME &&
+        game.ReplicatedGameData.mGameAttribs?.GetValueOrDefault("OSDK_roomId") == roomId.ToString() &&
+        Observers.Spectatable(game, Program.ZamboniConfig, DateTimeOffset.UtcNow);
 
     private static HashSet<long> RoomMembers(ulong roomId) =>
         RoomsComponent.PlayersOf(roomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
@@ -937,7 +972,62 @@ internal class GameManager : GameManagerBase.Server
 
     // C8: the player watches the match from its own game as an observer: '@'+gamertag in its own
     // setup, which alone carries its relay stream (RSOBS token, RSREL address, RSDLY delay, RSMODE).
-    private static JoinGameResponse Spectate(ServerGame game, ServerPlayer player)
+    // The answers a refused seat gets, for the lobby's message: the match ended, the position was
+    // taken first, or the player may not play there.
+    public static Blaze3RpcError SeatRefusal(ClaimResult result) => result switch
+    {
+        ClaimResult.MatchOver => Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_STATE_ACTION,
+        ClaimResult.Taken => Blaze3RpcError.GAMEMANAGER_ERR_SLOT_OCCUPIED,
+        ClaimResult.AlreadyIn => Blaze3RpcError.GAMEMANAGER_ERR_ALREADY_GAME_MEMBER,
+        ClaimResult.WrongClub => Blaze3RpcError.GAMEMANAGER_ERR_GAME_ENTRY_CRITERIA_FAILED,
+        _ => Blaze3RpcError.GAMEMANAGER_ERR_JOIN_PLAYER_FAILED
+    };
+
+    private static JoinGameResponse JoinSeat(ServerGame game, ServerPlayer player, string asked, JoinGameRequest request)
+    {
+        var id = player.UserIdentification.mAccountId;
+        if (!SeatId.TryParse(asked, out var seat)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_JOIN_PLAYER_FAILED);
+        if (ServerManager.GetServerGame(player) != null || player.Observer != null)
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_ALREADY_GAME_MEMBER);
+        if (request.mGameProtocolVersionString != game.ReplicatedGameData.mGameProtocolVersionString)
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
+        // Checked again here, at the confirm: the list the player chose from may be seconds old.
+        var result = ClaimSeat(game, player, seat, move: false);
+        if (result != ClaimResult.Queued) throw new BlazeRpcException(SeatRefusal(result));
+        try
+        {
+            // ClaimSeat has announced RSJOIN before the spectate answer, which carries it to the
+            // joiner's copy.
+            var answer = Spectate(game, player, seat);
+            return answer;
+        }
+        catch
+        {
+            game.MidMatch.Leave(id);
+            game.MidMatchFlow.Cancelled(game, id);
+            throw;
+        }
+    }
+
+    // The stream request is already a spectator; JoinSeat uses the same validation before it
+    // builds that spectator's answer.
+    public static ClaimResult ClaimSeat(ServerGame game, ServerPlayer player, SeatId seat, bool move)
+    {
+        var id = player.UserIdentification.mAccountId;
+        var result = game.ReplicatedGameData.mGameState == GameState.IN_GAME && game.TakesMidMatchJoins()
+            ? (move ? game.MidMatch.MoveClaim(id, seat, team => game.MayPlayFor(id, team))
+                    : game.MidMatch.Claim(id, seat, team => game.MayPlayFor(id, team)))
+            : ClaimResult.MatchOver;
+        Logger.Info($"midmatch-join game={game.ReplicatedGameData.mGameId} player={player.UserIdentification.mName} seat={seat} outcome={result}");
+        if (result == ClaimResult.Queued)
+        {
+            game.MidMatchFlow.Next(game);
+            UpdateGameLobbies();
+        }
+        return result;
+    }
+
+    private static JoinGameResponse Spectate(ServerGame game, ServerPlayer player, SeatId? seat = null)
     {
         var config = Program.ZamboniConfig;
         var gameId = game.ReplicatedGameData.mGameId;
@@ -954,13 +1044,18 @@ internal class GameManager : GameManagerBase.Server
         Observers.Sessions[player.BlazeServerConnection.ProtoFireConnection.ID] = player;
         try
         {
-            game.AddObserver(player, config.ObserverAliasSlot, new Dictionary<string, string>
+            var connection = new Dictionary<string, string>
             {
                 ["RSOBS"] = ticket.Token,
                 ["RSREL"] = $"{Util.GetUIntAsIPAddress(relay.mIp)}:{relay.mPort}",
                 ["RSDLY"] = delay.ToString(),
                 ["RSMODE"] = Observers.Mode(game)
-            });
+            };
+            // The position that is theirs at the next faceoff (src/online: the join's role).
+            if (seat != null) connection["RSSEAT"] = seat.Value.ToString();
+            // Who joins next (MidMatchFlow): a change pushed while this copy still joins is lost.
+            if (game.ReplicatedGameData.mGameAttribs?.GetValueOrDefault("RSJOIN") is { Length: > 0 } join) connection["RSJOIN"] = join;
+            game.AddObserver(player, config.ObserverAliasSlot, connection);
         }
         catch (BlazeRpcException)
         {
@@ -1199,6 +1294,16 @@ internal class GameManager : GameManagerBase.Server
             try { SendList(list, list.RoomId != 0 ? Matching(list).ToList() : Matching(list).Take(Math.Max(1, (int)list.Request.mListCapacity)).ToList(), cache); }
             catch (Exception e) { Logger.Warn($"game list {list.Id}: {e.Message}"); }
         }
+        // A room's matches in progress: their players listed in the room (RoomsComponent).
+        try { RoomsComponent.RefreshPlaying(); }
+        catch (Exception e) { Logger.Warn($"rooms' matches in progress: {e.Message}"); }
+        // The open positions and held claims inside each match too (MidMatchFlow.PushSeats);
+        // only changed values are sent.
+        foreach (var game in ServerManager.GetServerGames().Values)
+        {
+            try { MidMatchFlow.PushSeats(game); }
+            catch (Exception e) { Logger.Warn($"game {game.ReplicatedGameData.mGameId} seats: {e.Message}"); }
+        }
     }
 
     // C9: a match in progress that takes spectators is marked for the game's menus: RSLIVE "1",
@@ -1224,8 +1329,23 @@ internal class GameManager : GameManagerBase.Server
             listed["RSMODE"] = Observers.Mode(game);
             listed["RSWCH"] = game.Observers.Count.ToString();
         }
+        // A match that takes joins (RSMID "1") shows how many positions are open now (RSNOPEN; "0":
+        // full, it can only be watched) and which (RSOPEN, "H:LW,A:G"; MidMatch.cs). The game
+        // browser's row reads "Mid-Game" with them (spectate_ui_assets.inc WithLiveGames).
+        // (Not before the game's first lineup reached the server: nothing is known to be open yet.)
+        if (spectator && game.TakesMidMatchJoins() && game.MidMatch.LineupKnown)
+        {
+            var vacant = game.MidMatch.Vacant();
+            listed["RSMID"] = "1";
+            listed["RSNOPEN"] = game.MidMatch.OpenCount().ToString();
+            if (vacant.Count > 0) listed["RSOPEN"] = string.Join(",", vacant);
+        }
         return listed;
     }
+
+    private static bool Watchable(ServerGame game) =>
+        game.ReplicatedGameData.mGameState == GameState.IN_GAME &&
+        Observers.Spectatable(game, Program.ZamboniConfig, DateTimeOffset.UtcNow);
 
     private static GameBrowserMatchData BrowserData(ServerGame serverGame, ServerPlayer searcher,
                                                     Dictionary<(ulong, uint), GameBrowserMatchData>? cache)
@@ -1265,7 +1385,10 @@ internal class GameManager : GameManagerBase.Server
                 mGameName = serverGame.ReplicatedGameData.mGameName,
                 mGameProtocolVersionString = serverGame.ReplicatedGameData.mGameProtocolVersionString,
                 mGameRoster = participants,
-                mGameSettings = serverGame.ReplicatedGameData.mGameSettings,
+                // A match in progress closes itself to browsing and joining; listed for watching
+                // or a mid-match join, it shows its lobby's settings (the room screen's Join Game
+                // Session refused it as "no longer available" before asking Blaze).
+                mGameSettings = Watchable(serverGame) ? serverGame.LobbySettings : serverGame.ReplicatedGameData.mGameSettings,
                 mGameState = serverGame.ReplicatedGameData.mGameState,
                 mHostId = serverGame.ReplicatedGameData.mPlatformHostInfo.mPlayerId,
                 mHostNetworkAddressList = serverGame.ReplicatedGameData.mHostNetworkAddressList,

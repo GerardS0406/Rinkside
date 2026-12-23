@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 rinkside-blaze-proto = { path = "../blaze-proto" }
+rinkside-node = { path = "../node" }
 serde_json.workspace = true
 ureq.workspace = true
 

@@ -18,7 +18,7 @@ use crate::protocol::packet::{Input, Out};
 use crate::protocol::reliable::{Clock, Reliable};
 use crate::ticklog::TickLog;
 use crate::json::Obj;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
@@ -45,6 +45,19 @@ pub const TICK: u8 = 1;
 pub const LIVE: u8 = 2;
 pub const LOBBY: u8 = 3;
 pub const SNAP: u8 = 4;
+/// A token's life, as Blaze mints it (observers.rs LIFETIME_S).
+const TOKEN_LIFE_S: i64 = 6 * 3600;
+
+/// u8 relay slot, then the join it is ("<team>:<lineup entry>:<gamertag>"): before the slot's first input.
+pub const OWNER: u8 = 5;
+/// u8 length, the same join text, then the joiner's own player (CreatedPlayer's 556 bytes): right before its OWNER.
+pub const PRO: u8 = 6;
+/// A player as the joiner's game sends it ('P'), at most.
+const PRO_LIMIT: usize = 1024;
+/// A copy that asks for a joiner's player waits this long for the joiner's game to play live, then asks again.
+const PRO_WAIT: Duration = Duration::from_secs(45);
+/// The copies that have not confirmed a joiner in their lineup by now no longer hold up the next join.
+const SEATED_LIMIT: Duration = Duration::from_secs(10);
 // Under the game's own wait (kAgreeWaitMs, 1.5 s per receive), with room for the transfer.
 const AGREE_WAIT_MS: i64 = 1000;
 // A faceoff ordinal starts over every period: a vote joins a faceoff only with X within this
@@ -56,6 +69,11 @@ const FACEOFF_MAX_APART: u32 = 1800;
 pub struct PlayerDir {
     /// (address, the player as logged) per connected player, in slot order.
     pub players: Mutex<Vec<(IpAddr, String)>>,
+}
+
+/// Whether "<team>:<lineup entry>:<gamertag>" is `name`'s (an observer's name starts with '@').
+fn joiner_in(join: &str, name: &str) -> bool {
+    join.splitn(3, ':').nth(2) == Some(name.trim_start_matches('@'))
 }
 
 impl PlayerDir {
@@ -73,6 +91,30 @@ impl PlayerDir {
     }
 }
 
+/// What each player's copy said about one join, by address (two players may share one).
+#[derive(Default)]
+struct Told {
+    join: String,
+    from: HashMap<IpAddr, usize>,
+}
+
+impl Told {
+    fn by_all(&self, dir: &PlayerDir) -> bool {
+        let players = dir.players.lock().unwrap();
+        players.iter().all(|p| {
+            self.from.get(&p.0).copied().unwrap_or(0) >= players.iter().filter(|q| q.0 == p.0).count()
+        })
+    }
+}
+
+/// A joiner the copies are seating: their lineups go on once every copy's has them.
+struct Seating {
+    name: String,
+    since: Instant,
+    told: Told,
+    lineup: Option<String>,
+}
+
 /// An observer's game as the relay's DirtySDK peer (Dedicated): under the observer's lock.
 #[derive(Default)]
 pub struct Game {
@@ -80,6 +122,7 @@ pub struct Game {
     pub endpoint: Option<SocketAddr>,
     pub ready: bool,
     pub ready_sent: bool,
+    pub ready_sent_ms: i64,
     pub ignored: i32,
     pub packet_second: i64,
     pub packets_this_second: i32,
@@ -100,8 +143,17 @@ struct Fan {
 pub struct Observer {
     pub address: IpAddr,
     pub name: String,
+    /// Its token's (unix seconds).
+    pub expiry: i64,
     pub game: Mutex<Game>,
     pub lobby_ready: AtomicBool,
+    /// Its game plays live and may take a position (its one 'J' byte; a mid-match join).
+    pub join_ready: AtomicBool,
+    /// Its own player, sent before 'J'; empty when it has none (the CPU skater keeps his then).
+    pro: Mutex<Vec<u8>>,
+    /// Took a position in the match (Dedicated::promote): its game's connection is a player's
+    /// now; its stream goes on.
+    pub promoted: AtomicBool,
     socket: TcpStream,
     joined_ms: i64,
     gone_why: Mutex<Option<String>>,
@@ -148,6 +200,10 @@ struct Agreement {
 }
 
 pub type HelloFn = Box<dyn Fn(&str, IpAddr) + Send + Sync>;
+/// Mid-match join (documentation/online/mid-match-join.md): a spectator's seat request (its name,
+/// "H:LW" or "" to cancel), and a player's lineup at a faceoff ("<team>:<entry>:<gamertag>,...").
+pub type SeatFn = Box<dyn Fn(&str, &str) + Send + Sync>;
+pub type LineupFn = Box<dyn Fn(&str) + Send + Sync>;
 
 pub struct ObserverStream {
     key: String,
@@ -158,6 +214,17 @@ pub struct ObserverStream {
     ticklog: Option<Arc<TickLog>>,
     pub dir: Arc<PlayerDir>,
     on_hello: Option<HelloFn>,
+    pub on_seat: std::sync::OnceLock<SeatFn>,
+    pub on_lineup: std::sync::OnceLock<LineupFn>,
+    /// An observer's game (its name) has loaded the match and starts it.
+    pub on_loaded: std::sync::OnceLock<LineupFn>,
+    last_lineup: Mutex<Option<String>>,
+    /// The copies that know who comes next ("RSJR 2").
+    acks: Mutex<Told>,
+    seating: Mutex<Option<Seating>>,
+    /// Faceoff checkpoints appended so far (one per faceoff of the match): a promotion waits for
+    /// the next one.
+    snaps_appended: AtomicU32,
     log: Mutex<Log>,
     published: AtomicU64,
     first_in_memory: AtomicUsize,
@@ -167,7 +234,9 @@ pub struct ObserverStream {
     live: Mutex<Arc<Vec<Arc<Observer>>>>,
     gone: Mutex<VecDeque<Arc<Observer>>>,
     hellos: Mutex<HashMap<IpAddr, (i64, i32)>>,
-    revoked: Mutex<HashSet<String>>,
+    /// By name: tokens expiring before this are no good any more. The name itself comes back with a new
+    /// token when its player joins the match again.
+    revoked: Mutex<HashMap<String, i64>>,
     pre_match: Mutex<Vec<Vec<u8>>>,
     wake: (Mutex<bool>, Condvar),
     snaps: Mutex<VecDeque<(Vec<u8>, String)>>,
@@ -199,6 +268,13 @@ impl ObserverStream {
         let spill_path = std::env::temp_dir().join(format!("rinkside-observers-{game}-{port}-{tag}.bin"));
         Some(Arc::new(ObserverStream {
             key, game, max, listener, clock, ticklog, dir, on_hello,
+            on_seat: std::sync::OnceLock::new(),
+            on_lineup: std::sync::OnceLock::new(),
+            on_loaded: std::sync::OnceLock::new(),
+            last_lineup: Mutex::new(None),
+            acks: Mutex::default(),
+            seating: Mutex::new(None),
+            snaps_appended: AtomicU32::new(0),
             log: Mutex::default(),
             published: AtomicU64::new(0),
             first_in_memory: AtomicUsize::new(0),
@@ -229,6 +305,10 @@ impl ObserverStream {
         *self.fan_out.lock().unwrap() = Some(thread::Builder::new().name("ObserverFanOut".into()).spawn(move || me.fan_out()).unwrap());
     }
 
+    pub fn snaps(&self) -> u32 {
+        self.snaps_appended.load(Ordering::SeqCst)
+    }
+
     /// The observers that said a good hello and are still here.
     pub fn live(&self) -> Arc<Vec<Arc<Observer>>> {
         self.live.lock().unwrap().clone()
@@ -247,8 +327,13 @@ impl ObserverStream {
         self.set_wake();
     }
 
+    fn is_revoked(&self, name: &str, expiry: i64) -> bool {
+        self.revoked.lock().unwrap().get(name).is_some_and(|&from| expiry < from)
+    }
+
     pub fn revoke(&self, name: &str) {
-        self.revoked.lock().unwrap().insert(name.to_string());
+        let seen = self.live().iter().filter(|o| o.name == name).map(|o| o.expiry).max();
+        self.revoked.lock().unwrap().insert(name.to_string(), seen.map_or(chrono::Utc::now().timestamp() + TOKEN_LIFE_S, |e| e + 1));
         for o in self.live().iter() {
             if o.name == name {
                 self.drop_observer(o, "Blaze took it out of the game");
@@ -278,6 +363,7 @@ impl ObserverStream {
 
     /// Tick thread, once per tick after the round's frames.
     pub fn kick(&self) {
+        self.release_lineup();
         let now = self.clock.ms();
         let snaps: Vec<_> = self.snaps.lock().unwrap().drain(..).collect();
         {
@@ -324,6 +410,7 @@ impl ObserverStream {
         frame.extend_from_slice(cp);
         self.append(&frame);
         *self.latest_snap.lock().unwrap() = Some((x, Arc::new(frame)));
+        self.snaps_appended.fetch_add(1, Ordering::SeqCst);
         crate::log!(Level::Info, "Observers: faceoff checkpoint for record {x} ({} bytes)", cp.len());
         if let Some(t) = &self.ticklog {
             t.write(Obj::new().str("k", "observer").str("ev", "snap").int("x", x).int("bytes", cp.len() as i64));
@@ -488,12 +575,20 @@ impl ObserverStream {
             let early = buf[end + 1..len].to_vec();
             return self.take_snap(&mut tcp, peer, early, hello == "RSC1 2");
         }
-        let mut name = String::new();
+        if hello == "RSLU 1" {
+            let early = buf[end + 1..len].to_vec();
+            return self.take_lineup(&mut tcp, peer, early);
+        }
+        if hello == "RSJR 2" {
+            let early = buf[end + 1..len].to_vec();
+            return self.take_ack(&mut tcp, peer, early);
+        }
+        let (mut name, mut expiry) = (String::new(), 0);
         let mut why = match hello.strip_prefix("RSOBS 1 ") {
             None => Some("bad-token"),
             Some(token) => match super::token::check(&self.key, token, self.game, chrono::Utc::now().timestamp()) {
-                Ok(n) => {
-                    name = n;
+                Ok(t) => {
+                    (name, expiry) = t;
                     None
                 }
                 Err(w) => Some(w),
@@ -501,7 +596,7 @@ impl ObserverStream {
         };
         {
             let obs = self.observers.lock().unwrap();
-            if why.is_none() && self.revoked.lock().unwrap().contains(&name) {
+            if why.is_none() && self.is_revoked(&name, expiry) {
                 why = Some("expired");
             }
             // ponytail: two hellos at once may both pass this by one; Blaze holds the real cap.
@@ -523,8 +618,12 @@ impl ObserverStream {
         let o = Arc::new(Observer {
             address: peer,
             name: name.clone(),
+            expiry,
             game: Mutex::new(Game { packet_second: -1, ..Default::default() }),
             lobby_ready: AtomicBool::new(false),
+            join_ready: AtomicBool::new(false),
+            pro: Mutex::default(),
+            promoted: AtomicBool::new(false),
             socket,
             joined_ms: self.clock.ms(),
             gone_why: Mutex::new(None),
@@ -542,7 +641,7 @@ impl ObserverStream {
             self.drop_observer(&r, "its token opened a new stream");
         }
         // A revoke between the check above and the add found nothing to end (C# has this window too).
-        if self.revoked.lock().unwrap().contains(&name) {
+        if self.is_revoked(&name, expiry) {
             return self.drop_observer(&o, "Blaze took it out of the game");
         }
         crate::log!(Level::Info, "Observer {o} joined ({} bytes to catch up)", self.published.load(Ordering::SeqCst));
@@ -553,21 +652,239 @@ impl ObserverStream {
             h(&name, peer);
         }
         self.set_wake();
-        // It sends nothing after the hello: a byte or its close ends it.
-        if len > end + 1 {
-            return self.drop_observer(&o, "sent bytes after its hello");
-        }
-        let mut one = [0u8; 1];
+        // After the hello its game sends 'P', u16 length and its own player, then 'J', once it plays
+        // live, and 'S', a length (<= 16) and a seat ("H:LW"; empty cancels) for a seat request.
+        // Anything else, or its close, ends it.
+        let mut pending: VecDeque<u8> = buf[end + 1..len].iter().copied().collect();
+        let _ = tcp.set_read_timeout(Some(Duration::from_millis(100)));
+        let mut next = |tcp: &mut TcpStream| -> Result<u8, String> {
+            if let Some(b) = pending.pop_front() {
+                return Ok(b);
+            }
+            let mut one = [0u8; 1];
+            loop {
+                if o.gone() {
+                    return Err(String::new());
+                }
+                match tcp.read(&mut one) {
+                    Ok(0) => return Err("closed its stream".into()),
+                    Ok(_) => return Ok(one[0]),
+                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => thread::sleep(Duration::from_millis(50)),
+                    Err(e) => return Err(format!("stream error: {e}")),
+                }
+            }
+        };
         loop {
-            if o.gone() {
+            let byte = next(&mut tcp);
+            let command = match byte {
+                Ok(b) => b,
+                Err(why) if why.is_empty() => return,
+                Err(why) => return self.drop_observer(&o, &why),
+            };
+            if command == b'J' {
+                if !o.join_ready.swap(true, Ordering::SeqCst) {
+                    crate::log!(Level::Info, "Observer {o} is live and may take a position");
+                }
+                continue;
+            }
+            if command == b'P' {
+                let mut read = |n: usize| -> Result<Vec<u8>, String> { (0..n).map(|_| next(&mut tcp)).collect() };
+                let pro = read(2).and_then(|n| match u16::from_le_bytes([n[0], n[1]]) as usize {
+                    n if n <= PRO_LIMIT => read(n),
+                    _ => Err("sent bad bytes after its hello".into()),
+                });
+                match pro {
+                    Ok(pro) => {
+                        crate::log!(Level::Info, "Observer {o} brings its own player ({} bytes)", pro.len());
+                        *o.pro.lock().unwrap() = pro;
+                    }
+                    Err(why) if why.is_empty() => return,
+                    Err(why) => return self.drop_observer(&o, &why),
+                }
+                continue;
+            }
+            if command != b'S' {
+                return self.drop_observer(&o, "sent bad bytes after its hello");
+            }
+            let size = match next(&mut tcp) {
+                Ok(b) if b <= 16 => b as usize,
+                Ok(_) => return self.drop_observer(&o, "sent bad bytes after its hello"),
+                Err(why) if why.is_empty() => return,
+                Err(why) => return self.drop_observer(&o, &why),
+            };
+            let mut seat = Vec::with_capacity(size);
+            while seat.len() < size {
+                match next(&mut tcp) {
+                    Ok(b) if b < 0x80 => seat.push(b),
+                    Ok(_) => return self.drop_observer(&o, "sent bad bytes after its hello"),
+                    Err(why) if why.is_empty() => return,
+                    Err(why) => return self.drop_observer(&o, &why),
+                }
+            }
+            let text = String::from_utf8_lossy(&seat).into_owned();
+            // Another position is another player of theirs: its game says 'P' and 'J' again.
+            o.join_ready.store(false, Ordering::SeqCst);
+            crate::log!(Level::Info, "Observer {o} asks for seat '{text}'");
+            if let Some(f) = self.on_seat.get() {
+                f(&name, &text);
+            }
+        }
+    }
+
+    /// The text after a player's "RSLU 1" or "RSJR 2" hello: u32 length, then it.
+    fn take_text(&self, tcp: &mut TcpStream, peer: IpAddr, early: Vec<u8>) -> Option<String> {
+        const TEXT_LIMIT: usize = 1024;
+        if !self.dir.is_player(peer) {
+            refuse(tcp, peer, "not-a-player");
+            return None;
+        }
+        let deadline = Instant::now() + Duration::from_millis(HELLO_TIMEOUT_MS);
+        let mut have = early;
+        let mut read_to = |n: usize, have: &mut Vec<u8>| -> bool {
+            let mut buf = [0u8; 1024];
+            while have.len() < n {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else { return false };
+                let _ = tcp.set_read_timeout(Some(left.max(Duration::from_millis(1))));
+                match tcp.read(&mut buf[..(n - have.len()).min(1024)]) {
+                    Ok(0) | Err(_) => return false,
+                    Ok(k) => have.extend_from_slice(&buf[..k]),
+                }
+            }
+            true
+        };
+        if !read_to(4, &mut have) {
+            return None;
+        }
+        let size = u32::from_le_bytes(have[..4].try_into().unwrap()) as usize;
+        if size > TEXT_LIMIT {
+            refuse(tcp, peer, "bad-size");
+            return None;
+        }
+        if !read_to(4 + size, &mut have) {
+            return None;
+        }
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
+        Some(String::from_utf8_lossy(&have[4..4 + size]).into_owned())
+    }
+
+    /// The player the joiner of `join` brings, once its game plays live ('J').
+    fn pro_of(&self, join: &str) -> Option<Vec<u8>> {
+        self.live().iter().find(|o| joiner_in(join, &o.name) && o.join_ready.load(Ordering::SeqCst)).map(|o| o.pro.lock().unwrap().clone())
+    }
+
+    /// A player's copy knows the join announced (RSJOIN's text) and has made room for its slot. It
+    /// gets the joiner's own player ("PRO <length>\n" and it) and says 'K' once it holds that: only
+    /// then is it ready, so every copy puts the same player in at the hand-over.
+    fn take_ack(&self, tcp: &mut TcpStream, peer: IpAddr, early: Vec<u8>) {
+        let Some(join) = self.take_text(tcp, peer, early) else { return };
+        let asked = Instant::now();
+        let pro = loop {
+            if let Some(pro) = self.pro_of(&join) {
+                break pro;
+            }
+            if asked.elapsed() > PRO_WAIT || self.closing.load(Ordering::SeqCst) {
                 return;
             }
-            match tcp.read(&mut one) {
-                Ok(0) => return self.drop_observer(&o, "closed its stream"),
-                Ok(_) => return self.drop_observer(&o, "sent bytes after its hello"),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(100)),
-                Err(e) => return self.drop_observer(&o, &format!("stream error: {e}")),
+            thread::sleep(Duration::from_millis(20));
+        };
+        let mut answer = format!("PRO {}\n", pro.len()).into_bytes();
+        answer.extend_from_slice(&pro);
+        let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut kept = [0u8; 1];
+        if tcp.write_all(&answer).is_err() || tcp.read_exact(&mut kept).is_err() || kept[0] != b'K' {
+            return;
+        }
+        crate::log!(Level::Info, "Ready for the join '{join}': {peer}");
+        let mut acks = self.acks.lock().unwrap();
+        if acks.join != join {
+            *acks = Told { join, ..Default::default() };
+        }
+        *acks.from.entry(peer).or_default() += 1;
+    }
+
+    /// The join `name` waits for, once every player's copy is ready for it.
+    pub fn all_ready_for(&self, name: &str) -> Option<String> {
+        let acks = self.acks.lock().unwrap();
+        (joiner_in(&acks.join, name) && acks.by_all(&self.dir)).then(|| acks.join.clone())
+    }
+
+    pub fn clear_acks(&self) {
+        *self.acks.lock().unwrap() = Told::default();
+    }
+
+    /// `name` took `slot`: the observers hear whose it is, and the lineups with them in it wait
+    /// here until every copy has made the hand-over. The first copy's alone let Blaze announce the
+    /// next join, which a copy that had not seen this one's slot yet took instead of it.
+    pub fn seat(&self, name: &str, slot: u8, join: Option<&str>) {
+        if let Some(join) = join {
+            if let Some(pro) = self.pro_of(join).filter(|p| !p.is_empty()) {
+                let mut frame = Vec::with_capacity(6 + join.len() + pro.len());
+                frame.extend_from_slice(&((2 + join.len() + pro.len()) as u32).to_le_bytes());
+                frame.extend_from_slice(&[PRO, join.len() as u8]);
+                frame.extend_from_slice(join.as_bytes());
+                frame.extend_from_slice(&pro);
+                self.append(&frame);
             }
+            let mut frame = Vec::with_capacity(6 + join.len());
+            frame.extend_from_slice(&(2 + join.len() as u32).to_le_bytes());
+            frame.extend_from_slice(&[OWNER, slot]);
+            frame.extend_from_slice(join.as_bytes());
+            self.append(&frame);
+        }
+        self.clear_acks();
+        let name = name.trim_start_matches('@').to_string();
+        *self.seating.lock().unwrap() = Some(Seating { name, since: Instant::now(), told: Told::default(), lineup: None });
+    }
+
+    fn release_lineup(&self) {
+        let lineup = {
+            let mut seating = self.seating.lock().unwrap();
+            let Some(s) = seating.as_ref() else { return };
+            let all = s.lineup.is_some() && s.told.by_all(&self.dir);
+            if !all && s.since.elapsed() < SEATED_LIMIT {
+                return;
+            }
+            if !all {
+                crate::log!(Level::Warn, "Not every copy has shown {} in its lineup ({} did)", s.name, s.told.from.len());
+            }
+            seating.take().unwrap().lineup
+        };
+        if let Some(l) = lineup {
+            self.pass_lineup(l);
+        }
+    }
+
+    /// A player's lineup at a faceoff or after a hand-over: "<team>:<lineup entry>:<gamertag>,..."
+    /// for the humans (online/client/spectating/midjoin.h LineupText). Passed on (on_lineup) for the
+    /// open positions of a mid-match join; a repeat of the last one is not.
+    fn take_lineup(&self, tcp: &mut TcpStream, peer: IpAddr, early: Vec<u8>) {
+        let Some(lineup) = self.take_text(tcp, peer, early) else { return };
+        let _ = tcp.write_all(b"OK\n");
+        let _ = tcp.shutdown(Shutdown::Write);
+        {
+            let mut seating = self.seating.lock().unwrap();
+            if let Some(s) = seating.as_mut() {
+                if lineup.split(',').any(|h| joiner_in(h, &s.name)) {
+                    *s.told.from.entry(peer).or_default() += 1;
+                    s.lineup = Some(lineup);
+                    return; // kick passes it on once every copy has said so
+                }
+            }
+        }
+        self.pass_lineup(lineup);
+    }
+
+    fn pass_lineup(&self, lineup: String) {
+        {
+            let mut last = self.last_lineup.lock().unwrap();
+            if last.as_deref() == Some(lineup.as_str()) {
+                return;
+            }
+            *last = Some(lineup.clone());
+        }
+        crate::log!(Level::Info, "Lineup: {}", if lineup.is_empty() { "no humans" } else { &lineup });
+        if let Some(f) = self.on_lineup.get() {
+            f(&lineup);
         }
     }
 

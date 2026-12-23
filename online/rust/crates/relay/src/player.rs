@@ -31,6 +31,9 @@ pub struct Player {
     pub in_match_since_ms: i64,
     pub joined_ms: i64,
     pub catch_up_credit: f64,
+    /// A spectator who joined the match in progress: its game simulates every player's input
+    /// from the relay, its own included (it never predicted with it).
+    pub promoted: bool,
 }
 
 impl Player {
@@ -56,6 +59,7 @@ impl Player {
             in_match_since_ms: -1,
             joined_ms,
             catch_up_credit: credit,
+            promoted: false,
         }
     }
 

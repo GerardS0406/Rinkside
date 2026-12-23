@@ -19,6 +19,7 @@
 // runs the intermission with A taps (SpectatorATick) and resumes with the players
 // (observer_alias.cpp, sub_8360C910).
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -31,11 +32,15 @@
 #include <string>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/midjoin.h"
+#include "shared/diagnostics/test_events.h"
+#include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/c1.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/diagnostics/probe.h"
@@ -71,7 +76,12 @@ const std::string g_dir = [] {
 
 enum class Step { kPreGame, kHold, kAtX, kLive };
 Step g_step = Step::kPreGame;  // the feeder's thread
+bool g_join_restore = false;   // sim thread: inside the restore that loads the join's checkpoint
 uint32_t g_n_first = 0;        // relay tick of the match's first record
+// This record's index on the players' copies, counted: a relay tick with nobody's input makes no
+// record, so ticks run ahead of it (20 by record 8266 in run e1).
+uint32_t g_at = 0, g_at_n = 0;
+std::array<uint32_t, 8> g_trail{};  // RecordHash of the last records, this one's last
 uint32_t g_hold_logged = 0;
 std::optional<nhl::c1::Checkpoint> g_c1;
 std::atomic<bool> g_entry_pending{false}, g_force_pending{false}, g_restore_pending{false};
@@ -211,6 +221,7 @@ void Load(uint8_t* base, uint32_t mgr) {
         break;
       }
   }
+  nhl::c1::AgreeRng(base, c, true);
   const uint32_t own_r = nhl::probe::StreamIndex();
   REXLOG_INFO("[join] R: checkpoint X {} R {} loaded ({} archive bytes, {} of {} controllers); here X {} R {} "
               "({} records apart, the players' {})",
@@ -222,17 +233,28 @@ void Load(uint8_t* base, uint32_t mgr) {
 
 namespace nhl::observer {
 
+bool JoinSettled() { return !g_on || (g_step == Step::kLive && !g_join_restore); }
+
 void JoinReset() {
   if (!g_on) return;
   g_step = Step::kPreGame;
   g_n_first = g_hold_logged = 0;
+  g_at = g_at_n = 0;
+  g_trail = {};
   g_c1.reset();
   g_entry_pending = g_force_pending = g_restore_pending = false;
 }
 
 JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
   if (!g_on || g_step == Step::kAtX || g_step == Step::kLive) return JoinAct::kPush;
-  if (!g_n_first) g_n_first = n;
+  // Asked again for a record it held: counted once.
+  if (n != g_at_n) {
+    if (!g_n_first) g_n_first = n;
+    else ++g_at;
+    g_at_n = n;
+    std::copy(g_trail.begin() + 1, g_trail.end(), g_trail.begin());
+    g_trail.back() = nhl::probe::RecordHash(REX_RAW_ADDR(merged));
+  }
   if (g_step == Step::kPreGame) {
     // The pre-game runs until this copy's own front end is ready (1583 records in run live-j1),
     // whatever the input: the first record goes in again and again, one at a time, so the
@@ -242,9 +264,15 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
     g_step = Step::kHold;
     REXLOG_INFO("[join] game-start milestone taken at relay tick {} (the match's first is {}): holding", n, g_n_first);
   }
-  const uint32_t at = n - g_n_first;  // this record's index on the players' copies
+  const uint32_t at = g_at;
   if (!g_c1) {
-    g_c1 = NewestC1(at > kXWindow ? at - kXWindow : 0);
+    // NHL_JOIN_MIN_X (tests): no checkpoint before that record, so a copy that joins early still
+    // starts from a later faceoff's (mid-match-join.md, run 35).
+    static const uint32_t min_x = [] {
+      const char* v = std::getenv("NHL_JOIN_MIN_X");
+      return v ? uint32_t(std::strtoul(v, nullptr, 10)) : 0u;
+    }();
+    g_c1 = NewestC1(std::max(at > kXWindow ? at - kXWindow : 0, min_x));
     if (!g_c1) {
       if (g_hold_logged++ % 600 == 0) REXLOG_INFO("[join] no checkpoint for a faceoff at or after record {} yet", at);
       return JoinAct::kHold;
@@ -252,15 +280,16 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
     REXLOG_INFO("[join] checkpoint for X {} (sequence {}, about relay tick {}): dropping about {} records", g_c1->x,
                 g_c1->seq_x, g_n_first + g_c1->x, int64_t(g_c1->x) - int64_t(at));
   }
-  // X is the record with the checkpoint's sequence byte and every valid slot's 0x10, near where
-  // the index says: relay ticks and the players' record indices drift apart by a few records
-  // over a match (run relay-4: 8 by record 8212). The sequence wraps every 128 records.
+  // X is the record whose last eight are the checkpoint's, for every player, with everybody's 0x10.
+  // Nothing less will do: a joiner that starts on another record, or with one player's inputs a tick
+  // off, splits from the lobby later. None found: it waits for the next faceoff.
   if (at + kXWindow < g_c1->x) return JoinAct::kDrop;
   const uint32_t seq = REX_LOAD_U8(merged + 2);
   const bool barrier = AllValidHave(base, merged + 0xC, 0x10);
-  if (seq != g_c1->seq_x || !barrier) {
-    // What the window held, for the error below: record:sequence, '*' on all-valid 0x10.
-    g_window += fmt::format(" {}:{}{}", at, seq, barrier ? "*" : "");
+  if (!barrier || g_trail != g_c1->trail) {
+    // What the window held, for the error below: record:sequence, '*' on all-valid 0x10, '=' on X's
+    // own record after others than X's.
+    g_window += fmt::format(" {}:{}{}{}", at, seq, barrier ? "*" : "", g_trail.back() == g_c1->trail.back() ? "=" : "");
     if (at <= g_c1->x + kXWindow) return JoinAct::kDrop;
     REXLOG_ERROR("[join] no X for checkpoint {} (sequence {}) by record {}: waiting for the next one; window{}",
                  g_c1->x, g_c1->seq_x, at, g_window);
@@ -268,10 +297,10 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
     g_c1.reset();
     return JoinAct::kHold;
   }
-  g_window.clear();
   if (queued) return JoinAct::kHold;  // X must be the next record the sim takes
-  REXLOG_INFO("[join] X at relay tick {} (record {} by the tick, the players' {}): sequence {}", n, at, g_c1->x,
-              g_c1->seq_x);
+  g_window.clear();
+  REXLOG_INFO("[join] X at relay tick {} (record {} here, the players' {}): sequence {}", n, at, g_c1->x, seq);
+  REXLOG_INFO("[join] X {}, records up to it: {:08x}", g_c1->x, fmt::join(g_trail, " "));
   g_step = Step::kAtX;
   g_entry_pending = true;
   return JoinAct::kPush;
@@ -294,6 +323,8 @@ void SpectatorATick(uint8_t* base) {
 }
 
 bool AutoConfirm() {
+  // A spectator who took a position plays with their pad: no taps in their input.
+  if (nhl::midjoin::Playing()) return false;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::steady_clock::now().time_since_epoch()).count();
   return now < g_confirm_until.load(std::memory_order_relaxed);
@@ -318,6 +349,7 @@ bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object) {
 // stops when it returns, before the clock, the 0:00 whistle and the officials run (f5 8.1).
 extern "C" REX_FUNC(sub_8337D6E0) {
   __imp__sub_8337D6E0(ctx, base);
+  nhl::test_events::InATick(ctx, base);
   if (g_force_pending.load()) REX_STORE_U8(kAd + 0xC9, 1);
 }
 
@@ -329,9 +361,17 @@ extern "C" REX_FUNC(sub_8330C830) {
 
 // The restore (r3 the milestone manager).
 extern "C" REX_FUNC(sub_83426430) {
+  bool loaded = false;
   if (g_restore_pending.exchange(false) && g_c1) {
+    nhl::midjoin::RepeatHandOvers(ctx, base, g_c1->humans);
+    nhl::midjoin::AgreePros(ctx, base, g_c1->pros, g_c1->left);
+    nhl::c1::TakeRatings(ctx, base, *g_c1);
     Load(base, ctx.r3.u32);
     g_step = Step::kLive;
+    loaded = true;
   }
+  g_join_restore = loaded;
   __imp__sub_83426430(ctx, base);
+  g_join_restore = false;
+  nhl::probe::DumpStatics(base);
 }

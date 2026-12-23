@@ -31,10 +31,12 @@
 
 #include "shared/diagnostics/dev_pad.h"
 #include "online/client/profile/konami.h"
+#include "online/client/profile/level_card.h"
 #include "shared/input/menu_kbm.h"
 #include "shared/diagnostics/menu_probe.h"
 #include "online/client/netplay/netplay.h"
 #include "shared/input/pad_tuning.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/network/online.h"
 
@@ -139,15 +141,20 @@ void NoteInviteButton(uint32_t user_index, u32 result, rex::input::X_INPUT_STATE
 }
 
 // A spectator's intermission screens wait for A (nhl::observer::AutoConfirm): pad 0 taps it,
-// 150 ms in every 1.5 s, focused or not. A spectator's pad never reaches the match.
+// 120 ms in every 0.5 s, focused or not. A spectator's pad never reaches the match. (Every 1.5 s
+// was too slow for a copy catching up at x8: it went through an intermission in under a second
+// with its EASHL Coach Feedback screen still up, and took a position with it open: rig runs 63-66.)
 void TapSpectatorConfirm(uint32_t user_index, u32 result, rex::input::X_INPUT_STATE* s) {
-  if (user_index != 0 || result != kXErrorSuccess || !nhl::observer::AutoConfirm()) return;
+  if (user_index != 0 || result != kXErrorSuccess) return;
+  // A joiner's leftover screen (midjoin::CloseLeftoverScreen): its own 0.4 s pulses.
+  const bool leftover = nhl::midjoin::CloseLeftoverScreen();
+  if (!leftover && !nhl::observer::AutoConfirm()) return;
   const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::steady_clock::now().time_since_epoch()).count();
-  const bool down = ms % 1500 < 150;
+  const bool down = leftover || ms % 500 < 120;
   if (down) s->gamepad.buttons = uint16_t(uint16_t(s->gamepad.buttons) | rex::input::X_INPUT_GAMEPAD_A);
   // A new packet number with every press and release, so the game sees each change.
-  s->packet_number = uint32_t(s->packet_number) + uint32_t(2 * (ms / 1500) + (down ? 1 : 0));
+  s->packet_number = uint32_t(s->packet_number) + uint32_t(2 * (ms / 500) + (down ? 1 : 0));
 }
 
 u32 NhlXamInputGetState(u32 user_index, u32 flags,
@@ -178,7 +185,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
       static const bool mixed = std::getenv("NHL_DEV_PAD_KBM") != nullptr;
       if (mixed) nhl::menu_kbm::Apply(actual_user_index, &result, dst);
       if (result == kXErrorSuccess && (nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
-                                       nhl::g_chat_typing.load(std::memory_order_relaxed))) {
+                                       nhl::g_chat_typing.load(std::memory_order_relaxed) || nhl::level_card::HoldsInput())) {
         std::memset(dst, 0, sizeof(*dst));
       }
       if (result == kXErrorSuccess) nhl::menu_kbm::FilterButtons(dst);
@@ -209,7 +216,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   // big-endian guest fields too). Reporting every slot as connected would make
   // the game see extra pads join.
   if ((nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
-       nhl::g_chat_typing.load(std::memory_order_relaxed) ||
+       nhl::g_chat_typing.load(std::memory_order_relaxed) || nhl::level_card::HoldsInput() ||
        (InputNeedsFocus() && !HasFocus())) &&
       input_state && result == kXErrorSuccess) {
     rex::input::X_INPUT_STATE* dst = input_state;

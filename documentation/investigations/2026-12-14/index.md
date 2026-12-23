@@ -43,7 +43,8 @@ team-data word is flagged by the tool.
 - Offline 32-team leagues already broken by the pre-#302 draft bug keep crashing (c_lef played 0.32.4): "side N has
   nobody on the ice" then audio-engine AVs (sub_82589C90/825896D0/825866E8), sub_830670E0, and smeeerms' 8.4 MB
   league save crashing 4 times at load in the allocator (sub_82716AF0). Needs the saves to repair them.
-- Allocator 7 writer: the 0x50-byte records (NaN floats, counter 0x13A, BDCF0000) are written deterministically on all
+- (Fixed 2026-12-22, `shared/runtime/contact_stack_guard.cpp`: the collision engine's 256-record contact stack.)
+  Allocator 7 writer: the 0x50-byte records (NaN floats, counter 0x13A, BDCF0000) are written deterministically on all
   copies mid-match. Rig: `bench_playnow.ps1 -Seconds 1500 -Env "NHL_WATCH=BDC60000:8"`.
 - GPU device lost (jaZz134, Barkov x3, BayStBully, Screlex amdvlk): submit fails, the swapchain can't be rebuilt,
   abort. Driver/TDR side; would need device-loss recovery in the SDK.

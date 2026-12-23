@@ -214,6 +214,45 @@ Bytes WithSessionGrid(const Bytes &original) {
     const auto tick = a.Begin({},9);
     const auto loop = a.Label(), next = a.Label(), done = a.Label();
     const auto skipPoll = a.Label();
+    {
+      // The server shows each game as one member row (online/rust/crates/blazeserver rooms.rs);
+      // "Player1's Lobby   " and the game's label (its `band`: "5v5  2/12", "5v5  2nd 12:34") go in the row's wide name
+      // field: the skill field the stock row patch uses shows only its first word. Redone every
+      // tick, so a game list that arrives after the rows, and a match's clock, show too.
+      const auto row = a.Label(), rowNext = a.Label(), rowDone = a.Label(), plain = a.Label(), named = a.Label();
+      a.Reg(2).Mem("rsRooms").Set(8);
+      a.Int(0).Set(5);
+      a.Bind(row);
+      a.Reg(5).Int(8).Op({K::kLess,K::kNot});   // VISIBLE_USERS
+      a.Branch(K::kIf,rowDone);
+      a.Reg(8).Mem("m_arrUsers").Reg(5).Reg(8).Mem("m_userOffset").Op({K::kAdd,K::kGetMember}).Set(6);
+      a.Reg(6).Op({K::kNot});
+      a.Branch(K::kIf,rowNext);
+      a.Reg(8).S("player").Reg(5).Op({K::kAdd,K::kGetMember}).Set(3);
+      a.Reg(3).Op({K::kNot});
+      a.Branch(K::kIf,rowNext);
+      a.Reg(6).Mem("gameid").Set(7);
+      a.Reg(7).Int(0).Op({K::kGreater,K::kNot});
+      a.Branch(K::kIf,plain);
+      a.Reg(7).Int(1).Int(0).Var("osdk").Mem("api").Mem("Adaptor").S("GetLobbyRoom").Op({K::kCallMethod});
+      a.S("GetLobbyGame").Op({K::kCallMethod}).Int(0).Op({K::kGetMember}).Set(4);
+      a.Reg(4).Op({K::kNot});
+      a.Branch(K::kIf,plain);
+      a.Reg(4).Mem("band").Op({K::kUndefined,K::kEquals});
+      a.Branch(K::kIf,plain);
+      a.Reg(3).Mem("txtGamertag").S("text").Reg(6).Mem("name").S("'s Lobby   ").Op({K::kAdd}).Reg(4).Mem("band");
+      a.Op({K::kAdd,K::kSetMember});
+      a.Reg(3).Mem("txtSkillLevel").S("_visible").Op({K::kFalse,K::kSetMember});
+      a.Branch(K::kJump,named);
+      a.Bind(plain);
+      // Out of a game since the rows were drawn: the plain gamertag again.
+      a.Reg(3).Mem("txtGamertag").S("text").Reg(6).Mem("name").Op({K::kSetMember});
+      a.Bind(named);
+      a.Bind(rowNext);
+      a.Reg(5).Op({K::kIncrement}).Set(5);
+      a.Branch(K::kJump,row);
+      a.Bind(rowDone);
+    }
     a.S("RSgrid:?poll").Op({0x26});
     CoopAllowed(a);
     a.Op({K::kNot});
@@ -237,10 +276,8 @@ Bytes WithSessionGrid(const Bytes &original) {
     a.Branch(K::kIf,next);
     a.Reg(7).Mem("bPrivate");
     a.Branch(K::kIf,next);
-    a.Reg(7).Mem("RSLIVE").S("1").Op({K::kEquals});
-    a.Branch(K::kIf,next);
     a.S("RSgrid:game ").Reg(6).Op({K::kAdd});
-    for (const char* field : {"band","iNumPlayers","iMaxPlayers"})
+    for (const char* field : {"band","iNumPlayers","iMaxPlayers","RSLIVE","RSNOPEN"})
       a.S(" ").Op({K::kAdd}).Reg(7).Mem(field).Op({K::kAdd});
     a.Op({0x26});
     a.Bind(next);

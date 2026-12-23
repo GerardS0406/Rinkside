@@ -11,8 +11,8 @@ pub fn mac(key: &str, game: u64, expiry: i64, name: &str) -> String {
     m.finalize().into_bytes()[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The name when the token is good for this game now, else why not: bad-token, wrong-game, expired.
-pub fn check(key: &str, token: &str, game: u64, now: i64) -> Result<String, &'static str> {
+/// The name and expiry when the token is good for this game now, else why not: bad-token, wrong-game, expired.
+pub fn check(key: &str, token: &str, game: u64, now: i64) -> Result<(String, i64), &'static str> {
     let parts: Vec<&str> = token.splitn(4, ':').collect();
     // .NET's integer parse allows surrounding white space and a sign; so does this.
     let (Some(g), Some(e)) = (parts.first().and_then(|s| s.trim().parse::<u64>().ok()), parts.get(1).and_then(|s| s.trim().parse::<i64>().ok())) else {
@@ -33,5 +33,5 @@ pub fn check(key: &str, token: &str, game: u64, now: i64) -> Result<String, &'st
     if e <= now {
         return Err("expired");
     }
-    Ok(parts[3].to_string())
+    Ok((parts[3].to_string(), e))
 }

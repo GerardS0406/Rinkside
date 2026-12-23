@@ -24,6 +24,13 @@ public sealed class Observer
     public IPEndPoint? Endpoint { get; set; }
     public bool Ready { get; set; }
     public bool ReadySent { get; set; }
+    public long ReadySentMs { get; set; }
+    // Took a position in the match (Dedicated.Promote): its game's connection is a player's now;
+    // its stream goes on.
+    public bool Promoted { get; set; }
+    // Its game plays live and may take a position (its one 'J' byte; a mid-match join).
+    public volatile bool JoinReady;
+    public long JoinReadyMs { get; set; }
     // Lobby messages and inputs it sent, which nobody gets.
     public int Ignored { get; set; }
     // Its game sent a lobby message, so its lobby streams are up: the pre-match lobby may go.
@@ -112,6 +119,7 @@ public sealed class ObserverStream
     // A good hello (relay game id, observer name, its address). Blaze takes an '@' sign-in only
     // from an address that said one for that name (the pending-name gap).
     public static event Action<ulong, string, IPAddress>? Hello;
+    public static event Action<ulong, string, string>? SeatRequest;
 
     // The streams of this process's relays by game id, for Revoke.
     private static readonly ConcurrentDictionary<ulong, ObserverStream> Streams = new();
@@ -177,6 +185,8 @@ public sealed class ObserverStream
     // whole frame) and its faceoff's record index.
     private readonly ConcurrentQueue<(byte[] Checkpoint, string Who)> _snaps = new();
     private volatile byte[]? _latestSnap;
+    // Faceoff checkpoints kept so far (tick thread): one per faceoff of the match.
+    public int Snaps { get; private set; }
     private uint _latestSnapX;
     private Thread? _fanOut;
     private volatile bool _closed, _closing;
@@ -273,6 +283,7 @@ public sealed class ObserverStream
         Append(frame);
         _latestSnapX = x;
         _latestSnap = frame;
+        Snaps++;
         Logger.Info($"Observers: faceoff checkpoint for record {x} ({checkpoint.Length} bytes)");
         _tickLog?.Write(new { k = "observer", ev = "snap", x, bytes = checkpoint.Length });
     }
@@ -521,6 +532,11 @@ public sealed class ObserverStream
                 await TakeSnap(tcp, stream, peer, buffer.AsMemory(end + 1, length - end - 1), agree: hello == "RSC1 2");
                 return;
             }
+            if (hello == "RSLU 1")
+            {
+                await TakeLineup(tcp, stream, peer, buffer.AsMemory(end + 1, length - end - 1));
+                return;
+            }
             string name = "";
             var why = !hello.StartsWith("RSOBS 1 ") ? "bad-token"
                 : ObserverToken.Check(_key, hello["RSOBS 1 ".Length..], _gameId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out name);
@@ -554,10 +570,51 @@ public sealed class ObserverStream
             catch (Exception e) { Logger.Warn($"observer hello handler: {e.Message}"); }
             _wake.Set();
 
-            // It sends nothing after the hello: a byte or its close ends it.
-            if (length > end + 1) { Drop(observer, "sent bytes after its hello"); return; }
-            int more = await socket.ReceiveAsync(new Memory<byte>(new byte[1]), SocketFlags.None);
-            Drop(observer, more == 0 ? "closed its stream" : "sent bytes after its hello");
+            // After the hello, 'J' marks a live game and 'S' carries a seat request.
+            int pendingAt = end + 1, pendingEnd = length;
+            async Task<int> ReadByte()
+            {
+                if (pendingAt < pendingEnd) return buffer[pendingAt++];
+                var one = new byte[1];
+                int got = await socket.ReceiveAsync(new Memory<byte>(one), SocketFlags.None);
+                return got == 0 ? -1 : one[0];
+            }
+            while (true)
+            {
+                int command = await ReadByte();
+                if (command == (byte)'J')
+                {
+                    if (!observer.JoinReady) MarkJoinReady(observer);
+                    continue;
+                }
+                if (command == (byte)'S')
+                {
+                    int size = await ReadByte();
+                    if (size is >= 0 and <= 16)
+                    {
+                        var seat = new byte[size];
+                        int have = 0;
+                        while (have < size)
+                        {
+                            int next = await ReadByte();
+                            if (next < 0) break;
+                            seat[have++] = (byte)next;
+                        }
+                        if (have == size)
+                        {
+                            string text = Encoding.ASCII.GetString(seat);
+                            if (seat.All(b => b < 128))
+                            {
+                                try { SeatRequest?.Invoke(_gameId, name, text); }
+                                catch (Exception e) { Logger.Warn($"observer seat request handler: {e.Message}"); }
+                                continue;
+                            }
+                        }
+                    }
+                }
+                Drop(observer, command < 0 ? "closed its stream" : "sent bad bytes after its hello");
+                return;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -628,6 +685,45 @@ public sealed class ObserverStream
         }
         tcp.Close();
     }
+
+    private void MarkJoinReady(Observer observer)
+    {
+        observer.JoinReadyMs = _clock.ElapsedMilliseconds;
+        observer.JoinReady = true;
+        Logger.Info($"Observer {observer} is live and may take a position");
+    }
+
+    // A player's lineup at a faceoff, after its hello ("RSLU 1"): u32 length, then
+    // "<team>:<lineup entry>:<gamertag>,..." for the humans (online/client/spectating/midjoin.h LineupText).
+    // Passed to Blaze (Lineup) for the open positions of a mid-match join.
+    private const int LineupLimit = 1024;
+    public static event Action<ulong, string>? Lineup;
+
+    private async Task TakeLineup(TcpClient tcp, NetworkStream stream, IPAddress peer, Memory<byte> early)
+    {
+        if (IsPlayer?.Invoke(peer) != true) { await Refuse(tcp, peer, "not-a-player"); return; }
+        using var timeout = new CancellationTokenSource(HelloTimeoutMs);
+        var head = new byte[4];
+        int got = Math.Min(4, early.Length);
+        early[..got].CopyTo(head);
+        await stream.ReadExactlyAsync(head.AsMemory(got), timeout.Token);
+        int size = BinaryPrimitives.ReadInt32LittleEndian(head);
+        if (size < 0 || size > LineupLimit) { await Refuse(tcp, peer, "bad-size"); return; }
+        var text = new byte[size];
+        int have = Math.Min(size, early.Length - got);
+        early.Slice(got, have).CopyTo(text);
+        await stream.ReadExactlyAsync(text.AsMemory(have), timeout.Token);
+        await stream.WriteAsync("OK\n"u8.ToArray());
+        tcp.Close();
+        var lineup = Encoding.UTF8.GetString(text);
+        if (lineup == _lastLineup) return;
+        _lastLineup = lineup;
+        Logger.Info($"Lineup from {peer}: {(lineup.Length == 0 ? "no humans" : lineup)}");
+        try { Lineup?.Invoke(_gameId, lineup); }
+        catch (Exception e) { Logger.Warn($"lineup handler: {e.Message}"); }
+    }
+
+    private volatile string? _lastLineup;
 
     // Under the game's own wait (kAgreeWaitMs, 1.5 s per receive) with room for the transfer.
     private const int AgreeWaitMs = 1000;

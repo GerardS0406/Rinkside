@@ -71,6 +71,9 @@ internal static class Managed
         server.PlayerLeavingAction += slot => Emit(ManagedEvent.PlayerLeaving(slot));
         server.PlayStarted += () => Emit(ManagedEvent.PlayStarted);
         ObserverStream.Hello += (_, name, ip) => Emit(ManagedEvent.ObserverHello(name, ip.ToString()));
+        ObserverStream.SeatRequest += (_, name, text) => Emit(ManagedEvent.SeatRequest(name, text));
+        ObserverStream.Lineup += (_, text) => Emit(ManagedEvent.Lineup(text));
+        server.PromotionAction += (name, slot) => Emit(ManagedEvent.Joined(name, slot));
         server.Stopped += _ =>
         {
             Emit(ManagedEvent.Stopped);
@@ -124,6 +127,13 @@ internal static class Managed
                 case ManagedCommandKind.Kick:
                     server.KickByVote(command.Slot);
                     Emit(ManagedEvent.Kicked(command.Slot));
+                    break;
+                // Mid-match join (documentation/online/mid-match-join.md): Blaze's claim, and its cancel.
+                case ManagedCommandKind.Promote:
+                    if (!server.RequestJoin(command.Name)) Emit(ManagedEvent.Joined(command.Name, null));
+                    break;
+                case ManagedCommandKind.CancelPromote:
+                    server.CancelJoin(command.Name);
                     break;
                 default:
                     Emit(ManagedEvent.Error(command.Error));

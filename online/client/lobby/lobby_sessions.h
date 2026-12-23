@@ -28,6 +28,9 @@ struct RoomSession {
   uint64_t id;
   int players, capacity;
   bool three;
+  bool live = false;   // a match in progress: joining takes an open position from its next faceoff
+  int open = 0;        // positions open now
+  std::string state;   // the label after the format: "2/12", or a match's "2nd 12:34"
 };
 struct RoomGrid {
   std::vector<RoomSession> games;

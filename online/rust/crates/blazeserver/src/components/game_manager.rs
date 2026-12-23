@@ -17,6 +17,8 @@ use crate::log::{log_debug, log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_AUTHENTICATION_REQUIRED, ERR_SYSTEM};
 use crate::net::Conn;
 use crate::state::games::{self, *};
+use crate::state::midmatch::{Claim, SeatId};
+use crate::state::midmatch_flow;
 use crate::state::observers::{self, Ticket};
 use crate::state::{Player, Server};
 
@@ -195,13 +197,17 @@ pub async fn reset_dedicated_server(srv: &Arc<Server>, conn: &Conn, req: &Struct
 /// A website Watch names the game id with "RSWP" in the top half of the inviter's external id.
 const GAME_ID_INVITER_TAG: u64 = 0x52535750;
 
+fn website_watch(r: &JoinGameRequest) -> bool {
+    r.user.external_id >> 32 == GAME_ID_INVITER_TAG
+}
+
 /// A friend's invite (or joining a friend) names the player, not the game.
 fn find_by_inviter(srv: &Server, gm: &Gm, r: &JoinGameRequest) -> Option<u64> {
     if r.game_id != 0 || (r.join_method != JoinMethod::JOIN_BY_INVITES && r.join_method != JoinMethod::JOIN_BY_PLAYER) {
         return None;
     }
     let u = &r.user;
-    if u.external_id >> 32 == GAME_ID_INVITER_TAG {
+    if website_watch(r) {
         let id = u.external_id as u32 as u64;
         return gm.games.contains_key(&id).then_some(id);
     }
@@ -254,10 +260,30 @@ pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
             log_info!("Slots", "{}: joinGame {id} refused (member {old} is outdated)", p.name);
             return Err(code(GM_ERR_PROTOCOL_MISMATCH));
         }
+        // Reached from a friend's invite or session (not the game browser): a friends' game
+        // takes them (join_access).
+        if found != Some(r.game_id as u64) && game.data.game_state == GameState::IN_GAME {
+            srv.join_grants.add(&p.name, id);
+        }
+        let admitted = crate::state::join_access::may_join(srv, game, &p);
+        // A position asked for in an EASHL match in progress (RSSEAT, e.g. "H:LW"; or the rigs'
+        // RINKSIDE_TEST_SEAT for that player): held now, played from the next faceoff. Until then
+        // they watch the match.
+        let test = midmatch_flow::test_seat().filter(|t| t.0 == p.name && game.data.game_state == GameState::IN_GAME).map(|t| t.1.clone());
+        let asked = r.player_attribs.as_ref().and_then(|a| a.iter().find(|(k, _)| k == "RSSEAT")).map(|(_, v)| v.clone()).or(test);
+        if let Some(asked) = asked {
+            join_seat(srv, &mut gm, id, &p, &asked, &r)?;
+            return joined(id);
+        }
+        // A full match takes nobody from the lobby; the website's Watch still watches it.
+        if game.data.game_state == GameState::IN_GAME && !website_watch(&r) && midmatch_flow::full(srv, game) {
+            log_info!("GameManager", "{}: joinGame {id} refused (every position is taken)", p.name);
+            return Err(code(GM_ERR_GAME_FULL));
+        }
         // C8: a player in no game joining a match in progress that takes spectators watches it.
         if gm.game_of(&p).is_none() && r.game_protocol_version_string == game.data.game_protocol_version_string
-            && observers::spectatable(&srv.cfg, game) {
-            spectate(srv, &mut gm, id, &p)?;
+            && observers::spectatable_for(&srv.cfg, game, admitted) {
+            spectate(srv, &mut gm, id, &p, None)?;
             return joined(id);
         }
         refuse_new_game(srv, &p.name, "joinGame")?;
@@ -298,17 +324,62 @@ pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
 
 /// C8: the player watches the match from its own game as an observer: '@' + gamertag in its own
 /// setup, which alone carries its relay stream (RSOBS token, RSREL address, RSDLY delay, RSMODE).
-fn spectate(srv: &Arc<Server>, gm: &mut Gm, id: u64, p: &Arc<Player>) -> Result<(), Fail> {
+/// The answers a refused seat gets, for the lobby's message.
+fn seat_refusal(c: Claim) -> u32 {
+    match c {
+        Claim::MatchOver => GM_ERR_INVALID_GAME_STATE_ACTION,
+        Claim::Taken => GM_ERR_SLOT_OCCUPIED,
+        Claim::AlreadyIn => GM_ERR_ALREADY_GAME_MEMBER,
+        Claim::WrongClub => GM_ERR_GAME_ENTRY_CRITERIA_FAILED,
+        _ => GM_ERR_JOIN_PLAYER_FAILED,
+    }
+}
+
+/// A join that names its position: claimed now (the list it was picked from may be old), then the
+/// player watches as a spectator until the faceoff it enters at.
+fn join_seat(srv: &Arc<Server>, gm: &mut Gm, id: u64, p: &Arc<Player>, asked: &str, r: &JoinGameRequest) -> Result<(), Fail> {
+    let seat = SeatId::parse(asked).ok_or(code(GM_ERR_JOIN_PLAYER_FAILED))?;
+    if gm.game_of(p).is_some() || p.observer().is_some() {
+        return Err(code(GM_ERR_ALREADY_GAME_MEMBER));
+    }
+    if r.game_protocol_version_string != gm.games[&id].data.game_protocol_version_string {
+        return Err(code(GM_ERR_PROTOCOL_MISMATCH));
+    }
+    let result = midmatch_flow::claim_seat(srv, gm, id, p, seat, false);
+    if result != Claim::Queued {
+        return Err(code(seat_refusal(result)));
+    }
+    // claim_seat announced RSJOIN before the spectate answer, which carries it to the joiner's copy.
+    if let Err(e) = spectate(srv, gm, id, p, Some(seat)) {
+        if let Some(g) = gm.games.get_mut(&id) {
+            g.mid.leave(p.id());
+        }
+        midmatch_flow::cancelled_join(srv, gm, id, p.id());
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn spectate(srv: &Arc<Server>, gm: &mut Gm, id: u64, p: &Arc<Player>, seat: Option<SeatId>) -> Result<(), Fail> {
     let g = &gm.games[&id];
-    if observers::refusal(&srv.cfg, g).is_some() {
+    let admitted = crate::state::join_access::may_join(srv, g, p);
+    if observers::refusal_for(&srv.cfg, g, admitted).is_some() {
         return Err(code(GM_ERR_GAME_FULL));
     }
     let (host, port) = observers::relay(g).cloned().ok_or(code(GM_ERR_PERMISSION_DENIED))?;
     let mode = observers::mode(g);
     let t = srv.observers.mint(&srv.cfg.observer_key, id, now_s(), Some(format!("@{}", p.name)), true);
     *p.observer.lock().unwrap() = Some(t.clone());
-    let connection = [("RSOBS", t.token.clone()), ("RSREL", format!("{host}:{port}")), ("RSDLY", observers::DELAY_SECONDS.to_string()),
+    let mut connection = vec![("RSOBS", t.token.clone()), ("RSREL", format!("{host}:{port}")), ("RSDLY", observers::DELAY_SECONDS.to_string()),
         ("RSMODE", mode.to_string())];
+    // The position that is theirs at the next faceoff, and who joins next (a change pushed while
+    // this copy still joins is lost).
+    if let Some(seat) = seat {
+        connection.push(("RSSEAT", seat.to_string()));
+    }
+    if let Some(join) = g.attr("RSJOIN").filter(|j| !j.is_empty()) {
+        connection.push(("RSJOIN", join.to_string()));
+    }
     if let Err(e) = observers::add(srv, gm, id, p, &t, &connection) {
         *p.observer.lock().unwrap() = None;
         return Err(code(e));
@@ -332,7 +403,9 @@ pub fn advance_game_state(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answe
             "mode": crate::state::presence::mode_of(game), "players": names}));
     }
     game.note_state(game.data.game_state, r.new_game_state);
+    let from = game.data.game_state;
     game.data.game_state = r.new_game_state;
+    midmatch_flow::state_changed(srv, game, from, r.new_game_state);
     if r.new_game_state == GameState::IN_GAME {
         game.in_game_since.get_or_insert_with(std::time::Instant::now);
     } else {
@@ -493,11 +566,12 @@ fn observer_mesh(gm: &mut Gm, p: &Arc<Player>, t: &Ticket, list: Vec<PlayerConne
         notify(p, N_GAME_PLAYER_STATE_CHANGE, &NotifyGamePlayerStateChange { game_id: gid as u32, player_id: me, player_state: PlayerState::ACTIVE_CONNECTED }, false);
         notify(p, N_PLAYER_JOIN_COMPLETED, &NotifyPlayerJoinCompleted { game_id: gid as u32, player_id: me }, false);
         // HYPOTHESIS (C#): its game then walks setup and loads as theirs did.
-        for e in t.replay.lock().unwrap().take().unwrap_or_default() {
+        let replay = t.replay.lock().unwrap().take().unwrap_or_default();
+        let started = |id: i64| matches!(replay.first(), Some(GameEvent::StateChanged { roster: Some(r), .. }) if r.iter().any(|p| p.player_id == id));
+        for e in replay.iter().cloned() {
             match e {
                 GameEvent::StateChanged { to, .. } => notify(p, N_GAME_STATE_CHANGE, &NotifyGameStateChange { game_id: gid, new_game_state: to }, true),
-                GameEvent::PlayerLeft(id, reason) => notify(p, N_PLAYER_REMOVED, &NotifyPlayerRemoved {
-                    player_removed_title_context: 0, game_id: gid, player_id: id, player_removed_reason: reason }, true),
+                GameEvent::PlayerLeft(id, reason) => t.player_left(p, started(id), id, reason),
                 // HYPOTHESIS (C#): joining and its completion back to back stand for that player's connect.
                 GameEvent::PlayerJoined(entry) => {
                     let id = entry.player_id;

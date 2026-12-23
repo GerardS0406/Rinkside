@@ -61,6 +61,14 @@ fn club_claim(game: u64, club: u32, claim: &str) -> Agreement {
     }
 }
 
+/// The game counts in the EASHL stats (eashl_stats.rs).
+pub async fn note_eashl(db: &Db, game: u64) {
+    if let Err(e) = db.exec("INSERT INTO eashl_games (game_id, created) VALUES ($1::numeric, $2::bigint) ON CONFLICT DO NOTHING",
+        &[&game.to_string(), &crate::db::now().to_string()]).await {
+        log_warn!("Clubs", "game {game}: EASHL game not noted: {}", crate::db::describe(&e));
+    }
+}
+
 /// From GameReportingComponent.SubmitGameReport, for a participant's report, before it is stored.
 pub async fn note_report(srv: &Arc<Server>, game: u64, r: &GameReportingGameReport, reporter: i64) {
     let Some(db) = &srv.db else { return };
@@ -74,10 +82,7 @@ pub async fn note_report(srv: &Arc<Server>, game: u64, r: &GameReportingGameRepo
     if !eashl {
         return;
     }
-    if let Err(e) = db.exec("INSERT INTO eashl_games (game_id, created) VALUES ($1::numeric, $2::bigint) ON CONFLICT DO NOTHING",
-        &[&game.to_string(), &crate::db::now().to_string()]).await {
-        log_warn!("Clubs", "game {game}: EASHL game not noted: {}", crate::db::describe(&e));
-    }
+    note_eashl(db, game).await;
     // A club result needs a game that was played: a lobby never started records nothing.
     let report = r.report.as_deref().filter(|v| info().by_tdf_id(v.tdf_id) == Some(REPORT))
         .and_then(|v| v.value.as_struct()).and_then(|s| TdfTaggedReport::from_struct(s).ok());

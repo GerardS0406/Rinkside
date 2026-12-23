@@ -7,7 +7,7 @@
 //! Lock order: the game lock (`Server::gm`) may be held when this module's lock is taken, never
 //! the other way round (what a population needs from the games is read first).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -69,6 +69,33 @@ struct Rooms {
     watchers: HashSet<i64>,
     last_room: u32,
     sent_population: BTreeMap<u32, u32>,
+    /// Per room: the players of its matches in progress, listed as members though they left the
+    /// room when the match started (refresh_playing; C# RoomsComponent.Playing), so a member can
+    /// pick one and Join Game Session mid-match (documentation/online/mid-match-join.md).
+    playing: BTreeMap<u32, HashMap<i64, (Arc<Player>, RoomMemberData)>>,
+    /// Passwords of locked player rooms that closed. A room empties as its players go to their
+    /// match, yet the match stays locked by its room's password (join_access; run r15 2026-12-20:
+    /// with the room gone, its match counted as public). Room ids are never reused.
+    closed_passwords: BTreeMap<u32, String>,
+    /// Per room and member: who that member's game was told is in the room, by name (sync).
+    shown: BTreeMap<u32, HashMap<i64, HashMap<i64, String>>>,
+}
+
+/// Each player in a game (any state, observers aside): the game and its players in the order they
+/// came in. Read from the games before this module's lock is taken (lock order).
+type Groups = HashMap<i64, (u64, Arc<Vec<i64>>)>;
+
+fn groups(srv: &Server) -> Groups {
+    let gm = srv.gm.lock().unwrap();
+    let mut out = Groups::new();
+    for g in gm.games.values() {
+        let ids: Arc<Vec<i64>> = Arc::new(g.members.iter().filter(|m| m.player.observer().is_none()).map(|m| &m.player)
+            .chain(g.joiners()).map(|p| p.user.blaze_id).collect());
+        for &id in ids.iter() {
+            out.insert(id, (g.id(), ids.clone()));
+        }
+    }
+    out
 }
 
 type Attrs = Vec<(String, String)>;
@@ -88,7 +115,7 @@ fn s(v: &str) -> Option<String> {
 }
 
 static STATE: LazyLock<Mutex<Rooms>> = LazyLock::new(|| {
-    let mut r = Rooms { categories: BTreeMap::new(), rooms: BTreeMap::new(), watchers: HashSet::new(), last_room: 0, sent_population: BTreeMap::new() };
+    let mut r = Rooms { categories: BTreeMap::new(), rooms: BTreeMap::new(), watchers: HashSet::new(), last_room: 0, sent_population: BTreeMap::new(), playing: BTreeMap::new(), closed_passwords: BTreeMap::new(), shown: BTreeMap::new() };
     for (id, name, description, user) in [(OTP_CATEGORY, "Online Team Play", "Team up: up to six a side.", false),
         (USER_CATEGORY, "Player Rooms", "Rooms players made.", true)] {
         r.categories.insert(id, RoomCategoryData {
@@ -154,6 +181,8 @@ fn team_play(srv: &Server) -> HashSet<i64> {
         .flat_map(|q| std::iter::once(q.player.user.blaze_id).chain(q.companions.iter().map(|c| c.user.blaze_id))).collect();
     for g in gm.games.values().filter(|g| g.attr("OSDK_gameMode") == Some("3")) {
         ids.extend(g.members.iter().filter(|m| m.entry.player_name.as_deref().is_some_and(|n| !n.is_empty())).map(|m| m.entry.player_id));
+        // Who joined the match in progress stays an observer to Blaze; who still catches up counts too.
+        ids.extend(g.observers.iter().filter(|o| o.player.observer().is_some_and(|t| t.spectator)).map(|o| o.player.id()));
     }
     ids
 }
@@ -191,21 +220,93 @@ fn watchers(srv: &Server, r: &Rooms) -> Vec<Arc<Player>> {
     srv.players().into_iter().filter(|p| r.watchers.contains(&p.user.blaze_id)).collect()
 }
 
+/// Who `viewer` sees in a room: everyone in no game and one player per game, the room's host if in
+/// it, else whoever came in first, so a lobby or match is one row whose label counts its players
+/// (game_lists.rs `band`); never the viewer (the join answer has them).
+fn shown(room: &Room, playing: Option<&HashMap<i64, (Arc<Player>, RoomMemberData)>>, viewer: i64, gs: &Groups) -> HashSet<i64> {
+    let mut all: HashSet<i64> = room.members.iter().map(|(p, _)| p.user.blaze_id).collect();
+    all.extend(playing.into_iter().flat_map(|h| h.keys().copied()));
+    let host = room.data.host_user_id;
+    all.iter().copied().filter(|&c| c != viewer && match gs.get(&c) {
+        None => true,
+        Some((game, order)) => {
+            let row = if all.contains(&host) && gs.get(&host).is_some_and(|(g, _)| g == game) {
+                host
+            } else {
+                order.iter().copied().find(|o| all.contains(o)).unwrap_or(c)
+            };
+            row == c
+        }
+    }).collect()
+}
+
+/// Every member of room `id` hears who came into and went out of their view since the last sync.
+fn sync(r: &mut Rooms, id: u32, gs: &Groups) {
+    let Rooms { rooms, playing, shown: views, .. } = r;
+    let Some(room) = rooms.get(&id) else {
+        views.remove(&id);
+        return;
+    };
+    let playing = playing.get(&id);
+    let mut known: HashMap<i64, (Arc<Player>, RoomMemberData)> = playing.cloned().unwrap_or_default();
+    known.extend(room.members.iter().map(|(p, d)| (p.user.blaze_id, (p.clone(), d.clone()))));
+    let views = views.entry(id).or_default();
+    views.retain(|v, _| room.members.iter().any(|(m, _)| m.user.blaze_id == *v));
+    for (viewer, _) in &room.members {
+        let want = shown(room, playing, viewer.user.blaze_id, gs);
+        let had = views.entry(viewer.user.blaze_id).or_default();
+        let added: Vec<i64> = want.iter().copied().filter(|k| !had.contains_key(k)).collect();
+        let gone: Vec<i64> = had.keys().copied().filter(|k| !want.contains(k)).collect();
+        if added.is_empty() && gone.is_empty() {
+            continue;
+        }
+        let mut change: Vec<String> = added.iter().map(|k| format!("+{}", known[k].0.name)).collect();
+        change.extend(gone.iter().map(|k| format!("-{}", had[k])));
+        change.sort();
+        log_info!("RoomsComponent", "room {id}: {} sees {}", viewer.name, change.join(" "));
+        for k in added {
+            let (p, d) = &known[&k];
+            member_joined_later(viewer.clone(), p.clone(), d.clone());
+            had.insert(k, p.name.clone());
+        }
+        for k in gone {
+            later(vec![viewer.clone()], N_MEMBER_LEFT, RoomMemberRemoved { room_id: id, user_id: k });
+            had.remove(&k);
+        }
+    }
+}
+
+type Send1 = Box<dyn FnOnce() + Send>;
+
+/// `send` runs LATER from now, in the order asked for: one timer a notification let two of the same
+/// moment overtake each other.
+fn in_order(send: Send1) {
+    static QUEUE: LazyLock<tokio::sync::mpsc::UnboundedSender<(tokio::time::Instant, Send1)>> = LazyLock::new(|| {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(tokio::time::Instant, Send1)>();
+        tokio::spawn(async move {
+            while let Some((at, send)) = rx.recv().await {
+                tokio::time::sleep_until(at).await;
+                send();
+            }
+        });
+        tx
+    });
+    let _ = QUEUE.send((tokio::time::Instant::now() + LATER, send));
+}
+
 /// Sent 50 ms from now, after the command's answer.
 fn later<T: Message + Send + 'static>(to: Vec<Arc<Player>>, id: u16, body: T) {
-    tokio::spawn(async move {
-        tokio::time::sleep(LATER).await;
+    in_order(Box::new(move || {
         for p in to {
             p.conn.notify(ROOMS, id, &body, false);
         }
-    });
+    }));
 }
 
 /// `to` hears of the user `who` (UserAdded and their session data, without their address), then
 /// that they are in the room: the game shows a member once it knows the user.
 fn member_joined_later(to: Arc<Player>, who: Arc<Player>, member: RoomMemberData) {
-    tokio::spawn(async move {
-        tokio::time::sleep(LATER).await;
+    in_order(Box::new(move || {
         to.conn.notify(USER_SESSIONS, NOTIFY_USER_ADDED, &NotifyUserAdded { user_info: who.user.clone() }, false);
         let mut ext = who.ext.lock().unwrap().clone();
         if !Arc::ptr_eq(&to, &who) {
@@ -213,11 +314,16 @@ fn member_joined_later(to: Arc<Player>, who: Arc<Player>, member: RoomMemberData
         }
         to.conn.notify(USER_SESSIONS, NOTIFY_EXTENDED_DATA_UPDATE, &UserSessionExtendedDataUpdate { extended_data: ext, user_id: who.user.blaze_id }, false);
         to.conn.notify(ROOMS, N_MEMBER_JOINED, &member, false);
-    });
+    }));
 }
 
 fn send_population(srv: &Server, r: &mut Rooms, tp: &HashSet<i64>) {
     let now: BTreeMap<u32, u32> = r.rooms.values().map(|x| (x.data.room_id, population(x, tp))).collect();
+    for (id, n) in &now {
+        if r.sent_population.get(id) != Some(n) {
+            log_info!("RoomsComponent", "room {id}: the list shows {n}");
+        }
+    }
     r.sent_population = now.clone();
     let mut to = watchers(srv, r);
     to.extend(r.rooms.values().flat_map(players));
@@ -231,12 +337,14 @@ fn population_changed(srv: &Server, r: &mut Rooms, tp: &HashSet<i64>) {
     srv.lobby_changed();
 }
 
-/// Every 5 s (C# Presence's timer): the room list hears of populations that changed without anyone
-/// joining or leaving a room (searches, games starting and ending).
+/// Every second: the rooms' rows follow who is in which game (sync), and the room list hears of
+/// populations that changed without anyone joining or leaving a room (searches, games starting
+/// and ending).
 pub async fn run(srv: Arc<Server>) {
-    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tick.tick().await;
+        refresh_playing(&srv);
         let tp = team_play(&srv);
         let mut r = STATE.lock().unwrap();
         if r.rooms.values().any(|x| r.sent_population.get(&x.data.room_id) != Some(&population(x, &tp))) {
@@ -245,20 +353,79 @@ pub async fn run(srv: Arc<Server>) {
     }
 }
 
+/// Each room's `playing` brought in line with its matches in progress (made from the room, its
+/// OSDK_roomId, on a relay that takes spectators); members hear who comes and goes.
+fn refresh_playing(srv: &Server) {
+    let gs = groups(srv);
+    let mut in_play: HashMap<u32, Vec<Arc<Player>>> = HashMap::new();
+    {
+        let gm = srv.gm.lock().unwrap();
+        for g in gm.games.values() {
+            let Some(room) = g.attr("OSDK_roomId").and_then(|r| r.parse::<u32>().ok()).filter(|r| *r != 0) else { continue };
+            if g.data.game_state != GameState::IN_GAME || !crate::state::observers::spectatable(&srv.cfg, g) {
+                continue;
+            }
+            in_play.entry(room).or_default().extend(g.members.iter().map(|m| &m.player).filter(|p| p.observer().is_none()).chain(g.joiners()).cloned());
+        }
+    }
+    let mut guard = STATE.lock().unwrap();
+    let r = &mut *guard;
+    let ids: Vec<u32> = r.rooms.keys().copied().collect();
+    for id in ids {
+        let room = &r.rooms[&id];
+        let mut want: HashMap<i64, Arc<Player>> = HashMap::new();
+        for p in in_play.get(&id).into_iter().flatten() {
+            if !room.members.iter().any(|(m, _)| m.user.blaze_id == p.user.blaze_id) {
+                want.insert(p.user.blaze_id, p.clone());
+            }
+        }
+        let added: Vec<(Arc<Player>, RoomMemberData)> = {
+            let have = r.playing.entry(id).or_default();
+            let new: Vec<Arc<Player>> = want.values().filter(|p| !have.contains_key(&p.user.blaze_id)).cloned().collect();
+            new.into_iter().map(|p| {
+                let d = member_data(&r.rooms[&id], &p);
+                (p, d)
+            }).collect()
+        };
+        let name = r.rooms[&id].data.name.clone().unwrap_or_default();
+        let have = r.playing.get_mut(&id).unwrap();
+        for (p, d) in added {
+            log_info!("RoomsComponent", "room {id} \"{name}\": {} listed, in its match in progress", p.name);
+            have.insert(p.user.blaze_id, (p, d));
+        }
+        let gone: Vec<i64> = have.keys().filter(|k| !want.contains_key(k)).copied().collect();
+        for key in gone {
+            let (p, _) = have.remove(&key).unwrap();
+            if !r.rooms[&id].members.iter().any(|(m, _)| m.user.blaze_id == key) {
+                log_info!("RoomsComponent", "room {id} \"{name}\": {} no longer listed (match over)", p.name);
+            }
+        }
+        if r.playing.get(&id).is_some_and(|h| h.is_empty()) {
+            r.playing.remove(&id);
+        }
+        sync(r, id, &gs);
+    }
+}
+
 /// Out of the room; a host who goes hands it to the longest member, and a player's room that
 /// empties goes away.
-fn leave(srv: &Server, r: &mut Rooms, id: u32, p: &Arc<Player>, kicked: bool, tp: &HashSet<i64>) {
+fn leave(srv: &Server, r: &mut Rooms, id: u32, p: &Arc<Player>, kicked: bool, tp: &HashSet<i64>, gs: &Groups) {
     let Some(room) = r.rooms.get_mut(&id) else { return };
     let Some(at) = room.members.iter().position(|(m, _)| m.user.blaze_id == p.user.blaze_id) else { return };
     room.members.remove(at);
     log_info!("RoomsComponent", "room {id} \"{}\": {} {} ({})", room.data.name.as_deref().unwrap_or(""), p.name,
         if kicked { "kicked" } else { "left" }, room.members.len());
-    let mut to = players(room);
-    to.push(p.clone());
-    later(to, N_MEMBER_LEFT, RoomMemberRemoved { room_id: id, user_id: p.user.blaze_id });
+    // The others hear it from sync, if they had them as a row.
+    let own_left = RoomMemberRemoved { room_id: id, user_id: p.user.blaze_id };
     if room.data.is_user_created && room.members.is_empty() {
         log_info!("RoomsComponent", "room {id} \"{}\" closed (empty)", room.data.name.as_deref().unwrap_or(""));
-        r.rooms.remove(&id);
+        if let Some(pw) = r.rooms.remove(&id).and_then(|x| x.data.password).filter(|p| !p.is_empty()) {
+            r.closed_passwords.insert(id, pw);
+            // Old enough rooms' matches are long over.
+            while r.closed_passwords.len() > 1000 {
+                r.closed_passwords.pop_first();
+            }
+        }
         later(watchers(srv, r), N_ROOM_REMOVED, RoomRemoved { room_id: id });
     } else if room.data.host_user_id == p.user.blaze_id && !room.members.is_empty() {
         let host = room.members[0].0.clone();
@@ -267,41 +434,54 @@ fn leave(srv: &Server, r: &mut Rooms, id: u32, p: &Arc<Player>, kicked: bool, tp
         log_info!("RoomsComponent", "room {id}: {} is the host now", host.name);
         later(players(room), N_HOST_TRANSFER, RoomHostTransfered { room_id: id, user_id: host.user.blaze_id });
     }
+    if let Some(v) = r.shown.get_mut(&id) {
+        v.remove(&p.user.blaze_id);
+    }
+    sync(r, id, gs);
     population_changed(srv, r, tp);
+    later(vec![p.clone()], N_MEMBER_LEFT, own_left);
 }
 
 /// A player in a room is in no other: joining one leaves the last.
-fn join(srv: &Server, r: &mut Rooms, id: u32, me: &Arc<Player>, tp: &HashSet<i64>) -> Result<JoinRoomResponse, Fail> {
+fn join(srv: &Server, r: &mut Rooms, id: u32, me: &Arc<Player>, tp: &HashSet<i64>, gs: &Groups) -> Result<JoinRoomResponse, Fail> {
     let room = &r.rooms[&id];
     let already = room.members.iter().any(|(m, _)| m.user.blaze_id == me.user.blaze_id);
+    // Back from a match the room listed them in (playing): a member again.
+    if let Some(h) = r.playing.get_mut(&id) {
+        h.remove(&me.user.blaze_id);
+    }
+    let room = &r.rooms[&id];
     // A full room turns the player away before they leave the room they are in.
     if !already && room.members.len() as i64 >= room.data.capacity as i64 {
         return Err(Fail::Code(ERR_ROOM_FULL));
     }
     if let Some(current) = room_of(r, me).filter(|&c| c != id) {
-        leave(srv, r, current, me, false, tp);
+        leave(srv, r, current, me, false, tp, gs);
     }
     let room = r.rooms.get_mut(&id).unwrap();
-    let others: Vec<Arc<Player>> = players(room).into_iter().filter(|p| p.user.blaze_id != me.user.blaze_id).collect();
     if !already {
         let m = member_data(room, me);
         room.members.push((me.clone(), m));
         log_info!("RoomsComponent", "room {id} \"{}\": {} joined ({})", room.data.name.as_deref().unwrap_or(""), me.name, room.members.len());
     }
-    // The joiner hears of everyone already there; everyone else of the joiner.
+    // The joiner's game starts the room afresh: it hears of everyone it shows, the others of the
+    // joiner if it is a row for them.
     let member = member_data(room, me);
-    for (p, d) in room.members.iter().filter(|(p, _)| p.user.blaze_id != me.user.blaze_id) {
-        member_joined_later(me.clone(), p.clone(), d.clone());
+    if let Some(v) = r.shown.get_mut(&id) {
+        v.remove(&me.user.blaze_id);
     }
-    for o in others {
-        member_joined_later(o, me.clone(), member.clone());
-    }
+    sync(r, id, gs);
     population_changed(srv, r, tp);
     let room = &r.rooms[&id];
+    // The game is in the room once it has heard of as many members as this answer counts: with more
+    // than it is shown (one row a game), it gave up after 20 s ("the room you attempted to enter is
+    // no longer available") and refused every later try.
+    let mut room_data = snapshot(srv, room, None);
+    room_data.population = 1 + r.shown.get(&id).and_then(|v| v.get(&me.user.blaze_id)).map_or(0, |v| v.len()) as u32;
     Ok(JoinRoomResponse {
         view_data: view(srv, r),
         category_data: r.categories[&room.data.category_id].clone(),
-        room_data: snapshot(srv, room, None),
+        room_data,
         member_data: member,
         failed_criteria: s(""),
         map_version: 1,
@@ -313,6 +493,13 @@ fn join(srv: &Server, r: &mut Rooms, id: u32, me: &Arc<Player>, tp: &HashSet<i64
 /// Everyone in a room (the room chat).
 pub fn players_of(room: u64) -> Vec<Arc<Player>> {
     STATE.lock().unwrap().rooms.get(&(room as u32)).map(players).unwrap_or_default()
+}
+
+/// A room's password ("" when it has none); None when there is no such room.
+pub fn password_of(room: u64) -> Option<String> {
+    let r = STATE.lock().unwrap();
+    r.rooms.get(&(room as u32)).map(|x| x.data.password.clone().unwrap_or_default())
+        .or_else(|| r.closed_passwords.get(&(room as u32)).cloned())
 }
 
 /// The members of the room this player is in (the audience of their session's game list).
@@ -337,10 +524,11 @@ pub fn presence_snapshot() -> Vec<serde_json::Value> {
 /// A player who signs off leaves their room and the room list.
 pub fn player_left(srv: &Server, p: &Arc<Player>) {
     let tp = team_play(srv);
+    let gs = groups(srv);
     let mut r = STATE.lock().unwrap();
     r.watchers.remove(&p.user.blaze_id);
     if let Some(id) = room_of(&r, p) {
-        leave(srv, &mut r, id, p, false, &tp);
+        leave(srv, &mut r, id, p, false, &tp, &gs);
     }
 }
 
@@ -400,6 +588,7 @@ pub fn join_room(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let me = signed_in(srv, conn)?;
     log_info!("RoomsComponent", "{}: joinRoom {} (category {}, invited {})", me.name, q.room_id, q.category_id, q.is_user_invited);
     let tp = team_play(srv);
+    let gs = groups(srv);
     let mut r = STATE.lock().unwrap();
     // A room by its id, else (the game's Team Play community play) the category's first with space.
     let id = Some(q.room_id).filter(|&i| i != 0 && r.rooms.contains_key(&i))
@@ -416,7 +605,7 @@ pub fn join_room(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     if !password.is_empty() && password != q.password.as_deref().unwrap_or("") && room.data.host_user_id != me.user.blaze_id {
         return Err(code(ERR_JOIN_WRONG_PASSWORD));
     }
-    Ok(join(srv, &mut r, id, &me, &tp)?.to_struct())
+    Ok(join(srv, &mut r, id, &me, &tp, &gs)?.to_struct())
 }
 
 pub fn leave_room(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
@@ -424,10 +613,11 @@ pub fn leave_room(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let me = signed_in(srv, conn)?;
     log_info!("RoomsComponent", "{}: leaveRoom {}", me.name, q.room_id);
     let tp = team_play(srv);
+    let gs = groups(srv);
     let mut r = STATE.lock().unwrap();
     let id = Some(q.room_id).filter(|i| r.rooms.contains_key(i)).or_else(|| room_of(&r, &me)).ok_or(code(ERR_NOT_MEMBER))?;
     let answer = LeaveRoomResponse { room_id: id, category_id: r.rooms[&id].data.category_id };
-    leave(srv, &mut r, id, &me, false, &tp);
+    leave(srv, &mut r, id, &me, false, &tp, &gs);
     Ok(answer.to_struct())
 }
 
@@ -439,6 +629,7 @@ pub fn create_room(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let attribs: Vec<String> = q.room_attributes.iter().flatten().map(|(k, v)| format!("{k}={v}")).collect();
     log_info!("RoomsComponent", "{}: createRoom \"{name}\" (category {}, capacity {}, attribs {})", me.name, q.category_id, q.capacity, attribs.join(","));
     let tp = team_play(srv);
+    let gs = groups(srv);
     let mut r = STATE.lock().unwrap();
     if name.is_empty() {
         return Err(code(ERR_CREATE_BLANK_NAME));
@@ -464,7 +655,7 @@ pub fn create_room(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let listed = snapshot(srv, &r.rooms[&id], Some(&tp));
     let others: Vec<Arc<Player>> = watchers(srv, &r).into_iter().filter(|p| p.user.blaze_id != me.user.blaze_id).collect();
     later(others, N_ROOM_ADDED, listed);
-    let j = join(srv, &mut r, id, &me, &tp)?;
+    let j = join(srv, &mut r, id, &me, &tp, &gs)?;
     Ok(CreateRoomResponse { view_data: j.view_data, category_data: j.category_data, room_data: j.room_data, member_data: j.member_data }.to_struct())
 }
 
@@ -481,6 +672,7 @@ pub fn kick_user(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let q = KickUserRequest::from_struct(req)?;
     let me = signed_in(srv, conn)?;
     let tp = team_play(srv);
+    let gs = groups(srv);
     let mut r = STATE.lock().unwrap();
     hosted(&r, q.room_id, &me)?;
     let target = member(&r, q.room_id, q.user_id)?;
@@ -490,13 +682,14 @@ pub fn kick_user(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         banned.push(q.user_id);
     }
     later(players(room), N_KICK, RoomMemberKicked { room_id: q.room_id, user_id: q.user_id });
-    leave(srv, &mut r, q.room_id, &target, true, &tp);
+    leave(srv, &mut r, q.room_id, &target, true, &tp, &gs);
     Ok(Struct::new())
 }
 
 pub fn transfer_room_host(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let q = TransferRoomHostRequest::from_struct(req)?;
     let me = signed_in(srv, conn)?;
+    let gs = groups(srv);
     let mut r = STATE.lock().unwrap();
     hosted(&r, q.room_id, &me)?;
     let target = member(&r, q.room_id, q.user_id)?;
@@ -504,6 +697,8 @@ pub fn transfer_room_host(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answe
     room.data.host_user_id = target.user.blaze_id;
     room.data.host_persona_name = Some(target.name.clone());
     later(players(room), N_HOST_TRANSFER, RoomHostTransfered { room_id: q.room_id, user_id: target.user.blaze_id });
+    // The host is their game's row.
+    sync(&mut r, q.room_id, &gs);
     Ok(Struct::new())
 }
 
@@ -551,8 +746,9 @@ pub fn set_member_attributes(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> An
 
 pub fn lookup_room_data(srv: &Server, req: &Struct) -> Answer {
     let q = LookupRoomDataRequest::from_struct(req)?;
+    let tp = team_play(srv);
     let r = STATE.lock().unwrap();
-    let list = q.room_id_list.unwrap_or_default().iter().filter_map(|id| r.rooms.get(id)).map(|x| snapshot(srv, x, None)).collect();
+    let list = q.room_id_list.unwrap_or_default().iter().filter_map(|id| r.rooms.get(id)).map(|x| snapshot(srv, x, Some(&tp))).collect();
     Ok(LookupRoomDataList { room_data_list: Some(list) }.to_struct())
 }
 

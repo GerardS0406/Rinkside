@@ -799,6 +799,8 @@ game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds th
   season data" pop-up (`POPUP_SEASONS_DATA_FAILED`, no server keeps season data) never come. The line comes from `FetchOtpLine(tag, 4000, fresh=true)` (`?fresh=1`: the match server skips its OTP cache),
   polled every 2 s for up to 45 s until `last_game` differs from the line fetched at the match start. Logs
   `[level-card] shown over ...`, `... counted after K asks ...`, `[level-card] drawn`, `closed (screen ...)`.
+  When every opponent has left, the card shows over the box that says so, headed "YOU WIN!", with only the Game played and
+  Win rows; it goes when the box closes. The pad is held for its first 3.5 s, since the match ends in the middle of play.
   `NHL_LEVEL_CARD=0` turns it off; `NHL_LEVEL_CARD_TEST=<s>` (+ `NHL_LEVEL_CARD_TEST_LINE`) shows a preview card.
 
 * Placement: right above the scorer's head, projected each frame the way the game places its on-ice labels. The indicator

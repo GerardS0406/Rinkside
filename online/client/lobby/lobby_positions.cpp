@@ -348,14 +348,27 @@ void RoomTrace(std::string_view line) {
     return;
   }
   if (line.starts_with("game ")) {
+    // "game <id> <band: format, then a lobby's count or a match's period and clock> <players>
+    // <capacity> <RSLIVE> <RSNOPEN>"; Apt writes an attribute a game lacks as "undefined".
     std::istringstream in{std::string(line.substr(5))};
+    std::vector<std::string> words;
+    for (std::string w; in >> w;) words.push_back(w);
+    const size_t n = words.size();
     RoomSession session{};
-    std::string format;
-    if (!(in >> session.id >> format >> session.players >> session.capacity) ||
-        !session.id || (format != "3v3" && format != "5v5") || session.players < 1) return;
-    session.three = format == "3v3";
+    if (n < 6 || !(std::istringstream(words[0]) >> session.id) || !session.id ||
+        !(std::istringstream(words[n-4]) >> session.players) || session.players < 1 ||
+        !(std::istringstream(words[n-3]) >> session.capacity) || (words[1] != "3v3" && words[1] != "5v5")) return;
+    session.three = words[1] == "3v3";
     session.capacity = std::min(session.capacity,session.three ? 8 : 12);
-    if (session.players < session.capacity) g_building.push_back(session);
+    session.live = words[n-2] == "1";
+    for (size_t i = 2; i + 4 < n; ++i) session.state += (session.state.empty() ? "" : " ") + words[i];
+    if (session.live) {
+      // Only a match that takes joins says how many positions are open; a full one is left out.
+      if (!(std::istringstream(words[n-1]) >> session.open)) session.open = 0;
+    } else {
+      session.open = session.capacity - session.players;
+    }
+    if (session.open > 0) g_building.push_back(session);
     return;
   }
   if (!line.starts_with("?")) return;

@@ -138,6 +138,24 @@ const SCHEMA: &[&str] = &[
                 config_value TEXT NOT NULL,
                 PRIMARY KEY (user_id, config_key)
             );",
+    // A player's part in an EASHL match that someone joined in progress (state/midmatch_results.rs).
+    "CREATE TABLE IF NOT EXISTS eashl_outcomes (
+                game_id NUMERIC(20,0) NOT NULL,
+                user_id NUMERIC(20,0) NOT NULL,
+                outcome SMALLINT NOT NULL,
+                PRIMARY KEY (game_id, user_id)
+            );",
+    // The win and level XP of a match whose opponents all left (state/walkover.rs); post as in reports_otp.
+    "CREATE TABLE IF NOT EXISTS eashl_walkovers (
+                game_id NUMERIC(20,0) NOT NULL,
+                user_id NUMERIC(20,0) NOT NULL,
+                xp_game INTEGER NOT NULL,
+                xp_win INTEGER NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                post SMALLINT,
+                PRIMARY KEY (user_id, game_id)
+            );",
+    "ALTER TABLE eashl_walkovers ADD COLUMN IF NOT EXISTS post SMALLINT;",
     // Clubs.cs
     "CREATE TABLE IF NOT EXISTS clubs (
                 club_id BIGSERIAL PRIMARY KEY,

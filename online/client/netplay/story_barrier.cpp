@@ -59,6 +59,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/spectating/observer.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/match/waiting_players.h"
@@ -126,7 +127,9 @@ uint32_t OwnWord(uint8_t* base) {
 
 // In: done; In | Busy: watching; Busy alone: skipped (done, no straggler cut).
 void Publish(uint8_t* base, const Gate& g, bool in, bool busy, bool skipped = false) {
-  if (nhl::observer::On()) return;
+  // A mid-match joiner's copy stays an observer's but plays its slot: the others wait on it
+  // (run r31 2026-12-20: every gate after the join opened only by the fallback, 90 s each).
+  if (nhl::observer::On() && !nhl::midjoin::Playing()) return;
   const uint32_t word = OwnWord(base);
   if (!word) return;
   const uint32_t old = REX_LOAD_U32(word);

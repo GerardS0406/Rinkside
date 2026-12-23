@@ -60,8 +60,55 @@ public class ServerGame
             Add(new StateChanged(from, to, roster));
         }
         var id = ReplicatedGameData.mGameId;
+        // Each match its own record: a game that plays again starts afresh.
+        if (to == GameState.IN_GAME && from != GameState.IN_GAME)
+        {
+            MidMatch = new MidMatch(GameManager.IsThreeOnThree(ReplicatedGameData.mGameAttribs));
+            MidMatchFlow = new MidMatchFlow();
+            if (TakesMidMatchJoins()) MidMatch.Begin(ServerPlayers.Keys.ToList());
+        }
+        else if (from == GameState.IN_GAME && to != GameState.IN_GAME) EndMatch();
         if (to == GameState.IN_GAME && ObserverRelay(out _)) Zamboni3.Observers.InPlay[id] = this;
         else Zamboni3.Observers.InPlay.TryRemove(id, out _);
+    }
+
+    // Joining the match in progress (MidMatch.cs): an EASHL game on a relay with an input stream.
+    public MidMatch MidMatch { get; private set; } = new();
+    // Its joins' way to the copies and the relay (MidMatchFlow.cs).
+    public MidMatchFlow MidMatchFlow { get; private set; } = new();
+
+    // Only position-locked games (OTP Club Rules on, 5 on 5 or 3 on 3): the hand-over gives the
+    // joiner a lineup entry and its position's skater (online/client/spectating/midjoin.cpp Give). 3 on 3 has
+    // its own seats (MidMatch.ThreeOnThree). Club Rules off has no locked positions.
+    public bool TakesMidMatchJoins() =>
+        Program.ZamboniConfig is { ObserverKey.Length: > 0 } && (Program.ZamboniConfig.MidMatchJoins || TestSeat != null) &&
+        (IsPositionLocked(ReplicatedGameData.mGameAttribs) || TestSeat != null) && ObserverRelay(out _);
+
+    public static bool IsPositionLocked(IDictionary<string, string>? attribs) =>
+        attribs != null && attribs.TryGetValue("ClubRules", out var rules) && rules == "1";
+
+    // RINKSIDE_TEST_SEAT=<gamertag>:<position> (rigs, e.g. "Player3:H:RW"): mid-match joins on in any
+    // relay mode, and that player's Watch asks for the position (GameManager.JoinGame).
+    public static readonly (string Name, string Seat)? TestSeat =
+        Environment.GetEnvironmentVariable("RINKSIDE_TEST_SEAT")?.Split(':', 2) is [{ Length: > 0 } name, { Length: > 0 } seat]
+            ? (name, seat) : null;
+
+    // The match is over (it left IN_GAME, or the game is gone): waiting joins are cancelled and
+    // each player's part is stored, once (MidMatchResults).
+    private void EndMatch()
+    {
+        var waiting = MidMatch.End();
+        if (waiting.Count > 0)
+            Logger.Info($"game {ReplicatedGameData.mGameId}: the match ended with {waiting.Count} joins waiting; cancelled");
+        if (MidMatch.TrySettle(out var outcomes)) MidMatchResults.Save(ReplicatedGameData.mGameId, outcomes);
+    }
+
+    // A club game: only a member of the club that plays for the team may take a seat on it.
+    public bool MayPlayFor(long player, byte team)
+    {
+        if (ReplicatedGameData.mGameAttribs?.GetValueOrDefault("OSDK_gameMode") != "5") return true;
+        var club = Clubs.MemberOf(player)?.ClubId;
+        return club != null && MidMatch.PlayersOf(team).Any(p => Clubs.MemberOf(p)?.ClubId == club);
     }
 
     private void Note(GameEvent e)
@@ -599,6 +646,10 @@ public class ServerGame
             MatchStartedAt = null;
         }
 
+        var left = MidMatch.Leave(leaver.UserIdentification.mAccountId);
+        if (left != LeaveKind.None)
+            Logger.Info($"game {ReplicatedGameData.mGameId}: {leaver.UserIdentification.mName} " +
+                        (left == LeaveKind.CancelledQueue ? "left before entering; the join is cancelled" : "left the match in progress"));
         Note(new PlayerLeft(leaver.UserIdentification.mBlazeId, reason));
         Watchers().ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
         {
@@ -698,6 +749,7 @@ public class ServerGame
 
     private void RemoveGame()
     {
+        EndMatch();
         TelemetryForwarder.Ended(this);
         _ = GameServerCommunicator.Link.DestroyInstance(this);
 

@@ -202,6 +202,8 @@ pub struct App {
     banner_equip: Job<HttpResult>,
     friends: Job<HttpResult>,
     friend_action: Job<HttpResult>,
+    /// Join on the Lobbies page (POST /api/join): the game takes it, started first if need be.
+    join_action: Job<HttpResult>,
     friends_body: Value,
     friends_for: String,
     friends_at: Option<Instant>,
@@ -360,6 +362,7 @@ impl App {
             banner_equip: Job::default(),
             friends: Job::default(),
             friend_action: Job::default(),
+            join_action: Job::default(),
             friends_body: Value::Null,
             friends_for: String::new(),
             friends_at: None,
@@ -1946,6 +1949,20 @@ impl App {
         guess_friend_change(&mut self.friends_body, method, &name);
     }
 
+    /// Join on the Lobbies page (documentation/online/mid-match-join.md): the match server checks
+    /// the game's password or friendship and hands the join to this account's game, which this
+    /// starts online when it isn't running (the game takes the join once signed in).
+    fn join_game(&mut self, game: String, seat: String, password: String) {
+        if self.join_action.busy() || game.is_empty() {
+            return;
+        }
+        let mut body = json!({"gameId": game, "seat": seat});
+        if !password.is_empty() {
+            body["password"] = json!(password);
+        }
+        self.join_action.run(self.api("POST", "/api/join".into(), Some(body)));
+    }
+
     // ----------------------------------------------------------- settings --
 
     /// The game's settings, re-read every couple of seconds: the in-game F1
@@ -2322,6 +2339,7 @@ impl App {
             "accept_friend" => self.friend_action("POST", text("name")),
             "remove_friend" => self.friend_action("DELETE", text("name")),
             "add_friend" => self.friend_action("POST", text("name").trim().to_string()),
+            "join_game" => self.join_game(text("game"), text("seat"), text("password")),
             "refresh_friends" => self.friends_at = None,
 
             "set_graphic" => self.set_graphic(&text("key"), int("index")),
@@ -2693,11 +2711,23 @@ impl App {
 
         // What's going on online, while the Play page is up.
         // The Lobbies page shows the live scores: polled more often there.
-        let every = Duration::from_secs(if page == "Lobbies" { 8 } else { 15 });
+        let every = Duration::from_secs(if page == "Lobbies" { 3 } else { 15 });
         self.poll_lobbies(page == "Play" || page == "Lobbies", every);
 
         // Friends.
         self.poll_friends(self.view.friends_open && page != "Account");
+        if let Some(r) = self.join_action.take() {
+            if !r.ok() {
+                if !self.signed_out(&r) {
+                    self.toast(r.error);
+                }
+            } else if self.game_running() {
+                self.toast("Your game is joining it");
+            } else {
+                self.toast("Starting the game: it joins once it's online");
+                self.start_game(true);
+            }
+        }
         if let Some(r) = self.friend_action.take() {
             if !r.ok() {
                 if !self.signed_out(&r) {

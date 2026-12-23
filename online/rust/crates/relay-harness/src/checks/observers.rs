@@ -172,13 +172,17 @@ pub fn limits(t: &mut T, exe: &Exe) -> R {
     // Hellos are rate limited per address: 20 a minute.
     let answers: Vec<String> = (0..21).map(|_| hello(addr(8), port, "HELLO").0).collect();
     t.check(answers[..20].iter().all(|a| a == "NO bad-token") && answers[20].is_empty(), format!("the 21st hello in a minute from one address is closed unanswered ({:?})", answers[20]))?;
-    // Revoke (C11): the stream ends and the token is refused after.
-    let (_, s6) = open(addr(9), port, GAME, "@Observer7");
+    // Revoke (C11): the stream ends and the token is refused after. The player's next one is good: they
+    // joined the match again.
+    let again = |life: i64| hello(addr(9), port, &format!("RSOBS 1 {}", token(KEY, GAME, life, "@Observer7")));
+    let life = observe::unix() + 600;
+    let (_, s6) = again(life);
     let f6 = Frames::read(s6.unwrap());
     l.relay.cmd(r#"{"cmd":"revoke","name":"@Observer7"}"#);
     t.check(l.relay.expect(Duration::from_secs(3), |e| e == r#"{"ev":"revoked","name":"@Observer7"}"#).is_some(), "revoke answers revoked")?;
     t.check(until(3000, || f6.ended()), "a revoked observer's stream ends")?;
-    t.check(open(addr(9), port, GAME, "@Observer7").0 == "NO expired", "and its token is refused after: NO expired")?;
+    t.check(again(life).0 == "NO expired", "and its token is refused after: NO expired")?;
+    t.check(again(life + 1).0 == "OK", "a new token for the same player is taken")?;
     Ok(())
 }
 

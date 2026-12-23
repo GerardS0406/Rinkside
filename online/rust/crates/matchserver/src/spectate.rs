@@ -353,6 +353,35 @@ impl Observers {
         self.watchable(game_id).map(|w| w.watchers).unwrap_or_default()
     }
 
+    /// Blaze's leave for `player` to take a position in a private or friends' game
+    /// (POST <api>/join-grant): its status and body. The game's slot first, then every slot (a game
+    /// in its lobby is on no spectatable list); 0 when no Blaze answered.
+    pub fn grant(&self, game_id: &str, player: &str, password: &str, friend: bool) -> (u16, Value) {
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).build();
+        let body = json!({"player": player, "game": game_id, "password": password, "friend": friend}).to_string();
+        let first = self.slot_of(game_id).map(|(s, _)| s.name.clone());
+        let mut slots: Vec<&Arc<Slot>> = self.slots.iter().filter(|s| s.enabled()).collect();
+        slots.sort_by_key(|s| Some(&s.name) != first.as_ref());
+        let mut answer = (0, Value::Null);
+        for s in slots {
+            let url = format!("{}/join-grant", s.base);
+            let r = agent.post(&url).set("X-Observer-Key", &s.key).set("Content-Type", "application/json").send_string(&body);
+            answer = match r {
+                Ok(r) => (r.status(), r.into_json().unwrap_or(Value::Null)),
+                Err(ureq::Error::Status(code, r)) => (code, r.into_json().unwrap_or(Value::Null)),
+                Err(e) => {
+                    crate::warn!("join: POST {url}: {e}");
+                    (0, Value::Null)
+                }
+            };
+            // 404: not this slot's game or player; the next slot may have it.
+            if answer.0 != 404 && answer.0 != 0 {
+                break;
+            }
+        }
+        answer
+    }
+
     /// The game's spectator delay, which the rink keeps too (0 when unknown).
     pub fn delay(&self, game_id: &str) -> i64 {
         self.watchable(game_id).map(|w| w.delay).unwrap_or(0)
@@ -646,6 +675,8 @@ struct Request {
     id: String,
     game_id: String,
     mode: String,
+    /// A position to ask for once the game watches the match ("H:LW"; "" none): a mid-match join.
+    seat: String,
     created: f64,
     taken: bool,
 }
@@ -667,12 +698,16 @@ impl State {
     }
 
     fn take(&mut self, uid: i64, now: f64) -> Option<Value> {
+        let acked = self.results.get(&uid).is_some_and(|(rid, _)| self.pending.get(&uid).is_some_and(|p| &p.id == rid));
         let p = self.pending.get_mut(&uid)?;
-        if p.taken || now - p.created > SPECTATE_TTL {
+        // A game polls again only after it acked what it took: a taken request with no ack went to
+        // a game that is gone (a held poll of a game just closed or crashed took it, run r36
+        // 2026-12-20), so the account's next game gets it.
+        if (p.taken && acked) || now - p.created > SPECTATE_TTL {
             return None;
         }
         p.taken = true;
-        Some(json!({"id": p.id, "gameId": p.game_id, "mode": p.mode}))
+        Some(json!({"id": p.id, "gameId": p.game_id, "mode": p.mode, "seat": p.seat}))
     }
 }
 
@@ -701,13 +736,13 @@ impl Drop for Held {
 
 impl RemoteSpectate {
     /// Stores the request (replacing an earlier one) and wakes that account's held poll.
-    pub fn request(&self, uid: i64, game_id: &str, mode: &str) -> Value {
+    pub fn request(&self, uid: i64, game_id: &str, mode: &str, seat: &str) -> Value {
         let now = now();
         let rid = format!("{:x}-{uid}", (now * 1000.0) as i64);
         let mut st = self.0.lock().unwrap();
         st.pending.insert(
             uid,
-            Request { id: rid.clone(), game_id: game_id.into(), mode: mode.into(), created: now, taken: false },
+            Request { id: rid.clone(), game_id: game_id.into(), mode: mode.into(), seat: seat.into(), created: now, taken: false },
         );
         st.results.remove(&uid);
         if let Some(n) = st.wake.get(&uid) {

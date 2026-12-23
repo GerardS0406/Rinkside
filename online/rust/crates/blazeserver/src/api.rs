@@ -46,7 +46,7 @@ fn mint(srv: &Server, player: &str) -> (u16, String) {
     let Some(p) = srv.player_by_name(player) else { return (404, String::new()) };
     // One at a time under the games lock, so concurrent mints cannot pass the cap together.
     let mut gm = srv.gm.lock().unwrap();
-    let Some(g) = gm.game_of(&p).and_then(|id| gm.games.get_mut(&id)) else { return (404, String::new()) };
+    let Some(g) = gm.playing_in(&p).and_then(|id| gm.games.get_mut(&id)) else { return (404, String::new()) };
     let Some((host, port)) = state::observers::relay(g).cloned() else { return (404, String::new()) };
     let id = g.id();
     if let Some(status) = state::observers::refusal(&srv.cfg, g) {
@@ -201,6 +201,24 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
                 (200, Json::Object(list).to_string())
             }
         }
+        ("POST", p) if observers && p == format!("/{id}/join-grant") => {
+            // Mid-match join from the launcher or the in-game list (the match server, which knows
+            // friends): {"player", "game", "password", "friend"}. 200 {"access"} when the player may
+            // take a position in that game; 403 {"error"} (a wrong password, not a friend).
+            if !key_ok() {
+                (403, String::new())
+            } else {
+                let j: Json = serde_json::from_slice(body).unwrap_or_default();
+                let game = j["game"].as_u64().or_else(|| j["game"].as_str().and_then(|s| s.parse().ok()));
+                match (j["player"].as_str(), game) {
+                    (Some(player), Some(game)) => match state::join_access::grant(&srv, player, game, j["password"].as_str().unwrap_or(""), j["friend"] == true) {
+                        Ok(a) => (200, json!({"access": a.name()}).to_string()),
+                        Err((status, why)) => (status, json!({"error": why}).to_string()),
+                    },
+                    _ => (400, String::new()),
+                }
+            }
+        }
         ("GET", p) if observers && p == format!("/{id}/spectatable") => {
             if !key_ok() {
                 (403, String::new())
@@ -264,7 +282,7 @@ fn sign_out(srv: &Arc<Server>, name: &str) -> (u16, String) {
     let Some(p) = srv.player_by_name(name).filter(|p| p.observer().is_none()) else { return (404, String::new()) };
     {
         let gm = srv.gm.lock().unwrap();
-        if gm.game_of(&p).is_some() || gm.queued(&p).is_some() {
+        if gm.playing_in(&p).is_some() || gm.queued(&p).is_some() {
             return (409, json!({"busy": true}).to_string());
         }
     }

@@ -7,14 +7,19 @@
 #include <cctype>
 #include <chrono>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/social/chat.h"
 #include "online/client/match/forfeit.h"
+#include "online/client/match/live_score.h"
+#include "online/client/profile/account.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/spectating/spectate_ui_assets.h"
 
@@ -39,16 +44,39 @@ int64_t NowMs() {
 
 nhl::branding::SpectateState Current() {
   nhl::branding::SpectateState s;
-  s.on = nhl::observer::Active();
+  // A spectator who took a position (midjoin) is a player: no spectating tag or menus.
+  s.on = nhl::observer::Active() && !nhl::midjoin::Playing();
   s.catching = s.on && nhl::observer::CatchingUp();
   s.camera = s.on ? nhl::observer::CameraPreset() : 0;
   // Players see their watchers; a spectator's own menu shows none.
   s.watchers = s.on ? 0 : std::max(0, nhl::observer::WatchersOnThisGame());
   s.pending = nhl::observer::RemoteSpectatePending();
-  s.go = nhl::observer::GoToMatch();
+  s.go = nhl::observer::GoToMatch() && nhl::midjoin::SetupChecked();
+  // Joining the match from the spectator's pause menu (online/client/spectating/seat_request.cpp).
+  if (s.on) {
+    const nhl::midjoin::SeatView seats = nhl::midjoin::Seats();
+    s.open = seats.open;
+    s.seat = seats.asked;
+    s.seat_state = seats.state;
+    using V = nhl::midjoin::SeatView;
+    s.join_menu = std::find(s.open.begin(), s.open.end(), true) != s.open.end() &&
+                  seats.state != V::kHeld && seats.state != V::kJoining;
+    s.join_cancel = seats.state == V::kAsked || seats.state == V::kHeld;
+    if (seats.pick >= 0) {
+      s.legend = 2, s.legend_arg = seats.pick;
+      s.legend_team = seats.pick / 6;
+      s.legend_humans = nhl::midjoin::TeamHumans()[seats.pick / 6];
+    }
+    else if (seats.state != V::kNone) s.legend = 2 + seats.state, s.legend_arg = seats.asked;
+    else if (s.join_menu) s.legend = 1;
+    // Joined from the game browser into a match with every position taken: watching, and the
+    // chooser opens by itself once one frees up (OfferChooser).
+    else if (seats.full && !nhl::observer::FromWebsiteWatch()) s.legend = 7;
+  }
   // A Watch join that stopped pending without spectating failed (60 s, or a game joined
-  // without RSOBS): shown once.
-  if (g_was_pending && !s.pending && !s.on) g_failed = true;
+  // without RSOBS): shown once. Not when the game itself said so: a box over its own has no text, and
+  // "Joining game session..." stood over it for a minute (run me1 2026-12-21).
+  if (g_was_pending && !s.pending && !s.on && !nhl::observer::TakeRefused()) g_failed = true;
   g_was_pending = s.pending;
   s.failed = g_failed;
   g_failed = false;
@@ -97,6 +125,11 @@ void Run(const std::string &command) {
     nhl::observer::NextFollowPlayer(-1);
   else if (command == "leave")
     nhl::observer::RequestLeave();
+  else if (command == "seatx")  // withdraw the request
+    nhl::midjoin::AskSeat(-1);
+  else if (command.size() > 4 && command.size() <= 6 && command.rfind("seat", 0) == 0 &&
+           std::all_of(command.begin() + 4, command.end(), [](char c) { return std::isdigit(uint8_t(c)); }))
+    nhl::midjoin::AskSeat(std::stoi(command.substr(4)));  // seat0..seat11
 }
 
 // Apt lists every loaded movie by name (sub_824963E8 finds one), and loadMovie (sub_82497A98)
@@ -163,6 +196,96 @@ std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path) {
   }
   if (const std::string command = Command(lower); !command.empty()) Run(command);
   return nullptr;  // the inert movie on disk
+}
+
+bool JoinCardNow(JoinCard* out) {
+  static bool covered = false;  // render thread only
+  const bool cover = nhl::observer::Active() && !nhl::midjoin::Playing() && nhl::observer::CatchingUp();
+  if (cover != covered) {
+    covered = cover;
+    REXLOG_INFO("[join-card] catch-up cover {}", cover ? "on" : "off");  // rigs: otp_match.ps1
+  }
+  if (!nhl::observer::Active() || nhl::midjoin::Playing()) return false;
+  const bool joining = nhl::midjoin::WantsSeat() || !nhl::observer::FromWebsiteWatch();
+  out->cover = cover;
+  out->lines.clear();
+  const nhl::midjoin::SeatView seats = nhl::midjoin::Seats();
+  using V = nhl::midjoin::SeatView;
+  static constexpr const char* kPosition[6] = {"Goalie", "Left Defense", "Right Defense",
+                                               "Left Wing", "Center",       "Right Wing"};
+  auto seat = [](int i) {
+    return i < 0 || i >= 12 ? std::string("that position") : std::string(i / 6 ? "Away " : "Home ") + kPosition[i % 6];
+  };
+  out->chooser = {};
+  if (seats.pick >= 0 && seats.pick < 12) {
+    out->title = "Join the match";
+    auto& c = out->chooser;
+    c.on = true;
+    c.open = seats.open;
+    c.pick = seats.pick;
+    c.humans = nhl::midjoin::TeamHumans();
+    c.names = nhl::midjoin::SeatNames();
+    c.self = nhl::account::Username();
+    // The score: the players' boards from the match server while this copy still replays the match behind
+    // them, then this copy's own board. That one is off the screen in an intermission (run t1: no logos,
+    // no score), where the server's serves, else the last one shown.
+    static std::chrono::steady_clock::time_point asked;
+    if (const auto now = std::chrono::steady_clock::now(); now - asked > std::chrono::seconds(5)) {
+      asked = now;
+      nhl::account::RefreshLiveGames();
+    }
+    static uint64_t board_game = 0;
+    static nhl::live_score::Board last;
+    const uint64_t game = nhl::chat::GameId();
+    if (std::exchange(board_game, game) != game) last = {};
+    std::optional<nhl::live_score::Board> board;
+    if (!cover) board = nhl::live_score::Shown();
+    if (!board)
+      for (const auto& g : nhl::account::GetLiveGames().games)
+        if (g.id == std::to_string(game) && !g.score.away.empty())
+          board = {g.score.away, g.score.home, g.score.away_score, g.score.home_score, g.score.period, g.score.clock};
+    if (!board) board = nhl::live_score::Shown();
+    if (board) last = *board;
+    c.away = last.away, c.home = last.home, c.period = last.period, c.clock = last.clock;
+    c.away_score = last.away_score, c.home_score = last.home_score;
+  } else {
+    switch (seats.state) {
+      case V::kAsked:
+        out->title = "Asking for " + seat(seats.asked) + "...";
+        out->lines = {"BACK  Cancel"};
+        break;
+      // The same words for both: which joiner Blaze has announced is nothing to a player.
+      case V::kHeld:
+      case V::kJoining:
+        out->title = "Joining as " + seat(seats.asked);
+        out->lines = {"You play from the next faceoff"};
+        break;
+      case V::kRefused:
+        out->title = "That position is no longer open";
+        out->lines = {"BACK  Choose another"};
+        break;
+      case V::kNone:
+        if (seats.full && joining) {
+          out->title = "Match full";
+          out->lines = {"Watching until a position opens"};
+        } else if (!out->cover) {
+          return false;
+        }
+        break;
+    }
+  }
+  if (out->cover) {
+    // The choice (if any) stays on the card; the heading says what the wait is.
+    const int left = nhl::observer::CatchUpSecondsLeft();
+    static int logged = -1;
+    if (left != logged) REXLOG_INFO("[join-card] {} s to go", logged = left);  // rigs: otp_match.ps1
+    if (!out->title.empty()) out->lines.insert(out->lines.begin(), out->title);
+    out->title = joining ? "Joining the match" : "Catching up to live play";
+    out->lines.push_back(left > 1   ? fmt::format("Catching up: about {} s to go", left)
+                         : left == 1 ? "Almost there..."
+                                     : "Loading the match...");
+  }
+  return true;
 }
 
 bool HudShowsNotices() { return NowMs() - g_hud_at.load(std::memory_order_relaxed) < 3000; }

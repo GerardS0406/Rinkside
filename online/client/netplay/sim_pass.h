@@ -1,6 +1,7 @@
 // The calling guest thread is inside a sim pass (sub_828ADFD8, online/client/netplay/sim_sync_jobs.cpp).
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <cstdlib>
@@ -32,10 +33,20 @@ void OnATick();
 struct PPCContext;
 // After AI0's update: NHL_3V3_TRACE's on-ice snapshots (shared/gameplay/overtime.cpp).
 void OvertimeAfterATick(PPCContext& ctx, uint8_t* base);
+// shared/gameplay/overtime.cpp: a team short a skater takes a human who joined mid-match into its lines.
+void LinesForNewHuman(PPCContext& ctx, uint8_t* base, int team);
 
 // Online matches: the main RNG re-seeded at every A tick from shared values (online/client/netplay/sim_rng.cpp).
 namespace nhl::det {
 void SimRngStartMatch();   // the netcode's StartMatch, every copy
 void ScriptClockMatchStart();  // StartMatch's input queue install: script time from index 0 (det_clock.cpp)
 void SimRngBeforeATick();  // start of an A tick (AI0's Module::Update)
+// The main RNG as the copies agree on it at a faceoff: the A ticks counted since StartMatch, which
+// seed every later tick, and the generator's words. A tick count of 0: not running.
+struct SimRngState {
+  uint32_t ticks = 0;
+  std::array<uint32_t, 6> words{};
+};
+SimRngState SimRngNow(const uint8_t* base);
+void SimRngTake(uint8_t* base, const SimRngState& state);
 }  // namespace nhl::det
