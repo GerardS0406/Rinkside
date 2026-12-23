@@ -247,6 +247,8 @@ pub struct View {
     pub hud_corner: i32,
     pub hud_box: bool,
     pub hud_details: bool,
+    /// The card over a player who scores in EASHL.
+    pub goal_cards: bool,
     /// Voice chat's microphone: "System default", then the microphones by name.
     pub voice_inputs: Vec<String>,
     pub voice_input_index: i32,

@@ -17,6 +17,8 @@
 #   -ForceGoals    the test makes the goals (NHL_TEST_EVENTS, shared/diagnostics/test_events.h): home at live tick 300, away at 1500,
 #                  home at 2700, with the goalies in net, instead of waiting for the CPUs to score
 #
+#   -CardOff       goal_cards=0 (F1 > Graphics > Goal cards off): the goals are detected, no card is drawn
+#
 # Output: out\e2e\scorer-banner\ summary.txt ("result: PASS" / "result: FAIL: ..."), banner_<n>_<t>.png,
 # the run's log. PASS: each goal was detected once and published a banner (the "[scorer-banner] ...
 # scored" line) at least 1 s before the game's own goal pop-up; the capture shows the card's yellow
@@ -33,7 +35,8 @@ param(
     [ValidateSet("", "Away", "Home")][string]$PadSide = "",  # the pad on a team (it stays idle)
     [switch]$EmptyNets,      # NHL_TEST_EMPTY_NETS=1: both goalies pulled at every puck drop, goals come fast
     [switch]$RequireOffScorerShot,  # fail unless a shot on another player (the goalie) hid the card
-    [switch]$ForceGoals      # NHL_TEST_EVENTS goals at fixed ticks
+    [switch]$ForceGoals,     # NHL_TEST_EVENTS goals at fixed ticks
+    [switch]$CardOff         # Goal cards off: no card may show
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -102,6 +105,12 @@ function TabPixelsIn([string]$path, [int]$x0, [int]$y0, [int]$x1, [int]$y1) {
     } finally { $bmp.Dispose() }
 }
 
+# The game reads its settings beside the exe; the caller's come back at the end of the run.
+$ini = Join-Path (Split-Path (Resolve-Path $Exe)) "nhl_enhancements.ini"
+$iniBefore = if (Test-Path $ini) { [IO.File]::ReadAllText($ini) } else { "" }
+$iniRun = @($iniBefore -split "`r?`n" | Where-Object { $_ -and $_ -notmatch "^goal_cards=" }) + "goal_cards=$(if ($CardOff) { 0 } else { 1 })"
+[IO.File]::WriteAllText($ini, ($iniRun -join "`n") + "`n")
+
 $tag = "scorer-banner"
 $benchDir = Join-Path $repo "out\bench\$tag"
 $log = Join-Path $benchDir "bench.log"
@@ -153,6 +162,7 @@ while ((Get-Date) -lt $popupWait -and -not $bench.HasExited -and (Test-Path $log
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 if (-not $bench.HasExited) { Stop-Process -Id $bench.Id -Force -ErrorAction SilentlyContinue }
 if (Test-Path $log) { Copy-Item $log (Join-Path $out "game.log") }
+[IO.File]::WriteAllText($ini, $iniBefore)
 
 $goalLines = @(Select-String -Path (Join-Path $out "game.log") -Pattern "\[scorer-banner\] goal:" -ErrorAction SilentlyContinue)
 $published = @(Select-String -Path (Join-Path $out "game.log") -Pattern "\[scorer-banner\] .* scored \(goal" -ErrorAction SilentlyContinue)
@@ -245,6 +255,13 @@ Say "places logged $($cards.Count), over the scorer $tracked, in camera cuts $cu
 if ($goalLines.Count -lt $Goals) { $fail = "only $($goalLines.Count) of $Goals goals detected in $Seconds s" }
 elseif ($published.Count -lt $goalLines.Count) { $fail = "a detected goal published no banner" }
 elseif ($timing) { $fail = $timing }
+elseif ($CardOff) {
+    $off = @(Select-String -Path $gameLog -Pattern "\[scorer-banner\] no card: goal cards are off").Count
+    if ($cards.Count -gt 0) { $fail = "goal cards are off but $($cards.Count) cards were drawn" }
+    elseif ($off -lt $published.Count) { $fail = "only $off of $($published.Count) goals went by without a card" }
+    elseif ($control -lt 0) { $fail = "no picture of play before a goal to compare with" }
+    elseif ($best -gt $control * 2 + 50) { $fail = "goal cards are off but the captures show one (pixels $best vs $control)" }
+}
 elseif ($control -ge 0 -and $best -le $control * 2 + 50) { $fail = "the captures show no banner (pixels $best vs $control)" }
 elseif ($cards.Count -lt $published.Count) { $fail = "only $($cards.Count) of $($published.Count) cards logged their place" }
 elseif ($tracked -eq 0) { $fail = "no card found its scorer on screen (head projection / indicator table)" }

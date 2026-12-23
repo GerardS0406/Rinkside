@@ -1184,6 +1184,7 @@
     hudPing: gfxSwitch("#hudPingSwitch", "hud_ping"),
     hudBox: gfxSwitch("#hudBoxSwitch", "hud_box"),
     hudDetails: gfxSwitch("#hudDetailsSwitch", "hud_details"),
+    goalCards: gfxSwitch("#goalCardsSwitch", "goal_cards"),
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
   const voiceSwitch = Switch($("#voiceSwitch"), (on) => call("set_voice_enabled", { on }));
@@ -1349,8 +1350,10 @@
       sel.hudCorner.set(["Top left", "Top right", "Bottom left", "Bottom right"], S.hud_corner);
       gfxSw.hudBox.set(S.hud_box);
       gfxSw.hudDetails.set(S.hud_details);
+      gfxSw.goalCards.set(S.goal_cards);
     }
     show($("#hudSec"), S.installed && !S.apple_silicon);
+    show($("#goalSec"), S.installed && !S.apple_silicon);
     show($("#voiceSec"), S.installed && !S.apple_silicon);
     if (S.installed) {
       voiceSwitch.set(S.voice_enabled);

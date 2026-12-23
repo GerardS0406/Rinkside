@@ -15,6 +15,7 @@
 #include "online/client/ui/nhl_level_card.h"
 #include "online/client/ui/nhl_scorer_backgrounds.h"
 #include "online/client/profile/account.h"
+#include "shared/renderer/core/nhl_settings.h"
 
 namespace nhl::ui {
 namespace {
@@ -153,6 +154,19 @@ void NhlScorerBanner::DrawSecretReveal(ImGuiIO& io) {
   centred(sub.c_str(), 18 * s, c1.y + 62 * s, 0xFFFFFF);
 }
 
+namespace {
+bool& GoalCards() {
+  static bool on = nhl::LoadGoalCards();
+  return on;
+}
+}  // namespace
+
+bool GoalCardsShown() { return GoalCards(); }
+void ShowGoalCards(bool shown) {
+  GoalCards() = shown;
+  nhl::SaveGoalCards(shown);
+}
+
 NhlScorerBanner::NhlScorerBanner(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer), drawer_(drawer) {
   nhl::scorer_banner::Enabled();  // starts the NHL_SCORER_BANNER_TEST preview
   scorer_backgrounds::SetDrawer(drawer);  // pictures' textures
@@ -165,6 +179,15 @@ void NhlScorerBanner::OnDraw(ImGuiIO& io) {
   if (level_badge::SheetEnabled())
     level_badge::DrawSheet(ImGui::GetForegroundDrawList(), ChatFont() ? ChatFont() : ImGui::GetFont(), io.DisplaySize,
                            ImGui::GetTime());
+  if (!GoalCards()) {
+    // Counted as seen, so turning the cards on again doesn't bring an old goal's up.
+    if (const auto latest = nhl::scorer_banner::Latest(); latest && latest->serial != seen_serial_) {
+      seen_serial_ = latest->serial;
+      REXLOG_INFO("[scorer-banner] no card: goal cards are off");
+    }
+    shown_.reset();
+    return;
+  }
   if (auto latest = nhl::scorer_banner::Latest(); latest && latest->serial != seen_serial_) {
     seen_serial_ = latest->serial;
     shown_ = std::move(latest);
