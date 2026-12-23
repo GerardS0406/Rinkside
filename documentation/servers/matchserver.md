@@ -400,7 +400,7 @@ See also [../online/spectating.md](../online/spectating.md). Contents:
 - `Observers`: polls Blaze `GET <blaze api>/spectatable` (header `X-Observer-Key`) every `WATCHERS_POLL` 5 s, only while Presence lists a game (`active`); entries expire after `WATCHERS_TTL` 20 s. `watchable`, `can_watch`, `watchers`, `delay`.
 - `OtpLines`: `GET <blaze api>/players/<name>/otp` (header `X-Observer-Key`, 3 s), each slot in turn until one answers (they share the database); answers and 404s kept `OTP_TTL` 60 s, at most `OTP_MAX_CACHED` 4096 names. Serves `/api/players/<name>/otp`.
 - `SlotObservers`: one `Observers` per Blaze slot; a draining slot's games are not offered (`can_watch`). `blaze_apis` parses `--blaze-api` (`a=<url>,b=<url>`).
-- `RemoteSpectate`: website Watch to the account's running game. `request` stores one pending request per account (TTL `SPECTATE_TTL` 60 s), `pending` is the game's long-poll (cap `SPECTATE_MAX_HELD` 400 held), `ack`, `status`. A recent poll marks the game "open" (`CLIENT_TTL` 15 s). Results: `SPECTATE_RESULTS`.
+- `RemoteSpectate`: website Watch to the account's running game. `request` stores one pending request per account (TTL `SPECTATE_TTL` 180 s), `pending` is the game's long-poll (cap `SPECTATE_MAX_HELD` 400 held), `ack`, `status`. A recent poll marks the game "open" (`CLIENT_TTL` 15 s). Results: `SPECTATE_RESULTS`.
 - `clean_batch` / `RinkFeed`: validates and stores observer copies' rink batches (`RINK_KEEP` 90 batches per game, `RINK_MAX_GAMES` 64, idle 90 s), streams them as SSE with the game's delay, heartbeat 15 s, stream limit 4 h, 200 streams, 8 per viewer address (`RINK_STREAMS_EACH`).
 Client-side counterparts: `online/client/spectating/spectate_remote.cpp`, `online/client/spectating/rink_feed.cpp`.
 

@@ -50,6 +50,12 @@ It must do what the pause menu's Exit does, in the same order, from play where n
 
 If the script never answers, `LeaveRequested` leaves without it after 8 s.
 
+## From the launcher with the game closed
+
+Spectate and Join start the game. The server keeps the request 180 s (`SPECTATE_TTL`); the game takes it as it starts and holds
+it until its menus first come up (`MenusUp`, `spectate_remote.cpp`). Asked for on the title screen, the join gave up after 60 s.
+Rig: `watch 3; unwatch 3; kill 3; ask 3; boot 3; seen 3`.
+
 ## Who can play
 
 Only Team Play (`takes_joins`): RSOPEN, RSNOPEN and the seat claims all go through it. Versus and Ultimate Team have two players

@@ -433,7 +433,7 @@ fn request_expires(c: &Ctx) -> R {
     let token = e.s.register("user_1")?;
     eq!(e.s.post_t("/api/spectate", json!({"gameId": "42"}), &token)?.0, 200);
     eq!(e.s.get_t("/api/spectate/status", &token)?.1["state"], json!("waiting"));
-    std::thread::sleep(Duration::from_secs(62)); // SPECTATE_TTL 60 s
+    std::thread::sleep(Duration::from_secs(182)); // SPECTATE_TTL 180 s
     eq!(e.s.get_t("/api/spectate/status", &token)?.1["state"], json!("expired"));
     eq!(e.s.get_t("/api/spectate/pending", &token)?.0, 204);
     Ok(())

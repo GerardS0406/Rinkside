@@ -138,6 +138,7 @@ int64_t NowMs() {
 std::atomic<int64_t> g_go_ms{0};     // the match told this copy to come in (SetupChecked)
 std::atomic<int64_t> g_checks_ms{0};  // its side select screen's checks: 0 not begun, -1 under way, else their end
 std::atomic<int64_t> g_menu_change_ms{0};  // MenusReady: the last change's end, -1 while one is under way
+std::atomic<bool> g_menus_up{false};       // the menus came up once since the game started
 std::atomic<bool> g_playing{false};  // the joiner's copy: in (read by the render and input threads too)
 std::atomic<int> g_own_team{-1};     // the joiner's copy, once in: its team (the arrows, render thread)
 int32_t g_frozen = -1;    // the joiner's copy: its own slot until its own input comes (the merge does without it)
@@ -767,6 +768,7 @@ bool CloseLeftoverScreen() {
   return g_screen_up.load(std::memory_order_relaxed) && t >= 400 && t < 15000 && t % 400 < 120;
 }
 void OnAptTrace(std::string_view text) {
+  if (!g_menus_up.load(std::memory_order_relaxed) && text.find("[ion.state.MenuState] ::Activate") != std::string_view::npos) g_menus_up = true;
   if (text.find("[ion.manager.StateManager]") != std::string_view::npos) {
     if (text.find("Adding state to queue") != std::string_view::npos) g_menu_change_ms = -1;
     else if (text.find("OnStateTransitionCompleted") != std::string_view::npos) g_menu_change_ms = NowMs();
@@ -793,6 +795,7 @@ bool MenusReady() {
   const int64_t at = g_menu_change_ms.load();
   return at >= 0 && NowMs() - at > 2000;
 }
+bool MenusUp() { return g_menus_up.load(std::memory_order_relaxed); }
 uint32_t Comm() { return g_comm; }
 
 void BeforeReceive(uint8_t* base, uint32_t comm) {

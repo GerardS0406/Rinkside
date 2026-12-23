@@ -215,7 +215,7 @@ player's game time and its own check cannot see it. A copy whose records nobody 
 `sync mismatch: 60 records in a row`, which the rig fails.
 
 **Join with the game closed.** The launcher sends the join and then starts the game; the request
-waits 60 s (`SPECTATE_TTL`). A game polls again only after it acked what it took, so a taken
+waits 180 s (`SPECTATE_TTL`). A game polls again only after it acked what it took, so a taken
 request with no ack is handed to the account's next poll (`spectate.rs` `take`): a closed game's
 held poll had taken it (run r36). A joiner whose copy leaves within 15 s of the match's end counts
 as having played to the end (`midmatch.rs` `FINISH_GRACE`).

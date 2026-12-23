@@ -65,6 +65,9 @@ void Run() {
       continue;
     }
     backoff = 0;
+    // The launcher sends one as it starts the game. Asked for on the title screen, the join gave up after 60 s with
+    // the player still there (run cs1), so it waits for the menus: three minutes, as long as the server keeps it.
+    for (int tries = 0; !nhl::midjoin::MenusUp() && tries < 360; ++tries) std::this_thread::sleep_for(std::chrono::milliseconds(500));
     // Pressed as this player's last match closed, the join was lost among the menus coming up: its game
     // was joined and never loaded (run cx1).
     for (int tries = 0; !nhl::midjoin::MenusReady() && tries < 60; ++tries) std::this_thread::sleep_for(std::chrono::milliseconds(250));
