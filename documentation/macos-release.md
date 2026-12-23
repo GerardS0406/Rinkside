@@ -8,11 +8,19 @@ to the shared server and the Linux job uploads to the release.
 
 ## How the jobs fit together
 
-- **Mac checks** runs on a hosted Apple Silicon runner on branch pushes,
-  pull requests and manual runs. It builds native Rust programs, runs the
+- **Mac checks** runs on pushes to `master`, `staging` and `macos-apple-silicon`
+  and on manual dispatch. Pull requests do not schedule a hosted Mac. Keep
+  this workflow out of required PR checks. The runner uses the same
+  `macos-26` image as the release. It type-checks the Swift helper, builds
+  the native Rust programs, runs the
   launcher, core and ISO builder test suites and checks signed packaging
   with a stand-in game. It also tests the attachment script against a fake
   GitHub CLI. No private build inputs or Apple account are involved.
+  If a job ends with “not acquired by Runner” and no steps, GitHub did
+  not allocate a machine. Retry with manual dispatch. Increasing the
+  build timeout or caching compilation cannot affect that queue.
+  The signed game's `nhllegacy` executable uses the audio input entitlement
+  for opt-in voice chat. Both bundles declare microphone usage.
 - [Release Mac](../.github/workflows/release-macos.yml) runs only in
   `rinkside15/Rinkside`, on a version tag whose GitHub release already exists.
   It does not depend on the Windows job, so it also serves releases cut by hand.

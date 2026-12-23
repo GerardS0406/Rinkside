@@ -31,7 +31,11 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifdef __APPLE__
+#include "shared/app/macos/guest_pages.h"
+#else
 #include <windows.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -111,12 +115,16 @@ static bool SafeLoadU32(uint8_t* base, uint32_t guest, uint32_t* out) {
   thread_local uintptr_t lo = 0, hi = 0;
   const uintptr_t host = uintptr_t(base + guest + REX_PHYS_HOST_OFFSET(guest));
   if (host < lo || host + 4 > hi) {
+#ifdef __APPLE__
+    if (!nhl::mac::ReadableRegion(host, lo, hi)) return false;
+#else
     MEMORY_BASIC_INFORMATION mbi{};
     if (!VirtualQuery(reinterpret_cast<void*>(host), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
         (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
       return false;
     lo = uintptr_t(mbi.BaseAddress);
     hi = lo + mbi.RegionSize;
+#endif
     if (host + 4 > hi) return false;
   }
   *out = REX_LOAD_U32(guest);

@@ -22,6 +22,11 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "shared/input/keyboard_gamepad.h"
+#include "shared/frontend/favorite_schedule.h"
+#include "shared/frontend/modern_teams.h"
+#include "online/client/spectating/spectate_ui.h"
+#include "online/client/spectating/observer.h"
+#include "shared/input/ps_buttons.h"
 #include "shared/app/macos/netplay.h"
 #include "online/client/netplay/netplay.h"
 #include "online/client/network/online.h"
@@ -59,8 +64,16 @@ namespace {
 // Like LooseTreeDevice on Windows, redraw only the arena files the title actually opens.
 std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesystem::path& path) {
   if (path.extension() == ".big") {
-    nhl::online::OnAssetOpen(path.string());
-    nhl::chat::OnAssetOpen(path.string());
+    auto guest_path = path.string();
+    std::replace(guest_path.begin(), guest_path.end(), '/', '\\');
+    // Overlay callbacks supply the full host path. The UI uses disc-relative names.
+    const auto fe = guest_path.rfind("\\fe\\");
+    if (fe != std::string::npos) guest_path.erase(0, fe + 1);
+    nhl::observer::OnAssetOpen(guest_path);
+    if (auto icon = nhl::ps_buttons::Serve(guest_path, path)) return icon;
+    nhl::online::OnAssetOpen(guest_path);
+    nhl::chat::OnAssetOpen(guest_path);
+    if (auto movie = nhl::spectate_ui::ServeAsset(guest_path)) return movie;
   }
   if (path.extension() != ".rx2") return {};
   const auto folder = path.parent_path().filename();
@@ -151,6 +164,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     std::filesystem::create_directories(user, error);
     if (error) return std::unexpected(rex::Error(rex::ErrorCategory::kIO, error.message()));
     nhl::language::Initialize(user);
+    nhl::schedule::Initialize(user);
     // Keep local data patches and optional mod folders out of public matchmaking.
     const char* installed = std::getenv("RINKSIDE_ROSTER_ROOT");
     const bool online_roster = installed && *installed;
@@ -165,7 +179,9 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     // Each cache: resource directory is a read-only union. Mods win individual
     // files without hiding unmodified siblings in the installed pack or disc.
     const auto generated = cache_directory.parent_path() / "generated";
+    nhl::branding::StartWelcomeFetch();
     nhl::branding::PrepareAssets(game / "_compiled", generated);
+    nhl::modern::PrepareAssets(game / "_compiled", generated);
     auto roots = nhl::mods::FileRoots();
     roots.insert(roots.begin(), generated);
     if (online_roster) {

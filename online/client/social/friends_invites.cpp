@@ -15,8 +15,8 @@
 #else
 #include <rex/system/xenumerator.h>
 #include "shared/performance/frame_pacing.h"
-#include "online/client/match/attention.h"
 #endif
+#include "online/client/match/attention.h"
 #include "online/client/match/session_state.h"
 
 using nhl::online::detail::Cfg;
@@ -678,13 +678,11 @@ void SetInGame(bool in_game) {
 // From the asset loader's thread, for every loose asset opened. Each screen and
 // background opens as it shows (loading too); a popup shows over the screen.
 void OnAssetOpen(std::string_view path) {
-#ifndef __APPLE__
   if (PathContains(path, "\\screens\\online\\gamesetup\\") && g_in_game.load() &&
       g_flash_on_setup.exchange(false))
     nhl::attention::Request("online match found");
   if (PathContains(path, "loadingscreenhub.big") && g_in_game.load())
     nhl::attention::Request("online game loading");
-#endif
   if (PathContains(path, "\\screens\\online\\gamesetup\\")) {
     g_in_inviteable_game_setup.store(true, std::memory_order_relaxed);
   } else if ((PathContains(path, "\\screens\\") && !PathContains(path, "popup")) ||
@@ -694,9 +692,7 @@ void OnAssetOpen(std::string_view path) {
   // The main menu is showing.
   if (PathContains(path, "nhlmainmenubackground.big")) {
     detail::MainMenuOpened();
-#ifndef __APPLE__
     GmcIceOpen(false);
-#endif
   }
 }
 

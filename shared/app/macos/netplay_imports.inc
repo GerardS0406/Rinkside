@@ -1,3 +1,5 @@
+#include "online/client/profile/konami.h"
+#include "online/client/profile/level_card.h"
 // Included by netplay_hooks.cpp. Resolve the original import from this app's
 // kernel module, never through the executable's own interposed symbol.
 #include "shared/app/macos/netplay.h"
@@ -8,31 +10,6 @@
 #include "shared/app/macos/kernel_import.h"
 namespace {
 std::atomic<uint32_t> g_input_manager{0};
-}
-
-// Same Module::Update boundary as the PC probe. Presentation can consume a
-// different number of random draws between two simulation updates on each GPU.
-REX_HOOK_RAW(sub_83438728) {
-  constexpr uint32_t kAiModule0 = 0x8221E198;
-  if (REX_LOAD_U32(ctx.r3.u32) != kAiModule0) return __imp__sub_83438728(ctx, base);
-  if (!nhl::netplay::Active()) {
-    nhl::det::SimRngBeforeATick();
-    return __imp__sub_83438728(ctx, base);
-  }
-  nhl::dev::BenchSeedBeforeATick(base);
-  __imp__sub_83438728(ctx, base);
-  static const bool digest = std::getenv("NHL_NETPLAY_DIGEST") != nullptr;
-  const bool live = ReadPlayState(base).live();
-  nhl::netplay::BeginSimulationTick(base, live);
-  if (digest) {
-    nhl::probe::Digest(base, nhl::dev::BenchATicks(), nhl::netplay::swaps.load(), 0, live);
-  }
-}
-
-REX_HOOK_RAW(sub_8360E5B0) {
-  if (nhl::netplay::Active() && ctx.lr == 0x8360E928)
-    nhl::netplay::ApplySimulationPad(ctx.r31.u32, base + ctx.r4.u32);
-  __imp__sub_8360E5B0(ctx, base);
 }
 
 REX_HOOK_RAW(__imp__XamInputGetState) {
@@ -49,7 +26,8 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
     if (!ctx.r3.u32 && ptr) {
       auto* state = reinterpret_cast<rex::input::X_INPUT_STATE*>(REX_RAW_ADDR(ptr));
       nhl::pad_tuning::Apply(user, state);
-      if (nhl::social::Capturing()) state->gamepad = {};
+      nhl::konami::Sample(user, 0, state);
+      if (nhl::social::Capturing() || nhl::level_card::HoldsInput()) state->gamepad = {};
     }
     return;
   }

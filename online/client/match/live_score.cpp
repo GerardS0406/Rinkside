@@ -114,8 +114,12 @@ void Run() {
 bool Wanted() {
   // NHL_RINK_FEED: an observer copy's live rink also sends the board (online/client/spectating/rink_feed.cpp).
   // Discord Rich Presence shows the score too, offline included (online/client/social/discord_presence.h).
+#ifdef __APPLE__
+  static const bool wanted = LogOn() || std::getenv("NHL_RINK_FEED") || account::Available();
+#else
   static const bool wanted = LogOn() || std::getenv("NHL_RINK_FEED") || account::Available() ||
                              discord_presence::Enabled();
+#endif
   return wanted;
 }
 
