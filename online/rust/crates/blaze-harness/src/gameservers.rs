@@ -403,6 +403,10 @@ fn scenario(report: &Report, label: &str, blaze: &Blaze, key: &str, (lo, hi): (u
         format!("{} {} {} entries", error_name(e1), error_name(e2), entries.len()));
 
     // ---- vote kick: the host starts it against d2, d1 agrees ----
+    // A vote stays inside one team, by the side each copy reports.
+    for c in [&mut dh, &mut d1, &mut d2] {
+        vote_line(c, "side\t0")?;
+    }
     vote_line(&mut dh, &format!("start\t{}", d2.name))?;
     let vote = format!("vote\t{}\t{}\t1\t2\t", d2.name, dh.name);
     let (hv, tv) = (heard_vote(&mut dh, &vote, 5 * S), heard_vote(&mut d2, &vote, 5 * S));
