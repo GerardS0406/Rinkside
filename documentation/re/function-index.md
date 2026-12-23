@@ -609,7 +609,6 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83310128` | (unknown; no comment in code) | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
 | `83311140` | ... get, sub_83381B00 set); +432 an overtime phase the callers below test (2 as it starts, 3 once under way) sub_83311140(team) a penalty: one skater fewer, never below 3 (a further one waits) sub_8330BEA0(team) a ... | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `83311BA8` | Back to 5 on 5 (a reset, a new game): regulation rules again. | hooked | overtime.cpp | sim (lockstep-sensitive) |
-| `83315808` | Stoppage duration. The calls from `sub_83326AC8` at 0x83326DF8 and `sub_83326950` at 0x83326974 control the handoff from goal reactions to STORYTELLER and the transition lead. Jailbreak extends that slot for its celebration. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `83315EB8` | STORYTELLER exit (SITCOM table 0x83AA5B20 entry 0xA, +8). | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `8331A180` | ...ox), on a skater it has on the ice and not in the box, at most one every 1200 ticks of the penalty clock (sub_8331A180;... | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `8331AB60` | The power-play goal handler clears the minor. For Jailbreak, preserve the scorer in r24 from the call at 0x83409638 and publish both indices when r28 rejoins play. | patched | offline/pwhl/pwhl_patched.gen.cpp, overtime.cpp | sim (lockstep-sensitive) |
@@ -628,8 +627,6 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83354070` | Makes a skater's normal (kind 0) animation object. | called / referenced in code | anim_object_guard.cpp | sim (lockstep-sensitive) |
 | `83354100` | Makes the animation object of the kind at the skater's +7360 (kind 8 makes none); guarded when called from sub_83355BE8 (NHL_ANIM_GUARD). | hooked | anim_object_guard.cpp | sim (lockstep-sensitive) |
 | `83355BE8` | Makes a skater's animation object (+3404) when it has none, then calls through it; reached from the faceoff placement sub_833DEAE0. A null object crashed both copies (guest 0x0). | named in comments only | anim_object_guard.cpp | sim (lockstep-sensitive) |
-| `8335CB90` | Playback service vf+72 returns the render record for global player r4. The record holds visibility at +12 and the 174 world-space bone matrices at +128. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
-| `8335CC38` | Playback service vf+104 returns the prop angles. Entries 0 and 1 control the away and home penalty box doors. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
 | `83367988` | PlaybackUpdate (render task, once per render frame in a match): while the sim catches up, the render thread draws a frame every 50 ms at most, leaving the CPU to the sim. | hooked | online/observer_feed.cpp | spectator copy only |
 | `8336B510` | ...y (12 B each), and the tPuck's blackboard block (tPuck+0xB0, which the physics puck reads as its AI puck: sub_8336B510) +0x10 position and +0x20 velocity per tick (12 B each) home skaters: objects 0-17 of ... | named in comments only | online/probe_digest.cpp | diagnostic or checkpoint capture, env-gated |
 | `83371880` | ...roller's current one, +0x14); full pads apply only before A ticks; recorded the next ReplayModule update (sub_83371880, a B tick) records the frame; presented the next VdSwap.... | hooked | online/probe.cpp | diagnostic or checkpoint capture, env-gated |
@@ -665,7 +662,6 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83431398` | ...b_83447300 / sub_83447C50; the Medium, Classic, Through-the-boards, Ice and Low presets) frame the player sub_83431398() returns (the shooter) and mirror his position along the rink when byte +833 of the camera ... | called / referenced in code | shootout_camera.cpp | mixed render/sim threads |
 | `834325B8` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `83434428` | sub_834665C0 reads the orientation into +833, then asks vf+84 (sub_83434428) for the orientation of situations 1 and 12, which WRITES each answer into +458, reads it back into +834 / +835 and finally puts +833 back ... | hooked | camera_director_lock.cpp, camera_probe.cpp | mixed render/sim threads; diagnostic, env-gated |
-| `83434860` | Camera field of view in f1. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 | `83438728` | R3, sim CPU: wall time of Module::Update (sub_83438728) by module vtable. | hooked | online/probe.cpp | diagnostic or checkpoint capture, env-gated |
 | `83439B68` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `83439DD8` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
@@ -683,8 +679,6 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `834544B0` | ...sEnabled (sub_832EFF40, by the game setup service's sub_82AB7AE0) and called straight by sub_82A712C0 and sub_834544B0; and native code that reads the bytes itself.... | named in comments only | online/match_rules.cpp | session setup |
 | `83454748` | Director reset (construction and re-init). | hooked | camera_director_lock.cpp, sim_camera_gate.cpp | mixed render/sim threads |
 | `83454C70` | ...state, and sub_83468D50 sets +459 and +461 around the cut-in's setup; a shootout attempt or penalty shot (sub_83454C70) writes +458 through vf+84.... | hooked | camera_director_lock.cpp | mixed render/sim threads |
-| `834551C8` | Camera eye position in the caller’s output vector. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
-| `834553D8` | Camera pitch, yaw and roll in the caller’s output vector. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 | `8345F298` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `8345F800` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `83462E58` | UIN (sub_8351C178) skips all human input on A ticks where NHLCameras vfn 0x280 (sub_83462E58: cut-in id +0x1A0 != 0 and cut-in camera +0x14 != null) is true, and the B-tick ScriptsManager (0x834D2AB8) reads it too. | hooked | sim_camera_gate.cpp | mixed render/sim threads |
@@ -710,11 +704,8 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `834C6388` | ScriptsManager presentation step; reads stopwatch delta and advances the script timeline. Direct caller in generated code: `sub_834D50D8`. The clock hook uses stream time only with the online input queue and rebases +0x580 when switching clock domains. | hooked | det_clock.cpp | presentation (lockstep-sensitive) |
 | `834C6C90` | vfn 0x1E8: the requested (profile) camera id. sub_834C6C90 only tests it against 5/0xB. | hooked | online/observer_camera.cpp, sim_camera_gate.cpp | mixed render/sim threads |
 | `834D1F98` | sub_834D1F98(this): ScriptsManager constructor, run at match load (sub_828AD098 -> sub_834D22C0). | hooked | det_clock.cpp | sim (lockstep-sensitive) |
-| `834D21C8` | Maps script names to presentation IDs. Entries 53 and 54 select the home and away bench celebrations (13 and 18). | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `834D22C0` | ScriptsManager constructor, run at match load (sub_828AD098 -> sub_834D22C0). | named in comments only | det_clock.cpp | sim (lockstep-sensitive) |
 | `834D2630` | and the second script end the rematch reset runs | called / referenced in code | online/observer_join.cpp | spectator copy only |
-| `834D3260` | Presentation script request. At 0x834D4534 and 0x834D45AC, Jailbreak selects the bench script in r3, team in r4 and credited scorer in r5. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
-| `834D4188` | Builds the goal presentation event. A deflection can select a defender for the reaction instead of the scorer. | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `834D51B8` | the game's flush: skip, 20 updates, script end | called / referenced in code | online/observer_join.cpp | spectator copy only |
 | `834D52F8` | ScriptsManager readiness (busy bits +0x3EC/+0x568, skip paths); per copy. STORYTELLER (0x833289DC) and PRE_FACEOFF (0x8330D298) get the story barrier's shared answer. | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `834DCC90` | sub_834DCC90(&hold_any): the box clock's hold on the local pro after his penalty time has run out; 0 under EASHL 3 on 3 (no hold) | hooked | overtime.cpp | sim (lockstep-sensitive) |
@@ -752,7 +743,6 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `836110E8` | Outdoors: the rink a game loads is its arena's stadium (sub_836110E8: the game's arena object, game *0x83BFE99C + 44, its stadium id at +96; | hooked | online/three_on_three.cpp | session setup |
 | `83614068` | (unknown) name-tag draw path (name_tag_hooks.cpp) | hooked | name_tag_hooks.cpp | render thread / draw path (UI only, no sim state) |
 | `836141B8` | ... at owner + 6320 + 17*(bank*6 + slot), slot = u32[owner + 6264 + 4*id], bank = r28 >= 20 (the same lookup sub_836141B8 uses to pick its texture).... | named in comments only | name_tag_hooks.cpp | render thread / draw path (UI only, no sim state) |
-| `8361CAE8` | Scene update after playback, before culling and the skinning jobs. Jailbreak temporarily supplies its cast’s poses and a render-thread camera here. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 | `8361D068` | Render update. Final ReplayModule callback at 8361D510, slot +28 of the service saved in r23. | generated override on Mac | tools/codegen/macos_replay_gen.py | render thread |
 | `836213E0` | ... TargetTexture (sub_836214A8, "EndTiling:AsyncOp"); step 3 wait for the resolve fence; step 4 Linearizer (sub_836213E0, "Linearizer:QueJobs"): the CPU reads the resolved pixels from guest memory, then mips and ... | hooked | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
 | `836214A8` | ...p 2 draw the zone template in the team colours into EDRAM, then resolve it into the shared TargetTexture (sub_836214A8, "EndTiling:AsyncOp"); step 3 wait for the resolve fence; step 4 Linearizer (sub_836213E0, ... | hooked | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
@@ -765,6 +755,24 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `836A2F28` | ...dels loads, it builds each texture once (the "composite" state machine sub_836A3088, target texture cache sub_836A2F28, string "CompositeOp:TargetTexture"): step 2 draw the zone template in the team colours into ... | named in comments only | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
 | `836A3088` | ...en a match or a menu with player models loads, it builds each texture once (the "composite" state machine sub_836A3088, target texture cache sub_836A2F28, string "CompositeOp:TargetTexture"): step 2 draw the ... | named in comments only | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
 | `83739050` | (unknown) D3D9 resource/allocator function observed by the resource-graph tap (shared/gpu/hooks/d3d9_resources.cpp) | hooked | gpu/d3d9_resources.cpp | render/video path |
+
+## Jailbreak celebration
+
+The [offline goal sequence](../game/pwhl.md) uses these presentation functions.
+The main table covers the existing penalty and scorebug hooks at `8331AB60` and `829BCC18`.
+
+| Address | What it is | Use | Files | Context |
+|---|---|---|---|---|
+| `83315808` | Stoppage duration. The calls from `sub_83326AC8` at 0x83326DF8 and `sub_83326950` at 0x83326974 control the handoff from goal reactions to STORYTELLER and the transition lead. Jailbreak extends that slot for its celebration. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `8335CB90` | Playback service vf+72 returns the render record for global player r4. The record holds visibility at +12 and the 174 world-space bone matrices at +128. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
+| `8335CC38` | Playback service vf+104 returns the prop angles. Entries 0 and 1 control the away and home penalty box doors. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
+| `83434860` | Camera field of view in f1. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
+| `834551C8` | Camera eye position in the caller’s output vector. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
+| `834553D8` | Camera pitch, yaw and roll in the caller’s output vector. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
+| `834D21C8` | Maps script names to presentation IDs. Entries 53 and 54 select the home and away bench celebrations (13 and 18). | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `834D3260` | Presentation script request. At 0x834D4534 and 0x834D45AC, Jailbreak selects the bench script in r3, team in r4 and credited scorer in r5. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `834D4188` | Builds the goal presentation event. A deflection can select a defender for the reaction instead of the scorer. | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `8361CAE8` | Scene update after playback, before culling and the skinning jobs. Jailbreak temporarily supplies its cast’s poses and a render-thread camera here. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 
 ## ISO/Ghidra companion study
 
