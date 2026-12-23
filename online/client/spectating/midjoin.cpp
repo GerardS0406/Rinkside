@@ -74,13 +74,10 @@ const uint32_t kSlots = [] {
   return n > 0 && n < 12 ? uint32_t(n) : 12u;
 }();
 constexpr uint32_t kEntry = 48, kLineup = 292, kRecord = 0xFC;
-// Lineup entry +0x1D: its human's arrow colour (sub_8351C178 puts it in the arrow list each input
-// step). A teammate's names the position: C 0 red, LW 1 blue, RW 2 green, RD 3 yellow, LD 4 teal (the
-// wings the other way round from the entries: run s03 drew an LW joiner green); an opponent's is 6
-// (the draw greys the other team's arrows).
-constexpr uint32_t kEntryColour = 0x1D;
-constexpr uint8_t kPositionColour[6] = {0, 2, 1, 3, 4, 5};  // by entry: C, RW, LW, RD, LD, G
-constexpr uint8_t kOpponentColour = 6;
+// Lineup entry +0x1D: its human's id on this copy, which picks the arrow's colour (sub_8351C178 puts it
+// in the arrow list each input step) and the gamertag drawn over them (midjoin_tags.cpp). The side select
+// gives a teammate the entry, an opponent the entry + 6 (78 matches' lineups).
+constexpr uint32_t kEntryId = 0x1D;
 
 struct Join {
   bool set = false, self = false;
@@ -299,20 +296,22 @@ void Give(PPCContext& ctx, uint8_t* base) {
   std::memset(REX_RAW_ADDR(at + 4), 0, 17);
   std::memcpy(REX_RAW_ADDR(at + 4), g_join.name.data(), g_join.name.size());
   REX_STORE_U8(at + 0x1C, 1);
-  // The colours as this copy's player sees them: the joiner's own copy sets everyone's (a spectator
+  // The position they come with (0 G), else -1: as a match's start leaves it, not the model's.
+  REX_STORE_U32(at + 0x18, g_join.entry == 5 ? 0u : 0xFFFFFFFFu);
+  // The ids as this copy's player sees them: the joiner's own copy sets everyone's (a spectator
   // has none), any other copy the joiner's.
   int own_team = own ? int(g_join.team) : -1;
   for (uint32_t team = 0; team < 2 && own_team < 0; ++team)
     for (uint32_t e = 0, l = REX_LOAD_U32(gd + 0x68 + 4 * team); l && e < 6; ++e)
       if (REX_LOAD_U32(l + kEntry * e) == 0) own_team = int(team);
-  auto colour = [&](uint32_t team, uint32_t e) { return int(team) == own_team ? kPositionColour[e] : kOpponentColour; };
-  if (own_team >= 0) REX_STORE_U8(at + kEntryColour, colour(g_join.team, g_join.entry));
+  auto id = [&](uint32_t team, uint32_t e) { return uint8_t(int(team) == own_team ? e : 6 + e); };
+  if (own_team >= 0) REX_STORE_U8(at + kEntryId, id(g_join.team, g_join.entry));
   if (own)
     for (uint32_t team = 0; team < 2; ++team)
       for (uint32_t e = 0, l = REX_LOAD_U32(gd + 0x68 + 4 * team); l && e < 6; ++e) {
         if (REX_LOAD_U32(l + kEntry * e) == 0xFFFFFFFF) continue;
-        REX_STORE_U8(l + kEntry * e + kEntryColour, colour(team, e));
-        if (team == g_join.team && e != g_join.entry) REX_STORE_U8(buf + kEntry * e + kEntryColour, colour(team, e));
+        REX_STORE_U8(l + kEntry * e + kEntryId, id(team, e));
+        if (team == g_join.team && e != g_join.entry) REX_STORE_U8(buf + kEntry * e + kEntryId, id(team, e));
       }
   // +0x28: the roster index (in its team) of the skater the human controls; its skater record's
   // +148 comes from it (run 49). Copied from the model entry it was Player2's, so the joiner's record
@@ -1218,7 +1217,7 @@ extern "C" REX_FUNC(sub_8360E7D8) {
 // The indicator arrows over the humans' skaters (r3 the HUD element): each user in the list the
 // manager *0x83B6DDE8 gives (its vtable +112: {u32 count, 12-byte entries: +8 skater object index,
 // +9 colour index << 3}) gets its colour's arrow; the colours come from the lineup entries
-// (kEntryColour, Give). Called by the hook of sub_83665BC0 (name_tag_hooks.cpp) in place of the original.
+// (kEntryId, Give). Called by the hook of sub_83665BC0 (name_tag_hooks.cpp) in place of the original.
 namespace {
 uint32_t ArrowList(PPCContext& ctx, uint8_t* base, uint32_t manager) {
   PPCContext c = Frame(ctx, base);

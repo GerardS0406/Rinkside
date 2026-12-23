@@ -89,7 +89,7 @@ answers `joinGame` with "game full"); a website Watch still watches.
 match (`push_seats`), so an open chooser drops a taken position at once and moves the highlight to that
 team's next open one (`seat_request.cpp` `OnSeats`, log `[seat] H:C was taken; choosing H:LW`). The same
 change goes to the match server right away (`presence.rs` `SEATS_CHANGED`); the F1 page asks every 2 s
-and the launcher every 3 s, and a position picked there that is taken goes back to "Any position".
+and the launcher every 3 s, and a position picked there that is taken goes back to "Any position" (the launcher asks for the team and the position apart).
 
 **The chooser.** A joiner picks a position on a full-screen page drawn like the game's own Side Select
 (`online/client/ui/nhl_join_chooser.cpp`, data from `spectate_ui.cpp` `JoinCard::Chooser`): the logos, names and
@@ -529,9 +529,25 @@ not a loss; results are written once (idempotent).
   which was -1 on a copy that started as a spectator; other humans' colour indices were also unset
   (0xF8). For the draw, the joined copy's HUD team is the joiner's and unset indices are 6, as on a
   player's copy (`midjoin.cpp DrawArrows`). Run 75: own arrow red, as on the players' copies (own red,
-  opponents grey). Since 2026-12-20 a hand-over sets the colours as every copy sees them (`Give`): a
-  teammate's by position (C red, LW blue, RW green, LD teal, RD yellow), an opponent's grey. The
-  game's colour numbers are C 0, LW 1, RW 2, RD 3, LD 4, other team 6, at lineup entry +0x1D.
+  opponents grey). Since 2026-12-20 a hand-over sets the ids as every copy sees them (`Give`): a
+  teammate's by position, an opponent's grey.
+- **A human's id** (lineup entry +0x1D) picks the arrow's colour and the gamertag drawn over them. The
+  side select gives a teammate the entry (C 0, RW 1, LW 2, RD 3, LD 4, G 5) and an opponent the entry
+  + 6, on each copy for its own side (78 players' matches, 2026-12-22); `Give` writes the same.
+- **Rows are positions.** The game fills a team's lineup entries in join order; with Club Rules on
+  nothing moved them, while everything here takes the entry for the position (`RSLU`, RSOPEN, whose
+  build goes on which skater). In the first public match with a join (2026-12-22) a LD who was first in
+  sat in entry 0: "LD" was offered while he played it, and the joiner's build went onto his skater. The
+  rig never saw it, as its two players always picked C. `lobby_positions.cpp PlaceClubRules` now puts
+  each human in the entry of their position (+0x18, which every copy has, a joiner's too) before the
+  controller pass, and moves the user records' entry (+88) with it.
+- **The two teams.** A copy that starts from a checkpoint never had the side select screen, so it played
+  with the last two teams it had: other logos, jerseys, CPU players and ratings, and it fell out of
+  step. The checkpoint names both teams and jerseys (tag `TMS1`), and the copy sets them as the
+  side select does, before its match setup reads the team data (`midjoin_teams.cpp`). A spectator's too.
+  The jersey is the one set (`SetUniform`): `GetUniform` answers the team's default after a captain picked another.
+- **Name tags.** A match draws its twelve gamertags while it loads. A joiner's copy loads without ids, so
+  every tag was its team's first entry's. `midjoin_tags.cpp` sets the table and draws a new human's tag again.
 - **Lobby listing.** In-match games had no OpenToBrowsing, so the room listed none: the room's
   list keeps a match by its `OSDK_roomId` (`GameManager.FromRoomInProgress`), and live rows use
   the lobby settings (the client said "no longer available" otherwise).

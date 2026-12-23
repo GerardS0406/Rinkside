@@ -659,53 +659,44 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
   }
 }
 
-// A spectator joining the match (nhl::spectate_ui::JoinCardNow): what it is choosing or waiting
-// for, centred low on the screen (the game's own line by the scorebug is too small and pale to
-// read over ice or a crowd). While the copy replays the match up to live play the whole screen is
-// covered and the card centred: the player first sees the match at the current time.
-void DrawJoinCard(ImGuiIO& io, rex::ui::ImGuiDrawer* drawer) {
+// A spectator joining the match (nhl::spectate_ui::JoinCardNow): what it is choosing or waiting for, as a
+// small notice in the top right corner, out of the way of the play it watches, under the one that ends at
+// `top` (-1: none). While the copy replays the match up to live play the whole screen is covered and the
+// card centred: the player first sees the match at the current time. Returns where the next notice goes.
+float DrawJoinCard(ImGuiIO& io, rex::ui::ImGuiDrawer* drawer, float top) {
   nhl::spectate_ui::JoinCard card;
-  if (!nhl::spectate_ui::JoinCardNow(&card)) return;
-  if (card.chooser.on) {
-    // Choosing a position: the chooser (over the catch-up cover while the copy still replays).
-    ImDrawList* draw = ImGui::GetForegroundDrawList();
-    if (card.cover) draw->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 10, 14, 255));
-    nhl::ui::DrawJoinChooser(draw, drawer, io, card.chooser, card.cover && !card.lines.empty() ? card.lines.back().c_str() : nullptr);
-    return;
-  }
-  const rinkside::Palette& p = Pal();
-  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
-  const float title_size = (card.cover ? 34.0f : 26.0f) * scale, line_size = 20.0f * scale, pad = 22.0f * scale,
-              gap = 8.0f * scale;
+  if (!nhl::spectate_ui::JoinCardNow(&card)) return top;
   ImDrawList* draw = ImGui::GetForegroundDrawList();
   if (card.cover) draw->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 10, 14, 255));
-  const ImVec2 t = Bold()->CalcTextSizeA(title_size, FLT_MAX, 0.0f, card.title.c_str());
-  float w = t.x, h = t.y;
-  for (const std::string& line : card.lines) {
-    const ImVec2 s = Regular()->CalcTextSizeA(line_size, FLT_MAX, 0.0f, line.c_str());
-    w = std::max(w, s.x);
-    h += gap + s.y;
+  if (card.chooser.on) {
+    // Choosing a position: the chooser (over the catch-up cover while the copy still replays).
+    nhl::ui::DrawJoinChooser(draw, drawer, io, card.chooser, card.cover && !card.lines.empty() ? card.lines.back().c_str() : nullptr);
+    return top;
   }
-  const float top = card.cover ? (io.DisplaySize.y - h) / 2 - pad : io.DisplaySize.y * 0.70f;
-  const ImVec2 min((io.DisplaySize.x - w) / 2 - pad, top);
-  const ImVec2 max(min.x + w + 2 * pad, min.y + h + 2 * pad);
-  if (!card.cover) Card(draw, min, max, 18.0f * scale, 1.0f, scale, 0.82f);
-  const ImU32 ink = card.cover ? IM_COL32(240, 242, 246, 255) : Col(p.ink);
-  const ImU32 ink2 = card.cover ? IM_COL32(170, 176, 186, 255) : Col(p.ink2);
-  float y = min.y + pad;
-  draw->AddText(Bold(), title_size, ImVec2((io.DisplaySize.x - t.x) / 2, y), ink, card.title.c_str());
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  if (!card.cover) {
+    if (top < 0) top = 24.0f * scale;
+    return top + CornerCard(io, top, card.title, card.lines.empty() ? "" : card.lines.front(), 1.0f, Pal().good) + 10.0f * scale;
+  }
+  const float title_size = 34.0f * scale, line_size = 20.0f * scale, gap = 8.0f * scale;
+  const ImVec2 t = Bold()->CalcTextSizeA(title_size, FLT_MAX, 0.0f, card.title.c_str());
+  float h = t.y;
+  for (const std::string& line : card.lines) h += gap + Regular()->CalcTextSizeA(line_size, FLT_MAX, 0.0f, line.c_str()).y;
+  float y = (io.DisplaySize.y - h) / 2;
+  draw->AddText(Bold(), title_size, ImVec2((io.DisplaySize.x - t.x) / 2, y), IM_COL32(240, 242, 246, 255), card.title.c_str());
   y += t.y;
   for (const std::string& line : card.lines) {
     const ImVec2 s = Regular()->CalcTextSizeA(line_size, FLT_MAX, 0.0f, line.c_str());
     y += gap;
-    draw->AddText(Regular(), line_size, ImVec2((io.DisplaySize.x - s.x) / 2, y), ink2, line.c_str());
+    draw->AddText(Regular(), line_size, ImVec2((io.DisplaySize.x - s.x) / 2, y), IM_COL32(170, 176, 186, 255), line.c_str());
     y += s.y;
   }
+  return top;
 }
 
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
-  DrawJoinCard(io, imgui_drawer());
-  DrawMatchNotices(io, DrawUpdateNotice(io));
+  const float top = DrawUpdateNotice(io);
+  DrawMatchNotices(io, DrawJoinCard(io, imgui_drawer(), top));
   DrawVoteKick(io);
   DrawWaiting(io);
   DrawForfeit(io);

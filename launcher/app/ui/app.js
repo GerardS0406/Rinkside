@@ -1624,14 +1624,30 @@
   // Join (documentation/online/mid-match-join.md): a lobby being set up, or a free position in a
   // match in progress; a private game asks for its password. Why not, when it can't be joined.
   // The choices outlive the list's redraws (it's rebuilt when the games change).
-  const SEATS = { "H:C": "Home C", "H:LW": "Home LW", "H:RW": "Home RW", "H:LD": "Home LD", "H:RD": "Home RD", "H:G": "Home G",
-    "A:C": "Away C", "A:LW": "Away LW", "A:RW": "Away RW", "A:LD": "Away LD", "A:RD": "Away RD", "A:G": "Away G" };
   const joinChoice = {};
-  // A chosen position somebody took meanwhile goes back to "Any position".
-  function seatOptions(j, c) {
-    if (c.seat && !(j.open || []).includes(c.seat)) c.seat = "";
-    return `<option value="">Any position</option>${(j.open || [])
-      .map((s) => `<option value="${esc(s)}"${c.seat === s ? " selected" : ""}>${esc(SEATS[s] || s)}</option>`).join("")}`;
+  const seatTeam = (seat) => (seat || "").split(":")[0];
+  // The two teams ("A" away, "H" home), by name once the scoreboard says who plays; one with no open position can't be picked.
+  function teamOptions(g, c) {
+    const open = g.join.open || [], sc = g.score || {};
+    if (c.team && !open.some((s) => seatTeam(s) === c.team)) c.team = "";
+    return `<option value="">Any team</option>${[["A", "Away", sc.away], ["H", "Home", sc.home]].map(([key, side, abbr]) => {
+      const full = !open.some((s) => seatTeam(s) === key);
+      return `<option value="${key}"${c.team === key ? " selected" : ""}${full ? " disabled" : ""}>${esc(NHL_TEAMS[abbr] ? `${NHL_TEAMS[abbr]} (${side.toLowerCase()})` : side)}${full ? ", full" : ""}</option>`;
+    }).join("")}`;
+  }
+  // The open positions of the chosen team, of either without one. A chosen position somebody took
+  // meanwhile goes back to "Any position".
+  function seatOptions(g, c) {
+    const open = (g.join.open || []).filter((s) => !c.team || seatTeam(s) === c.team);
+    const posts = LINE.filter((p) => open.some((s) => s.split(":")[1] === p));
+    if (c.post && !posts.includes(c.post)) c.post = "";
+    return `<option value="">Any position</option>${posts.map((p) => `<option value="${p}"${c.post === p ? " selected" : ""}>${p}</option>`).join("")}`;
+  }
+  // The seat to ask for ("H:LW"); "" leaves it to the server.
+  function chosenSeat(g, c) {
+    if (!c.team && !c.post) return "";
+    const open = (g.join.open || []).filter((s) => !c.team || seatTeam(s) === c.team);
+    return open.find((s) => s.split(":")[1] === c.post) || (c.team && open[0]) || "";
   }
   function lbJoin(g) {
     const j = g.join;
@@ -1640,21 +1656,31 @@
     const access = { password: "Password", friends: "Friends only" }[j.access] || "Public";
     if (!j.ok) return `<p class="lb-join no"><span>${access}</span>Can't join: ${esc(j.why || "not open right now")}</p>`;
     const c = joinChoice[g.id] || {};
-    const seats = j.in_progress ? `<select data-join-seat="${esc(g.id)}">${seatOptions(j, c)}</select>` : "";
+    const seats = j.in_progress ? `<select aria-label="Team" data-join-team="${esc(g.id)}">${teamOptions(g, c)}</select><select aria-label="Position" data-join-seat="${esc(g.id)}">${seatOptions(g, c)}</select>` : "";
     const pass = j.access === "password" ? `<input type="password" data-join-pass="${esc(g.id)}" placeholder="Lobby password" value="${esc(c.password || "")}">` : "";
     return `<div class="lb-join"><span>${access}</span>${seats}${pass}<button type="button" class="btn small" data-join="${esc(g.id)}">${j.in_progress ? "Join match" : "Join lobby"}</button></div>`;
   }
+  const lobbyGame = (id) => ((S.lobbies && S.lobbies.games) || []).find((g) => String(g.id) === String(id));
+  const joinSelect = (kind, id) => [...document.querySelectorAll(`#lbGames [data-join-${kind}]`)].find((x) => x.getAttribute(`data-join-${kind}`) === String(id));
   $("#lbGames").addEventListener("input", (e) => {
-    const id = e.target.dataset.joinSeat || e.target.dataset.joinPass;
+    const { joinTeam, joinSeat, joinPass } = e.target.dataset;
+    const id = joinTeam || joinSeat || joinPass;
     if (!id) return;
     const c = (joinChoice[id] = joinChoice[id] || {});
-    if (e.target.dataset.joinSeat) { c.seat = e.target.value; e.target.blur(); } else c.password = e.target.value;
+    if (joinPass) { c.password = e.target.value; return; }
+    if (joinSeat) c.post = e.target.value;
+    else {
+      c.team = e.target.value;
+      const g = lobbyGame(id), sel = joinSelect("seat", id);
+      if (g && g.join && sel) sel.innerHTML = seatOptions(g, c);
+    }
+    e.target.blur();
   });
   $("#lbGames").addEventListener("click", (e) => {
     const b = e.target.closest("[data-join]");
     if (!b) return;
-    const c = joinChoice[b.dataset.join] || {};
-    call("join_game", { game: b.dataset.join, seat: c.seat || "", password: c.password || "" });
+    const c = joinChoice[b.dataset.join] || {}, g = lobbyGame(b.dataset.join);
+    call("join_game", { game: b.dataset.join, seat: g && g.join ? chosenSeat(g, c) : "", password: c.password || "" });
   });
   function lbRoom(r) {
     const [kind, color] = ROOM_KINDS[r.kind] || ROOM_KINDS.player;
@@ -1674,8 +1700,12 @@
     const choosing = $("#lbGames").contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName);
     // The open positions still follow the match while a password is typed.
     if (choosing) (d ? d.games : []).forEach((g) => {
-      const sel = [...document.querySelectorAll("#lbGames [data-join-seat]")].find((x) => x.dataset.joinSeat === String(g.id));
-      if (sel && sel !== document.activeElement && g.join) rebuild(sel, JSON.stringify(g.join.open), () => seatOptions(g.join, joinChoice[g.id] || {}));
+      if (!g.join) return;
+      const c = joinChoice[g.id] || {};
+      [["team", teamOptions], ["seat", seatOptions]].forEach(([kind, options]) => {
+        const sel = joinSelect(kind, g.id);
+        if (sel && sel !== document.activeElement) rebuild(sel, JSON.stringify([g.join.open, c.team]), () => options(g, c));
+      });
     });
     else rebuild($("#lbGames"), JSON.stringify([d && d.games, S.lobbies_failed, S.username]), () => loading ? none("Loading.")
       : !d ? none("Couldn't reach the server. It tries again in a few seconds.")
