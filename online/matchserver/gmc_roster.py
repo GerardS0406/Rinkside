@@ -110,10 +110,7 @@ def overlay(tpl, E):
                 p, added, next_id = rec, added + 1, next_id + 1
                 tpl["players"].append(p)
             else:
-                p["bio"].update({k: rec["bio"][k] for k in LOOKS})
-                for k in RATINGS:
-                    p.pop(k, None)
-                p.update({k: rec[k] for k in RATINGS if k in rec})
+                dress(p, rec)
             fits.fix_stale(p, official)
             b = X["bio"][w]
             p["bio"]["teamID"] = key
@@ -126,14 +123,20 @@ def overlay(tpl, E):
     # A league team's player the roster put on no league team: a free agent when the roster released him (its
     # free agents) or has him no more; else (a junior or European club, no roster row) he stays where the
     # official league has him, as its set-up placed him (Seattle's and Vegas's prospects on their farm clubs).
-    free = {X["players"][f["playerindex"]]["playerid"] for f in E.get("exhibitionfreeagents", [])
-            if f["playerindex"] in X["players"]}
+    free = {world(f): f for f in E.get("exhibitionfreeagents", []) if world(f) is not None}
+    for w, f in free.items():  # the roster's looks and ratings for them too
+        p = m.league(w) if w not in placed and w in X["bio"] else None
+        rec = g32.player_record(X, f, p["bio"]["playerId"]) if p else None
+        if rec:
+            official = dict(p)
+            dress(p, rec)
+            fits.fix_stale(p, official)
     released = 0
     for p in tpl["players"]:
         key = p["bio"]["teamID"]
         if 0 <= key < LEAGUE_TEAMS and id(p) not in m.taken:
             ids = m.roster_ids(p)
-            if not ids or ids & free:
+            if not ids or ids & free.keys():
                 free_agent(p)
                 released += 1
             else:
@@ -184,6 +187,14 @@ def overlay(tpl, E):
     if problems:
         raise RosterError("the league could not be made: " + "; ".join(problems[:3]))
     return tpl, {"players": len(placed), "added": added, "released": released}
+
+
+def dress(p, rec):
+    """Gives league player `p` the looks and ratings of his roster record `rec`."""
+    p["bio"].update({k: rec["bio"][k] for k in LOOKS})
+    for k in RATINGS:
+        p.pop(k, None)
+    p.update({k: rec[k] for k in RATINGS if k in rec})
 
 
 def plain(text):
