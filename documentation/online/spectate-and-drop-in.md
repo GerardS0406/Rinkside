@@ -48,6 +48,9 @@ It must do what the pause menu's Exit does, in the same order, from play where n
 3. Hide the main menu if the switch opened it, else the pause menu stays up over the main menu.
 4. `gEnableMenu(true)`, clear the screen stack, change to the blank screen, trace `RSgrid:quit`.
 5. The host then calls `sub_829EEA90` from the match's next state (`sub_829EE838`): the session is left.
+   The session goes only once the match report is answered, and with more than two humans in the match the game makes one
+   only for a player whose own 0x40 bit is up. A spectator has none, so the hook marks the report as a quitter's (+723);
+   without it they stayed in the game on the server and the next Spectate was refused. Blaze keeps no report of theirs.
 
 If the script never answers, `LeaveRequested` leaves without it after 8 s.
 

@@ -336,6 +336,11 @@ extern "C" REX_FUNC(sub_829EE838) {
   __imp__sub_829EE838(ctx, base);
   if (!nhl::observer::TakeQuit()) return;
   REXLOG_INFO("[observer] leaving: this copy quits the match");
+  // The session is left once the match report is answered. With more than two humans in the match sub_829A7328 makes
+  // one only for a player whose own 0x40 bit is up, which marks the report as a quitter's: without it a spectator
+  // stayed in the game, and the next Spectate was refused as busy (run lv1 2026-12-23). Blaze keeps none of theirs.
+  const uint32_t online_game = REX_LOAD_U32(0x83B6DCFC);
+  if (const uint32_t report = online_game ? REX_LOAD_U32(online_game + 20) : 0) REX_STORE_U8(report + 723, 1);
   PPCContext c = ctx;
   c.r3.u64 = state;
   sub_829EEA90(c, base);
