@@ -88,7 +88,12 @@ for ($i = 1; $i -le $Count; $i++) {
         $saved[$k] = [Environment]::GetEnvironmentVariable($k)
         [Environment]::SetEnvironmentVariable($k, $v)
     }
-    $game = Start-Process -FilePath $exePath -WorkingDirectory $dir -PassThru -ArgumentList @(
+    # NHL_TEST_P<N>_EXE=<path relative to the repo>: copy N runs that build instead (two builds in
+    # one match must stay in step).
+    $copyExe = [Environment]::GetEnvironmentVariable("NHL_TEST_P$($i)_EXE")
+    $copyExe = if ($copyExe) { Join-Path $repo $copyExe } else { $exePath }
+    if (-not (Test-Path $copyExe)) { throw "build of copy $i not found: $copyExe" }
+    $game = Start-Process -FilePath $copyExe -WorkingDirectory $dir -PassThru -ArgumentList @(
         "--game_data_root", "`"$GameRoot`"",
         "--user_data_root", "`"$(Join-Path $dir 'user')`"",
         "--cache_root", "`"$(Join-Path $dir 'cache')`"",
@@ -97,7 +102,7 @@ for ($i = 1; $i -le $Count; $i++) {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     if ($light) { try { $game.PriorityClass = "BelowNormal" } catch { } }
     $games[$i] = $game
-    Write-Host "[online-local] started Player$i at 127.0.0.$($i + 1) (cwd $dir)"
+    Write-Host "[online-local] started Player$i at 127.0.0.$($i + 1) (cwd $dir, $copyExe)"
     # Optional low-resource rig setting: avoid starting every renderer at once.
     if ($light -and $i -lt $Count -and $env:NHL_TEST_START_DELAY_MS) {
         Start-Sleep -Milliseconds ([Math]::Min(10000, [Math]::Max(0, [int]$env:NHL_TEST_START_DELAY_MS)))

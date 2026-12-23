@@ -262,6 +262,8 @@ rules additionally require a failing test before a bug fix and running the code 
   `NHL_PROFILE_NAME=Player<N>`, own user/cache dirs, `NHL_INPUT_FOCUS=1` when there are several copies and no `-Pad`
   (only the window in front reads a real controller), `NHL_VK_BACKEND=1`. 127.0.0.1 is skipped on purpose (DirtySock puts
   127.0.0.1 on the wire for the remote peer; `online/client/network/datagrams.cpp` only redirects it on non-127.0.0.1 copies).
+- Two builds in one match: `NHL_TEST_P<N>_EXE=<path relative to the repo>` (`online_local.ps1`) runs copy N on that
+  build, the others on `-Exe`, e.g. the profile-guided build against a normal one.
 - Test accounts: `online_test.ps1` registers `Player1..PlayerN` on its fresh match server with password
   `online-test` (a test-only value) and gives each copy the session token (`NHL_ACCOUNT_TOKEN`).
 - Env overrides: `-Env "K=V,K=V"` on `otp_match.ps1`, `bench_playnow.ps1`, `launch_time.ps1` sets extra variables
