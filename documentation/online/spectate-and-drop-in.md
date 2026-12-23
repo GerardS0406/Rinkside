@@ -26,6 +26,12 @@ START (M on the keyboard) opens the spectator's menu, `online/client/ui/nhl_spec
 Player, Drop In (Team Play with an open position), Stop Spectating. RB / LB step through the cameras without it: broadcast,
 follow puck, follow player, classic (the game's own Classic, id 3). BACK opens the position chooser directly.
 
+A strip at the bottom of the screen says so and names the buttons (`DrawStrip`); it offers Drop In only while a position is
+open, so never in Versus.
+
+When the match ends, or its game closes, the spectator's copy has no end screens: it stood in the arena with "Please Wait".
+It leaves by itself 8 s later (`LeaveEnded`, `observer_session.cpp`), as Stop Spectating does.
+
 The game itself gets no pad then: `sub_8314DAE0` turns a spectator's local pad off (`NhlLocal` + 432). Dropping in turns it on
 (`midjoin.cpp`) and so does the end of any spectating (`LocalPadOn`, `observer_session.cpp`). Without that the menus after the
 match show but take no button.
@@ -43,6 +49,12 @@ It must do what the pause menu's Exit does, in the same order, from play where n
 5. The host then calls `sub_829EEA90` from the match's next state (`sub_829EE838`): the session is left.
 
 If the script never answers, `LeaveRequested` leaves without it after 8 s.
+
+## Who can play
+
+Only Team Play (`takes_joins`): RSOPEN, RSNOPEN and the seat claims all go through it. Versus and Ultimate Team have two players
+and nobody else, on a game server or hosted by a player (`join_game` in `game_manager.rs`; harness `midmatch` and
+`gameservers` try both).
 
 ## What can't be watched
 
