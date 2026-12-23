@@ -455,15 +455,16 @@ function P3ToMenu {
     $script:p3MenuAt = $clock.Elapsed.TotalSeconds
 }
 # POST /api/join as the launcher's or the F1 menu's Join does: "ok <status>" or "refused <body>".
-function JoinAs([string]$name, [string]$game, [string]$seat, [string]$password = $JoinPassword) {
+function JoinAs([string]$name, [string]$game, [string]$seat, [string]$password = $JoinPassword, [switch]$Watch) {
     $api = "http://127.0.0.1:8470/api"
     try { Invoke-RestMethod "$api/register" -Method Post -ContentType "application/json" -TimeoutSec 10 -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json) | Out-Null } catch { }
     $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
         -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json)).token
     $body = @{ gameId = $game; seat = $(if ($seat -eq "any") { "" } else { $seat }) }
+    if ($Watch) { $body.Remove("seat") }
     if ($password) { $body.password = $password }
     try {
-        $answer = Invoke-RestMethod "$api/join" -Method Post -ContentType "application/json" -TimeoutSec 15 `
+        $answer = Invoke-RestMethod "$api/$(if ($Watch) { "spectate" } else { "join" })" -Method Post -ContentType "application/json" -TimeoutSec 15 `
             -Headers @{ Authorization = "Bearer $token" } -Body ($body | ConvertTo-Json)
         return "ok $($answer.status)"
     } catch {
@@ -1932,6 +1933,8 @@ try {
         $watching = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Player3: spectating game \d+"
         $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
         Verdict "Watch only watched (Player3 spectated, took no position)" ([bool]$watching -and -not $plays) $(if ($plays) { "played in slot $($plays.Groups[1].Value)" })
+        # Spectating at the server is not enough: a copy stuck on the loading screen passed (run vs0).
+        Verdict "Player3 saw the match (level with it, past the loading screen)" ((LogFrom 3 0) -match "\[observer\] caught up")
     } elseif ($watch -and ($JoinSeat -or $JoinFromLobby -or $JoinerMenu -or $Env -match "RINKSIDE_TEST_SEAT=Player3")) {
         $plays = LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "Observer \[?@Player3.* plays in slot (\d+)"
         Verdict "Player3 took a position mid-match" ([bool]$plays) $(if ($plays) { "slot $($plays.Groups[1].Value)" })

@@ -13,6 +13,10 @@
 #   pause <n>                          START right after the next goal (NHL_TEST_GOALS), and leaves the pause open
 #   break <seconds>                    the next intermission must begin within that long
 #   live <seconds>                     play must go on within that long for everybody who plays
+#   watch <n>[, <n>...]                those copies press Spectate at once; each must come level with the match
+#   cameras <n>                        goes through every camera with RB, each photographed; the game must use it
+#   dropin <n> <seat>                  a spectator opens the chooser (BACK), takes that position and must play
+#   unwatch <n>                        Stop Spectating in the spectator's menu (START); must be back in the menus
 #   won <n>                            every opponent left: the win card with the XP, closed with A
 #   wait <seconds>
 #   finish <seconds>                   plays the match to its end, then photographs every window for that long (XP cards)
@@ -127,6 +131,31 @@ function ChurnLeave([int[]]$who) {
     Say "Player$($who -join ' and Player') left by the pause menu"
     foreach ($n in $who) { ChurnMenu $n $from[$n] @("UP", "wait 400", "A") }
 }
+function ChurnCameras([int]$n) {
+    foreach ($k in 1..4) {
+        $at = LogSize $n
+        Send $n @("RB")
+        ChurnUntil "camera change $k on Player$n" 10 { (LogFrom $n $at) -match "\[observer\] camera: (.+?) is id (\d+), asked (\d+)" }
+        $null = (LogFrom $n $at) -match "\[observer\] camera: (.+?) is id (\d+), asked (\d+)"
+        $name, $id, $asked = $Matches[1], $Matches[2], $Matches[3]
+        if ($id -ne $asked) { throw "Player$n asked for the $name camera ($asked) and the game shows $id" }
+        $until = $clock.Elapsed.TotalSeconds + 2
+        while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
+        WindowShot $n ("camera_{0}_{1}" -f $k, ($name -replace "\W", ""))
+        Say "Player$n's camera: $name (id $id)"
+    }
+}
+function ChurnUnwatch([int]$n) {
+    $at = LogSize $n
+    Send $n @("START")
+    ChurnUntil "spectator menu on Player$n" 10 { (LogFrom $n $at) -match "\[spectator-menu\] open" }
+    Start-Sleep -Milliseconds 600; WindowShot $n "spectator_menu"
+    Send $n @("UP", "wait 500")   # the last row, from the first
+    Start-Sleep -Milliseconds 900; WindowShot $n "spectator_menu_stop"
+    Send $n @("A")
+    ChurnUntil "Stop Spectating on Player$n" 10 { (LogFrom $n $at) -match "\[spectator-menu\] Stop Spectating" }
+    ChurnMenu $n $at
+}
 function Churn {
     $script:churnIn = @{ 1 = $true; 2 = $true }; $script:churnHold = @{}
     $script:churnFrom = @{}; $script:churnLook = 0
@@ -166,6 +195,30 @@ function Churn {
                     Say ("in after {0:0} s" -f ($clock.Elapsed.TotalSeconds - $began))
                 }
             }
+            "watch" {
+                $asked = @{}
+                foreach ($n in $rest -split "," | ForEach-Object { [int]$_ }) {
+                    $asked[$n] = LogSize $n
+                    $answer = JoinAs "Player$n" $game -Watch
+                    if ($answer -notlike "ok*") { throw "Player$n's Spectate was refused: $answer" }
+                }
+                foreach ($n in @($asked.Keys)) {
+                    ChurnUntil "match on Player$n's screen" 120 { (LogFrom $n $asked[$n]) -match "\[observer\] caught up" }
+                }
+                Say ("watching after {0:0} s" -f ($clock.Elapsed.TotalSeconds - $began))
+            }
+            "cameras" { ChurnCameras ([int]$rest) }
+            "dropin" {
+                $n, $seat = $rest -split "\s+"; $n = [int]$n; $from = LogSize $n
+                Send $n @("BACK")
+                ChurnUntil "position chooser on Player$n" 10 { (LogFrom $n $from) -match "\[seat\] choosing" }
+                if (-not (PickSeat $n $seat "p$($n)_drop$i")) { throw "Player$n's chooser never reached $seat" }
+                ChurnUntil "hand-over to Player$n" 150 { ChurnPlays $n $from }
+                $script:churnIn[$n] = $true
+                $script:churnJoins++
+                Say ("dropped in after {0:0} s" -f ($clock.Elapsed.TotalSeconds - $began))
+            }
+            "unwatch" { ChurnUnwatch ([int]$rest) }
             "leave" { ChurnLeave @($rest -split "," | ForEach-Object { [int]$_ }) }
             "kill" {
                 CopyProcess $rest | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
