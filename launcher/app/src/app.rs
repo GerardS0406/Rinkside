@@ -2029,6 +2029,7 @@ impl App {
             "hud_corner" => s.set_int("hud_corner", i.min(3) as i32),
             "hud_box" => s.set_bool("hud_box", i == 1),
             "hud_details" => s.set_bool("hud_details", i == 1),
+            "goal_cards" => s.set_bool("goal_cards", i == 1),
             _ => return,
         }
         let saved = s.save();
@@ -2987,6 +2988,7 @@ impl App {
             gs.int("hud_corner", 1),
             gs.bool("hud_box", false),
             gs.bool("hud_details", false),
+            gs.bool("goal_cards", true),
         );
         let key = format!(
             "{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{}/{}/{hud:?}",
@@ -3037,6 +3039,7 @@ impl App {
         v.hud_corner = if (0..=3).contains(&hud.4) { hud.4 } else { 1 };
         v.hud_box = hud.5;
         v.hud_details = hud.6;
+        v.goal_cards = hud.7;
         // Voice chat's microphone: the Windows default, or one by name (one that isn't
         // plugged in now stays chosen and shows as such; the game then uses the default).
         let mut inputs = vec!["System default".to_string()];

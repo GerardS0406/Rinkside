@@ -1374,6 +1374,12 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
 
   DrawCounterSettings();
 
+  rinkside::Section("Goal cards");
+  RowBegin("Show goal cards", "The card over the player who scores in EASHL. Only your screen changes.", ToggleWidth());
+  bool goal_cards = nhl::ui::GoalCardsShown();
+  if (rinkside::Toggle("##goal_cards", &goal_cards)) nhl::ui::ShowGoalCards(goal_cards);
+  RowEnd();
+
   rinkside::Section("Display");
   if (set_display_mode_ && display_mode_) {
     int mode = display_mode_();
