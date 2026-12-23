@@ -52,6 +52,9 @@ $light = $env:NHL_TEST_LIGHT -eq "1"
 if ($light) {
     $env:NHL_VK_FULLSCREEN = "0"
     $env:NHL_VK_WINDOW = "640x360"
+    # The guest's video mode follows the window but is at least 640x480: 4:3, which squeezed the
+    # picture and put every overlay beside what it belongs to. As a full HD window's.
+    $env:RINKSIDE_RIG_ARGS = "$env:RINKSIDE_RIG_ARGS --video_mode_width 1920 --video_mode_height 1080".Trim()
     $env:NHL_VK_SS = "1"
     $env:NHL_VK_SHADOW_FILTER = "0"
     $env:NHL_VK_SHADOW_BLUR = "0"

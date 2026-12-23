@@ -418,6 +418,71 @@ async fn count(srv: &Server, user: i64, pos: i64, g: &Group) -> Result<Vec<i64>,
     Ok(v)
 }
 
+/// A player on the club screens' Player Stats boards: every pro with an EASHL game as a skater or
+/// as a goalie. Ratings are the last 10 games' averages (0: none).
+#[derive(Clone, Debug, Default)]
+pub struct BoardPlayer {
+    pub id: i64,
+    pub name: String,
+    pub club: String,
+    pub games: i64,
+    pub wins: i64,
+    pub losses: i64,
+    pub otl: i64,
+    pub goals: i64,
+    pub assists: i64,
+    pub plus_minus: i64,
+    pub shots_against: i64,
+    pub saves: i64,
+    pub shutouts: i64,
+    pub minutes: i64,
+    /// Overall, position, team play, stats.
+    pub ratings: [i64; 4],
+    /// The player level's XP, every position's (team_play_line's).
+    pub xp: i64,
+}
+
+/// Everyone's line for the Player Stats boards, by the same query as one player's (count_sql), so
+/// a board and a career never disagree. The callers keep it a while (stats.rs board_players).
+pub async fn board_players(srv: &Server, goalies: bool) -> Result<Vec<BoardPlayer>, String> {
+    use Kind::*;
+    let Some(db) = &srv.db else { return Ok(vec![]) };
+    let d = |e: crate::db::Error| crate::db::describe(&e);
+    let columns = db.columns("reports_otp").await.map_err(d)?;
+    if !columns.contains("post") || !columns.contains("swin") {
+        return Ok(vec![]);
+    }
+    let pos = if goalies { 0 } else { ALL_SKATERS };
+    let kinds: [Kind; 16] = if goalies {
+        [Games, Sum("gwin"), GoalieLoss, Sum("got"), Sum("sgls"), Sum("sass"), Sum("splu"), Sum("gsht"), Sum("gsav"), Sum("gso"), Sum("gmin"),
+            Last10("govr", pos), Last10("gpos", pos), Last10("gtem", pos), Last10("gsta", pos), Games]
+    } else {
+        [Games, Sum("swin"), SkaterLoss, SkaterOvertimeLoss, Sum("sgls"), Sum("sass"), Sum("splu"), Games, Games, Games, Games,
+            Last10("sovr", pos), Last10("spos", pos), Last10("stem", pos), Last10("ssta", pos), Games]
+    };
+    let stats = kinds.into_iter().enumerate().map(|(i, k)| Stat(i, "", k)).collect();
+    let g = Group { name: "PlayerBoard", pos_order: &[], stats, width: WIDTH, unscoped: false, ranked: None, team_play: false };
+    let xp = Group { name: "PlayerBoardXp", pos_order: &[], stats: vec![Stat(0, "", Xp)], width: WIDTH, unscoped: false, ranked: None, team_play: true };
+    let forfeits = !db.columns("forfeit_players").await.map_err(d)?.is_empty();
+    let games = db.columns("games").await.map_err(d)?;
+    let since = level_since(&srv.cfg.eashl_level_since);
+    let of = |g: &Group, pos: i64| count_sql(&columns, &games, pos, g, forfeits, &since).replace("$1::numeric", "u.user_id");
+    let (one, xp) = (of(&g, pos), of(&xp, ALL_POSITIONS));
+    let sql = format!("SELECT CAST(u.user_id AS BIGINT), COALESCE(k.name, m.name, u.user_id::text), COALESCE(c.name, ''), x.*, l.xp \
+        FROM (SELECT DISTINCT user_id FROM reports_otp WHERE {} AND game_id IN (SELECT game_id FROM eashl_games)) u \
+        LEFT JOIN known_users k ON k.blaze_id = u.user_id LEFT JOIN club_members m ON m.user_id = u.user_id LEFT JOIN clubs c ON c.club_id = m.club_id \
+        CROSS JOIN LATERAL ({one}) AS x({}) CROSS JOIN LATERAL ({xp}) AS l(xp)", at_position(pos), (0..16).map(|i| format!("s{i}")).collect::<Vec<_>>().join(", "));
+    Ok(db.rows(&sql, &[]).await.map_err(d)?.iter().map(|r| {
+        let v = |i: usize| r.get::<_, i64>(3 + i);
+        let goalie = |i: usize| if goalies { v(i) } else { 0 };
+        let otl = v(3);
+        // A skater's losses count the overtime ones, a goalie's do not (team_play_line).
+        let losses = if goalies { v(2) } else { v(2) - otl };
+        BoardPlayer { id: r.get(0), name: r.get(1), club: r.get(2), games: v(0), wins: v(1), losses, otl, goals: v(4), assists: v(5),
+            plus_minus: v(6), shots_against: goalie(7), saves: goalie(8), shutouts: goalie(9), minutes: goalie(10), ratings: [v(11), v(12), v(13), v(14)], xp: v(16) }
+    }).filter(|p| p.games > 0).collect())
+}
+
 async fn db_games_columns(db: &Db, g: &Group) -> Result<HashSet<String>, crate::db::Error> {
     if g.ranked.is_some() || g.team_play { db.columns("games").await } else { Ok(HashSet::new()) }
 }

@@ -108,6 +108,7 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Arc<Conn>, h: &Header, body: &[u
         (4, 102) => game_lists::destroy_game_list(srv, conn, &req),
         (4, 111) => game_lists::get_user_set_game_list_subscription(srv, conn, &req),
         (6, c) => playgroups::dispatch(srv, conn, c, &req),
+        (2257, 4) => osdk::my_season_details(srv, &req).await,
         (10 | 13 | 25 | 2249 | 2250 | 2251 | 2257 | 2262 | 2268 | 2271, c) => osdk::dispatch(srv, conn, h.component, c, &req),
         (7, c) => stats::dispatch(srv, conn, c, &req).await,
         (15, 1) => messaging::send_message(srv, conn, &req),

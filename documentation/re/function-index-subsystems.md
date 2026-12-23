@@ -17,7 +17,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 - `online/client/network/datagrams.cpp` (2): 82595A78, 82595D48
 - `online/client/profile/sign_in.cpp` (3): 82579728, 82E6D870, 82E6DF78
 - `online/client/social/friends_invites.cpp` (3): 830D7330, 830D74C0, 830D75F0
-- `online/client/ui/seasons_menu.cpp` (3): 82C43360, 831855A8, 83185758
+- `online/client/ui/seasons_menu.cpp` (2): 82C43360, 83185758
 - `shared/rosters/guest_roster.cpp` (15): 8256F748, 827AE8F8, 827B5D48, 827B5DB0, 827B8AA8, 827B8CA8, 82A07D88, 82A08100, 82A08410, 82A14F40, 82A150B8, 82A171A8, 82BB6F98, 82BB7F58, 831E7410
 - `online/online.h` (1): 831ECC80
 - `online/tunnel_reuse.cpp` (3): 82503810, 82503C18, 825870B0

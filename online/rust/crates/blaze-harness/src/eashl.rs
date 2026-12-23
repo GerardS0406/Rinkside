@@ -41,6 +41,11 @@ fn strs(v: Option<&[Value]>) -> Vec<String> {
     v.unwrap_or(&[]).iter().map(|x| x.as_str().unwrap_or("?").to_string()).collect()
 }
 
+/// A board's column names.
+fn columns(group: &Struct) -> Vec<String> {
+    group.list("LIST").unwrap_or(&[]).iter().filter_map(Value::as_struct).map(|c| c.str("NAME").unwrap_or("").to_string()).collect()
+}
+
 fn otype(s: &Struct, name: &str) -> (i128, i128) {
     match s.get(name) {
         Some(Value::ObjectType(o)) => (o.component as i128, o.ty as i128),
@@ -74,6 +79,36 @@ fn tree(c: &mut Client, folder: &str) -> Result<Vec<(i128, String, bool)>, Strin
         }
     }
     Ok(nodes)
+}
+
+/// The "Club" folder's nodes, by id from 1: (NAME, first child, end of the children).
+fn club_tree(c: &mut Client) -> Result<Vec<(String, i128, i128)>, String> {
+    ok(c, "StatsComponent.getLeaderboardTreeAsync", Struct::new().with("NAME", "Club"))?;
+    let mut nodes = Vec::new();
+    while let Some(n) = c.wait_note("StatsComponent.GetLeaderboardTreeNotification", 5 * S, |_| true) {
+        nodes.push((n.str("NAME").unwrap_or("").to_string(), n.int("CHDS").unwrap_or(0), n.int("CHDE").unwrap_or(0)));
+        if n.int("NDID") != Some(nodes.len() as i128) {
+            return Err(format!("node {:?} in place {}", n.int("NDID"), nodes.len()));
+        }
+        if n.int("LAST") == Some(1) {
+            break;
+        }
+    }
+    Ok(nodes)
+}
+
+/// The board the game finds at a place (board, index, variation), as its leaderboard adaptor walks
+/// the tree: a node's children are first..end, the end not included; "" outside them.
+fn leaf(nodes: &[(String, i128, i128)], path: &[usize]) -> String {
+    let mut at = 1i128;
+    for &i in path {
+        let Some((_, first, end)) = nodes.get(at as usize - 1) else { return String::new() };
+        if first + i as i128 >= *end {
+            return String::new();
+        }
+        at = first + i as i128;
+    }
+    nodes.get(at as usize - 1).map(|n| n.0.clone()).unwrap_or_default()
 }
 
 /// A board's rows: (ENID, ENAM, RANK, RSTA, STAT).
@@ -150,9 +185,12 @@ pub fn run(report: &Report, core: SocketAddr, fake: &FakeMatch) {
         // The leaderboard tree, then the default board of that folder.
         let t = tree(&mut c, "")?;
         report.check("stats: leaderboard tree: main, then RinkSide_Elo", t == vec![(1, "main".into(), false), (2, "RinkSide_Elo".into(), true)], format!("{t:?}"));
-        let t = tree(&mut c, "Club")?;
-        report.check("stats: leaderboard tree Club: the two club boards",
-            t == vec![(1, "Club".into(), false), (2, "ClubRankLB".into(), false), (3, "ClubRankSeasonalLB".into(), true)], format!("{t:?}"));
+        let t = club_tree(&mut c)?;
+        let at = |path: &[usize]| leaf(&t, path);
+        report.check("stats: leaderboard tree Club: the club screens find their boards by place", t.len() == 32 && at(&[0, 0, 0]) == "ClubRankSeasonalLB"
+            && at(&[0, 1, 0]) == "ClubRankLB" && at(&[0, 2, 0]) == "ClubRank_region_canada_west" && at(&[0, 2, 14]) == "ClubRank_region_australia"
+            && at(&[1, 0, 0]) == "ClubPlayerPointsLB" && at(&[1, 0, 3]) == "ClubPlayerWinsLB" && at(&[1, 1, 0]) == "ClubGoalieWinsLB"
+            && at(&[1, 1, 2]) == "ClubGoalieShutoutsLB" && at(&[1, 1, 3]).is_empty() && at(&[0, 2, 15]).is_empty(), format!("{t:?}"));
         let g = ok(&mut c, "StatsComponent.getLeaderboardGroup", Struct::new().with("NAME", "ClubRankLB"))?;
         report.check("stats: getLeaderboardGroup ClubRankLB: clubs by points, 7 columns", otype(&g, "ETYP") == (11, 1) && g.str("SNAM") == Some("points")
             && g.list("LIST").map(<[Value]>::len) == Some(7), format!("{:?} {:?}", otype(&g, "ETYP"), g.str("SNAM")));
@@ -252,6 +290,128 @@ fn club_line(id: i128, home: bool, score: i32) -> Struct {
     Struct::new().with("CCID", Value::Int(id)).with("CHOM", home as i64).with("CSCR", score as i64)
 }
 
+/// A club game played and agreed on by both: `ca` (home) scores `gf`, `cb` `ga`.
+fn club_game(home: &mut Client, away: &mut Client, (ca, cb): (i128, i128), gf: i32, ga: i32, overtime: bool) -> Result<(), String> {
+    let (h, a) = (home.id as u64, away.id as u64);
+    let gid = eashl_game(home, away, "5", true)?;
+    for c in [&mut *home, &mut *away] {
+        submit(c, gid, "gameType5", vec![(h, pro("ea_home", 0, gf, 0, 0, (4, 1, 0, 0, 0, 0), true)), (a, pro("ea_away", 1, ga, 0, 0, (1, 0, 0, 0, 0, 0), true))],
+            Some(vec![(ca as u64, club_line(ca, true, gf)), (cb as u64, club_line(cb, false, ga))]), overtime)?;
+    }
+    leave(away, gid)?;
+    leave(home, gid)
+}
+
+/// EASHL's Online Seasons, after one overtime win of `ca` over `cb`: what could fail is a game not
+/// counted (or twice, or on the all-time record only), a season that does not end on its tenth
+/// game, a wrong division after it, the career lost, the boards or division sizes mixing EASHL
+/// with HUT, a hub's default board being another folder's, and a rank card without its rank.
+fn club_seasons(report: &Report, home: &mut Client, away: &mut Client, pg: &Pg, (ca, cb): (i128, i128)) -> Result<(), String> {
+    let ints = |s: &Struct, tags: &[&str]| tags.iter().map(|t| s.int(t).unwrap_or(-99)).collect::<Vec<i128>>();
+    let now = |c: &mut Client, id: i128| ok(c, "SportsSeasonsComponent.getCurrentSeasonInfo", Struct::new().with("MID", Value::Int(id)).with("SEAS", 2));
+    let career = |c: &mut Client, id: i128| ok(c, "SportsSeasonsComponent.getOverallSeasonInfo", Struct::new().with("MID", Value::Int(id)).with("SEAS", 2));
+    let (ha, hb) = (now(home, ca)?, now(home, cb)?);
+    // season, division id (11 - division), W, L, OTL, GP, points, goals for and against, projected
+    let tags = ["SEA", "CDIV", "WIN", "LOSS", "OTL", "GP", "SPTS", "GL", "GA", "PPTS"];
+    report.check("EASHL season: the club game counts for both clubs, in division 10", ints(&ha, &tags) == [1, 1, 1, 0, 0, 1, 2, 3, 2, 20]
+        && ints(&hb, &tags) == [1, 1, 0, 0, 1, 1, 1, 2, 3, 10], format!("{:?} {:?}", ints(&ha, &tags), ints(&hb, &tags)));
+
+    let cfg = ok(home, "SportsSeasonsComponent.getSeasonConfig", Struct::new().with("SEAS", 2))?;
+    report.check("EASHL season: the config is EASHL's: season id 2, ten games, ten divisions, no coins", cfg.int("SID") == Some(2) && cfg.int("MGMS") == Some(10)
+        && cfg.list("DIVL").is_some_and(|l| l.len() == 10 && l.iter().all(|d| matches!(d, Value::Struct(d) if d.int("RWTT").unwrap_or(0) == 0)))
+        // The World Table's bars: a cup every division is in.
+        && cfg.list("CUPL").is_some_and(|c| c.len() == 1 && matches!(&c[0], Value::Struct(c) if c.int("ID") == Some(1)))
+        && cfg.list("DIVL").is_some_and(|l| l.iter().all(|d| matches!(d, Value::Struct(d) if d.int("CID") == Some(1)))),
+        format!("{:?} {:?}", cfg.int("SID"), cfg.int("MGMS")));
+
+    // Games from before seasons counted: on the all-time record, not in the season.
+    pg.sql(&format!("UPDATE clubs SET wins = wins + 20, losses = losses + 5 WHERE club_id = {ca}")).map_err(e)?;
+    let o = career(home, ca)?;
+    report.check("EASHL season: older games stay in the overall record only", ints(&o, &["WIN", "LOSS", "OTL", "BDIV", "STA"]) == [21, 5, 0, -1, 0]
+        && now(home, ca)?.int("GP") == Some(1), format!("{:?}", ints(&o, &["WIN", "LOSS", "OTL", "BDIV", "STA"])));
+
+    // Nine more: ca wins them all but two (8-2, 16 points: the title and promotion); cb takes 2 wins, 7 losses and the overtime loss.
+    for i in 0..9 {
+        let (gf, ga) = if i < 2 { (0, 1) } else { (2, 1) };
+        club_game(home, away, (ca, cb), gf, ga, false)?;
+    }
+    let (ha, oa) = (now(home, ca)?, career(home, ca)?);
+    let after = ["CDIV", "PDIV", "BDIV", "BPTS", "PRO", "REL", "HOL", "TITW", "STA", "WIN", "LOSS", "OTL"];
+    report.check("EASHL season: the tenth game ends it: title, promotion to division 9, season 2 from 0-0-0", ints(&ha, &["SEA", "CDIV", "GP", "PWIN", "PLOS"]) == [2, 2, 0, 8, 2]
+        && ints(&oa, &after) == [2, 1, 1, 16, 1, 0, 0, 1, 2, 28, 7, 0], format!("{:?} {:?}", ints(&ha, &["SEA", "CDIV", "GP", "PWIN", "PLOS"]), ints(&oa, &after)));
+    let ob = career(home, cb)?;
+    report.check("EASHL season: 5 points in division 10: held there (nothing below it)", ints(&ob, &after) == [1, 1, 1, 5, 0, 0, 1, 0, 8, 2, 7, 1],
+        format!("{:?}", ints(&ob, &after)));
+
+    // One game from the end in division 9 with 5 points: a loss relegates.
+    let stored = pg.sql(&format!("SELECT season FROM clubs WHERE club_id = {ca}")).map_err(e)?;
+    pg.sql(&format!("UPDATE clubs SET wins = wins + 2, losses = losses + 6, otl = otl + 1, \
+        season = (season::jsonb || '{{\"Wins\": 2, \"Losses\": 6, \"OvertimeLosses\": 1}}')::text WHERE club_id = {ca}")).map_err(e)?;
+    club_game(home, away, (ca, cb), 0, 3, false)?;
+    let oa = career(home, ca)?;
+    report.check("EASHL season: too few points in division 9: relegated, the best finish kept at division 9", ints(&oa, &after) == [1, 2, 2, 5, 1, 1, 0, 1, 6, 30, 14, 1],
+        format!("{:?} (was {stored})", ints(&oa, &after)));
+    pg.sql(&format!("UPDATE clubs SET season = '{}' WHERE club_id = {ca}", stored.trim())).map_err(e)?;
+
+    // The boards: ca in division 9 first; the hub's own folder; a region.
+    let row = |b: &[(i128, String, i128, String, Vec<String>)], id: i128| b.iter().find(|r| r.0 == id).map(|r| r.4.clone()).unwrap_or_default();
+    let b = board(home, "ClubRankSeasonalLB")?;
+    report.check("EASHL boards: the season board by division, then points", b.first().is_some_and(|r| r.0 == ca)
+        // then the summary card's: OTL, season, leagues, cups, titles, up, down, best division, the badge's
+        && row(&b, ca) == ["1", "EASHL Home", "30-14-1", "Division 9", "0", "0", "0", "0", "0", "2", "0", "0", "0", "1", "1", "0", "10", "2"]
+        && row(&b, cb)[3..] == ["Division 10", "2", "1", "0", "1", "0", "2", "0", "0", "0", "0", "0", "0", "10", "1"],
+        format!("{:?} {:?}", row(&b, ca), row(&b, cb)));
+    for (folder, want, cols) in [("ClubsSeasonalPlay", "ClubRankSeasonalLB", 18), ("Club", "ClubRankLB", 7)] {
+        let t = tree(home, folder)?;
+        let g = ok(home, "StatsComponent.getLeaderboardGroup", Struct::new().with("LBID", -1))?;
+        report.check(&format!("EASHL boards: after the {folder} folder the default board is {want}"), t.first().is_some_and(|n| n.1 == folder)
+            && g.str("BNAM") == Some(want) && otype(&g, "ETYP") == (11, 1) && g.list("LIST").map(<[Value]>::len) == Some(cols), format!("{t:?} {:?}", g.str("BNAM")));
+    }
+    // A club's ranking record is read from the columns named wins, losses and ties.
+    for name in ["ClubRankLB", "ClubRankSeasonalLB"] {
+        let g = ok(home, "StatsComponent.getLeaderboardGroup", Struct::new().with("NAME", name))?;
+        let names = columns(&g);
+        report.check(&format!("EASHL boards: {name} has the club card's columns wins, losses, ties"), ["wins", "losses", "ties"].iter().all(|n| names.iter().any(|c| c == n)), format!("{names:?}"));
+    }
+    // The club card's Monthly Rank: division as sent, rank this season and all-time; no other id has one.
+    let mine = |c: &mut Client, id: i128| c.call("OSDKSeasonalPlayComponent.4", &Struct::new().with("MID", Value::Int(id)).with("MTYP", 2).with("SID", 2u32)).map_err(e);
+    let (r, none) = (mine(home, cb)?, mine(home, 999_999)?);
+    let b = board(home, "ClubRankLB")?;
+    report.check("EASHL season: a club's own season details: division 10, its ranks on both boards; an error for no club", r.error == 0 && none.error != 0
+        && ints(&r.body, &["DIV", "DRNK", "ORNK", "SID"]) == [1, row(&board(home, "ClubRankSeasonalLB")?, cb)[0].parse().unwrap_or(-1), row(&b, cb)[0].parse().unwrap_or(-1), 2],
+        format!("{:?} {}", ints(&r.body, &["DIV", "DRNK", "ORNK", "SID"]), error_name(none.error)));
+
+    // Player Stats: what could fail is a board that disagrees with the career row, cells in another
+    // order than the columns, a goalies' board with skaters on it, and the leader's row in place of
+    // the asking player's when they are not on it.
+    let g = ok(home, "StatsComponent.getLeaderboardGroup", Struct::new().with("NAME", "ClubPlayerPointsLB"))?;
+    let me = home.id as i128;
+    let b = board(home, "ClubPlayerPointsLB")?;
+    let career = rows(&ok(home, "StatsComponent.getFilteredLeaderboard", Struct::new().with("NAME", "ClubInviteLB").with("IDLS", client::ints(&[me])))?);
+    let r = row(&b, me);
+    report.check("EASHL Player Stats: a pro's row is their career's, with the card's cells for its columns", otype(&g, "ETYP") == (0x7802, 1)
+        && r.len() == columns(&g).len() && r.len() == 15 && career.len() == 1 && r[2..7] == career[0].4[2..7] && r[8] == "EASHL Home" && r[9] == "ea_home"
+        && r[10].contains("   LVL "), format!("{r:?} career {career:?}"));
+    report.check("EASHL Player Stats: by points", b.windows(2).all(|w| w[0].3.parse::<i64>().unwrap_or(-1) >= w[1].3.parse::<i64>().unwrap_or(-1)) && b.len() >= 2, format!("{b:?}"));
+    let goalies = board(home, "ClubGoalieSavesLB")?;
+    let own = rows(&ok(home, "StatsComponent.getCenteredLeaderboard", Struct::new().with("NAME", "ClubGoalieSavesLB").with("CENT", me).with("COUN", 1))?);
+    report.check("EASHL Player Stats: a pro never in net is not on the goalies' board; their own row is zeros, last", goalies.iter().all(|r| r.0 != me)
+        && own.len() == 1 && own[0].0 == me && own[0].2 == goalies.len() as i128 + 1 && own[0].4[1..9] == ["ea_home", "0", "0", "0", "0", ".000", "0.00", "0"], format!("{own:?}, {} goalies", goalies.len()));
+
+    let (west, prairies) = (board(home, "ClubRank_region_canada_west")?, board(home, "ClubRank_region_canada_prairies")?);
+    report.check("EASHL boards: a region's board holds its clubs only", west.iter().any(|r| r.0 == ca) && west.iter().any(|r| r.0 == cb) && prairies.is_empty(),
+        format!("{} west, {} prairies", west.len(), prairies.len()));
+    let own = |c: &mut Client, id: i128| ok(c, "StatsComponent.getCenteredLeaderboard", Struct::new().with("NAME", "ClubRank_region_canada_west").with("CENT", Value::Int(id)).with("COUN", 1)).map(|b| rows(&b));
+    let (r, none) = (own(home, cb)?, own(home, 999_999)?);
+    report.check("EASHL boards: a club's own row on its region's board; none on another's", r.len() == 1 && r[0].0 == cb && none.is_empty(), format!("{r:?} {none:?}"));
+    let sizes = ok(home, "SportsSeasonsComponent.getDivisionSizes", Struct::new().with("SID", 2))?;
+    let clubs: i64 = pg.sql("SELECT count(*) FROM clubs").map_err(e)?.trim().parse().unwrap_or(-1);
+    let dmap: Vec<(i128, i128)> = sizes.map("DMAP").map(|m| m.iter().filter_map(|(k, v)| Some((k.as_int()?, v.as_int()?))).collect()).unwrap_or_default();
+    report.check("EASHL season: the division sizes count the EASHL clubs", dmap.contains(&(2, 1)) && dmap.contains(&(1, clubs as i128 - 1)), format!("{dmap:?}, {clubs} clubs"));
+
+    Ok(())
+}
+
 /// With the database (GameReportTrust Log): the EASHL report path and the stats it feeds.
 pub fn db(report: &Report, core: SocketAddr, fake: &FakeMatch, pg: &Pg) {
     report.section("db: EASHL", || {
@@ -326,13 +486,13 @@ pub fn db(report: &Report, core: SocketAddr, fake: &FakeMatch, pg: &Pg) {
         leave(&mut away, gid)?;
         leave(&mut home, gid)?;
 
-        // A Drop-In between two clubs' players: no club report, the result from the player lines.
+        // A Drop-In between two clubs' players: no club report, so no club's record moves.
         let gid = eashl_game(&mut home, &mut away, "3", true)?;
         let lines = || vec![(h as u64, pro("ea_home", 0, 4, 1, 0, (4, 1, 1, 0, 1, 70), false)), (a as u64, pro("ea_away", 1, 1, 0, 1, (1, 0, 0, 0, -1, 50), false))];
         submit(&mut home, gid, "gameType3", lines(), None, false)?;
         submit(&mut away, gid, "gameType3", lines(), None, false)?;
         let (ra, rb) = (record(ca), record(cb));
-        report.check("EASHL Drop-In: the stated result on both clubs' records, no club-game post", ra.starts_with("2-0-0|W|") && rb.starts_with("0-1-1|L|")
+        report.check("EASHL Drop-In: only a club game moves a club's record: both unchanged, no club-game post", ra.starts_with("1-0-0|W|") && rb.starts_with("0-0-1|OTL|")
             && fake.calls("/api/server/club-game").len() == 1, format!("{ra} / {rb}"));
         let (_, v) = stats(&mut home, "StatPerformanceTracker", &[h as i128], &[("pos", 4)])?;
         report.check("EASHL Drop-In: the OTP player report counts too", v.first().is_some_and(|x| x.1[0] == "2" && x.1[7] == "3"), format!("{:?}", v.first().map(|x| &x.1[..9])));
@@ -347,9 +507,12 @@ pub fn db(report: &Report, core: SocketAddr, fake: &FakeMatch, pg: &Pg) {
         }
         let noted = pg.sql(&format!("SELECT count(*) FROM eashl_games WHERE game_id = {gid}")).map_err(e)?;
         let ra = record(ca);
-        report.check("EASHL: a lobby never started is noted but records nothing", noted == "1" && ra.starts_with("2-0-0|"), format!("{noted}, {ra}"));
+        report.check("EASHL: a lobby never started is noted but records nothing", noted == "1" && ra.starts_with("1-0-0|"), format!("{noted}, {ra}"));
         leave(&mut away, gid)?;
         leave(&mut home, gid)?;
+
+        // Ten more club games. Before the walkovers: C# has no table of those.
+        club_seasons(report, &mut home, &mut away, pg, (ca, cb))?;
 
         // Matches every opponent left (state/walkover.rs): one as a centre, one as a goalie, one kept from before `post`,
         // and one on a game whose report counts already.

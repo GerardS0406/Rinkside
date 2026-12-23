@@ -92,7 +92,7 @@ leaves the SDK's stub, which replies `ERR_COMMAND_NOT_FOUND`. "Notifications sen
 | 28 | GameReportingComponent | 2 of 15 | ResultNotification | submitGameReport, submitOfflineGameReport |
 | 12 | GameReportingLegacyComponent | 1 of 10 | ResultNotification | submitGameReport |
 | 13 | LeagueComponent | 2 of 30 | - | getLeaguesByUser, getInvitations |
-| 2257 | OSDKSeasonalPlayComponent (`SeasonalPlayComponent`) | 4 of 4 | - | getSeasonConfiguration, getSeasonDetails, 6, 9 |
+| 2257 | OSDKSeasonalPlayComponent (`SeasonalPlayComponent`) | 5 of 5 | - | getSeasonConfiguration, getSeasonDetails, 4 (getMySeasonDetails), 6, 9 |
 | 2070 | SportsSeasonsComponent | 8 of 8 | - | reportGameResult, registerMember, deregisterMember, getSeasonConfig, getCurrentSeasonInfo, getOverallSeasonInfo, getRecentGames, getDivisionSizes |
 | 2069 | SportsCupsComponent | 3 of 3 | - | getCupInfo, resetCupStatus, setActiveCupId |
 | 2271 | OSDKTournamentsComponent | 1 of 1 | - | getMyTournamentDetails |
@@ -838,7 +838,8 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
 - **Online Seasons** (`hut/seasons.rs`): SportsSeasons (2070) and SportsCups (2069) with C#'s divisions, the
   `HutSeason` record as System.Text.Json writes it (Games and Points too), season scores from HUT game reports
   (`gameType6` lines of a matchmade HUT game's players, each player's own with ReportTrust on), the season's end with
-  its coins, division sizes. HUT reports go to `reports_hut` / `hut_reports_l` through 4.4's report path.
+  its coins, division sizes. EASHL's seasons (season id 2) are here too: `clubs.season`, moved by
+  `record_club_result` from `state/club_games.rs`, on the boards of `components/stats.rs` (blaze.md). HUT reports go to `reports_hut` / `hut_reports_l` through 4.4's report path.
 - **Ownership:** every handler takes the signed-in player from the connection (dispatch refuses one without: no
   user 0); every card, squad, coin, trade or tournament write names that player in its WHERE; reads of another club are
   only C#'s by-design views (viewCards, a listing's card, an offer's cards, squadLoad of an opponent, squadSearch, the
@@ -953,6 +954,8 @@ provider's port alerts are logged only" and its "Left" list.
   members only when the searcher is one of them; they follow into the game half a second apart with an
   IndirectMatchmakingSetupContext, after the host and guest of a matchmade game, or after the searcher in an open
   lobby; the queue counts them (an open lobby's room, the Team Play Lobby's population).
+- **EASHL club searches, 5v5 or 3v3** (`components/matchmaking.rs` `club_three_on_three`, both servers alike): rules and
+  the game made in [blaze.md](blaze.md). Checks: `lobby.rs` `club_formats` in the Blaze harness.
 - **Playgroup chat** (`components/messaging.rs`): a line to a playgroup reaches its members.
 - **A lobby room's game list** (`components/game_lists.rs`): getUserSetGameListSubscription (4/111), answered with a
   GetGameListResponse as ZamboniCoreServer does: the games the room's members are in, started or not, an

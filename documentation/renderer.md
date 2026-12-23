@@ -996,7 +996,10 @@ Ranks table `kRanks` (Rookie 0, Prospect 900, Starter 1100, All-Star 1300, Hall 
   lobby's field at 309.2,120.5 and card 192..631 x 112..185) and so are its other fields (`kCardFields`: PTS, points,
   W-L-OTL, GP, games, each known by its box and alignment, found within 2 units of its offset). The gamertag's copy moves
   with the name when the gamertag pictures move it. A card is dropped when a label drawn after it in the same frame covers
-  30% of it (a popup's text: the closed "Sort by" list's items are drawn, masked, over the own card). `NHL_CARD_BACKGROUNDS=0` turns it off. Logs:
+  30% of it (a popup's text: the closed "Sort by" list's items are drawn, masked, over the own card). EASHL's Player Stats
+  board gets the same card on its summary card's header (`kStatsCardRect`, known by its name field's box -2..273.5 x
+  -2..30.5): background, gamertag with its picture, and the record and level line the Blaze server sends
+  (servers/blaze.md); there any text drawn inside the header hides it, the board's open dropdown list. `NHL_CARD_BACKGROUNDS=0` turns it off. Logs:
   `[card-bg] card <name> square ...` and `card <name> covered by '<text>'` (with `NHL_LOBBY_PICTURES_LOG`), and
   `[card-bg] <name> shows <id> (<n> texts)` whenever a card's background or its text count changes. In the light test copies' 640x360 window the overlay and
   the game image don't line up (the gamertag pictures too); the rig uses 1280x720.

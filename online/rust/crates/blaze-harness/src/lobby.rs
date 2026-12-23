@@ -246,6 +246,116 @@ fn playgroups(report: &Report, core: SocketAddr) -> Result<(), String> {
     Ok(())
 }
 
+/// An EASHL club search (mode 5) for `club`, with its Skaters rule if it names one.
+fn club_search(club: &str, skaters: Option<&str>, group: i128) -> Struct {
+    format_search("5", club, skaters, group)
+}
+
+/// A team mode's search for up to 12 players.
+fn format_search(mode: &str, club: &str, skaters: Option<&str>, group: i128) -> Struct {
+    let rule = |name: &str, value: &str| Struct::new().with("NAME", name).with("THLD", "").with("VALU", client::strings(&[value]));
+    let mut rules = vec![rule("OSDK_gameMode", mode), rule("OSDK_rosterVersion", "clubfmt"), rule("OSDK_clubIdInverse", club), rule("PeriodLength", "abstain")];
+    rules.extend(skaters.map(|v| rule("Skaters", v)));
+    let s = Struct::new()
+        .with("CRIT", Struct::new().with("RLST", client::structs(rules)).with("SIZE", Struct::new().with("PCAP", 12u16).with("PMIN", 2u16).with("THLD", "")))
+        .with("GNAM", "").with("GSET", 2u32).with("GVER", PROTOCOL).with("PMAX", 12u16).with("NTOP", 0u8);
+    if group == 0 { s } else { s.with("BTPL", Value::ObjectId(ObjectId { ty: ObjectType { component: 6, ty: 1 }, id: group as i64 })) }
+}
+
+/// A club's lobby of `n` players (its playgroup, 0 for one player); the first one searches.
+fn party(core: SocketAddr, tag: &str, xuid: u64, n: u64) -> Result<(Vec<Client>, i128), String> {
+    let mut all = Vec::new();
+    let mut group = 0;
+    for i in 0..n {
+        let mut c = sign(core, &format!("user_{tag}{i}"), xuid + i)?;
+        if n > 1 {
+            let key = format!("club_{tag}");
+            let r = pg(&mut c, "createPlaygroup", Struct::new().with("JOIN", true)
+                .with("PGRP", Struct::new().with("MLIM", 6u16).with("NAME", tag).with("UKEY", key.as_str())))?;
+            group = r.body.strukt("INFO").and_then(|i| i.int("PGID")).filter(|_| r.error == 0).ok_or(format!("{tag}: {}", error_name(r.error)))?;
+        }
+        all.push(c);
+    }
+    Ok((all, group))
+}
+
+fn search(c: &mut Client, s: &Struct) -> Result<u32, String> {
+    c.call("GameManager.startMatchmaking", s).map(|r| r.error).map_err(e)
+}
+
+/// A club search names its format (the Skaters rule; none in older games: 5 on 5). How it could fail:
+/// a 3v3 search meets a 5v5 one, or two of one club; a 5v5 search meets no older game's; the game is
+/// not marked 3v3, keeps 12 places or 5 minute periods, or a companion is left behind; a party too
+/// big for 3v3 gets a broken game, or one of 5 is refused in 5v5 too; the rule splits other modes.
+pub fn club_formats(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Result<(), String> {
+    let setup = |c: &mut Client, wait: Duration| c.wait_note("GameManager.NotifyGameSetup", wait, |_| true);
+    let game = |n: &Option<Struct>| n.as_ref().map_or(-1, game_id);
+    // (Skaters, PeriodLength, places) of a game's setup.
+    let format = |n: &Option<Struct>| {
+        let g = n.as_ref().and_then(|n| n.strukt("GAME")).cloned().unwrap_or_default();
+        let a = map_strings(&g, "ATTR");
+        let get = |k: &str| a.iter().find(|(x, _)| x == k).map_or(String::new(), |(_, v)| v.clone());
+        (get("Skaters"), get("PeriodLength"), g.list("CAP").unwrap_or(&[]).iter().filter_map(|v| v.as_int()).sum::<i128>())
+    };
+    let status = |name: &str, want: &str| fake.wait("/api/server/presence", 15 * S, |c| c.body["players"][name] == want).is_some();
+
+    let (mut a, ga) = party(core, "cf_a", 3601, 4)?;
+    let (mut twin, _) = party(core, "cf_t", 3611, 1)?;
+    let (mut five, _) = party(core, "cf_f", 3621, 1)?;
+    let errors = [search(&mut a[0], &club_search("71", Some("3"), ga))?, search(&mut twin[0], &club_search("71", Some("3"), 0))?,
+        search(&mut five[0], &club_search("72", Some("5"), 0))?];
+    // Two passes of the queue at least.
+    let early = [game(&setup(&mut a[0], 12 * S)), game(&setup(&mut twin[0], S)), game(&setup(&mut five[0], S))];
+    report.check("club search: 3v3 does not meet another club's 5v5, nor its own club's 3v3", errors == [0; 3] && early == [-1; 3], format!("{errors:?} games {early:?}"));
+    let (q3, q5) = (status("user_cf_a0", "Queue: EASHL Club (3v3)"), status("user_cf_f0", "Queue: EASHL Club"));
+    report.check("club search: its status says 3v3; a 5v5 one's stays EASHL Club", q3 && q5, format!("3v3 {q3} 5v5 {q5}"));
+    twin[0].call("GameManager.cancelMatchmaking", &Struct::new().with("MSID", 0u32)).map_err(e)?;
+
+    let (mut b, gb) = party(core, "cf_b", 3631, 4)?;
+    let err = search(&mut b[0], &club_search("73", Some("3"), gb))?;
+    let first = setup(&mut a[0], 20 * S);
+    let gid = game(&first);
+    let all: Vec<i128> = a[1..].iter_mut().chain(b.iter_mut()).map(|c| game(&setup(c, 15 * S))).collect();
+    report.check("club search: two clubs' 3v3 searches meet, four players each", err == 0 && gid > 0 && all.iter().all(|g| *g == gid), format!("{} game {gid}, the others {all:?}", error_name(err)));
+    let f = format(&first);
+    report.check("club search: the 3v3 game says Skaters 3, 8 places, 5 minute periods as 5v5", f == ("3".into(), "5".into(), 8), format!("{f:?}"));
+    let r = twin[0].call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", PROTOCOL).with("JMET", 1u8).with("ATTR", client::str_map(&[]))).map_err(e)?;
+    report.check("club search: a 9th player of the 3v3 game: GAMEMANAGER_ERR_GAME_FULL", r.error == GM_ERR_GAME_FULL, error_name(r.error));
+    let shown = fake.wait("/api/server/presence", 15 * S, |c| c.body["players"]["user_cf_a0"] == "Lobby: EASHL Club (3v3)" && c.body["games"].as_array().is_some_and(|g|
+        g.iter().any(|x| x["id"] == gid.to_string() && x["mode"] == "EASHL Club (3v3)" && x["capacity"] == 8)));
+    report.check("presence: the game and its players say EASHL Club (3v3)", shown.is_some(), format!("game {gid}"));
+
+    // The 5v5 search still waits: an older game's (no Skaters rule) meets it, and "abstain" means 5v5.
+    for (tag, xuid, theirs) in [("cf_o", 3641, None), ("cf_n", 3651, Some("abstain"))] {
+        let (mut old, _) = party(core, tag, xuid, 1)?;
+        let err = search(&mut old[0], &club_search(&xuid.to_string(), theirs, 0))?;
+        let (x, y) = (setup(&mut five[0], 20 * S), setup(&mut old[0], 20 * S));
+        let f = format(&x);
+        report.check(&format!("club search: 5v5 meets one with Skaters {}: 12 places, 5 minute periods", theirs.unwrap_or("left out")),
+            err == 0 && game(&x) > 0 && game(&x) == game(&y) && f.0 != "3" && f.1 == "5" && f.2 == 12, format!("{} games {} {} {f:?}", error_name(err), game(&x), game(&y)));
+        // Searching again leaves that game.
+        if theirs.is_none() {
+            search(&mut five[0], &club_search("72", Some("5"), 0))?;
+        }
+    }
+
+    let (mut big, gg) = party(core, "cf_g", 3661, 5)?;
+    let err = search(&mut big[0], &club_search("74", Some("3"), gg))?;
+    report.check("club search: a party of 5 for 3v3: GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES", err == GM_ERR_NO_JOINABLE_GAMES, error_name(err));
+    let (mut last, _) = party(core, "cf_l", 3671, 1)?;
+    let errors = [search(&mut big[0], &club_search("74", Some("5"), gg))?, search(&mut last[0], &club_search("75", None, 0))?];
+    let gid = game(&setup(&mut last[0], 20 * S));
+    let all: Vec<i128> = big.iter_mut().map(|c| game(&setup(c, 15 * S))).collect();
+    report.check("club search: the same party plays 5v5", errors == [0; 2] && gid > 0 && all.iter().all(|g| *g == gid), format!("{errors:?} game {gid}, the party {all:?}"));
+
+    // Team Play's searches do not go by the rule.
+    let (mut t, _) = party(core, "cf_p", 3681, 2)?;
+    let errors = [search(&mut t[0], &format_search("3", "", Some("3"), 0))?, search(&mut t[1], &format_search("3", "", None, 0))?];
+    let (x, y) = (game(&setup(&mut t[0], 20 * S)), game(&setup(&mut t[1], 20 * S)));
+    report.check("team search: Skaters does not split Team Play's searches", errors == [0; 2] && x > 0 && x == y, format!("{errors:?} games {x} {y}"));
+    Ok(())
+}
+
 /// A list update naming `gid` among its games (`removed`: among the games that left it).
 fn lists_game(n: &Struct, list: i128, gid: i128, removed: bool) -> bool {
     if n.int("GLID") != Some(list) {
