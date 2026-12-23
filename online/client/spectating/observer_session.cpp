@@ -98,6 +98,11 @@ std::atomic<bool> g_go{false};  // the joined game's RSGO
 std::atomic<bool> g_from_watch{false};  // this spectating began with the website's Watch
 std::atomic<uint16_t> g_relay_port{0};  // the current game's RSREL port
 
+// A match that ended (or whose game closed) under a spectator: nothing takes their copy out of it, which has no
+// end screens of its own. It leaves by itself once they have seen the end (LeaveEnded).
+constexpr int64_t kSeeEndMs = 8000;
+std::atomic<int64_t> g_ended_at{0};
+
 // The game turns a spectator's local pad off (sub_8314DAE0: NhlLocal + 432 = 0) and never on again: without this the
 // menus after the match take no button.
 void LocalPadOn() {
@@ -160,6 +165,7 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
         g_session.Stopped();
         return;
       }
+      g_ended_at.store(0);
       ResetRole();
       nhl::midjoin::ResetSeats();
       nhl::midjoin::ForgetHumans();
@@ -184,6 +190,7 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
       break;
     }
     case SpectateSession::kStop:
+      if (On() && !nhl::midjoin::Playing() && !g_leave_at.load() && NowMs() - g_match_ms.load() < 2000) g_ended_at.store(NowMs());
       TurnOff("left the game");
       g_leave_at.store(0);
       g_delay.store(-1);
@@ -200,11 +207,28 @@ std::string Mode() {
 
 bool LeaveRequested() {
   const int64_t at = g_leave_at.load(std::memory_order_relaxed);
-  return at && NowMs() - at > kMenuLeaveMs;
+  return On() && at && NowMs() - at > kMenuLeaveMs;
 }
-bool Leaving() { return On() && g_leave_at.load(std::memory_order_relaxed) != 0; }
+bool Leaving() { return (On() || g_ended_at.load(std::memory_order_relaxed)) && g_leave_at.load(std::memory_order_relaxed) != 0; }
+
+// Of a match that ended: true once this copy quits it, by the script or, when that never answers, without it.
+static bool LeaveEnded(int64_t ended, int64_t now) {
+  if (now - ended < kSeeEndMs) return false;
+  if (!g_leave_at.load()) {
+    g_script_quit.store(false);
+    g_leave_at.store(now);
+    REXLOG_INFO("[observer] the match has ended: leaving it");
+  }
+  if (!g_script_quit.load() && now - g_leave_at.load() < kMenuLeaveMs) return false;
+  g_ended_at.store(0);
+  g_leave_at.store(0);
+  return true;
+}
+
 bool TakeQuit() {
-  g_match_ms.store(NowMs(), std::memory_order_relaxed);
+  const int64_t now = NowMs();
+  g_match_ms.store(now, std::memory_order_relaxed);
+  if (const int64_t ended = g_ended_at.load(std::memory_order_relaxed)) return LeaveEnded(ended, now);
   return Leaving() && g_script_quit.load(std::memory_order_relaxed) && !LeaveRequested() && !g_quit.exchange(true);
 }
 void ScriptQuit() { g_script_quit.store(true); }

@@ -113,13 +113,40 @@ bool HoldsInput() {
   return g_open;
 }
 
+// Under the ice while the menu is closed: that this player watches, and what the buttons do.
+static void DrawStrip(ImDrawList* d, const ImGuiIO& io) {
+  const SeatView seats = nhl::midjoin::Seats();
+  if (seats.pick >= 0 || nhl::observer::CatchingUp()) return;  // the chooser or the loading cover is up
+  const bool room = std::find(seats.open.begin(), seats.open.end(), true) != seats.open.end();
+  const bool asked = seats.state == SeatView::kAsked || seats.state == SeatView::kHeld;
+  std::string keys = "LB / RB  Camera";
+  if (nhl::observer::CameraPreset() == 2) keys += "      Y  Next Player";
+  if (asked) keys += "      BACK  Cancel Drop In";
+  else if (room && seats.state != SeatView::kJoining) keys += "      BACK  Drop In";
+  keys += "      START  Menu";
+  const auto& fonts = rinkside::GetFonts();
+  ImFont* regular = fonts.regular ? fonts.regular : ImGui::GetFont();
+  ImFont* bold = fonts.bold ? fonts.bold : regular;
+  const float s = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f), size = 19 * s, pad = 16 * s, h = 38 * s;
+  const char* tag = "SPECTATING";
+  const ImVec2 t = bold->CalcTextSizeA(size, FLT_MAX, 0.0f, tag), k = regular->CalcTextSizeA(size, FLT_MAX, 0.0f, keys.c_str());
+  const float w = t.x + k.x + 4 * pad, x = (io.DisplaySize.x - w) / 2, y = io.DisplaySize.y - h - 22 * s, left = t.x + 2 * pad;
+  d->AddRectFilled({x, y}, {x + w, y + h}, IM_COL32(12, 12, 14, 190), 5 * s);
+  d->AddRectFilled({x, y}, {x + left, y + h}, IM_COL32(200, 16, 46, 230), 5 * s, ImDrawFlags_RoundCornersLeft);
+  d->AddText(bold, size, {x + pad, y + (h - t.y) / 2}, IM_COL32(255, 255, 255, 255), tag);
+  d->AddText(regular, size, {x + left + pad, y + (h - k.y) / 2}, IM_COL32(225, 225, 222, 255), keys.c_str());
+}
+
 void Draw(ImDrawList* d, const ImGuiIO& io) {
   std::vector<Row> rows;
   size_t at;
   {
     std::lock_guard lock(g_mutex);
     if (g_open && !Spectating()) g_open = false;  // the match ended, or this player drops in
-    if (!g_open) return;
+    if (!g_open) {
+      if (Spectating()) DrawStrip(d, io);
+      return;
+    }
     rows = Rows();
     at = At(rows);
   }

@@ -45,7 +45,8 @@ int64_t NowMs() {
 nhl::branding::SpectateState Current() {
   nhl::branding::SpectateState s;
   // A spectator who took a position (midjoin) is a player: no spectating tag or menus.
-  s.on = nhl::observer::Active() && !nhl::midjoin::Playing();
+  // A match that ended under them is still left by the spectator's script (observer_session.cpp).
+  s.on = (nhl::observer::Active() && !nhl::midjoin::Playing()) || nhl::observer::Leaving();
   s.catching = s.on && nhl::observer::CatchingUp();
   s.leave = nhl::observer::Leaving();
   s.camera = s.on ? nhl::observer::CameraPreset() : 0;

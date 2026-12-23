@@ -669,16 +669,12 @@ Bytes WithLiveGames(const Bytes &original) {
   return FinishScript(file, at, a);
 }
 
-// The scorebug (overlay_0, overlay_27): a SPECTATING tag under it, in the scorebug's font,
-// with LIVE or Catching up..., and the camera controls' legend on the line below. In an
-// online match it also refreshes _global.rsSpec every second (the pause menus read it).
+// The scorebug (overlay_0, overlay_27): in an online match a hidden clip on it refreshes _global.rsSpec every
+// second (the pause menus read it), shows the update notice and does Stop Spectating. That one spectates and with
+// what controls is the host's strip (nhl_spectator_menu.cpp): a line here lies behind the scorebug.
 //   (function (t) {
 //     var h = t.createEmptyMovieClip("rsSpecHud", 16000);
 //     h._visible = false;
-//     h.createTextField("tag", 1, 0, 0, 480, 24);
-//     h.createTextField("legend", 2, 0, 22, 900, 20);
-//     h.rsFmt = new TextFormat(kHudFont, 16); h.rsFmt2 = new TextFormat(kHudFont, 13);
-//     h.tag.textColor = 0xFFFFFF; h.legend.textColor = 0xC8C8C8;
 //     _global.rsSpecHud = h;
 //     if (_global.rsHudTimer != undefined) clearInterval(_global.rsHudTimer);
 //     _global.rsHudTimer = setInterval(function () {
@@ -713,14 +709,6 @@ Bytes WithLiveGames(const Bytes &original) {
 //         g.EA_ZONE.gSM.clearStack(); g.EA_ZONE.gSM.changeMainScreen(g.SCREEN.MISC.BLANK);
 //         trace("RSgrid:quit");
 //       }
-//       var p = h._parent.bg || h._parent.mcClockText;   // under the scorebug
-//       if (p) { h._x = p._x; h._y = p._y + p._height + 4; }
-//       h.tag.text = ltxt("RS_SPECTATING") + "  " +
-//                    (st.catching ? ltxt("RS_SPEC_CATCHUP") : ltxt("RS_SPEC_LIVE"));
-//       h.tag.setTextFormat(h.rsFmt);
-//       h.legend.text = ltxt("RS_SPEC_LEGEND");
-//       h.legend.setTextFormat(h.rsFmt2);
-//       h._visible = true;
 //     }, 1000);
 //   })(this);
 Bytes WithSpectatingTag(const Bytes &original, bool notice) {
@@ -735,12 +723,6 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
     a.Int(16000).S("rsSpecHud").Int(2).Reg(3).S("createEmptyMovieClip").Op({K::kCallMethod});
     a.Set(4);
     a.Reg(4).S("_visible").Op({K::kFalse, K::kSetMember});
-    a.Int(24).Int(480).Int(0).Int(0).Int(1).S("tag").Int(6).Reg(4).CallPop("createTextField");
-    a.Int(20).Int(900).Int(22).Int(0).Int(2).S("legend").Int(6).Reg(4).CallPop("createTextField");
-    a.Reg(4).S("rsFmt").Int(16).S(kHudFont).Int(2).S("TextFormat").Op({K::kNewObject, K::kSetMember});
-    a.Reg(4).S("rsFmt2").Int(13).S(kHudFont).Int(2).S("TextFormat").Op({K::kNewObject, K::kSetMember});
-    a.Reg(4).Mem("tag").S("textColor").Int(0xFFFFFF).Op({K::kSetMember});
-    a.Reg(4).Mem("legend").S("textColor").Int(0xC8C8C8).Op({K::kSetMember});
     a.Reg(2).S("rsSpecHud").Reg(4).Op({K::kSetMember});
     a.Reg(2).Mem("rsHudTimer").Op({K::kUndefined, K::kEquals});
     a.Branch(K::kIf, timer);
@@ -749,8 +731,7 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
     a.Reg(2).S("rsHudTimer").Int(1000);
     {
       const size_t f = a.Begin({}, 7);
-      const unsigned hide = a.Label(), have = a.Label(), placed = a.Label(),
-                     catching = a.Label(), joined = a.Label();
+      const unsigned hide = a.Label();
       auto offline = [&] {
         a.Int(0).Reg(2).S("isOnline").Op({K::kCallMethod, K::kNot});
         a.Branch(K::kIf, hide);
@@ -829,46 +810,6 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
       a.Reg(2).Mem("SCREEN").Mem("MISC").Mem("BLANK").Int(1).Reg(2).Mem("EA_ZONE").Mem("gSM").CallPop("changeMainScreen");
       a.S("RSgrid:quit").Op({0x26});
       a.Bind(left);
-      a.Reg(3).Mem("_parent").Set(5);
-      a.Reg(5).Mem("bg").Op({K::kDup});
-      a.Branch(K::kIf, have);
-      a.Op({K::kPop}).Reg(5).Mem("mcClockText");
-      a.Bind(have);
-      a.Set(6);
-      a.Reg(6).Op({K::kNot});
-      a.Branch(K::kIf, placed);
-      a.Reg(3).S("_x").Reg(6).Mem("_x").Op({K::kSetMember});
-      a.Reg(3).S("_y").Reg(6).Mem("_y").Reg(6).Mem("_height").Op({K::kAdd}).Int(4);
-      a.Op({K::kAdd, K::kSetMember});
-      a.Bind(placed);
-      Ltxt(a, "RS_SPECTATING");
-      a.S("  ").Op({K::kAdd});
-      a.Reg(4).Mem("catching");
-      a.Branch(K::kIf, catching);
-      Ltxt(a, "RS_SPEC_LIVE");
-      a.Branch(K::kJump, joined);
-      a.Bind(catching);
-      Ltxt(a, "RS_SPEC_CATCHUP");
-      a.Bind(joined);
-      a.Op({K::kAdd}).Set(6);
-      a.Reg(3).Mem("tag").S("text").Reg(6).Op({K::kSetMember});
-      a.Reg(3).Mem("rsFmt").Int(1).Reg(3).Mem("tag").CallPop("setTextFormat");
-      // The controls line, which the host picks (joining the match: choosing a position, the
-      // request's state; src/spectate_ui.cpp):
-      //   h.legend.text = gEaso.formatString(ltxt("RS_LEGEND_" + st.lg),
-      //       [ltxt("RS_SEAT_" + st.la), ltxt("RS_POS_" + st.la), ltxt("RS_TEAM_" + st.lt), st.lh]);
-      // (<0> the position with its team, <1> the position alone, <2> the team, <3> its humans.)
-      a.Reg(3).Mem("legend").S("text");
-      a.Reg(4).Mem("lh");
-      a.S("RS_TEAM_").Reg(4).Mem("lt").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
-      a.S("RS_POS_").Reg(4).Mem("la").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
-      a.S("RS_SEAT_").Reg(4).Mem("la").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
-      a.Int(4).Op({K::kInitArray});
-      a.S("RS_LEGEND_").Reg(4).Mem("lg").Op({K::kAdd}).Int(1).Reg(2).S("ltxt").Op({K::kCallMethod});
-      a.Int(2).Reg(2).Mem("gEaso").S("formatString").Op({K::kCallMethod});
-      a.Op({K::kSetMember});
-      a.Reg(3).Mem("rsFmt2").Int(1).Reg(3).Mem("legend").CallPop("setTextFormat");
-      a.Reg(3).S("_visible").Op({K::kTrue, K::kSetMember, K::kUndefined, K::kReturn});
       a.Bind(hide);
       a.Reg(3).S("_visible").Op({K::kFalse, K::kSetMember});
       a.End(f);
