@@ -587,7 +587,6 @@ void OnFeed(PPCContext& ctx, uint8_t* base, bool live) {
     const char* v = std::getenv("NHL_SPECTATOR_PAD");
     return v && *v == '1';
   }();
-  if (!g_playing && (!nhl::observer::FromWebsiteWatch() || WantsSeat())) OfferChooser();
   if (spectator_pad && !g_playing)
     if (const uint32_t local = REX_LOAD_U32(kNhlLocal); local && !REX_LOAD_U8(local + 432)) {
       REX_STORE_U8(local + 432, 1);
@@ -750,6 +749,12 @@ std::array<std::string, 12> SeatNames() {
 
 std::array<int, 2> TeamHumans() { return {g_team_humans[0].load(), g_team_humans[1].load()}; }
 bool AnyJoined() { return g_any_joined; }
+
+void ForgetHumans() {
+  g_team_humans[0] = g_team_humans[1] = 0;
+  std::lock_guard lock(g_names_mutex);
+  g_seat_names = {};
+}
 bool CloseLeftoverScreen() {
   // A on its Coach Feedback page opens the menu, A on Resume Game closes it (run 66, by hand); the
   // screen takes a moment to come up and ignores presses meanwhile (run 70: two presses at 0.3 and
@@ -1011,7 +1016,6 @@ void Reset() {
   g_count_floor = 0;
   ResetPros();
   if (!g_env_join) g_join = Join{};  // the next match's RSJOIN, when it has one
-  ResetSeats();
 }
 
 }  // namespace nhl::midjoin

@@ -53,9 +53,10 @@ uint32_t BehindTicks();
 int DelaySeconds();
 // Leaves the game by a stock path, then the role resets (observer_session.cpp).
 void RequestLeave();
-// Camera presets (observer_camera.cpp): 0 broadcast, 1 follow puck, 2 follow player. The
+// Camera presets (observer_camera.cpp): 0 broadcast, 1 follow puck, 2 follow player, 3 classic. The
 // followed player moves by `dir` (+1 / -1) over the 40 player slots.
 // Fallback bindings while spectating: Q/E or LB/RB (previous/next preset), Tab or Y (next player).
+inline constexpr int kCameraPresets = 4;
 int CameraPreset();
 void SetCameraPreset(int preset);
 void NextFollowPlayer(int dir);
@@ -98,11 +99,18 @@ std::string Mode();
 // RequestLeave was called for the current game: setup stops waiting (observer.cpp) and the
 // feeder drops every player (observer_feed.cpp).
 bool LeaveRequested();
+// Asked to stop watching: the match's script quits (spectate_ui_assets.inc).
+bool Leaving();
+// From the match's state, every tick. True once per request, when the match's script has quit: the game's own quit is due.
+bool TakeQuit();
 // For the feeder: how far the sim is behind LIVE, in relay ticks.
 void NoteBehind(uint32_t ticks);
 // Role and camera state that must not outlive a game (observer.cpp, observer_camera.cpp).
 void ResetRole();
 void ResetCamera();
+// The spectator's own buttons (observer_camera.cpp), from the start of the role: the menu and the
+// position chooser work while the match still loads.
+void StartInput();
 
 // Feeder (observer_feed.cpp).
 // Connects to the relay's stream with this token; replaces any earlier stream. `wait`: the

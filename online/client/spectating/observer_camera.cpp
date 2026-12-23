@@ -1,10 +1,11 @@
-// Observer spectator camera (spec 9 S3; a8 findings 11, 13 and 22). Three presets, cycled
+// Observer spectator camera (spec 9 S3; a8 findings 11, 13 and 22). Four presets, cycled
 // through the C9 API (the front end), or with the fallbacks: LB/RB or Q/E on the keyboard,
 // and Y or Tab for the next player in "follow a player".
 //   broadcast      requested id 2 with the TV override: the factory builds
 //                  Camera_GameplayBroadcastTV, the class of TrueBroadcast (0xB)
 //   follow puck    requested id 1 (Action)
 //   follow player  requested id 6 (Be A Pro) aimed at camera state +0x490
+//   classic        requested id 3, the game's own Classic
 // The requested id (NHLCameras +0x1BC) is the one camera input the sim reads, only to test
 // it against 5 and 0xB (sub_834C6C90). Every preset keeps it out of {5, 0xB}, so the
 // observer's sim makes the cut-ins a non-broadcast player's does. A change is applied the way
@@ -43,8 +44,11 @@
 #include "generated/default/nhllegacy_init.h"
 #include "shared/diagnostics/dev_pad.h"
 #include "online/client/netplay/sim_pass.h"
+#include "online/client/profile/level_card.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
+#include "online/client/ui/nhl_spectator_menu.h"
+#include "shared/renderer/core/nhl_input_gate.h"
 
 void CameraRefreshBody(PPCContext& ctx, uint8_t* base);  // shared/runtime/guard_patches.cpp
 
@@ -59,9 +63,10 @@ constexpr uint32_t kTvOverride = 0x430;    // camera state byte
 constexpr uint32_t kTarget = 0x490;        // camera state: the followed player
 constexpr int kPlayers = 40;
 
-enum Preset { kBroadcast, kPuck, kPlayer, kPresets };
-constexpr uint32_t kId[kPresets] = {2, 1, 6};
-constexpr const char* kName[kPresets] = {"broadcast", "follow puck", "follow player"};
+enum Preset { kBroadcast, kPuck, kPlayer, kClassic, kPresets };
+static_assert(kPresets == nhl::observer::kCameraPresets);
+constexpr uint32_t kId[kPresets] = {2, 1, 6, 3};
+constexpr const char* kName[kPresets] = {"broadcast", "follow puck", "follow player", "classic"};
 
 std::atomic<int> g_preset{kBroadcast};
 std::atomic<int> g_target{-1};  // -1: take the game's own target when "follow player" starts
@@ -80,7 +85,8 @@ bool Key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 // Polls the real pad 0 and the keyboard (this window in front) and acts on presses.
 void InputThread() {
   auto* is = static_cast<rex::input::InputSystem*>(REX_KERNEL_STATE()->emulator()->input_system());
-  bool was_prev = false, was_next = false, was_player = false, was_pick[7] = {};
+  bool was_prev = true, was_next = true, was_player = true, was_menu = true;  // what is held at the start is no press
+  bool was_pick[7] = {true, true, true, true, true, true, true};
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     rex::input::X_INPUT_STATE s{};
@@ -92,7 +98,13 @@ void InputThread() {
     const bool prev = (b & rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER) || (focused && Key('Q'));
     const bool next = (b & rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER) || (focused && Key('E'));
     const bool player = (b & rex::input::X_INPUT_GAMEPAD_Y) || (focused && Key(VK_TAB));
-    const bool on = nhl::observer::On() && !nhl::midjoin::Playing();  // a joiner's buttons are play
+    // A joiner's buttons are play, and the chat box, the F1 menu and the level card have theirs.
+    const bool on = nhl::observer::On() && !nhl::midjoin::Playing() && !nhl::g_chat_typing.load(std::memory_order_relaxed) &&
+                    !nhl::g_block_guest_input.load(std::memory_order_relaxed) && !nhl::level_card::HoldsInput();
+    // START (or M): the spectator's menu, which takes the D-pad, A and B while it is open.
+    const bool menu = (b & rex::input::X_INPUT_GAMEPAD_START) || (focused && Key('M'));
+    if (on && menu && !was_menu) nhl::spectator_menu::Toggle();
+    was_menu = menu;
     if (on && ((prev && !was_prev) || (next && !was_next)))
       nhl::observer::SetCameraPreset((g_preset.load() + (next && !was_next ? 1 : kPresets - 1)) % kPresets);
     if (on && player && !was_player) nhl::observer::NextFollowPlayer(1);
@@ -112,7 +124,7 @@ void InputThread() {
         {(b & rex::input::X_INPUT_GAMEPAD_DPAD_UP) || (focused && Key(VK_UP)), PickInput::kUp},
         {(b & rex::input::X_INPUT_GAMEPAD_DPAD_DOWN) || (focused && Key(VK_DOWN)), PickInput::kDown}};
     for (size_t i = 0; i < std::size(keys); ++i) {
-      if (on && keys[i].first && !was_pick[i]) nhl::midjoin::PickButton(keys[i].second);
+      if (on && keys[i].first && !was_pick[i] && !nhl::spectator_menu::Press(keys[i].second)) nhl::midjoin::PickButton(keys[i].second);
       was_pick[i] = keys[i].first;
     }
   }
@@ -142,9 +154,48 @@ void OwnEnd(uint8_t* base) {
   if (wrong == 300) REXLOG_WARN("[observer] camera: the wrong end in play (team {}, ends swapped {})", team, swapped);
 }
 
+// A mid-match joiner's own skater. The director keeps it (+8), read when a main camera is made
+// (sub_834672F8), and refreshes it later only when it is above 0 (sub_83434428). A joiner's controller can
+// be bound a moment after his camera is made, which then has -1: every skater but the first is put right,
+// skater 0 (a home wing) looked at the centre dot until he left the match (a player's report, 2026-12-23).
+void OwnSkater(PPCContext& ctx, uint8_t* base) {
+  const uint32_t cams = REX_LOAD_U32(kCameras), context = REX_LOAD_U32(0x83C927AC);
+  if (!cams || !context) return;
+  // Rigs: 1 makes the race happen once, 2 the same without the repair.
+  static const int race = [] {
+    const char* v = std::getenv("NHL_TEST_CAMERA_RACE");
+    return v ? std::atoi(v) : 0;
+  }();
+  PPCContext c = ctx;
+  c.r1.u64 = (ctx.r1.u32 - 0x100) & ~0xFu;
+  REX_STORE_U32(c.r1.u32, ctx.r1.u32);
+  c.r3.u64 = context;
+  sub_83439180(c, base);  // the context's own vfn 8: the local controller's skater, -1 none
+  const int32_t skater = c.r3.s32, had = int32_t(REX_LOAD_U32(cams + 8));
+  static int wrong = 0;
+  static bool raced = false;
+  if (race && !raced && skater == 0 && had == 0) {
+    raced = true;
+    REX_STORE_U32(cams + 8, 0xFFFFFFFF);
+    REXLOG_INFO("[observer] camera: test: the skater taken away");
+    return;
+  }
+  wrong = skater >= 0 && skater < kPlayers && skater != had ? wrong + 1 : 0;
+  if (wrong < 10 || race == 2) return;
+  wrong = 0;
+  REX_STORE_U32(cams + 8, uint32_t(skater));
+  REX_STORE_U8(cams + kSetMain, 1);
+  REXLOG_INFO("[observer] camera: own skater {} -> {} (camera {}), made again", had, skater, REX_LOAD_U32(cams + kCurrent));
+}
+
 }  // namespace
 
 namespace nhl::observer {
+
+void StartInput() {
+  static std::once_flag once;
+  std::call_once(once, [] { std::thread(InputThread).detach(); });
+}
 
 // The role stopped: the next role starts from broadcast; the hook puts the saved id back.
 void ResetCamera() {
@@ -176,7 +227,10 @@ void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
   CameraRefreshBody(ctx, base);  // the game's, with the replay collection check (shared/runtime/guard_patches.cpp)
   // A spectator who took a position (midjoin) gets the profile's camera back, as a player has.
   if (!nhl::observer::On() || nhl::midjoin::Playing()) {
-    if (nhl::midjoin::Playing()) OwnEnd(base);
+    if (nhl::midjoin::Playing()) {
+      OwnEnd(base);
+      OwnSkater(ctx, base);
+    }
     if (const int64_t saved = g_saved.exchange(-1); saved >= 0)
       if (const uint32_t cams = REX_LOAD_U32(kCameras)) {
         REX_STORE_U32(cams + kRequested, uint32_t(saved));
@@ -185,8 +239,7 @@ void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
       }
     return;
   }
-  static std::once_flag input;
-  std::call_once(input, [] { std::thread(InputThread).detach(); });
+  nhl::observer::StartInput();
 
   const int p = g_preset.load(std::memory_order_relaxed);
   if (const uint32_t cams = REX_LOAD_U32(kCameras)) {
@@ -194,6 +247,7 @@ void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
     // option and puts +0x1BC back, so a new gameplay id there is answered too (once per change).
     static std::atomic<uint32_t> last_current{0};
     const uint32_t current = REX_LOAD_U32(cams + kCurrent);
+    if (current != last_current.load()) REXLOG_INFO("[observer] camera: {} is id {}, asked {}", kName[p], current, kId[p]);
     const bool profile = current != last_current.exchange(current) && current >= 1 &&
                          current <= kLastGameplay && current != kId[p];
     if (REX_LOAD_U32(cams + kRequested) != kId[p] || profile) {

@@ -363,6 +363,59 @@ void IsLive(Script &a, unsigned reg) {
   a.S("RSLIVE").Int(1).Reg(reg).S("GetAttribute").Op({K::kCallMethod});
   a.S("1").Op({K::kEquals});
 }
+
+// Pushes a popup button: its text, what it calls (`callback` pushes a function) with no argument.
+template <class F>
+void WatchButton(Script &a, int index, const char *label, F callback) {
+  const std::string n = std::to_string(index);
+  a.S("btnLabel" + n);
+  if (std::string_view(label).starts_with("RS_")) Ltxt(a, label);
+  else a.S(label);
+  a.S("callbackFunction" + n);
+  callback();
+  a.S("param" + n).Op({K::kNull});
+}
+
+// Asks how to enter a match in progress, for r[game] with the attributes RSMID and RSNOPEN read by `attribute`:
+//   open positions: Drop In / Spectate / Cancel;  none, or not a Team Play match: Spectate / Cancel.
+// The text is resolved here: the popup's own localizer does not see RinkSide's keys.
+template <class A, class D, class W, class C>
+void AskToWatch(Script &a, unsigned text, A attribute, D drop_in, W watch, C cancel) {
+  const unsigned open = a.Label(), full = a.Label(), two = a.Label(), shown = a.Label();
+  auto show = [&] { a.CallPop("showByObj"); };
+  auto head = [&](int buttons) {
+    a.S("strId").S("RS_WATCH_ASK").S("popupType").S("w").S("title").S("").S("isMessageLocalize").Op({K::kTrue});
+    a.S("message").Reg(text).S("nButtons").Int(buttons).S("defaultBtn").Int(0);
+  };
+  attribute("RSMID");
+  a.S("1").Op({K::kEquals, K::kNot});
+  Ltxt(a, "RS_ASK_WATCH");
+  a.Set(text);
+  a.Branch(K::kIf, two);
+  attribute("RSNOPEN");
+  a.Op({K::kToNumber}).Int(0).Op({K::kGreater});
+  a.Branch(K::kIf, open);
+  a.Bind(full);
+  Ltxt(a, "RS_ASK_WATCH_FULL");
+  a.Set(text);
+  a.Bind(two);
+  head(2);
+  WatchButton(a, 0, "RS_SPECTATE", watch);
+  WatchButton(a, 1, "OSDK_CANCEL", cancel);
+  a.Int(13).Op({K::kInitObject}).Int(1).Reg(2).Mem("gStdPopup");
+  show();
+  a.Branch(K::kJump, shown);
+  a.Bind(open);
+  Ltxt(a, "RS_ASK_DROP_IN");
+  a.Set(text);
+  head(3);
+  WatchButton(a, 0, "RS_DROP_IN", drop_in);
+  WatchButton(a, 1, "RS_SPECTATE", watch);
+  WatchButton(a, 2, "OSDK_CANCEL", cancel);
+  a.Int(16).Op({K::kInitObject}).Int(1).Reg(2).Mem("gStdPopup");
+  show();
+  a.Bind(shown);
+}
 // <clip>[name].removeMovieClip(); <clip>.createEmptyMovieClip(name, depth).loadMovie(<url
 // on the stack>); `clip` pushes the parent clip. The last clip goes first, so it lets go of
 // its movie; the load opens the file again because spectate_ui.cpp keeps these names out
@@ -446,6 +499,8 @@ void Require(const AptFile &file, std::initializer_list<const char *> names, con
 //         items[0] = ion.manager.HelpItem.CreateHelpItem("ADVANCE", ltxt(key), ltxt(key));
 //       return items;
 //     };
+//     P.rsJoin0 = P.joinSession;   // a live match: Drop In or Spectate? (none open: watch it)
+//     P.joinSession = function (index) { ... AskToWatch ... };
 //     P.rsTeamLock0 = P.showTeamLockedPopup;   // no "join the <team> side?" when watching
 //     P.showTeamLockedPopup = function (s, index) {
 //       if (live(s)) this.joinSession(index); else this.rsTeamLock0(s, index);
@@ -561,6 +616,41 @@ Bytes WithLiveGames(const Bytes &original) {
     }
     a.Op({K::kSetMember});
 
+    a.Reg(3).S("rsJoin0").Reg(3).Mem("joinSession").Op({K::kSetMember});
+    a.Reg(3).S("joinSession");
+    {
+      const size_t f = a.Begin({"index"}, 7);
+      const unsigned stock = a.Label();
+      a.Reg(3).Int(1).Reg(1).Mem("mMatchmaker").S("GetSessionAtIndex").Op({K::kCallMethod}).Set(4);
+      IsLive(a, 4);
+      a.Op({K::kNot});
+      a.Branch(K::kIf, stock);
+      auto attribute = [&](const char *name) { a.S(name).Int(1).Reg(4).S("GetAttribute").Op({K::kCallMethod}); };
+      attribute("RSGID");  // the game's id; a server that sends none: the stock join watches
+      a.Op({K::kToNumber}).Int(0).Op({K::kGreater, K::kNot});
+      a.Branch(K::kIf, stock);
+      a.Reg(2).S("rsBrowse").S("screen").Reg(1).S("index").Reg(3).S("game");
+      attribute("RSGID");
+      a.Int(3).Op({K::kInitObject, K::kSetMember});
+      auto drop_in = [&] {
+        const size_t d = a.Begin({}, 4);
+        a.Reg(2).Mem("rsBrowse").Set(3);
+        a.Reg(3).Mem("index").Int(1).Reg(3).Mem("screen").CallPop("rsJoin0");
+        a.End(d);
+      };
+      auto watch = [&] {
+        const size_t w = a.Begin({}, 3);
+        a.S("RSgrid:watch ").Reg(2).Mem("rsBrowse").Mem("game").Op({K::kAdd, 0x26});
+        a.End(w);
+      };
+      AskToWatch(a, 5, attribute, drop_in, watch, [&] { a.Op({K::kUndefined}); });
+      a.Op({K::kUndefined, K::kReturn});
+      a.Bind(stock);
+      a.Reg(3).Int(1).Reg(1).CallPop("rsJoin0");
+      a.End(f);
+    }
+    a.Op({K::kSetMember});
+
     a.Reg(3).S("rsTeamLock0").Reg(3).Mem("showTeamLockedPopup").Op({K::kSetMember});
     a.Reg(3).S("showTeamLockedPopup");
     {
@@ -612,6 +702,13 @@ Bytes WithLiveGames(const Bytes &original) {
 //         }
 //       }
 //       if (!_global.isOnline() || !st.on) { h._visible = false; return; }
+//       if (!st.leave) g.rsLeaving = false;
+//       else if (!g.rsLeaving) {   // Stop Spectating: what the pause menu's Exit does (fLimitedQuitMatch)
+//         g.rsLeaving = true;
+//         g.gLockStartButton(true);
+//         g.EA_ZONE.gScreenFlowManager.setFlowState(0); g.EA_ZONE.gScreenFlowManager.setFlowSubState(0);
+//         g.EA_ZONE.gSM.clearStack(); g.EA_ZONE.gSM.changeMainScreen(g.SCREEN.MISC.BLANK);
+//       }
 //       var p = h._parent.bg || h._parent.mcClockText;   // under the scorebug
 //       if (p) { h._x = p._x; h._y = p._y + p._height + 4; }
 //       h.tag.text = ltxt("RS_SPECTATING") + "  " +
@@ -695,6 +792,21 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
       }
       a.Reg(4).Mem("on").Op({K::kNot});
       a.Branch(K::kIf, hide);
+      const unsigned leave = a.Label(), left = a.Label();
+      a.Reg(4).Mem("leave");
+      a.Branch(K::kIf, leave);
+      a.Reg(2).S("rsLeaving").Op({K::kFalse, K::kSetMember});
+      a.Branch(K::kJump, left);
+      a.Bind(leave);
+      a.Reg(2).Mem("rsLeaving");
+      a.Branch(K::kIf, left);
+      a.Reg(2).S("rsLeaving").Op({K::kTrue, K::kSetMember});
+      a.Op({K::kTrue}).Int(1).Reg(2).CallPop("gLockStartButton");
+      a.Int(0).Int(1).Reg(2).Mem("EA_ZONE").Mem("gScreenFlowManager").CallPop("setFlowState");
+      a.Int(0).Int(1).Reg(2).Mem("EA_ZONE").Mem("gScreenFlowManager").CallPop("setFlowSubState");
+      a.Int(0).Reg(2).Mem("EA_ZONE").Mem("gSM").CallPop("clearStack");
+      a.Reg(2).Mem("SCREEN").Mem("MISC").Mem("BLANK").Int(1).Reg(2).Mem("EA_ZONE").Mem("gSM").CallPop("changeMainScreen");
+      a.Bind(left);
       a.Reg(3).Mem("_parent").Set(5);
       a.Reg(5).Mem("bg").Op({K::kDup});
       a.Branch(K::kIf, have);
@@ -845,7 +957,7 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       a.Var(menu).Set(4);
       std::vector<std::tuple<std::string, std::string, unsigned>> items = {
           {"RS_CAM_BROADCAST", "cam0", resume}, {"RS_CAM_PUCK", "cam1", resume},
-          {"RS_CAM_PLAYER", "cam2", resume},    {"RS_NEXT_PLAYER", "next", stay},
+          {"RS_CAM_PLAYER", "cam2", resume},    {"RS_CAM_CLASSIC", "cam3", resume}, {"RS_NEXT_PLAYER", "next", stay},
           {"RS_PREV_PLAYER", "prev", stay},     {"RS_JOIN_CANCEL", "seatx", resume}};
       for (int i = 0; i < 12; ++i)  // Join Match > a position: ask for it, then resume
         items.emplace_back("RS_SEAT_" + std::to_string(i), "seat" + std::to_string(i), resume);
@@ -967,7 +1079,7 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
     a.Op({K::kSetMember});
     a.Int(0).S("Array").Op({K::kNewObject}).Set(8);
     for (const char *key :
-         {"RS_CAM_BROADCAST", "RS_CAM_PUCK", "RS_CAM_PLAYER", "RS_NEXT_PLAYER", "RS_PREV_PLAYER"}) {
+         {"RS_CAM_BROADCAST", "RS_CAM_CLASSIC", "RS_CAM_PUCK", "RS_CAM_PLAYER", "RS_NEXT_PLAYER", "RS_PREV_PLAYER"}) {
       a.S("name").S("").S("cbDynamic").Reg(4).Mem("rsCamItem").S("rsKey").S(key);
       a.S("rsMenu").Reg(4).Int(4).Op({K::kInitObject}).Int(1).Reg(8).CallPop("push");
     }
@@ -1202,7 +1314,7 @@ Bytes StateMovie(const Bytes &base, const SpectateState *state) {
   Script a(file, at);
   if (state) {
     a.Op({K::kGlobal}).S("rsSpec");
-    a.S("on").Long(state->on).S("catching").Long(state->catching);
+    a.S("on").Long(state->on).S("leave").Long(state->leave).S("catching").Long(state->catching);
     a.S("watchers").Long(state->watchers).S("cam").Long(state->camera);
     a.S("pending").Long(state->pending).S("failed").Long(state->failed).S("go").Long(state->go);
     // Joining the match: s0..s11 the open positions, seat and sst (fixed-width values, so
@@ -1219,7 +1331,7 @@ Bytes StateMovie(const Bytes &base, const SpectateState *state) {
     notice.resize(kNoticeBytes, '\0');
     a.S("nid").Long(state->notice_id).S("notice").S(notice);
     a.S("ff").Long(state->forfeit);
-    a.Int(7 + 20 + 2 + 1).Op({K::kInitObject, K::kSetMember});
+    a.Int(8 + 20 + 2 + 1).Op({K::kInitObject, K::kSetMember});
   }
   file.AddAction(0, at, a.Build(), true);
   return file.Finish();

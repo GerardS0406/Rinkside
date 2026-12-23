@@ -15,7 +15,8 @@
 // the stream closes, the clock goes back to x1, role and camera state reset (the feeder resets
 // at the next StartMatch anyway) and every hook calls through again.
 //
-// RequestLeave uses paths the game already has, on this copy only (nothing it does is sent):
+// RequestLeave quits by the pause menu's own route, from the match's script. When that does not take it out, it
+// uses paths the game already has, on this copy only (nothing it does is sent):
 // - in the match, the feeder pushes one record that drops every player, so the stock drop
 //   handler (sub_83146CE8 -> sub_831423E0) finds no humans left, ends the match (QM+0x40,
 //   comm shut) and the game leaves as when every opponent disconnects;
@@ -51,7 +52,13 @@ const bool g_env = [] {
 }();
 
 std::atomic<bool> g_active{g_env};
-std::atomic<bool> g_leave{false};
+// RequestLeave's time. The match's script then quits as the pause menu does (spectate_ui_assets.inc, "leave");
+// past kMenuLeaveMs, or before the match is up, LeaveRequested starts the way out below.
+std::atomic<int64_t> g_leave_at{0};
+constexpr int64_t kMenuLeaveMs = 8000;
+constexpr int64_t kScriptQuitMs = 1500;  // the script looks once a second
+std::atomic<bool> g_quit{false};
+std::atomic<int64_t> g_match_ms{0};  // the match's state last ran (sub_829EE838)
 std::atomic<int> g_delay{-1}, g_watchers{0};
 std::atomic<uint32_t> g_behind{0};
 std::atomic<int> g_left{-1};  // CatchUpSecondsLeft
@@ -144,9 +151,12 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
         return;
       }
       ResetRole();
+      nhl::midjoin::ResetSeats();
+      nhl::midjoin::ForgetHumans();
+      StartInput();
       g_from_watch.store(from_watch);
       g_mode = mode;
-      g_leave.store(false);
+      g_leave_at.store(0);
       g_delay.store(Number(attribute("RSDLY"), -1));
       g_active.store(true);
       // RSREL's port at the address this copy's game reaches the relay on (XNetServerToInAddr:
@@ -165,7 +175,7 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
     }
     case SpectateSession::kStop:
       TurnOff("left the game");
-      g_leave.store(false);
+      g_leave_at.store(0);
       g_delay.store(-1);
       break;
     case SpectateSession::kNothing:
@@ -178,7 +188,17 @@ std::string Mode() {
   return g_mode;
 }
 
-bool LeaveRequested() { return g_leave.load(std::memory_order_relaxed); }
+bool LeaveRequested() {
+  const int64_t at = g_leave_at.load(std::memory_order_relaxed);
+  return at && NowMs() - at > kMenuLeaveMs;
+}
+bool Leaving() { return On() && g_leave_at.load(std::memory_order_relaxed) != 0; }
+bool TakeQuit() {
+  g_match_ms.store(NowMs(), std::memory_order_relaxed);
+  const int64_t at = g_leave_at.load(std::memory_order_relaxed);
+  if (!at || !On() || NowMs() - at < kScriptQuitMs || LeaveRequested() || g_quit.exchange(true)) return false;
+  return true;
+}
 
 // The wait a joiner sees: how fast the replay gained on live play over the last seconds says how
 // long the rest takes. The match time behind (until 2026-12-20) said neither, and rose while the
@@ -262,9 +282,27 @@ bool RemoteSpectatePending() {
 }
 
 void RequestLeave() {
-  if (!On() || g_leave.exchange(true)) return;
+  if (!On() || g_leave_at.load()) return;
+  g_quit.store(false);
+  g_leave_at.store(NowMs() - g_match_ms.load() < 2000 ? NowMs() : NowMs() - 2 * kMenuLeaveMs);
   REXLOG_INFO("[observer] leave requested");
   NormalSpeed();
 }
 
 }  // namespace nhl::observer
+
+// Every state of the match runs this first (r3 the state). A player's Exit sets their 0x40 menu bit, which comes
+// back to every copy in the next record; on theirs the state then calls sub_829EEA90: the network session left,
+// "ended by" set to this player (so no "opponent left" popup, *0x83BCEB94 +164) and the match closed. A
+// spectator sends no records, so it is called here, once the script has closed the match's screens.
+REX_EXTERN(__imp__sub_829EE838);
+REX_EXTERN(sub_829EEA90);
+extern "C" REX_FUNC(sub_829EE838) {
+  const uint32_t state = ctx.r3.u32;
+  __imp__sub_829EE838(ctx, base);
+  if (!nhl::observer::TakeQuit()) return;
+  REXLOG_INFO("[observer] leaving: this copy quits the match");
+  PPCContext c = ctx;
+  c.r3.u64 = state;
+  sub_829EEA90(c, base);
+}

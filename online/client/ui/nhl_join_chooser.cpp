@@ -135,7 +135,7 @@ void DrawJoinChooser(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO&
     const std::string logo = TeamLogoPath(abbreviation);
     p.Picture(logo, right ? 1592 : 305, 202, 88);
     p.Text(right ? 1533 : 371, 185, 34, kText, name, false, right ? 1 : -1, 290);
-    p.Text(right ? 1533 : 371, 228, 31, kText, fmt::format("Players: {}", c.humans[team]), false, right ? 1 : -1);
+    if (c.humans[team] >= 0) p.Text(right ? 1533 : 371, 228, 31, kText, fmt::format("Players: {}", c.humans[team]), false, right ? 1 : -1);
 
     // The six positions over the team's logo.
     const float x0 = right ? 1218.f : 251.f, x1 = x0 + 420, y0 = 284, row = 97;

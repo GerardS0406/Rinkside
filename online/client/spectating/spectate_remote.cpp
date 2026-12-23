@@ -68,18 +68,17 @@ void Run() {
     // Pressed as this player's last match closed, the join was lost among the menus coming up: its game
     // was joined and never loaded (run cx1).
     for (int tries = 0; !nhl::midjoin::MenusReady() && tries < 60; ++tries) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    if (ask.seat.empty() && !nhl::observer::On()) nhl::midjoin::WatchOnly();
     auto started = nhl::observer::RequestSpectate(ask.game_id);
-    // A join the launcher sent as it started the game comes before the game signs in online:
+    // One the launcher sent as it started the game comes before the game signs in online:
     // tried again until it has (the menus take a minute or so).
-    for (int tries = 0; started == nhl::observer::SpectateRequest::NotOnline && !ask.seat.empty() && tries < 45; ++tries) {
+    for (int tries = 0; started == nhl::observer::SpectateRequest::NotOnline && tries < 45; ++tries) {
       std::this_thread::sleep_for(std::chrono::seconds(2));
       started = nhl::observer::RequestSpectate(ask.game_id);
     }
     // A join (the launcher's or the in-game list's): ask for its position once watching.
     if (started == nhl::observer::SpectateRequest::Started && !ask.seat.empty() && ask.seat != "lobby")
       nhl::midjoin::WantSeat(ask.seat);
-    else if (started == nhl::observer::SpectateRequest::Started && ask.seat.empty())
-      nhl::midjoin::WatchOnly();
     const char* result = Result(started);
     REXLOG_INFO("[spectate-remote] watch game {} ({}): {}", ask.game_id, ask.mode, result);
     if (!nhl::account::AckSpectate(ask.id, result)) REXLOG_WARN("[spectate-remote] ack not delivered");

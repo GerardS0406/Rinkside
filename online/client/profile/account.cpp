@@ -434,9 +434,11 @@ LiveGame ParseLiveGame(const Json& g) {
     const std::string when = StringOr(*s, "period") + " " + StringOr(*s, "clock");
     if (when.size() > 1) out.board += ", " + when;
   }
+  if (const auto w = g.find("watchers"); w != g.end() && w->is_array()) out.watchers = int(w->size());
   if (const auto j = g.find("join"); j != g.end() && j->is_object()) {
     out.joinable = j->value("ok", false);
     out.in_progress = j->value("in_progress", false);
+    out.watchable = j->value("watch", false);
     out.why = StringOr(*j, "why");
     out.access = StringOr(*j, "access");
     if (const auto o = j->find("open"); o != j->end() && o->is_array())
@@ -469,27 +471,35 @@ LiveGames GetLiveGames() {
   return c.live_;
 }
 
-void JoinLiveGame(const std::string& game_id, const std::string& seat, const std::string& password) {
+static void AskForGame(const std::string& game_id, const std::string& seat, const std::string& password, bool watch) {
   Client& c = TheClient();
   {
     std::lock_guard lock(c.mutex_);
-    c.join_status_ = "Joining...";
+    c.join_status_ = watch ? "Opening the match..." : "Joining...";
     c.join_game_ = game_id;
     c.join_status_at_ = std::chrono::steady_clock::now();
   }
-  c.Post([&c, game_id, seat, password] {
-    Json body{{"gameId", game_id}, {"seat", seat}};
+  c.Post([&c, game_id, seat, password, watch] {
+    Json body{{"gameId", game_id}};
+    if (!watch) body["seat"] = seat;
     if (!password.empty()) body["password"] = password;
-    Reply r = c.Call(L"POST", L"/api/join", body.dump());
+    Reply r = c.Call(L"POST", watch ? L"/api/spectate" : L"/api/join", body.dump());
     const std::string status = StringOr(r.body, "status");
-    REXLOG_INFO("[join] game {} seat '{}': {} {}", game_id, seat, r.status, r.status == 200 ? status : StringOr(r.body, "error"));
+    REXLOG_INFO("[join] {} game {} seat '{}': {} {}", watch ? "watch" : "join", game_id, seat, r.status, r.status == 200 ? status : StringOr(r.body, "error"));
     std::lock_guard lock(c.mutex_);
-    c.join_status_ = r.status == 200 ? (status == "no_client" ? "Your game isn't online yet: it joins once it is." : "Joining the game...")
+    c.join_status_ = r.status == 200 ? (status == "no_client" ? (watch ? "Your game isn't online yet: you'll watch once it is." : "Your game isn't online yet: it joins once it is.")
+                                                                   : watch ? "Opening the match..." : "Joining the game...")
                      : r.status == 0 ? "Can't reach the RinkSide server."
                                      : StringOr(r.body, "error", "The server said no.");
     c.join_status_at_ = std::chrono::steady_clock::now();
   });
 }
+
+void JoinLiveGame(const std::string& game_id, const std::string& seat, const std::string& password) {
+  AskForGame(game_id, seat, password, false);
+}
+
+void WatchLiveGame(const std::string& game_id, const std::string& password) { AskForGame(game_id, "", password, true); }
 
 std::string JoinStatus() {
   Client& c = TheClient();

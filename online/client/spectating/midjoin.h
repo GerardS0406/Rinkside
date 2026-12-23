@@ -123,7 +123,8 @@ bool WantsSeat();
 // A website Watch: only watching (BACK opens the chooser).
 void WatchOnly();
 std::string SeatText(int index);  // 11 -> "H:RW"
-void ResetSeats();
+void ResetSeats();     // the spectator role starts: nothing of the last match's choice stays
+void ForgetHumans();   // nor of its teams (TeamHumans, SeatNames), until this copy has loaded the match
 
 // The gamertags over the humans, once somebody joined (midjoin_tags.cpp). Render thread.
 void RefreshTags(PPCContext& ctx, uint8_t* base);
