@@ -618,6 +618,7 @@ Problem (3-copy rig, 2026-11-19): STORYTELLER (SITCOM 0xA) and PRE_FACEOFF (1) m
 and that answer is per copy (script completion, animation streaming). The game's own barrier (SYNCHING, 0x10) is only at the faceoff, so copies left
 these states up to 40 records apart (STORYTELLER 219/220/222 for a faceoff at 225; PRE_FACEOFF 5792/5833 for 5836) and the sim state (positions,
 AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in those records reached different states on different copies.
+The barrier runs in Club and Team Play games (`TeamPlayGame()`); Versus and HUT leave these states on each copy's own readiness (from the code, not tested).
 - Gates: STORYTELLER (update `sub_83328930`, readiness call returning to `0x833289DC`, bits `0x10000000` In / `0x20000000` Busy) and PRE_FACEOFF
   (update `sub_8330D278`, call returning to `0x8330D298`, bits `0x40000000` / `0x80000000`).
 - `sub_834D52F8` hook: calls the original (skip votes, force-advance still run). At a gate's call site: writes this copy's In bit and, while its own

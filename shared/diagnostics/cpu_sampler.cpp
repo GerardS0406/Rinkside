@@ -41,6 +41,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "generated/default/nhllegacy_init.h"
+
 #include <rex/logging.h>
 
 #include "shared/diagnostics/dev_watch.h"
@@ -152,6 +154,24 @@ std::string Symbolize(HANDLE process, uint64_t addr) {
   if (SymGetModuleInfo64(process, addr, &mod)) module = mod.ModuleName;
   if (SymFromAddr(process, addr, &disp, sym)) {
     return module + "!" + sym->Name;
+  }
+  // No PDB (the opt build): name the function by its start, a guest function from the recompiler's
+  // guest -> host table. The body of a hooked function (__imp__sub_X) and host code have no entry
+  // there and show as "fn+rva"; llvm-nm on an exe linked with /debug:symtab names those.
+  DWORD64 image = 0;
+  if (const auto* fn = RtlLookupFunctionEntry(addr, &image, nullptr);
+      fn && image == DWORD64(GetModuleHandleW(nullptr))) {
+    static const std::unordered_map<uint64_t, uint32_t> guest = [] {
+      std::unordered_map<uint64_t, uint32_t> m;
+      for (const PPCFuncMapping* f = PPCFuncMappings; f->host; ++f) m.emplace(uint64_t(f->host), uint32_t(f->guest));
+      return m;
+    }();
+    char name[64];
+    if (auto it = guest.find(image + fn->BeginAddress); it != guest.end())
+      std::snprintf(name, sizeof(name), "nhllegacy!sub_%08X", it->second);
+    else
+      std::snprintf(name, sizeof(name), "nhllegacy!fn+0x%lx", fn->BeginAddress);
+    return name;
   }
   char hex[64];
   std::snprintf(hex, sizeof(hex), "%s+0x%llx", module.empty() ? "?" : module.c_str(),

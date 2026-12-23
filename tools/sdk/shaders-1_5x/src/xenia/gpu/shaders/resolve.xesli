@@ -38,12 +38,16 @@ push_const_begin_xe(b0, space0)
     #ifndef XE_RESOLVE_RESOLUTION_SCALED
       uint xe_resolve_dest_base;
     #endif
+    #ifdef XE_RESOLVE_DIRECT
+      // See resolve_direct.xesli.
+      uint xe_resolve_direct_source;
+    #endif
   #endif
 push_const_end_xe
 
 #define XE_RESOLVE_PUSH_CONST_BINDING push_const_binding_xe(buffer(0))
 
-#ifndef XE_RESOLVE_CLEAR
+#if !defined(XE_RESOLVE_CLEAR) && !defined(XE_RESOLVE_DIRECT)
   #ifdef XE_RESOLVE_COPY_EDRAM_IS_UINT_VECTOR_BUFFER
     uint_vector_buffer_declare_xe(xe_resolve_edram, set=0, binding=0, t0,
                                   space0)

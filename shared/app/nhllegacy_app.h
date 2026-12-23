@@ -909,6 +909,18 @@ class NhllegacyApp : public rex::ReXApp {
         ::TerminateProcess(::GetCurrentProcess(), 0u);
       }).detach();
     }
+    // NHL_PGO_DUMP_FILE=<path>: the same, as soon as that file exists, so a script can end the
+    // capture when the scripted play is over (tools/e2e/pgo_capture.ps1).
+    if (const char* f = std::getenv("NHL_PGO_DUMP_FILE"); f && *f) {
+      std::thread([path = std::filesystem::path(f)]() {
+        std::error_code ec;
+        while (!std::filesystem::exists(path, ec)) ::Sleep(500u);
+        const int failed = __llvm_profile_write_file();
+        std::fprintf(stderr, "[nhl-pgo] profile %s\n", failed ? "NOT written" : "written");
+        rex::ShutdownLogging();
+        ::TerminateProcess(::GetCurrentProcess(), failed ? 1u : 0u);
+      }).detach();
+    }
 #endif
     // Stage B of the Overall-formula hunt (overall_weights_dump.h). With
     // NHL_DUMP_OVERALL_WEIGHTS set, the image is already mapped into guest
