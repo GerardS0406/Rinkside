@@ -50,6 +50,12 @@ It must do what the pause menu's Exit does, in the same order, from play where n
 
 If the script never answers, `LeaveRequested` leaves without it after 8 s.
 
+## Names under the players
+
+The label under a human's skater comes from a record picked by the human's id (lineup entry +0x1D). A spectator's lineups load
+with none, so all humans shared a record and wore one skater's surname. `NumberHumans` (`midjoin_tags.cpp`) gives each their
+position's id, + 6 for the away team, and the labels are gamertags as on the players' copies.
+
 ## From the launcher with the game closed
 
 Spectate and Join start the game. The server keeps the request 180 s (`SPECTATE_TTL`); the game takes it as it starts and holds
