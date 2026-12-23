@@ -73,6 +73,7 @@ symbols with a quick grep before relying on them.
 | [online/client-online.md](online/client-online.md) | Game-side online stack: Xbox Live emulation, DNS redirect, tunnel client, friends, rules, Team Play/EASHL/HUT hooks, probes |
 | [online/moderation.md](online/moderation.md) | Admin bans (account and hardware ID), chat and voice mutes: where each is enforced, the launcher's hardware ID and its failure modes, rollout, tables |
 | [online/spectating.md](online/spectating.md) | Spectating end to end: observer role, relay stream, join at faceoff, website Watch, rink feed |
+| [online/spectate-and-drop-in.md](online/spectate-and-drop-in.md) | What a player gets: Spectate and Drop In from the launcher, F1 and the game, the spectator's menu, what can't be watched |
 | [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
 | [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `shared/gpu/` hooks |
 | [servers/blaze.md](servers/blaze.md) | C# Blaze server: sign-in, matchmaking, games, reports, clubs, slots, redirector, observers |

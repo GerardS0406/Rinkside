@@ -1,5 +1,7 @@
 # Joining an EASHL match in progress
 
+Spectating first and dropping in later: [spectate-and-drop-in.md](spectate-and-drop-in.md).
+
 Branch `feature/eashl-mid-match-join`. A player takes an open position in a running EASHL match
 (Drop-In, lobby session with club rules, or club game) from the game's own lobby and plays from
 the next faceoff.

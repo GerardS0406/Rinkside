@@ -17,11 +17,13 @@
 #   cameras <n>                        goes through every camera with RB, each photographed; the game must use it
 #   dropin <n> <seat>                  a spectator opens the chooser (BACK), takes that position and must play
 #   unwatch <n>                        Stop Spectating in the spectator's menu (START); must be back in the menus
-#   room <n> row|watch|drop [<seat>]   in the game's own menus: the Team Play Lobby, Player1 in the match >
+#   room <n> row|watch|full|drop [<seat>]   in the game's own menus: the Team Play Lobby, Player1 in the match >
 #                                      Spectate Game Session (row), or Join Game Session and its question
+#                                      (full: the question of a full match, whose first answer is Spectate)
 #   won <n>                            every opponent left: the win card with the XP, closed with A
 #   wait <seconds>
-#   finish <seconds>                   plays the match to its end, then photographs every window for that long (XP cards)
+#   finish <seconds>                   plays the match to its end, then photographs every window for that long (XP cards);
+#                                      menu <n> then takes a spectator back to the menus
 # A step fails the run at once: a copy out of step, a join that never comes in, a black screen.
 $script:churnLeft = @{}
 $script:churnBeen = @{}   # in a match before
@@ -179,6 +181,7 @@ function ChurnRoom([int]$n, [string]$how, [string]$seat, [int]$i) {
     } else {
         Go "Player$n's question" $n @("A") "Flow popup change: true"
         Start-Sleep 1; WindowShot $n "room$($i)_3_question"
+        # Drop In, Spectate, Cancel; with no open position (RINKSIDE_TEST_FULL=1) Spectate comes first.
         if ($how -eq "watch") { Send $n @("DOWN", "wait 600", "A") } else { Send $n @("A") }
     }
     if ($how -eq "drop") {
@@ -290,7 +293,7 @@ function Churn {
                     @($playing | Where-Object { (LogFrom $_ $from[$_]) -notmatch "\[chat\] match over" }).Count -eq 0
                 }
                 for ($k = 0; $k -lt [int]$rest / 4; $k++) {
-                    foreach ($n in $playing) { WindowShot $n ("finish_{0:00}" -f $k) }
+                    foreach ($n in $copyList) { WindowShot $n ("finish_{0:00}" -f $k) }
                     if ($k % 3 -eq 2) { foreach ($n in $playing) { Send $n @("A") } }   # the end screens, one by one
                     Start-Sleep -Seconds 4
                 }

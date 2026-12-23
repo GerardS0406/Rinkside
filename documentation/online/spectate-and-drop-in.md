@@ -1,0 +1,72 @@
+# Spectate and Drop In: what a player gets
+
+A match in progress can be watched by any number of players up to the server's cap (`max_observers_per_game`, 50), and
+a Team Play match with an open position can be joined from the stands. [spectating.md](spectating.md) has the observer
+role underneath, [mid-match-join.md](mid-match-join.md) the join.
+
+## Ways in
+
+| Where | What it offers |
+|---|---|
+| Launcher and website lobby lists (`launcher/app/ui/app.js`) | Join match (Team Play, open position) and Spectate (any match that can be watched). A private match asks for its password for both |
+| F1 menu, Lobbies (`shared/renderer/core/nhl_overlay_lobbies.cpp`) | The same two |
+| A Team Play Lobby room, A on a player in a match | Join Game Session, then "Drop In / Spectate / Cancel"; Spectate Game Session goes straight in |
+| The game browser | The same question (`AskToWatch`, `spectate_ui_assets.inc`) |
+
+The question reads the game's attributes: RSMID "1" and RSNOPEN above 0 give Drop In; a full match, or another mode, gives
+Spectate / Cancel. Drop In opens the position chooser as soon as the match is up. Spectate does not.
+
+`POST /api/spectate {gameId, password?}` (match server, `watch` in `handler.rs`) is the launcher's, the website's and F1's
+Spectate. `GET /api/lobbies` marks a game that takes watchers with `join.watch`, from Blaze's
+`observers::spectatable_for`.
+
+## While spectating
+
+START (M on the keyboard) opens the spectator's menu, `online/client/ui/nhl_spectator_menu.cpp`: Resume, Camera, Followed
+Player, Drop In (Team Play with an open position), Stop Spectating. RB / LB step through the cameras without it: broadcast,
+follow puck, follow player, classic (the game's own Classic, id 3). BACK opens the position chooser directly.
+
+The game itself gets no pad then: `sub_8314DAE0` turns a spectator's local pad off (`NhlLocal` + 432). Dropping in turns it on
+(`midjoin.cpp`) and so does the end of any spectating (`LocalPadOn`, `observer_session.cpp`). Without that the menus after the
+match show but take no button.
+
+### Stop Spectating
+
+It must do what the pause menu's Exit does, in the same order, from play where no menu is open
+(`WithSpectatingTag`, once a second while `st.leave`):
+
+1. `enable3D(false)`: from the in-game UI zone (0) to the menus' (1). While zone 0 is current, `DisableNonInGameElements` sets
+   `_skipeval` on the menu movies; quitting from there gives a black screen, since the main menu never runs.
+2. Wait for `EA_ZONE.commonMainInit.bInZoneTransition` to end (about 1 s).
+3. Hide the main menu if the switch opened it, else the pause menu stays up over the main menu.
+4. `gEnableMenu(true)`, clear the screen stack, change to the blank screen, trace `RSgrid:quit`.
+5. The host then calls `sub_829EEA90` from the match's next state (`sub_829EE838`): the session is left.
+
+If the script never answers, `LeaveRequested` leaves without it after 8 s.
+
+## What can't be watched
+
+- **Versus hosted by a player.** No relay carries it, so there is nothing to watch from. `join.watch` is false.
+- **Ultimate Team and GM Connected.** Their teams are the owner's cards or the league's players, which a spectator's copy does
+  not have (`observers::known_teams`): it would show another match. Blaze refuses the join (GAME_IN_PROGRESS).
+
+## Versus
+
+A 2-player game waits in its first setup state for the other player's type 1 message, before it asks the relay for the
+lobby. For a spectator that message is part of what it would ask for, so it sat on the loading screen for good.
+`observer.cpp` now asks as soon as the player list is built (`PostLobbyReady`), and hands over the type 1 message ahead of the
+held match settings.
+
+## The joiner's camera on the centre dot
+
+The camera director keeps the local skater's index (+8) from when a camera is made. A joiner's controller can be bound a moment
+later: it then holds -1, and `sub_83434428` puts right only an index above 0. Skater 0, a home wing in most lineups, kept looking
+at centre ice until they left. `OwnSkater` (`observer_camera.cpp`) sets it and has the camera made again after 10 frames of
+disagreement; it logs `camera: own skater -1 -> 0`. `NHL_TEST_CAMERA_RACE=1` makes it happen in a rig (`=2`: without the repair).
+
+## Tests
+
+- `otp_match.ps1 -Churn` steps `watch`, `cameras`, `dropin`, `unwatch`, `room <n> row|watch|full|drop` (`tools/e2e/rig/churn.ps1`), also with
+  `-Versus` and `-ThreeOnThree`. `RINKSIDE_TEST_FULL=1` counts every match as full.
+- `rinkside-blaze-harness midmatch` (12 players and watchers), `rinkside-match-harness conformance --only spectate`.
+- `node tools/e2e/lobby_cards_test.mjs`: the buttons on the launcher's and website's cards.

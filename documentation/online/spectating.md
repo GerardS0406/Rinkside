@@ -1,5 +1,7 @@
 # Spectating, end to end
 
+What a player sees and presses (Spectate, Drop In, the spectator's menu): [spectate-and-drop-in.md](spectate-and-drop-in.md).
+
 Spectating lets a player watch a live relay-hosted match from inside their own running game, or from the website's Watch button, with no second game copy for players. The spectator is a normal game process that runs a hidden "observer role": it joins the Blaze game as an '@' member, receives every player's confirmed input from the relay over a TCP stream, and replays the match locally in lockstep without sending anything. Code lives in `online/client/observer*.cpp/h`, `online/client/spectating/rink_feed.cpp`, `online/client/spectating/spectate_remote.cpp`, `online/client/spectating/spectate_ui.*` (game); `online/blazeserver` (mint, tickets, fences); `online/zamboni/ZamboniDedicated` (relay stream); `online/matchserver/spectate.py` (website side). Design docs: `documentation/online/spectating-design.md`, `documentation/online/spectating-live-join.md`, `documentation/online/spectate-ui.md`, `documentation/online/spectating-test-plan.md`, `documentation/archive/netcode-research/observer-spec.md` (the spec and the contract list C1-C11). Related: [simulation-and-netplay.md](../game/simulation-and-netplay.md), [client-online.md](client-online.md), [blaze.md](../servers/blaze.md), [zamboni.md](../servers/zamboni.md), [matchserver.md](../servers/matchserver.md), [hooking-guide.md](../re/hooking-guide.md).
 
 Status words used by the code and docs: CONFIRMED / HYPOTHESIS. The in-repo docs say much of this was built and run in rig runs (live-j2, relay-1, relay-4, watch-N, pd-N, native-1), but some UI paths and the rink feed are explicitly "not verified". This doc marks the same limits.
@@ -17,7 +19,7 @@ Status words used by the code and docs: CONFIRMED / HYPOTHESIS. The in-repo docs
 | Catch-up x8 clock | `observer_feed.cpp` `SetFast`, `kFastScale`; `observer.h` `kFastFrom`, `kFastUntil`; throttle hook `sub_83367988` |
 | Mid-match join at latest faceoff (SNAP / C1) | `online/client/spectating/observer_join.cpp` `JoinGate`, `ForceSynching`, `Load`; checkpoint format `online/client/spectating/c1.h`; capture `online/client/spectating/c1_capture.cpp` |
 | Menu walk for `NHL_OBSERVER=1` copies | `online/client/spectating/observer_walk.cpp` `Walk`, `OnAssetOpen`, `kAnchors` |
-| Spectator camera (3 presets, keys) | `online/client/spectating/observer_camera.cpp` `ObserverCameraRefresh`, `InputThread`; hooked from `shared/gameplay/camera_director_lock.cpp` |
+| Spectator camera (4 presets, keys) | `online/client/spectating/observer_camera.cpp` `ObserverCameraRefresh`, `InputThread`; hooked from `shared/gameplay/camera_director_lock.cpp` |
 | Versus/HUT observers (2-player comm) | `online/client/spectating/observer_versus.cpp` `PairComm`, `ApplyPair`; rules `PairRules` in `online/client/spectating/observer_modes.h` |
 | Full 12-player lobbies (alias index) | `online/client/spectating/observer_alias.cpp`; `observer.cpp` `sub_83214580` |
 | Intermission A taps / own-flag 0x4 answer | `observer_join.cpp` `SpectatorATick`, `AutoConfirm`; `observer_alias.cpp` `sub_8360C910`; `shared/input/input_block.cpp` |
