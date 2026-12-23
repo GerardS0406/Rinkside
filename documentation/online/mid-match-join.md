@@ -89,7 +89,7 @@ answers `joinGame` with "game full"); a website Watch still watches.
 match (`push_seats`), so an open chooser drops a taken position at once and moves the highlight to that
 team's next open one (`seat_request.cpp` `OnSeats`, log `[seat] H:C was taken; choosing H:LW`). The same
 change goes to the match server right away (`presence.rs` `SEATS_CHANGED`); the F1 page asks every 2 s
-and the launcher every 3 s, and a position picked there that is taken goes back to "Any position".
+and the launcher every 3 s, and a position picked there that is taken goes back to "Any position" (the launcher asks for the team and the position apart).
 
 **The chooser.** A joiner picks a position on a full-screen page drawn like the game's own Side Select
 (`online/client/ui/nhl_join_chooser.cpp`, data from `spectate_ui.cpp` `JoinCard::Chooser`): the logos, names and
