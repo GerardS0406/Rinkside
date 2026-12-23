@@ -177,6 +177,7 @@ void OwnSkater(PPCContext& ctx, uint8_t* base) {
   if (race && !raced && skater == 0 && had == 0) {
     raced = true;
     REX_STORE_U32(cams + 8, 0xFFFFFFFF);
+    REX_STORE_U8(cams + kSetMain, 1);  // made now, without him
     REXLOG_INFO("[observer] camera: test: the skater taken away");
     return;
   }
