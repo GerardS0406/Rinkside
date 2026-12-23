@@ -17,6 +17,8 @@
 #   cameras <n>                        goes through every camera with RB, each photographed; the game must use it
 #   dropin <n> <seat>                  a spectator opens the chooser (BACK), takes that position and must play
 #   unwatch <n>                        Stop Spectating in the spectator's menu (START); must be back in the menus
+#   room <n> row|watch|drop [<seat>]   in the game's own menus: the Team Play Lobby, Player1 in the match >
+#                                      Spectate Game Session (row), or Join Game Session and its question
 #   won <n>                            every opponent left: the win card with the XP, closed with A
 #   wait <seconds>
 #   finish <seconds>                   plays the match to its end, then photographs every window for that long (XP cards)
@@ -79,7 +81,9 @@ function ChurnMenu([int]$n, [long]$from, [string[]]$press = @("A")) {
     $script:churnTap = $clock.Elapsed.TotalSeconds + 6
     ChurnUntil "menus on Player$n" 60 {
         if ($clock.Elapsed.TotalSeconds -ge $churnTap) { Send $n $press; $script:churnTap = $clock.Elapsed.TotalSeconds + 5 }
-        (LogFrom $n $from) -match "nhlmainmenubackground\.big"
+        # The menu itself, or the Team Play room a player came from: the background alone also loads on a
+        # screen that stays black (run uw1).
+        (LogFrom $n $from) -match "(?s)^(?=.*nhlmainmenubackground\.big)(?=.*(loadMenuData mainMenuItems|lobby\\room\.big)).*nhlmainmenubackground\.big.*\[ion\.state\.MenuState\] ::Activate"
     }
     Say "Player$n is back in the menus"
 }
@@ -156,6 +160,33 @@ function ChurnUnwatch([int]$n) {
     ChurnUntil "Stop Spectating on Player$n" 10 { (LogFrom $n $at) -match "\[spectator-menu\] Stop Spectating" }
     ChurnMenu $n $at
 }
+function ChurnRoom([int]$n, [string]$how, [string]$seat, [int]$i) {
+    # A Y while the main menu still comes up after a match is lost.
+    $until = $clock.Elapsed.TotalSeconds + 8
+    while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
+    ToRoom $n
+    Start-Sleep 2; WindowShot $n "room$($i)_1"   # the row's label is the room script's, every 500 ms
+    Go "Player$n's game menu" $n @("A") "\[asset-open\] \S*\\actionpopup\.big"
+    Start-Sleep 1; WindowShot $n "room$($i)_2_member"
+    $from = LogSize $n
+    if ($how -eq "row") {
+        Send $n @("DOWN", "wait 600", "A")
+    } else {
+        Go "Player$n's question" $n @("A") "Flow popup change: true"
+        Start-Sleep 1; WindowShot $n "room$($i)_3_question"
+        if ($how -eq "watch") { Send $n @("DOWN", "wait 600", "A") } else { Send $n @("A") }
+    }
+    if ($how -eq "drop") {
+        ChurnUntil "position chooser on Player$n" 90 { (LogFrom $n $from) -match "\[seat\] choosing|\[seat\] joined from the game browser" }
+        Start-Sleep 2
+        if (-not (PickSeat $n $seat "p$($n)_room$i")) { throw "Player$n's chooser never reached $seat" }
+        ChurnUntil "hand-over to Player$n" 150 { ChurnPlays $n $from }
+        $script:churnIn[$n] = $true; $script:churnJoins++
+    } else {
+        ChurnUntil "match on Player$n's screen" 120 { (LogFrom $n $from) -match "\[observer\] caught up" }
+        if ((LogFrom $n $from) -match "\[seat\] choosing") { throw "Player$n asked to watch and was shown the position chooser" }
+    }
+}
 function Churn {
     $script:churnIn = @{ 1 = $true; 2 = $true }; $script:churnHold = @{}
     $script:churnFrom = @{}; $script:churnLook = 0
@@ -217,6 +248,11 @@ function Churn {
                 $script:churnIn[$n] = $true
                 $script:churnJoins++
                 Say ("dropped in after {0:0} s" -f ($clock.Elapsed.TotalSeconds - $began))
+            }
+            "room" {
+                $who, $how, $seat = $rest -split "\s+"
+                ChurnRoom ([int]$who) $how $seat $i
+                Say ("in after {0:0} s" -f ($clock.Elapsed.TotalSeconds - $began))
             }
             "unwatch" { ChurnUnwatch ([int]$rest) }
             "leave" { ChurnLeave @($rest -split "," | ForEach-Object { [int]$_ }) }
