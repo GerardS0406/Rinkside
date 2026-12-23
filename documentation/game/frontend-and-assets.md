@@ -120,6 +120,7 @@ proportions on a transparent square canvas and is not drawn in the sidebar.
 | Account (token, friends, profile, online list) | `online/client/profile/account.h` / `online/client/profile/account.cpp` |
 | Discord Rich Presence (mode, score, clock on the Discord profile) | `online/client/social/discord_presence.h` / `.cpp`, section 7.1 |
 | Player name / XUID given to the game | `shared/profile/profile.cpp` (hooks `XamUserGetName`, `XamUserGetSigninInfo`, `XamUserGetXUID`) |
+| Saves that survive the PC going down (backups, put back at boot) | `shared/profile/save_guard.h/.cpp`, section 6.0; rig `tools/e2e/save_guard_test.ps1` |
 | Roster saves from before the 32-team roster ("damaged"), upgraded at boot | `offline/rosters/roster_upgrade.h/.cpp`, `offline/rosters/save_migration.cpp` `UpgradeOldRosterSaves`, section 6.1 |
 | Rank/role color of gamertags on the ice | `online/client/profile/name_tag_hooks.cpp`, `online/client/profile/name_tags.*` |
 | Player pictures beside names in menus | `online/client/lobby/lobby_pictures.*` |
@@ -370,9 +371,9 @@ Despite the name it is the real bridge, plus `NHL_FAVORITE_TILE_TRACE=1` diagnos
 | `sub_82BAC198` | legacy schedule lookup (r3 favourite id, r4 44-byte record) | logging only |
 | `sub_826EB0E8`, `sub_826EB1D8` | Apt attribute int / string setters | logging only |
 | `sub_82BDB1B0` | frontend attribute provider with the ASSET_ID setter (verified caller `0x82BDB5CC`) | for modern/virtual teams runs the original with a safe native team (0, except Utah = 22), then overrides ASSET_ID (`0x8203CE18`), full name (`0x8203C384`), short name (`0x8203AEC0`), abbreviation (`0x8203CEE8`), colors (`0x8203AC04` TEAM_COLOUR, `0x8203AF44` SECONDARY_COLOUR). Utah: a mod's `t22.big` or roster keeps its logo and names, a roster with its own team-22 colours keeps its colours ([mods.md](mods.md)) |
-| `sub_82BD0FE0` | roster ID list getter; the favourite picker uses filter 14 (FILTER_FRANCHISE), sort 0, league 0 | picker call recognized by r4=0, r5=14, r6=0, r7=0 and only when both Seattle and Vegas art are ready; after the original, if the list has 30 entries, appends Seattle and Vegas (indices 30, 31) via `sub_826EBA18` and arms `favorite_getter_once` |
+| `sub_82BD0FE0` | roster ID list getter; the favourite picker uses filter 14 (FILTER_FRANCHISE), sort 0, league 0 | picker call recognized by r4=0, r5=14, r6=0, r7=0 and only when both Seattle and Vegas art are ready; after the original, a 30-team roster's list gets Seattle and Vegas (indices 30, 31) via `sub_826EBA18`. The 32-team roster's list already has them (native teams 30 and 31) but the game stops it at 30 entries in city order, so the clubs it left out are appended instead (Washington 29 and Winnipeg 1). Both arm `favorite_getter_once` |
 | `sub_826EBA18` | list append | tracks the picker's count |
-| `sub_826F1948` | ION_Profile.GetFavouriteTeamID | for the picker only (consumes `favorite_getter_once`), and only when an extra favourite (Seattle/Vegas) is stored with its art ready, returns that virtual frontend id via `sub_82478EB8`; otherwise runs the original |
+| `sub_826F1948` | ION_Profile.GetFavouriteTeamID | for the picker only (consumes `favorite_getter_once`), and only when an extra favourite (Seattle/Vegas) is stored with its art ready, returns that virtual frontend id via `sub_82478EB8` (with the 32-team roster the native team 30 or 31, which its list holds); otherwise runs the original |
 | `sub_82A7E588` | favourite setter (its original body also chooses Play Now defaults) | translates Seattle/Vegas to 0 before the original (native-safe), stores the extra choice when called from `0x826F19C8`, requests the schedule |
 
 Gotchas: the native profile always stores a real team; virtual ids exist only in frontend getters. The provider reruns on menu refresh, not continuously while the menu sits idle.
@@ -398,6 +399,14 @@ With `NHL_PROFILE_NAME=<username>` set (or online mode with no name, which uses 
 - `UseXuidForContent`: the SDK's `UserProfile::xuid_` (default `0xB13EBABEBABEBABE`; first member, no setter) is overwritten in place so save list/open/delete use the same XUID the game creates saves under.
 - Hooks (override SDK entries): `__imp__XamUserGetName`, `__imp__XamUserGetSigninInfo` (xuid at +0, signin state 2 = signed in to Live when online at +0xC, name at +0x18), `__imp__XamUserGetXUID`. Only user index 0.
 - Used by: saves per account, Blaze login identity ([../online/client-online.md](../online/client-online.md)), chat sender name (`NHL_PROFILE_NAME`).
+
+### 6.0 Saves that survive the PC going down: `shared/profile/save_guard.h/.cpp` (`nhl::save_guard`)
+
+The SDK writes a save in place and never flushes it, so a PC that goes down (green screen, power) can leave it as zeros or cut short. The game then starts over: favourite team, skill questions, and the EASHL pro, which is in the PROFILE save.
+- Every save starts with a 0x2C header whose word at 0x10 is the CRC-32 (zlib, big-endian) of everything from 0x1C on; a save that fails it is damaged.
+- As the game closes a save (`sub_830685D0`, XamContentClose) the changed saves and their headers are flushed to the disk and read on that thread (6-17 ms), and a worker keeps the intact ones as `<user data>/last-good-saves/<xuid>/<save>.save` and `.header`. Only that thread may open a save: the game deletes and rewrites the folder between closes, and another thread's open file makes it report the profile as damaged.
+- `Initialize` (boot, before the guest) puts back a damaged save from its copy (the damaged one is kept as `.damaged`), and a header that is gone, cut short or all zeros. A profile is also put back when none intact is left: the game gives it a new name at each save, so the newest copy is used and damaged ones without a copy are moved aside. Any other missing save is taken as deleted by the player, and its copy goes too. The copies of the last 3 replaced profiles stay.
+- Log lines: `[save-guard] ...`. Test: `tools/e2e/save_guard_test.ps1`.
 
 ### 6.1 Roster saves from before the 32-team roster: `offline/rosters/roster_upgrade.h/.cpp` (`nhl::roster_upgrade`)
 

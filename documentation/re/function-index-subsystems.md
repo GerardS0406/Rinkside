@@ -60,6 +60,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 ## UI / APT natives / front end
 
 - `favorite_team_probe.cpp` (13): 82478EB8, 826EAEE0, 826EB0E8, 826EB1D8, 826EBA18, 826F1948, 829F9E18, 82A7E588, 82ACF1A8, 82BAC198, 82BD0FE0, 82BDB1B0, 832EFDD0
+- `save_guard.cpp` (1): 830685D0
 - `language.cpp` (6): 8247AE78, 826F2EC8, 826F53D0, 8299F578, 82AAD2C8, 82E54558
 - `lobby_pictures.cpp` (3): 825AC9D0, 825AF500, 825AF628
 - `lobby_pictures.h` (2): 825AF500, 825AF628
