@@ -95,7 +95,9 @@ again to itself (unchanged) and rejects a flipped byte.
 A pre-32-team roster save never reaches the converter: the 32-team upgrade rebuilds it from the roster the game holds,
 so on the PWHL roster it comes out on the PWHL layout already (the player's own teams and players, no PWHL clubs), and
 the converter leaves it unchanged. The upgrade writes the 4 bytes after the roster as `DB DB DB DB`, as the game does
-(they were zeros before, which the game ignores but the converter refuses).
+(they were zeros before, which the game ignores). The converter takes those zeros on a roster save too: until
+2026-12-22 it refused them, so rosters the 32-team upgrade had rewritten before the PWHL update stayed on the old
+layout (`[pwhl] ... cannot read (2456984 bytes)`, then `[roster] ... a roster save of another size`).
 
 `rinksave/upgrade.cpp` is built without the PCH (`_nhl_no_pch_regex`): it has a function named `small`, a Windows
 header macro.
