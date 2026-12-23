@@ -174,14 +174,11 @@ try {
     }
     if ($LocalGuest) {
         $m1 = LogSize 1
-        # Player1 hosts at Home, the right panel: his second controller asks for a place there, then OK in the guest box.
+        # Player1 hosts at Home, the right panel: his second controller joins it at once, with no message first.
         Send 1 @("RIGHT 300", "wait 2500") "pad2.txt"
-        Pause 3
-        Shots "04b_guest_box"
-        Pause 2
-        Send 1 @("A 300") "pad2.txt"
         Until "the second controller signed in and answered" 20 { (LogFrom 1 $m1) -match "OnAddGuest(Success|Failure)" }
         if ((LogFrom 1 $m1) -match "OnAddGuestFailure: localizedMessage = ([^\r\n]*)") { throw "the game refused the guest: $($Matches[1])" }
+        Verdict "the guest joined with no sign-in message" ((LogFrom 1 $m1) -notmatch "OSDK_INSUFFICIENT_GUESTS")
         Pause 5
         Shots "04c_guest_joined"
         Pause 2

@@ -532,7 +532,7 @@ Two friends on one side of an Online Versus game against the CPU. Outside Team P
 ## 5.2 Local guests (a second controller on the same PC)
 
 Two players on one PC, on one side, with one account. The game has it: at Versus team select LEFT / RIGHT (towards the
-player's own panel) on a free controller calls `Session.AddLocalGuest_Async`, which shows `OSDK_INSUFFICIENT_GUESTS` and then
+player's own panel) on a free controller calls `Session.AddLocalGuest_Async`, which shows `OSDK_INSUFFICIENT_GUESTS` and then (its OK, `_LoginGuestController`)
 `CPreGame::LoginController` (`sub_83279D30`): Xbox's sign-in screen. A guest is not another Blaze player: he is `iNumGuests` /
 `guest<n>` in the attributes of the one signed-in player, so the server and the opponent's account list do not change.
 `online/client/social/local_guests.cpp` does what the sign-in screen did:
@@ -543,7 +543,9 @@ player's own panel) on a free controller calls `Session.AddLocalGuest_Async`, wh
 - What makes a user a guest (`shared/profile/profile.cpp`, `xnet.cpp`): `XamUserGetSigninInfo` flags bit 2 (`sub_8324A8F0`), a name that
   ends in `)` (`sub_83279FD8`), a Live XUID with the guest number in bits 54-55 (`sub_82EC5E20`). So `<name, 12 letters>(<n>)`.
 - Guests are signed out when the online game is left (`SignOutLocalGuests`, from the chat pump): offline modes see controllers 2-4 as before.
-- "Ignore extra controllers" (launcher, advanced controller settings) still hides controllers 2-4, so no guest can join with it on.
+- No message first: `WithCoopVersusSwitch` (section 5.1, `framework.big`) wraps `AddLocalGuest_Async` to call `_LoginGuestController`
+  itself when the controller is not signed in. LEFT / RIGHT the other way takes the guest out again (`RemoveLocalGuest_Async`).
+- "Ignore extra controllers" (launcher, advanced controller settings; off by default) still hides controllers 2-4, so no guest can join with it on.
 - Rig: `tools/e2e/coop_friend_versus.ps1 -LocalGuest` (Player1 and his guest against Player2).
 
 ---

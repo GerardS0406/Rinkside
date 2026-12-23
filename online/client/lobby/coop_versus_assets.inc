@@ -139,7 +139,8 @@ Bytes WithCoopVersusSwitch(const Bytes &original) {
   AptFile file(original);
   Require(file, {"GameSetupBaseScreen", "localEventHandlerBase", "GetLocalUser", "GetControllerId",
                  "IsReady", "GetGroup", "GetIndexInSession", "RequestGroup_Async", "IsAcceptingChanges", "IsRanked",
-                 "VersusSession", "GROUP_LEFT", "GROUP_RIGHT"},
+                 "VersusSession", "GROUP_LEFT", "GROUP_RIGHT", "Session", "AddLocalGuest_Async", "GetControllerState",
+                 "CONTROLLER_STATE_NOT_USABLE", "_LoginGuestController"},
           "game setup framework");
   if (file.Has(kCoopMarker)) throw std::runtime_error("game setup framework is patched already");
   const size_t at = file.Aligned();
@@ -262,6 +263,41 @@ Bytes WithCoopVersusSwitch(const Bytes &original) {
       a.Reg(1).Mem("rsCoopHelp").Reg(3).Int(2).Reg(1).S("rsCoopCreate0").Op({K::kCallMethod, K::kReturn});
       a.Bind(stock);
       a.Reg(4).Reg(3).Int(2).Reg(1).S("rsCoopCreate0").Op({K::kCallMethod, K::kReturn});
+      a.End(f);
+    }
+    a.Op({K::kSetMember});
+
+    // A second controller joins as a guest (online/client/social/local_guests.cpp) at once: the stock method
+    // first tells the player to sign in and waits for OK, but there is no sign-in screen to prepare them for.
+    //   var S = online.core.gamesetup.Session, P = S.prototype;
+    //   if (P && P.rsGuest0 == undefined) {
+    //     P.rsGuest0 = P.AddLocalGuest_Async;
+    //     P.AddLocalGuest_Async = function (controllerId) {
+    //       if (osdk.api.Adaptor.GetPreGame().GetControllerState(controllerId) == S.CONTROLLER_STATE_NOT_USABLE)
+    //         this._LoginGuestController(controllerId);
+    //       else this.rsGuest0(controllerId);
+    //     };
+    //   }
+    a.Var("online").Mem("core").Mem("gamesetup").Mem("Session").Mem("prototype").Set(3);
+    a.Reg(3).Op({K::kNot});
+    a.Branch(K::kIf, done);
+    a.Reg(3).Mem("rsGuest0").Op({K::kUndefined, K::kEquals, K::kNot});
+    a.Branch(K::kIf, done);
+    a.Reg(3).S("rsGuest0").Reg(3).Mem("AddLocalGuest_Async").Op({K::kSetMember});
+    a.Reg(3).S("AddLocalGuest_Async");
+    {
+      const size_t f = a.Begin({"controllerId"}, 4);
+      const unsigned stock = a.Label(), out = a.Label();
+      a.Reg(3).Int(1).Int(0).Var("osdk").Mem("api").Mem("Adaptor").S("GetPreGame").Op({K::kCallMethod});
+      a.S("GetControllerState").Op({K::kCallMethod});
+      a.Var("online").Mem("core").Mem("gamesetup").Mem("Session").Mem("CONTROLLER_STATE_NOT_USABLE");
+      a.Op({K::kEquals, K::kNot});
+      a.Branch(K::kIf, stock);
+      a.Reg(3).Int(1).Reg(1).CallPop("_LoginGuestController");
+      a.Branch(K::kJump, out);
+      a.Bind(stock);
+      a.Reg(3).Int(1).Reg(1).CallPop("rsGuest0");
+      a.Bind(out);
       a.End(f);
     }
     a.Op({K::kSetMember});
