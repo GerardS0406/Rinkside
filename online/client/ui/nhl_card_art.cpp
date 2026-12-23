@@ -112,39 +112,39 @@ void Backdrop(ImDrawList* d, ImTextureID tex, float x, float y, float ph, uint32
 void Air(const Scene& s, const Look& l, int from, int to) {
   const float t = s.t;
   for (int i = from; i < to; ++i) {
-    const float h1 = Hash(i, 1), h2 = Hash(i, 2), h3 = Hash(i, 3), near = 0.6f + 0.9f * h1;
+    const float h1 = Hash(i, 1), h2 = Hash(i, 2), h3 = Hash(i, 3), depth = 0.6f + 0.9f * h1;
     const float x = s.Across(h2);
     // Up from the bottom or down from the top, once round every 90 units.
-    const float down = std::fmod(90 * h3 + t * near * 9, 90.0f) - 45, up = -(std::fmod(90 * h3 + t * near * 11, 90.0f) - 45);
+    const float down = std::fmod(90 * h3 + t * depth * 9, 90.0f) - 45, up = -(std::fmod(90 * h3 + t * depth * 11, 90.0f) - 45);
     const float sway = std::sin(t * (0.7f + h1) + 6.28f * h3);
     switch (l.fx) {
-      case Fx::kSnow: s.Dot(x + 3 * sway, down, 0.75f * near, l.fx_rgb, 0.8f, 8); break;
-      case Fx::kDust: s.Dot(x + 6 * std::sin(t * 0.3f + 9 * h3), up * 0.8f, 0.45f * near, l.fx_rgb, 0.35f + 0.3f * sway, 6); break;
-      case Fx::kEmbers: s.Dot(x * 0.8f + 4 * sway, up, 0.55f * near, l.fx_rgb, 0.45f + 0.45f * std::sin(t * 7 * near + 9 * h3), 6); break;
+      case Fx::kSnow: s.Dot(x + 3 * sway, down, 0.75f * depth, l.fx_rgb, 0.8f, 8); break;
+      case Fx::kDust: s.Dot(x + 6 * std::sin(t * 0.3f + 9 * h3), up * 0.8f, 0.45f * depth, l.fx_rgb, 0.35f + 0.3f * sway, 6); break;
+      case Fx::kEmbers: s.Dot(x * 0.8f + 4 * sway, up, 0.55f * depth, l.fx_rgb, 0.45f + 0.45f * std::sin(t * 7 * depth + 9 * h3), 6); break;
       case Fx::kBubbles:
-        s.Circle(x + 1.6f * sway, up, 1.5f * near, l.fx_rgb, 0.55f, 0.35f, 14);
-        s.Dot(x + 1.6f * sway - 0.5f * near, up - 0.5f * near, 0.35f * near, 0xFFFFFF, 0.8f, 6);
+        s.Circle(x + 1.6f * sway, up, 1.5f * depth, l.fx_rgb, 0.55f, 0.35f, 14);
+        s.Dot(x + 1.6f * sway - 0.5f * depth, up - 0.5f * depth, 0.35f * depth, 0xFFFFFF, 0.8f, 6);
         break;
-      case Fx::kPetals: s.Tilted(x + 7 * sway, down, 1.5f * near, 0.8f * near, t * near + 6 * h3, l.fx_rgb, 0.9f, 8); break;
+      case Fx::kPetals: s.Tilted(x + 7 * sway, down, 1.5f * depth, 0.8f * depth, t * depth + 6 * h3, l.fx_rgb, 0.9f, 8); break;
       case Fx::kConfetti: {
         static constexpr uint32_t kPaper[] = {0xFF3D7A, 0x2AC8FF, 0x5AFF8A};
-        const float turn = std::cos(t * 3 * near + 6 * h1);
-        s.Tilted(x + 4 * sway, down, 1.1f, 0.25f + 0.55f * std::fabs(turn), t * near + 6 * h3, i % 2 ? l.fx_rgb : kPaper[i / 2 % 3], 0.95f, 6);
+        const float turn = std::cos(t * 3 * depth + 6 * h1);
+        s.Tilted(x + 4 * sway, down, 1.1f, 0.25f + 0.55f * std::fabs(turn), t * depth + 6 * h3, i % 2 ? l.fx_rgb : kPaper[i / 2 % 3], 0.95f, 6);
         break;
       }
       case Fx::kRain: {
-        const float y = std::fmod(90 * h3 + t * 95 * near, 90.0f) - 45;
-        s.Line(x, y, x - 1.4f, y + 7 * near, l.fx_rgb, 0.28f, 0.35f);
+        const float y = std::fmod(90 * h3 + t * 95 * depth, 90.0f) - 45;
+        s.Line(x, y, x - 1.4f, y + 7 * depth, l.fx_rgb, 0.28f, 0.35f);
         break;
       }
       case Fx::kSteam: {
-        const float f = std::fmod(h3 + t * 0.13f * near, 1.0f), sx = 34 * (h2 - 0.5f) + 5 * f * sway;
+        const float f = std::fmod(h3 + t * 0.13f * depth, 1.0f), sx = 34 * (h2 - 0.5f) + 5 * f * sway;
         s.Bloom(sx, 6 - 46 * f, 5 + 9 * f, 6 + 9 * f, l.fx_rgb, 0.17f * std::sin(3.1416f * f));
         break;
       }
       case Fx::kStars: {
         const float f = std::fmod(h3 + t * (0.28f + 0.2f * h1), 1.0f);
-        s.Twinkle(x, -33 + 66 * Hash(i + 50 * int(h3 + t * (0.28f + 0.2f * h1)), 4), 3.4f * near * std::sin(3.1416f * f), l.fx_rgb, 0.85f);
+        s.Twinkle(x, -33 + 66 * Hash(i + 50 * int(h3 + t * (0.28f + 0.2f * h1)), 4), 3.4f * depth * std::sin(3.1416f * f), l.fx_rgb, 0.85f);
         break;
       }
       case Fx::kNone: return;
