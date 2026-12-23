@@ -204,6 +204,7 @@ pub struct App {
     friend_action: Job<HttpResult>,
     /// Join on the Lobbies page (POST /api/join): the game takes it, started first if need be.
     join_action: Job<HttpResult>,
+    join_watches: bool, // join_action is a Spectate
     friends_body: Value,
     friends_for: String,
     friends_at: Option<Instant>,
@@ -363,6 +364,7 @@ impl App {
             friends: Job::default(),
             friend_action: Job::default(),
             join_action: Job::default(),
+            join_watches: false,
             friends_body: Value::Null,
             friends_for: String::new(),
             friends_at: None,
@@ -1960,7 +1962,21 @@ impl App {
         if !password.is_empty() {
             body["password"] = json!(password);
         }
+        self.join_watches = false;
         self.join_action.run(self.api("POST", "/api/join".into(), Some(body)));
+    }
+
+    /// Spectate on the Lobbies page: as join_game, but the account's game only watches the match.
+    fn watch_game(&mut self, game: String, password: String) {
+        if self.join_action.busy() || game.is_empty() {
+            return;
+        }
+        let mut body = json!({"gameId": game});
+        if !password.is_empty() {
+            body["password"] = json!(password);
+        }
+        self.join_watches = true;
+        self.join_action.run(self.api("POST", "/api/spectate".into(), Some(body)));
     }
 
     // ----------------------------------------------------------- settings --
@@ -2341,6 +2357,7 @@ impl App {
             "remove_friend" => self.friend_action("DELETE", text("name")),
             "add_friend" => self.friend_action("POST", text("name").trim().to_string()),
             "join_game" => self.join_game(text("game"), text("seat"), text("password")),
+            "watch_game" => self.watch_game(text("game"), text("password")),
             "refresh_friends" => self.friends_at = None,
 
             "set_graphic" => self.set_graphic(&text("key"), int("index")),
@@ -2723,9 +2740,13 @@ impl App {
                     self.toast(r.error);
                 }
             } else if self.game_running() {
-                self.toast("Your game is joining it");
+                self.toast(if self.join_watches { "Your game is opening the match" } else { "Your game is joining it" });
             } else {
-                self.toast("Starting the game: it joins once it's online");
+                self.toast(if self.join_watches {
+                    "Starting the game: you'll watch once it's online"
+                } else {
+                    "Starting the game: it joins once it's online"
+                });
                 self.start_game(true);
             }
         }
