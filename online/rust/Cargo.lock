@@ -1172,6 +1172,7 @@ version = "0.9.0"
 dependencies = [
  "libc",
  "rinkside-blaze-proto",
+ "rinkside-node",
  "serde_json",
  "ureq",
  "windows-sys 0.61.2",

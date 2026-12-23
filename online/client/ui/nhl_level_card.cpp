@@ -99,6 +99,10 @@ void DrawLevelCard(ImGuiIO& io) {
 
   // Header: MATCH XP, the gamertag on the right.
   text("MATCH XP", 24, 0x9FB0C8, ImVec2(o.x + 36 * s, o.y + 26 * s));
+  if (card->walkover) {
+    text("YOU WIN!", 56, 0xFFFFFF, ImVec2(ds.x * 0.5f, o.y - 122 * s), 1.0f, 0.5f);
+    text("All opponents have left the game.", 28, 0xB8C4D6, ImVec2(ds.x * 0.5f, o.y - 54 * s), 1.0f, 0.5f);
+  }
   text(card->gamertag, 24, 0xFFFFFF, ImVec2(o.x + pw - 36 * s, o.y + 26 * s), 0.9f, 1.0f);
   d->AddLine(ImVec2(o.x + 36 * s, o.y + 66 * s), ImVec2(o.x + pw - 36 * s, o.y + 66 * s), Rgba(0xFFFFFF, 0.12f * in), 1.5f * s);
 
@@ -165,7 +169,8 @@ void DrawLevelCard(ImGuiIO& io) {
               {"Performance grade", after.last_xp_grade},
               {"Stats", after.last_xp_stats}};
   if (card->after) {
-    for (int i = 0; i < 4; ++i) {
+    const int shown = card->walkover ? 2 : 4;  // no grade or stats without a report
+    for (int i = 0; i < shown; ++i) {
       const float a = std::clamp((ta - kRowsAt - kRowEvery * float(i)) / 0.25f, 0.0f, 1.0f);
       const float y = ry + row_h * float(i) + (1.0f - a) * 8 * s;
       text(rows[i].label, 26, 0xDDE4EE, ImVec2(rx, y), a);
@@ -173,7 +178,7 @@ void DrawLevelCard(ImGuiIO& io) {
       text(buf, 26, rows[i].value > 0 ? 0xFFFFFF : 0x6F7C90, ImVec2(rx + rw, y), a, 1.0f);
     }
     const float a = std::clamp((ta - kRowsAt - kRowEvery * 4.0f) / 0.25f, 0.0f, 1.0f);
-    const float ty = ry + row_h * 4.0f + 8 * s;
+    const float ty = ry + row_h * float(shown) + 8 * s;
     d->AddLine(ImVec2(rx, ty - 4 * s), ImVec2(rx + rw, ty - 4 * s), Rgba(0xFFFFFF, 0.18f * a * in), 1.5f * s);
     text("TOTAL", 28, tier.light, ImVec2(rx, ty + 4 * s), a);
     std::snprintf(buf, sizeof(buf), "+%d XP", gained);

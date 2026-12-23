@@ -3,6 +3,7 @@
 //!
 //!   conformance [--blaze <exe>] [--out <dir>] [--db]
 //!   gameservers [--blaze <exe>] [--out <dir>]   only conformance's game server checks (gameservers.rs)
+//!   midmatch    [--blaze <exe>] [--out <dir>]   joining, leaving and rejoining a match in progress, 12 players (midmatch.rs)
 //!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--hut] [--db]
 //!               --relayed: --games with every game on a relay (the provider in Blaze's process, ZamboniTopology Relayed)
 //!               --games: after sign-in, pairs create and join lobbies, start and leave them, then all search
@@ -33,6 +34,7 @@ mod hutchecks;
 mod lobby;
 #[cfg(windows)]
 mod metrics;
+mod midmatch;
 mod pg;
 mod proto;
 mod resultchecks;
@@ -98,10 +100,11 @@ fn main() {
     let _ = (&date, &manifest, exe_dir); // bench and baseline only
     println!("Blaze under test: {}", exe.file_name().unwrap().to_string_lossy());
     match cmd.as_str() {
-        "conformance" | "gameservers" | "results" => {
+        "conformance" | "gameservers" | "results" | "midmatch" => {
             let r = match cmd.as_str() {
                 "conformance" => conformance::run(&exe, &out, args.iter().any(|a| a == "--db")),
                 "results" => resultchecks::only(&exe, &out),
+                "midmatch" => midmatch::only(&exe, &out),
                 _ => gameservers::only(&exe, &out),
             };
             println!("conformance: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);

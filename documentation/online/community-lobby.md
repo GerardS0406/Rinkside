@@ -58,7 +58,9 @@ checks the password. Classic mode retains the native keyboard.
 
 `WithSessionGrid` in `shared/frontend/branding_assets.cpp` appends an action to the cached room movie.
 Every 500 ms the visible grid looks up distinct game IDs in the room's member data through
-GetLobbyGame. Private and live entries are excluded. The Apt trace callback publishes
+GetLobbyGame. Private entries, and matches that take no joiner, are excluded; a match that takes
+one is listed with its open positions (`RSNOPEN`) and "IN PROGRESS" with its period and clock. The
+same script rewrites each game row's name field (see the classic room flow). The Apt trace callback publishes
 RSgrid records to `online/client/lobby/lobby_positions.cpp`, which swaps complete snapshots and excludes
 full sessions. Each synchronous query reads its reply once on the same Apt thread through
 the existing IsSelectPlayNowOnBoot handler. The room's custom input callback handles navigation
@@ -81,10 +83,13 @@ selected game ID. No member action menu is required.
    at CoreServerIp, an address of at most 31 characters (the game cuts longer ones, and then
    the extension check fails), `.png`/`.gif`/`.jpg`.
 2. **A room**: everyone in it (sorted by gamertag), chat (LB), invite to the
-   room (RB). A player who is in a game has a controller icon, with `3v3` or
-   `5v5` beside it for Team Play; the server adds the `band` game-list
-   attribute for this room screen label. `tools/content/ui_patch.py` patches
-   `room.big`, the member row's `txtSkillLevel` field, to show it. Selecting them
+   room (RB). Each game is one row (the Rust server, `rooms.rs` `sync`): its first player's,
+   with a controller icon, reading "Player1's Lobby   5v5  2/12" while it is set up and
+   "Player1's Lobby   5v5  2nd 12:34" while it plays; its other players are not listed
+   apart ([mid-match-join.md](mid-match-join.md)). The server adds the `band` game-list
+   attribute ("5v5  2/12"); `tools/content/ui_patch.py` patches `room.big` to show it in the
+   member row's narrow `txtSkillLevel` field, and the room script (`WithSessionGrid`) moves it
+   into the name field, where it fits. Selecting them
    shows that game's players and open slots; A on them offers
    **Join Game Session**. X **Create Session** opens the game's Create Game
    Session screen (the host's settings: mode, players, DNF, private, co-op /

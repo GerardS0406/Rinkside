@@ -153,9 +153,13 @@ impl Dedicated {
                 return;
             }
             g.ready_sent = true;
+            g.ready_sent_ms = self.clock.ms();
             g.connection.as_mut().unwrap().send(&Out::Ready);
         }
         crate::log!(Level::Info, "Observer {o} starts the match");
+        if let Some(f) = self.stream.as_ref().and_then(|s| s.on_loaded.get()) {
+            f(&o.name);
+        }
     }
 
     /// Every tick: keepalives and resends for observers' games, a drop for one silent too long,

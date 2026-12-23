@@ -369,7 +369,8 @@ Blaze game attributes feed the simulation rules (section 3).
 
 Mechanism (read the file's header comment for the table addresses): the game registers online settings 0..26 through
 `sub_831ECC80(settings, id, count, values[], labels[], any, any label)`. A setting registered later than a view is built is in no
-view, so RinkSide reuses unused Arena settings: **21** (`godTournyRND`, attribute `GodMatchupTournyRound`) becomes Ejections
+view, so RinkSide reuses unused Arena settings: **18** (`godStarLevel`) becomes Allow Mid-Game Joining (attribute `"MidJoins"`, default 1; see
+[mid-match-join.md](mid-match-join.md)), **21** (`godTournyRND`, attribute `GodMatchupTournyRound`) becomes Ejections
 (attribute `"Ejections"`, 0/1 labelled `TXT_OFF`/`TXT_ON`, default 0), and **20** (`godTournyID`) becomes Skaters (attribute `"Skaters"`,
 values 5 / 3 labelled `TXT_SKATERS_5` / `TXT_SKATERS_3`, default 5). Texts `TXT_EJECTIONS(_HELP)`, `TXT_SKATERS(_HELP)(_5/_3)` come from
 `tools/content/roster_default.py`.
@@ -377,11 +378,11 @@ values 5 / 3 labelled `TXT_SKATERS_5` / `TXT_SKATERS_3`, default 5). Texts `TXT_
 | Symbol | Role |
 |---|---|
 | `nhl::online::BeforeSettingRegistered(ctx, base)` | Called first by the `sub_831ECC80` hook in `online/client/match/period_length.cpp`. Sets Club Rules default (setting 8) to 1 once; remembers the TXT_OFF/ON keys from Created Plays (setting 6); rewrites registration args for settings 20 and 21. |
-| `DefineEjections`, `DefineSkaters` | Patch the game's read-only tables (`kKeys 0x83A968C8`, `kLabels 0x82179FC0`, `kHelp 0x8217A030`, `kDefaults 0x82179F50`, and every copy of the attribute table in `kAttributeTables[]`) with `VirtualProtect` through `StoreImage`; refuse (warn) if the slot is not the expected Arena setting. |
+| `Define`, `OffOn` (Ejections, Skaters, Allow Mid-Game Joining) | Patch the game's read-only tables (`kKeys 0x83A968C8`, `kLabels 0x82179FC0`, `kHelp 0x8217A030`, `kDefaults 0x82179F50`, and every copy of the attribute table in `kAttributeTables[]`) with `VirtualProtect` through `StoreImage`; refuse (warn) if the slot is not the expected Arena setting. |
 | `sub_831E99E8` (OTP views builder) | Sets `g_otp_views` while it runs. |
 | `sub_831E76E0(view, key, visible, enabled, ?, allowed, default)` | While `g_otp_views`: Club Rules (`CLBRULE`) default 0 -> 1 in session views (a default of -1 means a search "any" view and is left); after it, adds the Skaters row after `CLBRULE` and the Ejections row after `GPEN`. Also calls `RoomView` (trace) for `O_V_ROOM`. |
 | `sub_8327BD60` (settings adaptor SetContext) -> `StartClubRulesOn` | In `O_V_ROOM` / `OCS` views starts Club Rules at its default (on) each time the screen opens. |
-| `sub_8327BE20` (GetSettingsArray) -> `ShowEjections`, `ShowSkaters` | Copy flags bytes +12 (changeable), +13 (shown), +56/+57 (sent as attribute) from Penalties / Club Rules to the new settings; Skaters moves right after Club Rules, is hidden and reset to default when Club Rules is off, makes Period Length follow Skaters (3 on 3: 3 min; 5 on 5: 5), and caps Max Number of Players (`O_MAX`) at 8 for 3 on 3. `NHL_TEST_SKATERS=3` forces 3 once. |
+| `sub_8327BE20` (GetSettingsArray) -> `ShowEjections`, `ShowSkaters`, `ShowMidJoins` | Copy flags bytes +12 (changeable), +13 (shown), +56/+57 (sent as attribute) from Penalties / Club Rules to the new settings; Skaters moves right after Club Rules, is hidden and reset to default when Club Rules is off, makes Period Length follow Skaters (3 on 3: 3 min; 5 on 5: 5), and caps Max Number of Players (`O_MAX`) at 8 for 3 on 3. `NHL_TEST_SKATERS=3` forces 3 once. |
 | `sub_8326AAB0` (matchmaking CreateSession) | Re-applies `ShowEjections`/`ShowSkaters` right before the session is made; trace only otherwise. |
 | `sub_8326E018`, `sub_8326E078`, `sub_832C19B0` | Trace-only (`NHL_SESSION_TRACE=1`) wrappers. |
 

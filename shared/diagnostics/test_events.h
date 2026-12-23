@@ -16,6 +16,12 @@
 //   reentry                 send the puck back across the home attacking blue line (try tick 165).
 //   minor                   request a minor via the game's rules and presentation code.
 //   penalty-whistle         stop play for a pending penalty (for example after a minor).
+//
+//   NHL_TEST_WHISTLE=<seconds>   a whistle each time the period's clock runs onto a multiple of <seconds>,
+//                                so faceoffs come every few seconds (mid-match joins enter at one). By the
+//                                game's clock: sim state, so a copy that joined mid-match blows the same
+//                                ones on the same tick (by record number they came a tick apart, run cx3).
+//
 // Everything happens on the sim thread at a fixed tick, so the copies of an online match, which must
 // all set the same NHL_TEST_EVENTS, stay in lockstep. Rigs only.
 //
@@ -29,6 +35,11 @@ struct PPCContext;
 
 namespace nhl {
 namespace test_events {
+
+// Inside each A tick, after the milestone driver (AI0), where the game's own clock and officials run next:
+// NHL_TEST_WHISTLE. Outside the tick the last one's jobs still read what a whistle changes, and copies
+// parted a tick after it, two players' as well (runs rp1, ch3, ss3).
+void InATick(PPCContext& ctx, uint8_t* base);
 
 // After each A tick (sim thread).
 void AfterATick(PPCContext& ctx, uint8_t* base);

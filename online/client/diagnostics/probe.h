@@ -3,6 +3,7 @@
 // confirmed tick, and a stats upload at match end. Off: every hook only calls through.
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 struct PPCContext;
@@ -25,6 +26,10 @@ void OnSimFrame();
 // Fine digest of the sim state after an A tick (online/client/diagnostics/probe_digest.cpp), keyed by the
 // stream index; written to probe_digest_<pid>.csv with the tick's A time and live-play flag
 // (tools/analysis/bench_pair.py pairs two runs' ticks by them).
+// NHL_PROBE_DUMP: the next `ticks` A ticks are dumped too (a player has just been dropped).
+void DumpSoon(int ticks);
+// After a faceoff's restore: the game's global data (NHL_PROBE_STATICS=1).
+void DumpStatics(uint8_t* base);
 struct DigestSummary {
   uint64_t ticks = 0, chain = 0;  // chain: hash over every tick's digest, in order
   uint32_t last_index = 0;
@@ -45,10 +50,14 @@ void SetStreamIndex(uint32_t index);
 struct LastPop {
   int seq = -1;
   uint32_t left = 0, pops = 0;
+  std::array<uint32_t, 8> trail{};  // RecordHash of the last records popped, this one's last
   uint64_t hash = 0;
   uint8_t bytes[0xFC] = {};  // the record, with NHL_PROBE_INPUT_TRACE only
 };
 LastPop LastPopped();
+// What one 0xFC-byte record says for every player: sequence, positions, flags and pads. Leaves out
+// what may differ between copies of one match (padding, the frames left, drop bits).
+uint32_t RecordHash(const uint8_t* record);
 
 }  // namespace nhl::probe
 

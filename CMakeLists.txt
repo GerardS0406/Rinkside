@@ -160,13 +160,15 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # In-game enhancements/settings overlay (Guide-button toggle + perf HUD +
     # supersampling). VK-gated: it reads the Vulkan fps tap and is only created
     # under NHL_VK_BACKEND. Uses the SDK ImGui drawer (rexui/imgui, already linked).
-    target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_overlay.cpp)
+    target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_overlay.cpp shared/renderer/core/nhl_overlay_lobbies.cpp)
     # In-game text chat box (online/client/social/chat.h); same drawer and input gate.
-    target_sources(nhllegacy PRIVATE online/client/ui/nhl_chat_overlay.cpp)
+    target_sources(nhllegacy PRIVATE online/client/ui/nhl_chat_overlay.cpp online/client/ui/nhl_join_chooser.cpp)
     # Post-game rating summary card (rank icons, rating change, progress).
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_rating_card.cpp)
     # EASHL scorer card (online/client/match/scorer_banner.h): a card over the scorer when a player scores; its backgrounds.
-    target_sources(nhllegacy PRIVATE online/client/ui/nhl_scorer_banner.cpp online/client/ui/nhl_scorer_backgrounds.cpp
+    target_sources(nhllegacy PRIVATE online/client/ui/nhl_scorer_banner.cpp online/client/ui/nhl_scorer_card.cpp
+                                    online/client/ui/nhl_scorer_backgrounds.cpp
+                                    online/client/ui/nhl_card_art.cpp
                                     online/client/ui/nhl_card_pictures.cpp
                                     online/client/ui/nhl_level_badge.cpp online/client/ui/nhl_level_card.cpp)
     # Players' pictures beside their gamertags on the menus (online/client/lobby/lobby_pictures.h).
@@ -251,11 +253,14 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Observer (NHL_OBSERVER=1): a slotless copy plays the relay's input stream, walks its own
     # menus and shows the match with a spectator camera.
     target_sources(nhllegacy PRIVATE online/client/spectating/observer.cpp online/client/spectating/observer_feed.cpp
-      online/client/spectating/observer_walk.cpp online/client/spectating/observer_camera.cpp online/client/spectating/observer_session.cpp)
+      online/client/spectating/observer_walk.cpp online/client/spectating/observer_camera.cpp online/client/spectating/overlay_clock.cpp online/client/spectating/midjoin_leave.cpp online/client/spectating/midjoin_report.cpp online/client/spectating/midjoin_pro.cpp online/client/spectating/late_start.cpp online/client/spectating/observer_session.cpp)
     # Observers of Versus/HUT matches and of full 12-player lobbies (online/client/spectating/observer_modes.h).
     target_sources(nhllegacy PRIVATE online/client/spectating/observer_versus.cpp online/client/spectating/observer_alias.cpp)
     # Faceoff checkpoints for a live mid-match spectator join (documentation/online/spectating-live-join.md).
     target_sources(nhllegacy PRIVATE online/client/spectating/c1_capture.cpp online/client/spectating/observer_join.cpp)
+    # Joining an EASHL match in progress (documentation/online/mid-match-join.md).
+    target_sources(nhllegacy PRIVATE online/client/spectating/midjoin.cpp online/client/spectating/midjoin_probe.cpp
+      online/client/spectating/seat_request.cpp)
     # Spectating in the game's own menus: live games in the game browser, the scorebug tag,
     # the spectator pause menu (documentation/online/spectate-ui.md).
     target_sources(nhllegacy PRIVATE online/client/spectating/spectate_ui.cpp)
@@ -274,7 +279,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # The online player card (Team Play lobby header): the ranked EASHL line, PTS and GP.
     target_sources(nhllegacy PRIVATE online/client/profile/otp_card.cpp)
     # Phase 0B probe (NHL_PROBE=1): press latency, sim CPU per tick, fine digest, netstats.
-    target_sources(nhllegacy PRIVATE online/client/diagnostics/probe.cpp online/client/diagnostics/probe_digest.cpp)
+    target_sources(nhllegacy PRIVATE online/client/diagnostics/probe.cpp online/client/diagnostics/probe_digest.cpp online/client/diagnostics/probe_lcg.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
     target_sources(nhllegacy PRIVATE online/client/match/match_rules.cpp)
     # EASHL: a fight only when both players press Y (no fights offered after big hits).
@@ -383,6 +388,16 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/netplay/sim_rng.cpp)
     # Engine free: free(NULL) short-cut + corrupt allocator report (shared/runtime/heap_guard.cpp).
     target_sources(nhllegacy PRIVATE shared/runtime/heap_guard.cpp)
+    # A pool with no room: the block comes from outside it (it stopped the game while a match loaded).
+    target_sources(nhllegacy PRIVATE shared/runtime/heap_overflow.cpp)
+    # The collision engine's 256-record contact stack never overflows into the heap behind it.
+    target_sources(nhllegacy PRIVATE shared/runtime/contact_stack_guard.cpp)
+    # An event's listener never waits for good for the menus' script engine.
+    target_sources(nhllegacy PRIVATE shared/runtime/menu_lock_order.cpp)
+    target_sources(nhllegacy PRIVATE shared/runtime/ai_tuning_guard.cpp)
+    target_sources(nhllegacy PRIVATE shared/media/movie_shutdown.cpp)
+    # Job scheduler watchdog: no report (it crashed walking guest stacks), the wait goes on (shared/diagnostics/job_watchdog.cpp).
+    target_sources(nhllegacy PRIVATE shared/diagnostics/job_watchdog.cpp)
     # Front-end script value stack: skip calls through freed objects (shared/runtime/script_stack_guard.cpp).
     target_sources(nhllegacy PRIVATE shared/runtime/script_stack_guard.cpp)
 
@@ -536,6 +551,24 @@ if(WIN32)
     set(RINKSIDE_MODERN_LOGOS "${CMAKE_CURRENT_SOURCE_DIR}/shared/assets/modern-teams")
     configure_file(shared/assets/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
     target_sources(nhllegacy PRIVATE shared/frontend/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
+    # The painted card backgrounds (online/client/ui/nhl_card_art.h): one resource each, CARD_<ID>.
+    file(GLOB RINKSIDE_CARD_ART CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shared/assets/card-art/*.jpg")
+    set(RINKSIDE_CARD_ART_RC "")
+    foreach(card IN LISTS RINKSIDE_CARD_ART)
+        get_filename_component(card_id "${card}" NAME_WE)
+        string(TOUPPER "CARD_${card_id}" card_resource)
+        string(APPEND RINKSIDE_CARD_ART_RC "${card_resource} RCDATA \"${card}\"\n")
+    endforeach()
+    # The level badges' emblems (online/client/ui/nhl_level_badge.h): BADGE_<TIER>.
+    file(GLOB RINKSIDE_BADGE_ART CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shared/assets/level-badges/*.png")
+    foreach(badge IN LISTS RINKSIDE_BADGE_ART)
+        get_filename_component(badge_id "${badge}" NAME_WE)
+        string(TOUPPER "BADGE_${badge_id}" badge_resource)
+        string(APPEND RINKSIDE_CARD_ART_RC "${badge_resource} RCDATA \"${badge}\"\n")
+    endforeach()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/card_art.rc" CONTENT "${RINKSIDE_CARD_ART_RC}" @ONLY)
+    set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/card_art.rc" PROPERTY OBJECT_DEPENDS "${RINKSIDE_CARD_ART};${RINKSIDE_BADGE_ART}")
+    target_sources(nhllegacy PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/card_art.rc")
     target_link_libraries(nhllegacy PRIVATE windowscodecs ole32)
 endif()
 

@@ -71,7 +71,7 @@ fn place_of(srv: &Server, r: &ChatClientMessage, sender: &Player) -> (&'static s
         ROOMS => ("room", first, ""),
         _ => {
             let gm = srv.gm.lock().unwrap();
-            match gm.game_of(sender).and_then(|g| gm.games.get(&g)) {
+            match gm.playing_in(sender).and_then(|g| gm.games.get(&g)) {
                 Some(g) => ("game", g.id(), crate::state::presence::mode_of(g)),
                 None => ("game", 0, ""),
             }
@@ -141,15 +141,16 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let targets = || r.target_ids.iter().flatten().map(u64::to_string).collect::<Vec<_>>().join(",");
     log_debug!("MessagingComponent", "message: type {:08X} flags {:X} to {:X}/{} [{}]", r.r#type, r.flags, r.target_type.component, r.target_type.ty, targets());
     let Some(sender) = srv.player_of(conn) else { return Ok(response) };
+    // One who came in during the match plays in it as the others do; an observer only watches.
+    let observer = sender.observer().is_some() && srv.gm.lock().unwrap().playing_in(&sender).is_none();
     // A player's chat line, for the webhook (an observer's reaches no one but itself).
-    let logged = (r.r#type == CHAT && sender.observer().is_none()).then(|| place_of(srv, &r, &sender));
+    let logged = (r.r#type == CHAT && !observer).then(|| place_of(srv, &r, &sender));
     if r.r#type == CONTROL {
         let attrs: Vec<String> = r.attr_map.iter().flatten().map(|(k, v)| format!("{k:X}={v}")).collect();
         log_info!("MessagingComponent", "room control from {} to {:X}/{} [{}]: {}", sender.name, r.target_type.component, r.target_type.ty, targets(), attrs.join(" "));
     }
     let Some(attrs) = r.attr_map.as_mut() else { return Ok(response) };
     // Security fix 11: nothing an observer sends reaches anyone else; it gets its own echo.
-    let observer = sender.observer().is_some();
     if observer && r.flags & ECHO == 0 {
         return Ok(response);
     }
@@ -205,8 +206,8 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         USER_SESSIONS if r.r#type != CHAT => r.target_ids.iter().flatten().filter_map(|&u| srv.player_by_id(u as i64)).collect(),
         _ => {
             let gm = srv.gm.lock().unwrap();
-            match gm.game_of(&sender).and_then(|g| gm.games.get(&g)) {
-                Some(g) => g.members.iter().map(|m| m.player.clone()).collect(),
+            match gm.playing_in(&sender).and_then(|g| gm.games.get(&g)) {
+                Some(g) => g.humans().cloned().collect(),
                 None => return Ok(response),
             }
         }

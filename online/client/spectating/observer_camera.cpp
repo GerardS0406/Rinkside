@@ -24,7 +24,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
+#include <iterator>
 #include <thread>
+#include <utility>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -39,6 +41,9 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "shared/diagnostics/dev_pad.h"
+#include "online/client/netplay/sim_pass.h"
+#include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
 
 void CameraRefreshBody(PPCContext& ctx, uint8_t* base);  // shared/runtime/guard_patches.cpp
@@ -75,24 +80,66 @@ bool Key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 // Polls the real pad 0 and the keyboard (this window in front) and acts on presses.
 void InputThread() {
   auto* is = static_cast<rex::input::InputSystem*>(REX_KERNEL_STATE()->emulator()->input_system());
-  bool was_prev = false, was_next = false, was_player = false;
+  bool was_prev = false, was_next = false, was_player = false, was_pick[7] = {};
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     rex::input::X_INPUT_STATE s{};
-    const bool pad = is && is->GetState(0, &s) == 0;
+    // A scripted pad (rigs: NHL_DEV_PAD) stands in for pad 0 here too, as in the game's own read.
+    uint32_t scripted = 0;
+    const bool pad = nhl::dev_pad::GetState(0, &s, &scripted) || (is && is->GetState(0, &s) == 0);
     const uint16_t b = pad ? static_cast<uint16_t>(s.gamepad.buttons) : uint16_t(0);
     const bool focused = Focused();
     const bool prev = (b & rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER) || (focused && Key('Q'));
     const bool next = (b & rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER) || (focused && Key('E'));
     const bool player = (b & rex::input::X_INPUT_GAMEPAD_Y) || (focused && Key(VK_TAB));
-    const bool on = nhl::observer::On();
+    const bool on = nhl::observer::On() && !nhl::midjoin::Playing();  // a joiner's buttons are play
     if (on && ((prev && !was_prev) || (next && !was_next)))
       nhl::observer::SetCameraPreset((g_preset.load() + (next && !was_next ? 1 : kPresets - 1)) % kPresets);
     if (on && player && !was_player) nhl::observer::NextFollowPlayer(1);
     was_prev = prev;
     was_next = next;
     was_player = player;
+    // Joining the match (online/client/spectating/seat_request.cpp): BACK (or J) chooses a position or withdraws
+    // the request, LEFT/RIGHT pick the away / home team and UP/DOWN the position (D-pad or arrow keys),
+    // A (Enter) asks, B (Backspace) stops.
+    using nhl::midjoin::PickInput;
+    const std::pair<bool, PickInput> keys[] = {
+        {(b & rex::input::X_INPUT_GAMEPAD_BACK) || (focused && Key('J')), PickInput::kBack},
+        {(b & rex::input::X_INPUT_GAMEPAD_DPAD_LEFT) || (focused && Key(VK_LEFT)), PickInput::kLeft},
+        {(b & rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT) || (focused && Key(VK_RIGHT)), PickInput::kRight},
+        {(b & rex::input::X_INPUT_GAMEPAD_A) || (focused && Key(VK_RETURN)), PickInput::kConfirm},
+        {(b & rex::input::X_INPUT_GAMEPAD_B) || (focused && Key(VK_BACK)), PickInput::kCancel},
+        {(b & rex::input::X_INPUT_GAMEPAD_DPAD_UP) || (focused && Key(VK_UP)), PickInput::kUp},
+        {(b & rex::input::X_INPUT_GAMEPAD_DPAD_DOWN) || (focused && Key(VK_DOWN)), PickInput::kDown}};
+    for (size_t i = 0; i < std::size(keys); ++i) {
+      if (on && keys[i].first && !was_pick[i]) nhl::midjoin::PickButton(keys[i].second);
+      was_pick[i] = keys[i].first;
+    }
   }
+}
+
+// Which end a mid-match joiner's camera looks at. The director (NHLCameras) works its end byte +458 out
+// at a few events (sub_83434428) from this copy's player (+8), or without one from its side (+440: 3
+// home, 4 away): home looks from the 0 end when the teams have swapped ends, away the other way round.
+// A spectator's side is 4 and stayed 4 for a home joiner. His player number hid that, but the refresh
+// there takes one only above 0 and the home LW is player 0: his camera stood behind the other team
+// (run w1, seen by a player: he attacked down the screen). In the box nobody has a number either.
+void OwnEnd(uint8_t* base) {
+  static int wrong = 0;  // rigs: refreshes in play with the end wrong
+  const int team = nhl::midjoin::OwnTeam();
+  const uint32_t cams = REX_LOAD_U32(kCameras);
+  if (team < 0 || !cams) return;
+  const uint8_t swapped = REX_LOAD_U8(0x83C87508 + 424) != 0;
+  const uint8_t end = team == 0 ? !swapped : swapped;
+  if (const uint32_t side = team == 0 ? 3 : 4; REX_LOAD_U32(cams + 440) != side) {
+    REXLOG_INFO("[observer] camera: side {} -> {}, end {} -> {}", REX_LOAD_U32(cams + 440), side,
+                REX_LOAD_U8(cams + 458), end);
+    REX_STORE_U32(cams + 440, side);
+    REX_STORE_U8(cams + 458, end);
+  }
+  const bool play = ReadPlayState(base).live() && !REX_LOAD_U8(cams + 461);  // +461: a cut-in's own end
+  wrong = play && REX_LOAD_U8(cams + 458) != end ? wrong + 1 : 0;
+  if (wrong == 300) REXLOG_WARN("[observer] camera: the wrong end in play (team {}, ends swapped {})", team, swapped);
 }
 
 }  // namespace
@@ -127,7 +174,9 @@ void NextFollowPlayer(int dir) {
 void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
   const uint32_t state = ctx.r3.u32;
   CameraRefreshBody(ctx, base);  // the game's, with the replay collection check (shared/runtime/guard_patches.cpp)
-  if (!nhl::observer::On()) {
+  // A spectator who took a position (midjoin) gets the profile's camera back, as a player has.
+  if (!nhl::observer::On() || nhl::midjoin::Playing()) {
+    if (nhl::midjoin::Playing()) OwnEnd(base);
     if (const int64_t saved = g_saved.exchange(-1); saved >= 0)
       if (const uint32_t cams = REX_LOAD_U32(kCameras)) {
         REX_STORE_U32(cams + kRequested, uint32_t(saved));

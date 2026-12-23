@@ -1228,12 +1228,13 @@ void DrawSessions(FrontCanvas& c, const std::string& screen, const std::string& 
     c.d->AddCircleFilled(c.at(cx,mid),r*.14f*c.s,rink,32);
     for (int sign : {-1,1}) c.box(cx-r-17,mid-1+sign*r*.14f,18,3,rink);
     const float pad = 24;
-    c.label(x+pad,y+pad+7,18,sub,"SESSION  "+std::to_string(game.id),w-2*pad,false,g_menu_bold);
+    c.label(x+pad,y+pad+7,18,sub,game.live ? "IN PROGRESS  "+game.state : "SESSION  "+std::to_string(game.id),
+            w-2*pad,false,g_menu_bold);
     c.label(x+pad,mid,79,selected ? fg : c.red,game.three ? "3v3" : "5v5",w*.6f,false,g_front_display);
     const float textY = y+h-pad-29;
     c.label(x+pad,textY,20,fg,std::to_string(game.players)+" / "+std::to_string(game.capacity)+" players",
             w*.48f,false,g_menu_bold);
-    c.label(x+w-pad,textY,18,sub,std::to_string(game.capacity-game.players)+" open",w*.4f,false,nullptr,true);
+    c.label(x+w-pad,textY,18,sub,std::to_string(game.open)+" open",w*.4f,false,nullptr,true);
     const float step = (w-2*pad)/game.capacity;
     for (int j=0;j<game.capacity;++j)
       c.box(x+pad+step*j,y+h-pad-5,step-4,6,j<game.players ? (selected ? fg : c.red) :

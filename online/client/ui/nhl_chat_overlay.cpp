@@ -27,6 +27,7 @@
 #include "shared/performance/frame_pacing.h"
 #include "online/client/profile/name_tags.h"
 #include "online/client/spectating/spectate_ui.h"
+#include "online/client/ui/nhl_join_chooser.h"
 #include "online/client/social/voice.h"
 #include "online/client/match/forfeit.h"
 #include "online/client/match/vote_kick.h"
@@ -224,14 +225,48 @@ void NhlChatDialog::AddFont(ImFontAtlas* atlas) {
 constexpr double kNoticeSeconds = 15.0;
 constexpr float kNoticeFill = 0.55f;
 
-void DrawUpdateNotice(ImGuiIO& io) {
+// One corner card at `top` (its title, then the body, a dot in `dot_color` before the title);
+// returns its height.
+float CornerCard(ImGuiIO& io, float top, const std::string& heading, const std::string& body, float alpha,
+                 const ImVec4& dot_color) {
+  const rinkside::Palette& p = Pal();
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  const float title_size = 21.0f * scale, body_size = 18.0f * scale;
+  const float pad = 18.0f * scale, margin = 24.0f * scale, dot = 10.0f * scale;
+  const float wrap = std::min(520.0f * scale, io.DisplaySize.x * 0.42f);
+  const char* title = heading.c_str();
+  const ImVec2 t = Bold()->CalcTextSizeA(title_size, FLT_MAX, 0.0f, title);
+  const ImVec2 b = body.empty() ? ImVec2(0, 0) : Regular()->CalcTextSizeA(body_size, FLT_MAX, wrap, body.c_str());
+  const float text_x = pad + dot + 10.0f * scale;
+  const float w = text_x + std::max(t.x, b.x) + pad;
+  const float h = pad + t.y + (body.empty() ? 0.0f : 6.0f * scale + b.y) + pad;
+  const float y = top < 0 ? margin : top;
+  const ImVec2 min(io.DisplaySize.x - margin - w, y), max(io.DisplaySize.x - margin, y + h);
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  Card(draw, min, max, 18.0f * scale, alpha, scale, kNoticeFill);
+  draw->AddCircleFilled(ImVec2(min.x + pad + dot / 2, min.y + pad + t.y / 2), dot / 2, Col(dot_color, alpha), 20);
+  // Text() shadows the text by the chat's own glass setting; this card's glass is fixed.
+  const ImU32 shadow = Dark() ? IM_COL32(0, 0, 0, int(140 * alpha)) : IM_COL32(255, 255, 255, int(160 * alpha));
+  const float o = std::max(1.0f, scale);
+  const ImVec2 at_title(min.x + text_x, min.y + pad), at_body(min.x + text_x, min.y + pad + t.y + 6.0f * scale);
+  draw->AddText(Bold(), title_size, ImVec2(at_title.x + o, at_title.y + o), shadow, title);
+  draw->AddText(Bold(), title_size, at_title, Col(p.ink, alpha), title);
+  if (!body.empty()) {
+    draw->AddText(Regular(), body_size, ImVec2(at_body.x + o, at_body.y + o), shadow, body.c_str(), nullptr, wrap);
+    draw->AddText(Regular(), body_size, at_body, Col(p.ink2, alpha), body.c_str(), nullptr, wrap);
+  }
+  return h;
+}
+
+// Returns the bottom of the card (the next card's top), or -1 when nothing is shown.
+float DrawUpdateNotice(ImGuiIO& io) {
   std::string heading;
   const std::string notice = nhl::chat::UpdateNotice(&heading);
   static std::string shown;  // the text on screen since `shown_at` (render thread only)
   static double shown_at = 0.0;
   if (notice.empty()) {
     shown.clear();
-    return;
+    return -1.0f;
   }
   const double now = ImGui::GetTime();
   if (notice != shown) {
@@ -242,31 +277,29 @@ void DrawUpdateNotice(ImGuiIO& io) {
   // fallback (menus, the shootout scorebug), and stays away for this text.
   if (nhl::spectate_ui::HudShowsNotices()) shown_at = -1e9;
   const double age = now - shown_at;
-  if (age >= kNoticeSeconds + kFadeSeconds) return;
+  if (age >= kNoticeSeconds + kFadeSeconds) return -1.0f;
   const float alpha = age > kNoticeSeconds ? float(1.0 - (age - kNoticeSeconds) / kFadeSeconds) : 1.0f;
-  const rinkside::Palette& p = Pal();
   const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
-  const float title_size = 21.0f * scale, body_size = 18.0f * scale;
-  const float pad = 18.0f * scale, margin = 24.0f * scale, dot = 10.0f * scale;
-  const float wrap = std::min(520.0f * scale, io.DisplaySize.x * 0.42f);
-  const char* title = heading.c_str();
-  const ImVec2 t = Bold()->CalcTextSizeA(title_size, FLT_MAX, 0.0f, title);
-  const ImVec2 b = Regular()->CalcTextSizeA(body_size, FLT_MAX, wrap, notice.c_str());
-  const float text_x = pad + dot + 10.0f * scale;
-  const float w = text_x + std::max(t.x, b.x) + pad;
-  const float h = pad + t.y + 6.0f * scale + b.y + pad;
-  const ImVec2 min(io.DisplaySize.x - margin - w, margin), max(io.DisplaySize.x - margin, margin + h);
-  ImDrawList* draw = ImGui::GetForegroundDrawList();
-  Card(draw, min, max, 18.0f * scale, alpha, scale, kNoticeFill);
-  draw->AddCircleFilled(ImVec2(min.x + pad + dot / 2, min.y + pad + t.y / 2), dot / 2, Col(p.red, alpha), 20);
-  // Text() shadows the text by the chat's own glass setting; this card's glass is fixed.
-  const ImU32 shadow = Dark() ? IM_COL32(0, 0, 0, int(140 * alpha)) : IM_COL32(255, 255, 255, int(160 * alpha));
-  const float o = std::max(1.0f, scale);
-  const ImVec2 at_title(min.x + text_x, min.y + pad), at_body(min.x + text_x, min.y + pad + t.y + 6.0f * scale);
-  draw->AddText(Bold(), title_size, ImVec2(at_title.x + o, at_title.y + o), shadow, title);
-  draw->AddText(Regular(), body_size, ImVec2(at_body.x + o, at_body.y + o), shadow, notice.c_str(), nullptr, wrap);
-  draw->AddText(Bold(), title_size, at_title, Col(p.ink, alpha), title);
-  draw->AddText(Regular(), body_size, at_body, Col(p.ink2, alpha), notice.c_str(), nullptr, wrap);
+  const float top = 24.0f * scale;
+  return top + CornerCard(io, top, heading, notice, alpha, Pal().red) + 10.0f * scale;
+}
+
+// Match news (nhl::chat::PostMatchNotice: a player joined the match in progress), under the
+// update notice: each for kMatchNoticeSeconds, then it fades.
+constexpr double kMatchNoticeSeconds = 6.0;
+
+void DrawMatchNotices(ImGuiIO& io, float top) {
+  static std::map<uint32_t, double> first_seen;  // render thread only
+  const double now = ImGui::GetTime();
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  if (top < 0) top = 24.0f * scale;
+  for (const auto& n : nhl::chat::MatchNotices()) {
+    auto [it, fresh] = first_seen.try_emplace(n.id, now);
+    const double age = now - it->second;
+    if (age >= kMatchNoticeSeconds + kFadeSeconds) continue;
+    const float alpha = age > kMatchNoticeSeconds ? float(1.0 - (age - kMatchNoticeSeconds) / kFadeSeconds) : 1.0f;
+    top += CornerCard(io, top, n.title, n.body, alpha, Pal().good) + 10.0f * scale;
+  }
 }
 
 // Vote kick (online/client/match/vote_kick.h): a panel at the left edge, as shooters show a kick vote. The
@@ -626,8 +659,53 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
   }
 }
 
+// A spectator joining the match (nhl::spectate_ui::JoinCardNow): what it is choosing or waiting
+// for, centred low on the screen (the game's own line by the scorebug is too small and pale to
+// read over ice or a crowd). While the copy replays the match up to live play the whole screen is
+// covered and the card centred: the player first sees the match at the current time.
+void DrawJoinCard(ImGuiIO& io, rex::ui::ImGuiDrawer* drawer) {
+  nhl::spectate_ui::JoinCard card;
+  if (!nhl::spectate_ui::JoinCardNow(&card)) return;
+  if (card.chooser.on) {
+    // Choosing a position: the chooser (over the catch-up cover while the copy still replays).
+    ImDrawList* draw = ImGui::GetForegroundDrawList();
+    if (card.cover) draw->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 10, 14, 255));
+    nhl::ui::DrawJoinChooser(draw, drawer, io, card.chooser, card.cover && !card.lines.empty() ? card.lines.back().c_str() : nullptr);
+    return;
+  }
+  const rinkside::Palette& p = Pal();
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  const float title_size = (card.cover ? 34.0f : 26.0f) * scale, line_size = 20.0f * scale, pad = 22.0f * scale,
+              gap = 8.0f * scale;
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  if (card.cover) draw->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 10, 14, 255));
+  const ImVec2 t = Bold()->CalcTextSizeA(title_size, FLT_MAX, 0.0f, card.title.c_str());
+  float w = t.x, h = t.y;
+  for (const std::string& line : card.lines) {
+    const ImVec2 s = Regular()->CalcTextSizeA(line_size, FLT_MAX, 0.0f, line.c_str());
+    w = std::max(w, s.x);
+    h += gap + s.y;
+  }
+  const float top = card.cover ? (io.DisplaySize.y - h) / 2 - pad : io.DisplaySize.y * 0.70f;
+  const ImVec2 min((io.DisplaySize.x - w) / 2 - pad, top);
+  const ImVec2 max(min.x + w + 2 * pad, min.y + h + 2 * pad);
+  if (!card.cover) Card(draw, min, max, 18.0f * scale, 1.0f, scale, 0.82f);
+  const ImU32 ink = card.cover ? IM_COL32(240, 242, 246, 255) : Col(p.ink);
+  const ImU32 ink2 = card.cover ? IM_COL32(170, 176, 186, 255) : Col(p.ink2);
+  float y = min.y + pad;
+  draw->AddText(Bold(), title_size, ImVec2((io.DisplaySize.x - t.x) / 2, y), ink, card.title.c_str());
+  y += t.y;
+  for (const std::string& line : card.lines) {
+    const ImVec2 s = Regular()->CalcTextSizeA(line_size, FLT_MAX, 0.0f, line.c_str());
+    y += gap;
+    draw->AddText(Regular(), line_size, ImVec2((io.DisplaySize.x - s.x) / 2, y), ink2, line.c_str());
+    y += s.y;
+  }
+}
+
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
-  DrawUpdateNotice(io);
+  DrawJoinCard(io, imgui_drawer());
+  DrawMatchNotices(io, DrawUpdateNotice(io));
   DrawVoteKick(io);
   DrawWaiting(io);
   DrawForfeit(io);

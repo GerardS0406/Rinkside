@@ -74,7 +74,7 @@ fn send(to: &Player, text: &str) {
 }
 
 fn players(gm: &Gm, game: u64) -> Vec<Arc<Player>> {
-    gm.games.get(&game).map(|g| g.members.iter().map(|m| m.player.clone()).collect()).unwrap_or_default()
+    gm.games.get(&game).map(|g| g.humans().cloned().collect()).unwrap_or_default()
 }
 
 /// The players who see a vote: its voters and its target, those still in the game.
@@ -90,7 +90,7 @@ fn side_of(votes: &Votes, game: u64, account: i64) -> i32 {
 /// The players of the game on the same side as `target`, the target left out.
 fn teammates(votes: &Votes, g: &games::Game, game: u64, target: i64) -> HashSet<i64> {
     let side = side_of(votes, game, target);
-    g.members.iter().map(|m| m.player.id())
+    g.humans().map(|p| p.id())
         .filter(|&id| id != target && side >= 0 && side_of(votes, game, id) == side).collect()
 }
 
@@ -98,11 +98,11 @@ fn online_team_play(g: &games::Game) -> bool {
     g.topology == Topology::Dedicated && g.attr("OSDK_gameMode") == Some("3")
 }
 
-/// A 'vkck' line from a player (never an observer: MessagingComponent stops those).
+/// A 'vkck' line from a player (never one who only watches: MessagingComponent stops those).
 pub fn received(srv: &Arc<Server>, sender: &Arc<Player>, text: Option<&str>) {
     let Some(text) = text.filter(|t| !t.trim().is_empty()) else { return };
     let mut gm = srv.gm.lock().unwrap();
-    let Some(game) = gm.game_of(sender) else { return };
+    let Some(game) = gm.playing_in(sender) else { return };
     let parts: Vec<&str> = text.split('\t').collect();
     match parts[0] {
         "side" if parts.len() >= 2 => {
@@ -119,7 +119,7 @@ pub fn received(srv: &Arc<Server>, sender: &Arc<Player>, text: Option<&str>) {
 
 fn start(srv: &Arc<Server>, gm: &mut Gm, game: u64, starter: &Arc<Player>, target_name: &str) {
     let g = &gm.games[&game];
-    let target = g.members.iter().find(|m| m.player.name.eq_ignore_ascii_case(target_name)).map(|m| m.player.clone());
+    let target = g.humans().find(|p| p.name.eq_ignore_ascii_case(target_name)).cloned();
     let now = Instant::now();
     let refusal = if !online_team_play(g) {
         Some("Vote kick is only in Online Team Play.".to_string())
@@ -198,7 +198,7 @@ fn end(gm: &mut Gm, game: u64, why: &str) {
 
 fn decide(srv: &Arc<Server>, gm: &mut Gm, game: u64) {
     let Some(g) = gm.games.get(&game) else { return };
-    let members: HashSet<i64> = g.members.iter().map(|m| m.player.id()).collect();
+    let members: HashSet<i64> = g.humans().map(|p| p.id()).collect();
     let Some(v) = gm.votes.by_game.get_mut(&game) else { return };
     v.voters.retain(|id| members.contains(id));
     let yes = v.ballots.iter().filter(|(id, b)| **b && v.voters.contains(id)).count();
@@ -230,7 +230,7 @@ fn kick(srv: &Arc<Server>, gm: &mut Gm, game: u64, v: Vote) {
         send(&p, &format!("passed\t{}", v.target_name));
     }
     let g = &gm.games[&game];
-    let slot = g.member_by_id(v.target).map(|m| m.entry.slot_id);
+    let slot = g.relay_slot(v.target);
     let relay = slot.is_some_and(|s| gameserver::kick(srv, g.uuid(), s));
     // The relay's PlayerLeaving removes them; if it doesn't (not on the relay yet, or gone), here.
     let srv2 = srv.clone();

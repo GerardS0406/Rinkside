@@ -5,6 +5,7 @@
 mod incoming;
 mod kicks;
 mod observers;
+mod promotion;
 mod rounds;
 
 use crate::log::Level;
@@ -67,6 +68,8 @@ pub struct Events {
     pub leaving: Box<dyn Fn(u8) + Send>,
     pub play_started: Box<dyn Fn() + Send>,
     pub stopped: Box<dyn FnOnce() + Send>,
+    /// A mid-match join happened (the spectator's name, its slot) or was given up (None).
+    pub joined: Box<dyn Fn(&str, Option<u8>) + Send>,
 }
 
 /// Slots the matchmaker reserved, by the player's address (each address holds a queue: players
@@ -104,6 +107,7 @@ pub struct Handle {
     count: Arc<AtomicUsize>,
     max: usize,
     stream: Option<Arc<ObserverStream>>,
+    promotions: Arc<Mutex<promotion::Promotions>>,
 }
 
 impl Handle {
@@ -140,6 +144,11 @@ pub type Incoming = Arc<Mutex<Vec<(SocketAddr, packet::Packet, f64)>>>;
 pub struct Dedicated {
     sock: Arc<UdpSocket>,
     players: Vec<Option<Player>>,
+    /// Slots a player left during this match: never handed to a joiner (promotion.rs free_slot).
+    /// Every copy keeps a left slot's game index for the rest of the match, so a joiner in it
+    /// would be taken for the one who left (run r24 2026-12-20).
+    /// When each slot's player left the match in progress (ms).
+    left_in_match: Vec<Option<i64>>,
     roster: Roster,
     standalone: bool,
     max: usize,
@@ -172,6 +181,7 @@ pub struct Dedicated {
     dir: Arc<PlayerDir>,
     h: Handle,
     events: Option<Events>,
+    test_promoted: bool,
 }
 
 impl Dedicated {
@@ -194,10 +204,12 @@ impl Dedicated {
             count: Arc::new(AtomicUsize::new(0)),
             max,
             stream: stream.clone(),
+            promotions: Arc::default(),
         };
         let d = Dedicated {
             sock,
             players: (0..max).map(|_| None).collect(),
+            left_in_match: vec![None; max],
             roster: Roster::default(),
             standalone,
             max,
@@ -230,6 +242,7 @@ impl Dedicated {
             dir,
             h: h.clone(),
             events: None,
+            test_promoted: false,
         };
         Ok((d, h))
     }
@@ -329,6 +342,7 @@ impl Dedicated {
         if let Some(s) = &self.stream {
             s.kick();
         }
+        self.check_promotion();
     }
 
     fn log_connection_stats(&mut self) {
@@ -463,6 +477,9 @@ impl Dedicated {
         self.log_line(Obj::new().str("k", "leave").int("slot", slot).opt_str("why", why));
         self.sync_vote.forget(slot);
         let p = self.players[i].take().unwrap();
+        if self.match_started_ms >= 0 {
+            self.left_in_match[i] = Some(self.clock.ms());
+        }
         self.sync_dir();
         // A head-to-head match that lost a player is over (the game left alone in it crashes):
         // no more ticks; Blaze ends the game for the other.
@@ -544,6 +561,7 @@ impl Dedicated {
         }
         crate::log!(Level::Info, "All players are done loading, the game will start now");
         self.match_started_ms = self.clock.ms();
+        self.left_in_match.fill(None);
         self.event("start", None, Some("loaded"), None);
         self.log_line(Obj::new().str("k", "start"));
         for p in self.players.iter_mut().flatten() {

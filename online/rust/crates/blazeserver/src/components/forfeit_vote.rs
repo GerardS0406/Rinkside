@@ -59,6 +59,13 @@ pub struct Forfeits {
     serial: u64,
 }
 
+impl Forfeits {
+    /// The game's result is a passed vote's.
+    pub fn forfeited(&self, game: u64) -> bool {
+        self.done.contains(&game)
+    }
+}
+
 static NEXT_ID: AtomicU32 = AtomicU32::new(0x5000_0000);
 
 fn send(to: &Player, text: &str) {
@@ -79,7 +86,7 @@ fn send(to: &Player, text: &str) {
 }
 
 fn players(gm: &Gm, game: u64) -> Vec<Arc<Player>> {
-    gm.games.get(&game).map(|g| g.members.iter().map(|m| m.player.clone()).collect()).unwrap_or_default()
+    gm.games.get(&game).map(|g| g.humans().cloned().collect()).unwrap_or_default()
 }
 
 /// -1: unknown (not reported in this game yet: the match has not been set up).
@@ -88,7 +95,7 @@ fn side_of(f: &Forfeits, game: u64, account: i64) -> i32 {
 }
 
 fn team(f: &Forfeits, g: &games::Game, game: u64, side: i32) -> HashSet<i64> {
-    g.members.iter().map(|m| m.player.id()).filter(|&id| side >= 0 && side_of(f, game, id) == side).collect()
+    g.humans().map(|p| p.id()).filter(|&id| side >= 0 && side_of(f, game, id) == side).collect()
 }
 
 /// A team game on a relay: Online Team Play / EASHL lobbies and Drop-In (3) or an EASHL club game (5).
@@ -96,11 +103,11 @@ fn team_game(g: &games::Game) -> bool {
     g.topology == Topology::Dedicated && matches!(g.attr("OSDK_gameMode"), Some("3") | Some("5"))
 }
 
-/// A 'frft' line from a player (never an observer: MessagingComponent stops those).
+/// A 'frft' line from a player (never one who only watches: MessagingComponent stops those).
 pub fn received(srv: &Arc<Server>, sender: &Arc<Player>, text: Option<&str>) {
     let Some(text) = text.filter(|t| !t.trim().is_empty()) else { return };
     let mut gm = srv.gm.lock().unwrap();
-    let Some(game) = gm.game_of(sender) else { return };
+    let Some(game) = gm.playing_in(sender) else { return };
     let parts: Vec<&str> = text.split('\t').map(str::trim).collect();
     match parts[0] {
         "side" if parts.len() >= 2 => {
@@ -197,7 +204,7 @@ fn end(gm: &mut Gm, game: u64, why: &str) {
 
 fn decide(srv: &Arc<Server>, gm: &mut Gm, game: u64) {
     let Some(g) = gm.games.get(&game) else { return };
-    let members: HashSet<i64> = g.members.iter().map(|m| m.player.id()).collect();
+    let members: HashSet<i64> = g.humans().map(|p| p.id()).collect();
     let Some(v) = gm.forfeits.by_game.get_mut(&game) else { return };
     v.voters.retain(|id| members.contains(id));
     let yes = v.ballots.iter().filter(|(id, b)| **b && v.voters.contains(id)).count();
@@ -234,15 +241,15 @@ fn pass(srv: &Arc<Server>, gm: &mut Gm, game: u64, v: Vote) {
     record(srv, game, &losers, &winners);
     // The losing side leaves now; the winners after they have seen the result.
     let uuid = g.uuid().to_string();
-    for m in g.members.iter().filter(|m| losers.contains(&m.player.id())) {
-        gameserver::kick(srv, &uuid, m.entry.slot_id);
+    for slot in losers.iter().filter_map(|&p| g.relay_slot(p)) {
+        gameserver::kick(srv, &uuid, slot);
     }
     let srv2 = srv.clone();
     srv.link.spawn(async move {
         tokio::time::sleep(WINNERS_GRACE).await;
         let slots: Vec<u8> = {
             let gm = srv2.gm.lock().unwrap();
-            gm.games.get(&game).map(|g| g.members.iter().map(|m| m.entry.slot_id).collect()).unwrap_or_default()
+            gm.games.get(&game).map(|g| g.humans().filter_map(|p| g.relay_slot(p.id())).collect()).unwrap_or_default()
         };
         if !slots.is_empty() {
             log_info!(LOGGER, "game {game}: ending the match for the {} players still in it", slots.len());
