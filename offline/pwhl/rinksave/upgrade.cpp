@@ -1,6 +1,7 @@
 // From the PWHL update's "RinkSide Automatic Save Conversion 0.33.7" source (upgrade.cpp), unchanged but for
-// the zlib include: the game build has no zlib, offline/pwhl/rinksave/save_zlib.h routes these calls to the game's
-// own inflate and deflate (offline/pwhl/save_convert.cpp).
+// the zeros it takes after a roster and the zlib include: the game build has no zlib,
+// offline/pwhl/rinksave/save_zlib.h routes these calls to the game's own inflate and deflate
+// (offline/pwhl/save_convert.cpp).
 #include "offline/pwhl/rinksave/upgrade.h"
 #include "offline/pwhl/rinksave/save_zlib.h"
 #include <algorithm>
@@ -176,7 +177,9 @@ Result upgrade(const Byte* p,Size n,Buffer& output) noexcept {
         Buffer raw(region*factor);
         uLongf len=uLongf(raw.size()); uLong used=uLong(length);
         check(uncompress2(raw.data(),&len,p+48,&used)==Z_OK && used==length && len==raw.size());
-        check(be(raw.data()+len-4)==0xdbdbdbdb);
+        // RinkSide's own 32-team roster upgrade wrote zeros here until the PWHL update; the game ignores these bytes.
+        const U tail=be(raw.data()+len-4);
+        check(tail==0xdbdbdbdb || (!mode && !tail));
         raw.resize(len-4);
         auto db=rebuild(raw,mode);
         if(db.empty())return Result::unchanged;
