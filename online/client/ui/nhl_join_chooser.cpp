@@ -107,6 +107,15 @@ struct Page {
 
 }  // namespace
 
+float DrawButtonIcon(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const char* button, float x, float middle, float size) {
+  const Logo* icon = LogoFor(drawer, std::string("external/ion_sports07/platform/proxy/art/") + button + ".big",
+                             nhl::ps_buttons::PlayStationPad());
+  if (!icon) return 0;
+  const float w = size * icon->aspect;
+  if (d) d->AddImage(reinterpret_cast<ImTextureID>(icon->texture.get()), {x, middle - size / 2}, {x + w, middle + size / 2});
+  return w;
+}
+
 void DrawJoinChooser(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO& io,
                      const nhl::spectate_ui::JoinCard::Chooser& c, const char* catching) {
   const float s = std::min(io.DisplaySize.x / 1900.f, io.DisplaySize.y / 1013.f);

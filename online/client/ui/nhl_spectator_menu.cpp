@@ -10,6 +10,7 @@
 #include <rex/logging.h>
 
 #include "online/client/spectating/observer.h"
+#include "online/client/ui/nhl_join_chooser.h"
 #include "shared/renderer/core/rinkside_style.h"
 
 namespace nhl::spectator_menu {
@@ -114,37 +115,56 @@ bool HoldsInput() {
 }
 
 // Under the ice while the menu is closed: that this player watches, and what the buttons do.
-static void DrawStrip(ImDrawList* d, const ImGuiIO& io) {
+// Button icons, each with what it does. Returns where it ends; draws nothing with `d` null.
+struct Key {
+  std::vector<const char*> icons;
+  const char* caption;
+};
+static float DrawKeys(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const std::vector<Key>& keys, float x, float middle, float size,
+                      ImU32 color) {
+  const auto& fonts = rinkside::GetFonts();
+  ImFont* font = fonts.regular ? fonts.regular : ImGui::GetFont();
+  for (const Key& key : keys) {
+    if (&key != &keys.front()) x += size * 1.3f;
+    for (const char* icon : key.icons) x += nhl::ui::DrawButtonIcon(d, drawer, icon, x, middle, size * 1.5f) + size * 0.3f;
+    const ImVec2 t = font->CalcTextSizeA(size, FLT_MAX, 0.0f, key.caption);
+    if (d) d->AddText(font, size, {x, middle - t.y / 2}, color, key.caption);
+    x += t.x;
+  }
+  return x;
+}
+
+static void DrawStrip(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO& io) {
   const SeatView seats = nhl::midjoin::Seats();
   if (seats.pick >= 0 || nhl::observer::CatchingUp()) return;  // the chooser or the loading cover is up
   const bool room = std::find(seats.open.begin(), seats.open.end(), true) != seats.open.end();
   const bool asked = seats.state == SeatView::kAsked || seats.state == SeatView::kHeld;
-  std::string keys = "LB / RB  Camera";
-  if (nhl::observer::CameraPreset() == 2) keys += "      Y  Next Player";
-  if (asked) keys += "      BACK  Cancel Drop In";
-  else if (room && seats.state != SeatView::kJoining) keys += "      BACK  Drop In";
-  keys += "      START  Menu";
+  std::vector<Key> keys{{{"lb", "rb"}, "Camera"}};
+  if (nhl::observer::CameraPreset() == 2) keys.push_back({{"y"}, "Next Player"});
+  if (asked) keys.push_back({{"select"}, "Cancel Drop In"});
+  else if (room && seats.state != SeatView::kJoining) keys.push_back({{"select"}, "Drop In"});
+  keys.push_back({{"start"}, "Menu"});
   const auto& fonts = rinkside::GetFonts();
-  ImFont* regular = fonts.regular ? fonts.regular : ImGui::GetFont();
-  ImFont* bold = fonts.bold ? fonts.bold : regular;
-  const float s = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f), size = 19 * s, pad = 16 * s, h = 38 * s;
+  ImFont* bold = fonts.bold ? fonts.bold : fonts.regular ? fonts.regular : ImGui::GetFont();
+  const float s = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f), size = 21 * s, pad = 16 * s, h = 44 * s;
   const char* tag = "SPECTATING";
-  const ImVec2 t = bold->CalcTextSizeA(size, FLT_MAX, 0.0f, tag), k = regular->CalcTextSizeA(size, FLT_MAX, 0.0f, keys.c_str());
-  const float w = t.x + k.x + 4 * pad, x = (io.DisplaySize.x - w) / 2, y = io.DisplaySize.y - h - 22 * s, left = t.x + 2 * pad;
+  const ImVec2 t = bold->CalcTextSizeA(size, FLT_MAX, 0.0f, tag);
+  const float k = DrawKeys(nullptr, drawer, keys, 0, 0, size, 0);
+  const float w = t.x + k + 4 * pad, x = (io.DisplaySize.x - w) / 2, y = io.DisplaySize.y - h - 22 * s, left = t.x + 2 * pad;
   d->AddRectFilled({x, y}, {x + w, y + h}, IM_COL32(12, 12, 14, 190), 5 * s);
   d->AddRectFilled({x, y}, {x + left, y + h}, IM_COL32(200, 16, 46, 230), 5 * s, ImDrawFlags_RoundCornersLeft);
   d->AddText(bold, size, {x + pad, y + (h - t.y) / 2}, IM_COL32(255, 255, 255, 255), tag);
-  d->AddText(regular, size, {x + left + pad, y + (h - k.y) / 2}, IM_COL32(225, 225, 222, 255), keys.c_str());
+  DrawKeys(d, drawer, keys, x + left + pad, y + h / 2, size, IM_COL32(235, 235, 232, 255));
 }
 
-void Draw(ImDrawList* d, const ImGuiIO& io) {
+void Draw(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO& io) {
   std::vector<Row> rows;
   size_t at;
   {
     std::lock_guard lock(g_mutex);
     if (g_open && !Spectating()) g_open = false;  // the match ended, or this player drops in
     if (!g_open) {
-      if (Spectating()) DrawStrip(d, io);
+      if (Spectating()) DrawStrip(d, drawer, io);
       return;
     }
     rows = Rows();
@@ -175,7 +195,7 @@ void Draw(ImDrawList* d, const ImGuiIO& io) {
     if (!rows[i].value.empty())
       text(on ? bold : regular, 24 * s, x + w - pad, middle, on ? white : grey, on ? "<  " + rows[i].value + "  >" : rows[i].value, true);
   }
-  text(regular, 18 * s, x + pad, y + h - foot / 2, grey, "A  Select        LEFT / RIGHT  Change        B  Close");
+  DrawKeys(d, drawer, {{{"a"}, "Select"}, {{"dpad_lr"}, "Change"}, {{"b"}, "Close"}}, x + pad, y + h - foot / 2, 19 * s, IM_COL32(190, 192, 198, 255));
 }
 
 }  // namespace nhl::spectator_menu

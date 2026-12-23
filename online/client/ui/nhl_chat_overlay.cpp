@@ -698,7 +698,7 @@ float DrawJoinCard(ImGuiIO& io, rex::ui::ImGuiDrawer* drawer, float top) {
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
   const float top = DrawUpdateNotice(io);
   DrawMatchNotices(io, DrawJoinCard(io, imgui_drawer(), top));
-  nhl::spectator_menu::Draw(ImGui::GetForegroundDrawList(), io);
+  nhl::spectator_menu::Draw(ImGui::GetForegroundDrawList(), imgui_drawer(), io);
   DrawVoteKick(io);
   DrawWaiting(io);
   DrawForfeit(io);

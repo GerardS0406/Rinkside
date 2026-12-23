@@ -8,6 +8,10 @@
 
 #include "online/client/spectating/midjoin.h"
 
+namespace rex::ui {
+class ImGuiDrawer;
+}
+
 namespace nhl::spectator_menu {
 
 void Toggle();
@@ -16,6 +20,6 @@ bool Press(nhl::midjoin::PickInput input);
 // The menu or the position chooser is up: the game gets no pad (shared/input/input_block.cpp), whose loading
 // and menu screens would otherwise act on the same presses.
 bool HoldsInput();
-void Draw(ImDrawList* draw, const ImGuiIO& io);
+void Draw(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const ImGuiIO& io);
 
 }  // namespace nhl::spectator_menu

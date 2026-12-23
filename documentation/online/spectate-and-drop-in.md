@@ -26,8 +26,9 @@ START (M on the keyboard) opens the spectator's menu, `online/client/ui/nhl_spec
 Player, Drop In (Team Play with an open position), Stop Spectating. RB / LB step through the cameras without it: broadcast,
 follow puck, follow player, classic (the game's own Classic, id 3). BACK opens the position chooser directly.
 
-A strip at the bottom of the screen says so and names the buttons (`DrawStrip`); it offers Drop In only while a position is
-open, so never in Versus.
+A strip at the bottom of the screen says so and shows the buttons (`DrawStrip`), as the game's own icons for the controller in
+use, Xbox or PlayStation (`DrawButtonIcon`, `nhl_join_chooser.cpp`; `NHL_BUTTON_ICONS` forces a set). It offers Drop In only
+while a position is open, so never in Versus.
 
 When the match ends, or its game closes, the spectator's copy has no end screens: it stood in the arena with "Please Wait".
 It leaves by itself 8 s later (`LeaveEnded`, `observer_session.cpp`), as Stop Spectating does.
