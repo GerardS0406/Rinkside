@@ -15,6 +15,8 @@
 #   break <seconds>                    the next intermission must begin within that long
 #   live <seconds>                     play must go on within that long for everybody who plays
 #   watch <n>[, <n>...]                those copies press Spectate at once; each must come level with the match
+#   ask <n>                            Spectate with its game closed (kill <n> before); boot <n> and seen <n>
+#                                      then expect the match on its screen by itself
 #   cameras <n>                        goes through every camera with RB, each photographed; the game must use it
 #   dropin <n> <seat>                  a spectator opens the chooser (BACK), takes that position and must play
 #   unwatch <n>                        Stop Spectating in the spectator's menu (START); must be back in the menus
@@ -27,6 +29,8 @@
 #                                      menu <n> then takes a spectator back to the menus
 # A step fails the run at once: a copy out of step, a join that never comes in, a black screen.
 $script:churnLeft = @{}
+$script:churnBoot = @{}   # each log's size at the last boot
+$script:churnPress = 0   # when a booting copy gets its next A
 $script:churnEnd = @{}   # each log's size as "finish" began: the menus after it, not before
 $script:churnBeen = @{}   # in a match before
 $script:churnLive = @{}
@@ -248,6 +252,11 @@ function Churn {
                 }
                 Say ("watching after {0:0} s" -f ($clock.Elapsed.TotalSeconds - $began))
             }
+            "ask" {
+                $answer = JoinAs "Player$rest" $game -Watch
+                if ($answer -notlike "ok*") { throw "Player$rest's Spectate with no game open: $answer" }
+            }
+            "seen" { ChurnUntil "match on Player$rest's screen" 120 { (LogFrom ([int]$rest) $churnBoot[[int]$rest]) -match "\[observer\] caught up" } }
             "cameras" { ChurnCameras ([int]$rest) }
             "dropin" {
                 $n, $seat = $rest -split "\s+"; $n = [int]$n; $from = LogSize $n
@@ -276,9 +285,15 @@ function Churn {
                 $token = (Invoke-RestMethod "http://127.0.0.1:8470/api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
                     -Body (@{ username = "Player$n"; password = "online-test" } | ConvertTo-Json)).token
                 Remove-Item (LogOf $n) -ErrorAction SilentlyContinue
+                $from = LogSize $n   # not 0: a game killed just now still holds its log, and the next one adds to it
                 & (Join-Path $PSScriptRoot "..\online_local.ps1") -GameRoot $GameRoot -Exe $Exe -Count $n -Only $n -DevPad -Accounts (("," * ($n - 1)) + $token) | Out-Null
-                $script:churnFrom[$n] = 0
-                ChurnUntil "main menu on Player$n" 90 { (LogFrom $n 0) -match "nhlmainmenubackground\.big" }
+                $script:churnFrom[$n] = $from; $script:churnBoot[$n] = $from
+                ChurnUntil "main menu on Player$n" 90 {
+                    # The title, a new profile's questions. One at a time: the pad plays them in order, so any
+                    # left over would hold back the next step's buttons.
+                    if ($clock.Elapsed.TotalSeconds -ge $script:churnPress) { Send $n @("A"); $script:churnPress = $clock.Elapsed.TotalSeconds + 3 }
+                    (LogFrom $n $from) -match "\[ion\.state\.MenuState\] ::Activate"
+                }
                 $until = $clock.Elapsed.TotalSeconds + 8
                 while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
             }
