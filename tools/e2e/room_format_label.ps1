@@ -4,7 +4,8 @@
 # -Count 2) and drives both with the scripted pad (shared/diagnostics/dev_pad.cpp): both go to EASHL > Lobby > Team
 # Play Lobby; Player1 makes a session there (Skaters as -Skaters asks) and Player2, who stays in the
 # room, takes screenshots of its member list (p2_01..p2_03). Blaze must list the session with
-# band=<n>v<n>; the screenshots are the visible check.
+# band=<n>v<n>, and Player1's row must keep its label when the list is updated (no plain name, whose
+# picture moved the text); the screenshots are the visible check.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\room_format_label.ps1 -Out <dir> -GameRoot <game>
 #   -Exe <path>      game program, relative to the repo (default: the optimized build)
@@ -117,6 +118,7 @@ try {
     $env:NHL_FAST_BOOT = "4"
     $env:NHL_LOG_ASSET_OPENS = "1"
     $env:NHL_TEST_LIGHT = "1"
+    $env:NHL_LOBBY_PICTURES_LOG = "1"
     Remove-Item Env:NHL_TEST_SKATERS -ErrorAction SilentlyContinue   # Skaters by hand only
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 2 -Exe $Exe -GameRoot $GameRoot | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
@@ -148,7 +150,13 @@ try {
     $want = if ($Skaters -eq "3") { "Skaters=3\b" } else { "^(?![\s\S]*Skaters=3\b)" }
     Verdict "the session Blaze gets is $Skaters on $Skaters" ($attribs -match $want) $attribs
     # The room's member list refreshes from the game list and the members' session data.
+    $roomFrom = LogSize 2
     foreach ($i in 1..3) { Pause 5; Send 2 @("shot p_0${i}_room") }
+    # Each update of the list has the game write the rows again: Player1's must keep its label.
+    Pause 20
+    $lost = [regex]::Matches((LogFrom 2 $roomFrom), "the lobby row of \S+ lost its label").Count
+    $updates = [regex]::Matches((LogFrom 2 $roomFrom), "updatePlayerListData").Count
+    Verdict "the lobby row keeps its label through $updates list updates" ($updates -ge 2 -and $lost -eq 0) "plain name drawn $lost times"
     Pause 3
     $ok = $true
 } catch {
