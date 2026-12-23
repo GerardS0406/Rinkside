@@ -8,9 +8,9 @@ a card whose player the roster lacks stops HUT at "Loading Hockey Ultimate Team"
 Per player on a team the game has jersey art for (with --photos-only, only those with a headshot: the roster's hasportrait; a card of another shows a silhouette): position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team, jersey number,
 country, the roster's own overall (the one the game shows him with) and the five card ratings, each the mean of
 the roster's ratings it stands for (skaters: skating, shooting, hands, checking, defence; goalies: glove, stick,
-five hole, rebounds, positioning). A Legacy card is his 2014 self, rated as the game's own NHL 12 card set rates
-its players (fitted on it: within about 3 points). The legends cards of that set (Gretzky, Howe, ...) stay when
-the roster has their player.
+five hole, rebounds, positioning). A Legacy card is his self in the game as it shipped: the overall and ratings of
+the game's own roster (_compiled/db/nhlng.db), the legends' too. The NHL 12 set's legends (Gretzky, Lemieux, Roy)
+keep that set's card ids and teams when the roster has their player.
 
 The game draws a card's design from its id's bits 28-30: 0 the normal cards, 1 the Team of the Week's, 2 the
 legends'. Legacy cards are the Team of the Week's not rare design, legends the legends'.
@@ -42,19 +42,22 @@ GOALIE_GROUPS = (
     ("Rebound Control", "Shot Recover", "Poke Check"),
     ("Vision", "Poise", "Agility", "Speed"),
 )
-# A Legacy card's overall = w . (five group means) + b, and its rating k = group mean k + offset k,
-# per forwards / defence / goalies (least squares on the NHL 12 card set). The same overall ranks the
-# current players for the packs (pack_odds).
+# w . (five group means) + b, per forwards / defence / goalies (least squares on the NHL 12 card set): the hidden
+# grade (zrating, rare) that set would give a player. pack_odds hands it out; no pack rolls by it.
 OVERALL = {
     "F": ((0.073, 0.010, 0.342, 0.239, 0.254), 3.439),
     "D": ((0.255, -0.167, 0.274, 0.098, 0.490), 1.932),
     "G": ((0.484, -0.186, 0.349, -0.232, 0.570), -2.161),
 }
-OFFSETS = {
-    "F": (-2.19, -4.82, -4.30, -4.93, -2.65),
-    "D": (-2.75, -5.43, -4.77, -3.90, 1.09),
-    "G": (-4.03, -2.58, -0.22, -3.58, -4.39),
-}
+# The game's own order of a player's ratings (online/client/hut/hut_boosts.cpp), slots 1 on.
+SKATER_SLOTS = ("Acceleration", "Aggressiveness", "Agility", "Balance", "Body Checking", "Defensive Awareness", "Deking",
+                "Discipline", "Durability", "Endurance", "Faceoffs", "Fighting Skill", "Hand-Eye", "Offensive Awareness",
+                "Passing", "Poise", "Puck Control", "Shot Blocking", "Slap Shot Accuracy", "Slap Shot Power", "Speed",
+                "Stick Checking", "Strength", "Wrist Shot Accuracy", "Wrist Shot Power")
+GOALIE_SLOTS = ("Aggressiveness", "Agility", "Angles", "Breakaway", "Durability", "Endurance", "Five Hole",
+                "Glove Side High", "Glove Side Low", "Passing", "Poise", "Poke Check", "Puck Playing Frequency",
+                "Rebound Control", "Shot Recover", "Speed", "Stick Side High", "Stick Side Low", "Vision")
+LEGACY_RATINGS = ROOT.parents[1] / "online" / "client" / "hut" / "hut_legacy_ratings.inc"
 LEGACY = 24  # a Legacy card's id: this over the player's id: the Team of the Week's design (24 >> 4 is 1)
 LEGEND = 40  # the id of a legend (LEGENDS) without an NHL 12 card: the legends' design (40 >> 4 is 2)
 LEGENDS = {2096: 8}  # legends of the roster without an NHL 12 legend card: Sakic, Colorado
@@ -166,7 +169,7 @@ def overalls_of(db):
 
 
 def card(bio, i, means, team, card_id, prev, legacy, overall=None):
-    """A player card: rated `overall` with his plain ratings, else (a Legacy card) as the NHL 12 set rates him.
+    """A player card: rated `overall` (none stored in the roster: as the NHL 12 set rates him) with his plain ratings.
     Its team is the roster's team id less one (a card's team counts from 0: Anaheim 0, Winnipeg 1, Boston 2, ...)."""
     pos = bio.get(i, "position")
     if pos == 4:
@@ -177,7 +180,7 @@ def card(bio, i, means, team, card_id, prev, legacy, overall=None):
         card_pos, group = pos, "F"
     weights, bias = OVERALL[group]
     ranked = clamp(sum(w * m for w, m in zip(weights, means)) + bias)
-    attrs = [clamp(m + (o if legacy else 0)) for m, o in zip(means, OFFSETS[group])]
+    attrs = [clamp(m) for m in means]
     overall = ranked if overall is None else overall
     return {
         "carddbid": card_id, "firstname": bio.get(i, "firstname"), "lastname": bio.get(i, "lastname"),
@@ -242,10 +245,10 @@ def names_of(db):
 
 def legacy_cards(orig, db, old, teams):
     """The Legacy Pack's cards: NHL Legacy's own 2014 NHL players (its teams 1-30) with their
-    ratings and teams of the game's original roster, for those the current roster still has under the same id (a
+    overalls, ratings and teams of the game's original roster, for those the current roster still has under the same id (a
     card shows its player's name and headshot from the roster), and the legends."""
     now = names_of(db)
-    bio, ratings = orig.tables["cPbu"], ratings_of(orig)
+    bio, ratings, overall = orig.tables["cPbu"], ratings_of(orig), overalls_of(orig)
     out, have = [], set()
     for i in range(bio.cur_rec):
         pid, team = bio.get(i, "game_id"), bio.get(i, "team")
@@ -257,7 +260,8 @@ def legacy_cards(orig, db, old, teams):
             continue
         if any(cid & 0xFFFFFF == pid for cid in old if cid >= 1 << 24):
             continue  # an NHL 12 legend card of his comes below
-        out.append(card(bio, i, ratings[pid], team, (LEGEND if pid in LEGENDS else LEGACY) << 24 | pid, old.get(pid, {}), 1))
+        out.append(card(bio, i, ratings[pid], team, (LEGEND if pid in LEGENDS else LEGACY) << 24 | pid, old.get(pid, {}), 1,
+                        overall.get(pid)))
         have.add(pid)
     # The NHL 12 set's legend cards (ids above 2^24: a variant over the player's id) whose
     # player the roster has.
@@ -265,8 +269,28 @@ def legacy_cards(orig, db, old, teams):
         if cid >= 1 << 24 and now.get(cid & 0xFFFFFF, (None, None))[1] == row["lastname"]:
             legend = {c: (None if row.get(c) in (None, "\\N") else (row[c] if c in TEXT else int(row[c])))
                       for c in COLUMNS if c not in ("legacy", "jerseynum")}
-            out.append({**legend, "legacy": 1, "jerseynum": now[cid & 0xFFFFFF][3]})
+            pid = cid & 0xFFFFFF
+            if pid in ratings and pid in overall:  # the shipped game has him: its numbers, not NHL 12's
+                legend.update({f"attribute{k}": clamp(m) for k, m in enumerate(ratings[pid], 1)}, rating=overall[pid])
+            out.append({**legend, "legacy": 1, "jerseynum": now[pid][3]})
     return out
+
+
+def write_legacy_ratings(orig, legacy, path):
+    """The ratings a Legacy card's player has in a match (online/client/hut/hut_legacy.cpp): the shipped game's, as its
+    roster stores them (less 36). The game itself would take the current roster's."""
+    from legacy_roster.schema import LIST_SKATER, LIST_GOALIE
+    pids, lines = {r["carddbid"] & 0xFFFFFF for r in legacy}, []
+    for table, slots, fields, goalie in ((orig.tables["yvSd"], SKATER_SLOTS, LIST_SKATER, 0),
+                                         (orig.tables["yuHm"], GOALIE_SLOTS, LIST_GOALIE, 1)):
+        for i in range(table.cur_rec):
+            pid = table.get(i, "game_id")
+            if pid in pids:
+                values = [table.get(i, fields[n]) for n in slots]
+                lines.append((pid, "{%d, %d, {%s}}," % (pid, goalie, ", ".join(map(str, values)))))
+    head = "// Made by tools/content/hut_cards.py: {player id, goalie, {the shipped game's ratings less 36}}, by player id."
+    pathlib.Path(path).write_text("\n".join([head] + [t for _, t in sorted(lines)] + [""]), encoding="utf-8", newline="\n")
+    return len(lines)
 
 
 def write_dump(rows, path):
@@ -471,6 +495,8 @@ def main():
     write_dump(rows, args.out)
     gold = sum(r["rare"] for r in rows)
     print(f"{len(rows)} player cards ({gold} gold, {len(legacy)} Legacy) from {roster} -> {args.out}")
+    if pathlib.Path(args.out).resolve() == DEFAULT_OUT:
+        print(f"{write_legacy_ratings(orig, legacy, LEGACY_RATINGS)} Legacy players' match ratings -> {LEGACY_RATINGS}")
     uniforms = kit_uniforms(db)
     write_kit_uniforms(uniforms, pathlib.Path(args.out).parent / "fcc12_kituniforms.sql")
     print(f"{len(uniforms)} teams' home and away uniforms for the club's jersey")

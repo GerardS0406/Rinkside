@@ -82,6 +82,7 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Blue/green deploy script tests in containers | `tools/deploy/test/slots.sh`, `tools/deploy/test/staging.sh` |
 | Blaze handlers over the real protocol: before sign-in, signed in, connection dropped mid-command; HUT viewCards list kinds; no handler exception in the server log | `tools/tests/test_blaze_protocol.ps1`, `tools/tests/test_blaze_protocol_client.cs` (throwaway database on the portable PostgreSQL, port 16867; artifacts in `out/blaze-protocol-<time>`) |
 | Hockey Ultimate Team's menus in the game: hub (no Team of the Week item), Stats > Leaderboards and Challenge Team on a row, Friends Records, Player Statistics, Team Overview; fails on a refused or unknown CardHouse/Stats request or a missing screen (on a running rig: `online_test.ps1 -Keep`, `online_local.ps1 -DevPad`, a club made) | `tools/e2e/hut_menus_e2e.ps1` (artifact `out/hut-menus/<date>/`: a screenshot a step, `sheet.png`, `report.md`) |
+| Legacy cards play with the shipped game's ratings: two copies make HUT clubs, six Legacy cards go into the lineups, an online game is played; fails unless both copies give all six the same original ratings and the sync check finds no difference | `tools/e2e/hut_legacy_ratings.ps1 -Out <dir> -GameRoot <game> -PgBin <dir>` (about 5 minutes) | `<Out>/summary.txt`, screenshots, both logs |
 | Blue/green slots on this PC (processes, no Docker) | `tools/tests/test_slot_processes.ps1`, `tools/tests/test_slot_client.cs`, `tools/tests/test_slot_matchserver.py` |
 | CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Test-only environment switches | section "NHL_* test switches" below |
@@ -768,7 +769,7 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
   forfeit).
 - `queuecompat --blaze A --blaze2 B` (about 15 s): the queue folder checks with A queueing and B sending, then the
   reverse (C#'s files drained by Rust and Rust's by C#).
-- `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 136 database and HUT checks (an EASHL club game grouped by club in presence among them)
+- `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 136 database and HUT checks (an EASHL club game grouped by club in presence among them; HUT pack odds over 1,500 opened packs)
   and the EASHL report path (`eashl.rs`: a club game's two reports onto both clubs' records, its club-game post, a
   Drop-In's player lines, a lobby never started, the stats and boards they feed; HUT's Online Seasons board)
   (`dbchecks.rs`): a Versus match's two reports to `reports_vs` and the result post, an OTP lobby's reports to
@@ -781,7 +782,14 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
   `postgres:16-alpine` container (`pg.rs`; Docker approved by the user 2026-11-28): local image only (never pulled),
   named `rs-linux-pg-<conf|bench|compat>-<pid>`, `--rm`, published on 127.0.0.1 only, no volume, a `timeout 3600`
   inside so it ends within the hour even if the harness dies, placeholder credentials; SQL runs through `docker exec
-  psql`. The harness removes it on exit.
+  psql`. The harness removes it on exit. Without Docker, `RINKSIDE_PG_BIN=<folder of initdb, pg_ctl and psql>` makes a
+  throwaway cluster of that PostgreSQL in the temp folder instead (`rs-linux-pg-*`), deleted on exit; a killed harness leaves it running (`pg_ctl stop -D <folder>`).
+- `hutpacks` (under a minute, needs PostgreSQL): only the HUT pack checks: buying, and the odds of 300 Peewee, Standard,
+  Premium, Jumbo and Legacy packs each, Change Team cards among them.
+- `hutcards` (15 s, needs PostgreSQL; part of `conformance --db`): head coach cards (name, picture, boosts, rarity, a squad's own coach,
+  the auction search) and Change Team cards (applied, refused, sold, a new card set).
+- `hutawards` (about 4 minutes, the shortest game that pays; needs PostgreSQL): the award rates sent to the game and the coins
+  of finished HUT games, offline, online and over the cap.
 - `dbcompat --blaze A --blaze2 B` (about 15 s): the schema each makes on an empty database (pg_dump, compared), then
   the write checks with A and the read checks with B, then the reverse. Writes `dbcompat.json` and `schema-0.sql`,
   `schema-1.sql`.

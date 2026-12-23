@@ -322,6 +322,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/hut/hut_store.cpp)
     # HUT: the club's starting goalie starts, never the backup (online/client/hut/hut_goalie.cpp).
     target_sources(nhllegacy PRIVATE online/client/hut/hut_goalie.cpp)
+    # HUT: a Legacy card's player has the shipped game's ratings in a game.
+    target_sources(nhllegacy PRIVATE online/client/hut/hut_legacy.cpp)
     # HUT: training (and the head coach) boost the ratings in a game (online/client/hut/hut_boosts.cpp).
     target_sources(nhllegacy PRIVATE online/client/hut/hut_boosts.cpp)
     # HUT: a new club's logo and jerseys are the favourite team's (online/client/hut/hut_favorite.cpp).

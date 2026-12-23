@@ -57,7 +57,7 @@ namespace ZamboniUltimateTeam.Config
         // base (its exact formula is not known) ten times over. A playGame CRED above it is not
         // the client's own reckoning.
         // Online games (matchRegisterStart's online flag) pay their Game Awards total x Values[1] %
-        // (ZamboniUltimateTeam's online multiplier is 200; the shipped file's 150); 100 without it.
+        // (ZamboniUltimateTeam's online multiplier is 200; the shipped file's 250); 100 without it.
         public int OnlinePercent() => Values.Count > 1 && Values[1] > 0 ? Values[1] : 100;
 
         public int MaxGameCredits()
@@ -82,7 +82,7 @@ namespace ZamboniUltimateTeam.Config
     public class GameAwards
     {
         // ZamboniUltimateTeam's rates (hut-config.yml); the caps are RinkSide's.
-        public int Completion { get; set; } = 2500;
+        public int Completion { get; set; } = 1000;
         public Award Goals { get; set; } = new() { Rate = 50, Cap = 10 };
         public Award Shots { get; set; } = new() { Rate = 2, Cap = 40 };
         public Award Hits { get; set; } = new() { Rate = 2, Cap = 30 };

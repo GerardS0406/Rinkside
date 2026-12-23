@@ -847,10 +847,10 @@ public static class HutManager
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
 
-        string sql = @"
-            SELECT h.team_id, COUNT(*) 
+        string sql = @$"
+            SELECT l.teamid, COUNT(*)
             FROM hut_cards h
-            INNER JOIN fcc_leagues l ON h.team_id = l.teamid
+            INNER JOIN fcc_leagues l ON {OwnTeam} = l.teamid
             WHERE h.user_id = @user_id 
             AND l.leagueid = @league_id 
             AND h.deck_type = @deck_type";
@@ -860,7 +860,7 @@ public static class HutManager
             sql += " AND h.sub_type = ANY(@sub_types)";
         }
 
-        sql += " GROUP BY h.team_id";
+        sql += " GROUP BY l.teamid";
 
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("user_id", userId);
@@ -889,13 +889,13 @@ public static class HutManager
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
 
-        const string sql = @"
+        const string sql = @$"
             SELECT l.leagueid,
                 COUNT(*) FILTER (WHERE h.sub_type = ANY(@player_types)),
                 COUNT(*) FILTER (WHERE h.sub_type = @kit),
                 COUNT(*) FILTER (WHERE h.sub_type = @badge)
             FROM hut_cards h
-            INNER JOIN fcc_leagues l ON h.team_id = l.teamid
+            INNER JOIN fcc_leagues l ON {OwnTeam} = l.teamid
             WHERE h.user_id = @user_id
             AND h.deck_type = @deck_type
             GROUP BY l.leagueid";
@@ -1000,9 +1000,9 @@ public static class HutManager
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
 
-        var sql = new StringBuilder(@"
+        var sql = new StringBuilder(@$"
             SELECT h.* FROM hut_cards h
-            INNER JOIN fcc_leagues l ON h.team_id = l.teamid
+            INNER JOIN fcc_leagues l ON {OwnTeam} = l.teamid
             WHERE h.user_id = @user_id 
             AND h.deck_type = @deck_type");
 
@@ -1041,7 +1041,7 @@ public static class HutManager
         }
 
         if (request.mLeagueId >= 0) sql.Append(" AND l.leagueid = @league_id");
-        if (request.mTeamId >= 0) sql.Append(" AND h.team_id = @team_id");
+        if (request.mTeamId >= 0) sql.Append(" AND l.teamid = @team_id");
 
         sql.Append(" ORDER BY rating DESC");
         if (request.mNumRetrieve > 0) sql.Append(" LIMIT " + request.mNumRetrieve);
@@ -1110,6 +1110,34 @@ public static class HutManager
         cmd.Parameters.AddWithValue("id", cardId);
         await cmd.ExecuteNonQueryAsync();
     }
+
+    // A Change Team card used on a player card, both the user's and neither up for trade: the player
+    // card is on the team (and stays on it when a new card set loads: UltimateTeamHost.LoadStaticTables)
+    // and the consumable is gone, or nothing happens (false): the player is on that team already, or it
+    // is no player card.
+    public static async Task<bool> ChangeTeam(long userId, long cardId, long consumableId, int team)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            "WITH target AS (SELECT card_id FROM hut_cards WHERE card_id = @card AND user_id = @u " +
+            "AND state_id <> 4 AND sub_type <= 5 AND team_id <> @team FOR UPDATE), " +
+            "used AS (DELETE FROM hut_cards WHERE card_id = @consumable AND user_id = @u AND state_id <> 4 " +
+            "AND EXISTS (SELECT 1 FROM target) RETURNING 1) " +
+            "UPDATE hut_cards h SET team_id = @team, changed_team = @team FROM target " +
+            "WHERE h.card_id = target.card_id AND EXISTS (SELECT 1 FROM used)", conn);
+        cmd.Parameters.AddWithValue("u", userId);
+        cmd.Parameters.AddWithValue("card", cardId);
+        cmd.Parameters.AddWithValue("consumable", consumableId);
+        cmd.Parameters.AddWithValue("team", team);
+        return await cmd.ExecuteNonQueryAsync() == 1;
+    }
+
+    // The team a card h of hut_cards came with: its player's own, whatever team a Change Team card gave it
+    // (a coach has none: his TMID is his picture). My Collection sorts by it: the game's help says such a
+    // player stays in his original team's folder.
+    private const string OwnTeam = "(CASE WHEN h.sub_type = 7 THEN 0 WHEN h.changed_team IS NULL THEN h.team_id ELSE " +
+        "COALESCE((SELECT f.teamid FROM fcc_playercards f WHERE f.carddbid = h.db_id LIMIT 1), h.team_id) END)";
 
     // The club's cards that played a game lose their training (it lasts one game).
     public static async Task ClearTraining(long userId, ICollection<long> cardIds)

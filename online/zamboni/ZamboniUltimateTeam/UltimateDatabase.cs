@@ -181,6 +181,8 @@ public static class UltimateDatabase
                     uses_remaining SMALLINT,
                     deck_type INTEGER DEFAULT 1
                 );
+                -- A Change Team card's team (HutManager.ChangeTeam): NULL for a card on its player's own team.
+                ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS changed_team INTEGER;
                 -- Every query of a player's cards names the player, most the deck and some the sub type.
                 CREATE INDEX IF NOT EXISTS hut_cards_user_deck_sub ON hut_cards (user_id, deck_type, sub_type);";
 

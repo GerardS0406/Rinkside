@@ -124,6 +124,8 @@ const TABLES: &[&str] = &[
                 );
                 -- Every query of a player's cards names the player, most the deck and some the sub type.
                 CREATE INDEX IF NOT EXISTS hut_cards_user_deck_sub ON hut_cards (user_id, deck_type, sub_type);",
+    // A Change Team card's team (store.rs change_team): NULL for a card on its player's own team.
+    "ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS changed_team INTEGER",
     "CREATE TABLE IF NOT EXISTS hut_tournaments (
                     user_id BIGINT,
                     tournament_type INTEGER,
@@ -203,8 +205,8 @@ const LEGACY_NUMBERS: &str = "UPDATE hut_cards SET db_id = db_id - 268435456 WHE
       AND db_id - 268435456 IN (SELECT carddbid FROM fcc_playercards);";
 
 /// A club's player card whose player a new card set lacks becomes another player of its position,
-/// the closest in rating the club lacks; then every card is as the new set has it: its position, team, rating,
-/// rare flag, attributes and the salary that follows from them (super::salary; round() of a float is half to
+/// the closest in rating the club lacks; then every card is as the new set has it: its position, team (but a
+/// team a Change Team card gave it stays), rating, rare flag, attributes and the salary that follows from them (super::salary; round() of a float is half to
 /// even). A price of 0 is worked out when read; a free pack's card keeps its 1 (packs.rs FREE_PACK_QUICK_SELL).
 const ORPHANS: &str = "WITH o AS (SELECT card_id, user_id, sub_type, rating FROM hut_cards \
       WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards)), \
@@ -217,7 +219,7 @@ const ORPHANS: &str = "WITH o AS (SELECT card_id, user_id, sub_type, rating FROM
       f.attribute3, f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[] \
     FROM p JOIN fcc_playercards f ON f.carddbid = p.db_id WHERE h.card_id = p.card_id; \
     DELETE FROM hut_cards WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards); \
-    UPDATE hut_cards h SET team_id = f.teamid, sub_type = f.fieldpos, preferred_position_id = f.preferredposition, \
+    UPDATE hut_cards h SET team_id = COALESCE(h.changed_team, f.teamid), sub_type = f.fieldpos, preferred_position_id = f.preferredposition, \
       rating = f.rating, rare_flag = f.rare, attributes = ARRAY[f.attribute1, f.attribute2, f.attribute3, \
       f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[], \
       salary_cap = round((f.attribute1 + f.attribute2 + f.attribute3 + f.attribute4 + f.attribute5)::float8 ^ 3 / 500000)::int - 5, \
@@ -383,6 +385,20 @@ pub async fn kit_uniforms(db: &Db) -> Result<HashMap<u32, (u32, u32)>, Error> {
     }
     Ok(db.rows("SELECT teamid::int, home::int, away::int FROM fcc_kituniforms", &[]).await?.iter()
         .map(|r| (r.get::<_, i32>(0) as u32, (r.get::<_, i32>(1) as u32, r.get::<_, i32>(2) as u32))).collect())
+}
+
+pub async fn coach_cards(db: &Db) -> Result<HashMap<u32, super::coach::Coach>, Error> {
+    let s = |r: &tokio_postgres::Row, i: usize| r.get::<_, Option<String>>(i).unwrap_or_default();
+    Ok(db.rows("SELECT carddbid::int, attribute::int, amount::int, assetid::int, rare::int, firstname::text, lastname::text \
+        FROM fcc_headcoachcards", &[]).await?.iter()
+        .map(|r| (r.get::<_, i32>(0) as u32, super::coach::Coach {
+            mask: r.get(1),
+            amount: r.get(2),
+            picture: r.get::<_, i32>(3) as u32,
+            rare: r.get::<_, i32>(4) as u8,
+            first_name: s(r, 5),
+            last_name: s(r, 6),
+        })).collect())
 }
 
 pub async fn badge_teams(db: &Db) -> Result<HashMap<u32, u32>, Error> {

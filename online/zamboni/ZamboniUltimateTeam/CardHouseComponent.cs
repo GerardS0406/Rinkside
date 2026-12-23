@@ -532,6 +532,10 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         CardSubType.CARDHOUSE_CARD_TYPE_TRAINING_PLAYER_POS_LD_RD,
     };
 
+    // A Change Team training card (the game's CARDHOUSE_CARD_SUBTYPE_TRAINING_CHANGE_TEAM): its amount
+    // is the NHL team (0-31) its player card then plays for.
+    public const CardSubType ChangeTeam = CardSubType.CARDHOUSE_CARD_TYPE_TRAINING_CHANGE_TEAM;
+
     public static readonly CardSubType[] HealingTypes =
     {
         CardSubType.CARDHOUSE_CARD_TYPE_HEALING_HEALTH_TORSO,
@@ -557,6 +561,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     public static readonly CardSubType[] TrainingTypes = TrainingPlayerTypes
         .Concat(TrainingGoalieTypes)
         .Concat(TrainingPositionTypes)
+        .Append(ChangeTeam)
         .ToArray();
 
     public static readonly CardSubType[] ConsumablesTypes = TrainingTypes
@@ -1122,6 +1127,16 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 updated.mFormationId = (byte)destinationPositionId;
                 updated.mCardSubTypeId = (CardSubType)destinationPositionId;
                 break;
+            case ChangeTeam:
+                // The game itself allows it on any card: one it does nothing for is kept.
+                var team = (await UltimateDatabase.GetTrainingCardByDbIdAsync(consumable.Card.mCardDbId)).Amount;
+                if (!await HutManager.ChangeTeam(userId, updated.mCardId, consumable.Card.mCardId, team))
+                    throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
+                updated.mTeamId = (uint)team;
+                return new ApplyCardResponse
+                {
+                    mCardId = request.mCardId, mCardDataList = new List<CardData> { updated }, mUserId = 0
+                };
             default: throw new NotImplementedException();
         }
 
@@ -1471,6 +1486,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             squadId = list[0].mSquadId;
         }
 
+        await HutCoach.Refresh(userId, makeActive ? squadId : 0);
         var squadPromise = await HutManager.GetSquad(userId, squadId, makeActive);
         if (squadPromise == null) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
         // The game shows this as the club's name (single player's opponent, the online lobby):
