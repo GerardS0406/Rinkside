@@ -735,6 +735,13 @@ fn lobbies(c: &Ctx) -> R {
     let l = s.get("/api/lobbies")?.1;
     eq!((l["rooms"].clone(), l["games"].clone(), l["queues"].clone()), (json!([]), json!([]), json!([])));
     eq!(s.key_post("/api/server/presence", json!({"players": []}))?.0, 400, "players must be an object");
+    // A busy server's report (2026-12-23: past 4 KB every one was refused, and the list stayed empty).
+    let names = |g: usize| (0..12).map(|k| format!("user_{}", g * 12 + k)).collect::<Vec<_>>();
+    let games: Vec<Value> = (0..100).map(|g| json!({"id": (1000 + g).to_string(), "mode": "EASHL Drop-In", "playing": true,
+        "minutes": 1, "capacity": 12, "players": names(g)})).collect();
+    let players: serde_json::Map<String, Value> = (0..100).flat_map(names).map(|n| (n, json!("Playing EASHL Drop-In"))).collect();
+    presence(&s, json!({"players": players, "games": games}), None)?;
+    eq!(s.get("/api/lobbies")?.1["games"].as_array().map(|a| a.len()), Some(100));
     Ok(())
 }
 
