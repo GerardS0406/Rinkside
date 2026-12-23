@@ -24,6 +24,7 @@
 #   finish <seconds>                   plays the match to its end, then photographs every window for that long (XP cards)
 # A step fails the run at once: a copy out of step, a join that never comes in, a black screen.
 $script:churnLeft = @{}
+$script:churnBeen = @{}   # in a match before
 $script:churnLive = @{}
 function CopyProcess([int]$n) {
     Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*nhllegacy_p$n.log*" }
@@ -78,6 +79,7 @@ function ChurnUntil([string]$what, [int]$max, [scriptblock]$cond) {
 # The front end draws its menus' background again once a match is really left; a copy on a black screen
 # never does. A clears the popups on the way ("lost connection").
 function ChurnMenu([int]$n, [long]$from, [string[]]$press = @("A")) {
+    $script:churnBeen[$n] = $true
     $script:churnTap = $clock.Elapsed.TotalSeconds + 6
     ChurnUntil "menus on Player$n" 60 {
         if ($clock.Elapsed.TotalSeconds -ge $churnTap) { Send $n $press; $script:churnTap = $clock.Elapsed.TotalSeconds + 5 }
@@ -166,6 +168,9 @@ function ChurnRoom([int]$n, [string]$how, [string]$seat, [int]$i) {
     while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
     ToRoom $n
     Start-Sleep 2; WindowShot $n "room$($i)_1"   # the row's label is the room script's, every 500 ms
+    # Once he has been in a match his own row comes first (a club tag before his name).
+    if ($churnBeen[$n]) { Send $n @("DOWN"); Start-Sleep -Milliseconds 700 }
+    $script:churnBeen[$n] = $true
     Go "Player$n's game menu" $n @("A") "\[asset-open\] \S*\\actionpopup\.big"
     Start-Sleep 1; WindowShot $n "room$($i)_2_member"
     $from = LogSize $n
