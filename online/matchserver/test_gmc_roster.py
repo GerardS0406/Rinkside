@@ -124,6 +124,22 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual(p[abroad]["bio"]["teamID"], 5, "a player on no league club stays where the league has him")
         self.assertIn(p[abroad]["bio"]["playerId"], rostered(out, 5))
 
+    def test_the_rosters_free_agents_have_its_ratings(self):
+        # one released by the roster, one already without a team in the league
+        gone, unsigned = world_id(4, 5), 90001
+        tpl = league()
+        tpl["players"].append({"bio": dict(by_world(tpl)[gone]["bio"], playerId=unsigned, worldPlayerID=unsigned,
+                                           lastname=f"R{unsigned}", teamID=-1, proTeamID=-1, contStatus=-1),
+                               "attributesSkater": {"p_overall": 60}})
+        E = roster(extra=[(unsigned, 0, DEFENCE, 47)], free=[gone, unsigned])
+        next(a for a in E["exhibitionskaterai"] if a["game_id"] == gone)["c_overall"] = 45
+        out, summary = gmc_roster.overlay(tpl, E)
+        p = by_world(out)
+        self.assertEqual((summary["released"], summary["added"]), (1, 0))
+        self.assertEqual([p[w]["attributesSkater"]["p_overall"] for w in (gone, unsigned)], [45, 47])
+        self.assertEqual([(p[w]["bio"]["teamID"], p[w]["bio"]["contStatus"], p[w]["bio"]["playerId"])
+                          for w in (gone, unsigned)], [(-1, -1, gone), (-1, -1, unsigned)])
+
     def renumbered(self, tpl, w, new, born=(1994, 1, 7)):
         """The roster save of league() with player `w` under the id `new` (the same man: his name and birth
         date), his old id's bio kept but on no roster row: how a roster saved in the game had some players."""
