@@ -109,6 +109,7 @@ struct SeenCard {
   Clock::time_point at;
   uint64_t frame = 0, seq = 0;
   float gx = 0, gy = 0;  // its gamertag field's origin, for finding its other fields
+  bool stats = false;    // Player Stats' card, not the lobby's
   uint32_t layout = 0;   // the gamertag's layout (moved for its picture after SawCard)
 };
 // A card's other text fields seen being drawn (kCardFields): which one, where, when.
@@ -123,12 +124,18 @@ std::vector<SeenField> g_card_fields;  // the newest few, under g_mutex
 // lobby: field at 309.2,120.5, card 192..631 x 112..185, the picture square its left 104).
 constexpr float kCardRect[4] = {-117.0f, -8.5f, 322.0f, 64.5f};
 constexpr float kCardPictureRight = -13.0f;  // the picture square: kCardRect's left 104
+// Player Stats' summary card (EASHL > Around the League; the front end's leaderboardCreatedCard): its header, from the
+// pro's name, which the Blaze server fills with the gamertag, and the line below it, the
+// player's record and level (stats.rs player_row). Measured: field at 197.4,209.3, header 185..485 x 179..300.
+constexpr float kStatsCardRect[4] = {-12.4f, -30.0f, 287.6f, 90.5f};
+constexpr float kStatsCardFocus = 190.0f;  // the background's centrepiece: right of the text
 // The card's other text fields: their origin from the gamertag field's, their box's right and
-// bottom edges (boxes start at -2,-2), their alignment, and what they are. Font 20 all.
+// bottom edges (boxes start at -2,-2), their alignment, what they are and their font.
 struct FieldSpec {
   float dx, dy, right, bottom;
   int align;
   CardText::Role role;
+  float font = 20;
 };
 constexpr FieldSpec kCardFields[] = {
     {-1.0f, 31.0f, 59.0f, 25.7f, 0, CardText::kLabel},    // PTS
@@ -136,6 +143,7 @@ constexpr FieldSpec kCardFields[] = {
     {115.0f, 31.0f, 121.9f, 25.7f, 1, CardText::kValue},  // W-L-OTL
     {270.3f, -1.4f, 42.0f, 26.0f, 2, CardText::kLabel},   // GP
     {264.3f, 26.6f, 55.0f, 28.4f, 2, CardText::kValue},   // games
+    {0.0f, 19.0f, 273.5f, 37.5f, 0, CardText::kValue, 30},  // Player Stats: W-L-OTL and LVL
 };
 // The lobby room's game rows ("Player1's Lobby   5v5  2/12", lobby_menu_assets.inc), by the name, and where.
 struct LobbyRow {
@@ -503,7 +511,8 @@ std::vector<Card> Cards() {
       if (d.frame != seen.frame) continue;
       const float w = std::min(d.x1, seen.card.x1) - std::max(d.x0, seen.card.x0);
       const float h = std::min(d.y1, seen.card.y1) - std::max(d.y0, seen.card.y0);
-      covered = w > 0 && h > 0 && w * h > 0.3f * area;
+      // Player Stats' dropdown list opens over its header: any text but the card's own (left of 40) covers it.
+      covered = w > 0 && h > 0 && (seen.stats ? d.x0 > seen.card.x0 + 40 && d.x1 < seen.card.x1 : w * h > 0.3f * area);
       static const bool log = std::getenv("NHL_LOBBY_PICTURES_LOG") != nullptr;
       static std::unordered_set<std::string> logged;  // under g_mutex
       if (covered && log) {
@@ -530,7 +539,7 @@ std::vector<Card> Cards() {
         t.x0 = fi->x;
         t.x1 = fi->x + (f.right - 2) * fi->sx;
         t.y = fi->y;
-        t.size = 20 * fi->sy;
+        t.size = std::min(f.font, 22.0f) * fi->sy;  // the lobby's size: a line, not a headline
         t.align = f.align;
         t.role = f.role;
         card.texts.push_back(std::move(t));
@@ -705,26 +714,32 @@ void SawMenuLayout(uint32_t layout_addr, uint32_t state, uint8_t* base) {
       g_collecting.size() < 256 &&
       tx >= 0 && tx < 1280 && ty >= 0 && ty < 720 && sx <= 2)
     g_collecting.push_back({i.text.empty() ? i.menu_text : i.text, tx, ty, sx, alpha});
-  if (!CardsEnabled() || std::fabs(i.font - 20) > 0.5f) return;
+  if (!CardsEnabled() || (std::fabs(i.font - 20) > 0.5f && std::fabs(i.font - 30) > 0.5f)) return;
   // One of a card's other fields: kept, for Cards() to find by its offset from the gamertag.
   for (int k = 0; k < int(std::size(kCardFields)); ++k) {
     const FieldSpec& f = kCardFields[k];
-    if (std::fabs(i.right - f.right) > 0.75f || std::fabs(i.bottom - f.bottom) > 0.75f || int(i.field_flags & 3) != f.align)
+    if (std::fabs(i.font - f.font) > 0.5f || std::fabs(i.right - f.right) > 0.75f || std::fabs(i.bottom - f.bottom) > 0.75f || int(i.field_flags & 3) != f.align)
       continue;
     if (g_card_fields.size() >= 64) g_card_fields.erase(g_card_fields.begin());
     g_card_fields.push_back({k, tx, ty, sx, sy, i.text, frame});
     return;
   }
-  if (std::fabs(i.right - 237.9f) > 0.75f || std::fabs(i.bottom - 25.7f) > 0.75f || (i.field_flags & 3) != 0 ||
-      i.text.empty() || i.text.size() > 32)
+  const auto box = [&](float right, float bottom) {
+    return std::fabs(i.right - right) <= 0.75f && std::fabs(i.bottom - bottom) <= 0.75f;
+  };
+  const bool stats = box(273.5f, 30.5f);
+  if ((!stats && !box(237.9f, 25.7f)) || std::fabs(i.font - 20) > 0.5f || (i.field_flags & 3) != 0 || i.text.empty() ||
+      i.text.size() > 32)
     return;
+  const float* rect = stats ? kStatsCardRect : kCardRect;
   Card card;
   card.gamertag = i.text;
-  card.x0 = tx + kCardRect[0] * sx;
-  card.y0 = ty + kCardRect[1] * sy;
-  card.x1 = tx + kCardRect[2] * sx;
-  card.y1 = ty + kCardRect[3] * sy;
-  card.picture_x1 = tx + kCardPictureRight * sx;
+  card.x0 = tx + rect[0] * sx;
+  card.y0 = ty + rect[1] * sy;
+  card.x1 = tx + rect[2] * sx;
+  card.y1 = ty + rect[3] * sy;
+  card.picture_x0 = stats ? tx + kStatsCardFocus * sx : card.x0;
+  card.picture_x1 = stats ? card.x1 : tx + kCardPictureRight * sx;
   card.alpha = alpha;
   CardText name;
   name.text = i.text;
@@ -748,6 +763,7 @@ void SawMenuLayout(uint32_t layout_addr, uint32_t state, uint8_t* base) {
   seen.seq = ++g_seq;
   seen.gx = tx;
   seen.gy = ty;
+  seen.stats = stats;
   seen.layout = layout_addr;
   g_last_card_layout = layout_addr;
   g_last_card_key = key;

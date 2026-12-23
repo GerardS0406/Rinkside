@@ -17,7 +17,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 - `online/client/network/datagrams.cpp` (2): 82595A78, 82595D48
 - `online/client/profile/sign_in.cpp` (3): 82579728, 82E6D870, 82E6DF78
 - `online/client/social/friends_invites.cpp` (3): 830D7330, 830D74C0, 830D75F0
-- `online/client/ui/seasons_menu.cpp` (3): 82C43360, 831855A8, 83185758
+- `online/client/ui/seasons_menu.cpp` (2): 82C43360, 83185758
 - `shared/rosters/guest_roster.cpp` (15): 8256F748, 827AE8F8, 827B5D48, 827B5DB0, 827B8AA8, 827B8CA8, 82A07D88, 82A08100, 82A08410, 82A14F40, 82A150B8, 82A171A8, 82BB6F98, 82BB7F58, 831E7410
 - `online/online.h` (1): 831ECC80
 - `online/tunnel_reuse.cpp` (3): 82503810, 82503C18, 825870B0
@@ -60,6 +60,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 ## UI / APT natives / front end
 
 - `favorite_team_probe.cpp` (13): 82478EB8, 826EAEE0, 826EB0E8, 826EB1D8, 826EBA18, 826F1948, 829F9E18, 82A7E588, 82ACF1A8, 82BAC198, 82BD0FE0, 82BDB1B0, 832EFDD0
+- `save_guard.cpp` (1): 830685D0
 - `language.cpp` (6): 8247AE78, 826F2EC8, 826F53D0, 8299F578, 82AAD2C8, 82E54558
 - `lobby_pictures.cpp` (3): 825AC9D0, 825AF500, 825AF628
 - `lobby_pictures.h` (2): 825AF500, 825AF628

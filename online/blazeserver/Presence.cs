@@ -39,13 +39,14 @@ public static class Presence
     // A search's or a game's mode, from its OSDK_gameMode (and ClubRules, which EASHL's
     // searches set and Online Team Play leaves "abstain"; both are mode 3). A game's EASHL
     // Drop-In says its format from its Skaters attribute (a lobby session made with Skaters 3
-    // plays 3 on 3; every other is 5 on 5); a search's (skaters null) says none.
+    // plays 3 on 3; every other is 5 on 5); a search's (skaters null) says none. A
+    // club game and its search say 3v3; "EASHL Club" alone is 5v5.
     private static string ModeName(string mode, string clubRules, bool ranked, string? skaters = null) => mode switch
     {
         "1" => ranked ? "Ranked" : "Versus",
         "3" when clubRules is "" or "abstain" => "Team Play",
         "3" => skaters == null ? "EASHL Drop-In" : skaters == "3" ? "EASHL Drop-In (3v3)" : "EASHL Drop-In (5v5)",
-        "5" => "EASHL Club",
+        "5" => skaters == "3" ? "EASHL Club (3v3)" : "EASHL Club",
         "6" => "HUT",
         _ => "Online"
     };
@@ -63,7 +64,8 @@ public static class Presence
         {
             var search = queued.StartMatchmakingRequest;
             return "Queue: " + ModeName(Rule(search, "OSDK_gameMode"), Rule(search, "ClubRules"),
-                                         search.mGameSettings.HasFlag(GameSettings.Ranked));
+                                         search.mGameSettings.HasFlag(GameSettings.Ranked),
+                                         Components.Blaze.GameManager.IsClubThreeOnThree(search) ? "3" : null);
         }
         if (ServerManager.GetServerGame(player) is { } game)
         {

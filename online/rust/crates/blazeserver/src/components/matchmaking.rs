@@ -22,6 +22,9 @@ const MATCH_RULES: [&str; 4] = ["OSDK_gameMode", "OSDK_rosterVersion", "ClubRule
 /// A Versus search right after a team select split that left this player behind is refused once.
 const SEARCH_AFTER_SPLIT: Duration = Duration::from_secs(30);
 
+/// EASHL 3 on 3 club search: a goalie and three skaters a club.
+const THREE_ON_THREE_PARTY: usize = 4;
+
 /// No practice club is "" (a search may also say 0).
 pub fn normal(rule: &str, v: &str) -> String {
     if rule == "ClubIDPractice" && v == "0" { String::new() } else { v.to_string() }
@@ -32,6 +35,12 @@ pub fn rule(r: &StartMatchmakingRequest, name: &str) -> String {
     let v = r.criteria_data.generic_rule_prefs_list.iter().flatten().find(|p| p.rule_name.as_deref() == Some(name))
         .and_then(|p| p.desired_values.as_ref()?.first().cloned()).unwrap_or_default();
     normal(name, &v)
+}
+
+/// A club search (mode 5) for 3 on 3. Any other Skaters value, or none (older games), is 5 on 5; no
+/// other mode is searched by format.
+pub fn club_three_on_three(r: &StartMatchmakingRequest) -> bool {
+    rule(r, "OSDK_gameMode") == "5" && rule(r, "Skaters") == "3"
 }
 
 pub fn start_matchmaking(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
@@ -50,6 +59,11 @@ pub fn start_matchmaking(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
             log_info!("GameManager", "{}: search refused, it followed a team select split by {:.1} s", p.name, left.elapsed().as_secs_f64());
             return Err(Fail::Code(GM_ERR_NO_JOINABLE_GAMES));
         }
+    }
+    // A bigger party has no place in the game (the game shows its "no opponents" answer, as above).
+    if club_three_on_three(&r) && 1 + with.len() > THREE_ON_THREE_PARTY {
+        log_info!("GameManager", "{}: 3v3 club search refused, a party of {} (at most {THREE_ON_THREE_PARTY})", p.name, 1 + with.len());
+        return Err(Fail::Code(GM_ERR_NO_JOINABLE_GAMES));
     }
     // C# reads the mode's first value unchecked: a search without one is ERR_SYSTEM.
     let mode = r.criteria_data.generic_rule_prefs_list.iter().flatten().find(|x| x.rule_name.as_deref() == Some("OSDK_gameMode"))
@@ -157,7 +171,9 @@ pub async fn run(srv: Arc<Server>) {
         let all: Vec<Queued> = std::mem::take(&mut gm.queue).into_iter().filter(|q| q.player.conn.is_open()).collect();
         let mut groups: Vec<(String, Vec<Queued>)> = Vec::new();
         for q in all {
-            let key = MATCH_RULES.iter().map(|r| rule(&q.req, r)).collect::<Vec<_>>().join("|");
+            // A club search also agrees on its format (3 on 3 or 5 on 5).
+            let format = if club_three_on_three(&q.req) { "3" } else { "" };
+            let key = MATCH_RULES.iter().map(|r| rule(&q.req, r)).collect::<Vec<_>>().join("|") + "|" + format;
             match groups.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, g)) => g.push(q),
                 None => groups.push((key, vec![q])),
@@ -175,7 +191,8 @@ pub async fn run(srv: Arc<Server>) {
                 let a = users.remove(0);
                 // An EASHL practice is one club's game: every member who searched goes into it.
                 let rest = if !rule(&a.req, "ClubIDPractice").is_empty() { std::mem::take(&mut users) } else { Vec::new() };
-                log_info!("GameManager", "match: {} (host) vs {}{}", a.player.name, b.player.name,
+                let format = if club_three_on_three(&a.req) { " (3v3 club game)" } else { "" };
+                log_info!("GameManager", "match: {} (host) vs {}{}{format}", a.player.name, b.player.name,
                     rest.iter().map(|r| format!(", {}", r.player.name)).collect::<String>());
                 tokio::spawn(to_matchmaking_game(srv.clone(), a, b, rest));
             }
@@ -268,6 +285,15 @@ fn matchmade_request(r: &StartMatchmakingRequest, topology: Topology) -> CreateG
             }
         }
     }
+    let mut slots = r.criteria_data.game_size_rule_prefs.max_player_capacity.max(2);
+    if rule(r, "OSDK_gameMode") == "5" {
+        if club_three_on_three(r) {
+            // As a 3 on 3 lobby session has: 8 players. Its periods are a 5 on 5 club game's.
+            slots = slots.min(THREE_ON_THREE_PLAYERS as u16);
+        } else if attribs.iter().any(|(k, _)| k == "Skaters") {
+            set_attr(&mut attribs, "Skaters", "5".into()); // "abstain" too
+        }
+    }
     CreateGameRequest {
         entry_criteria_map: r.entry_criteria_map.clone(),
         game_attribs: Some(attribs),
@@ -283,7 +309,7 @@ fn matchmade_request(r: &StartMatchmakingRequest, topology: Topology) -> CreateG
         presence_mode: PresenceMode::PRESENCE_MODE_STANDARD,
         queue_capacity: 0,
         // 2 for Versus, up to 12 for Team Play and Drop-In (more searchers join it as an open game).
-        slot_capacities: Some(vec![0, r.criteria_data.game_size_rule_prefs.max_player_capacity.max(2)]),
+        slot_capacities: Some(vec![0, slots]),
         voip_network: VoipTopology::VOIP_DISABLED,
         ..Default::default()
     }

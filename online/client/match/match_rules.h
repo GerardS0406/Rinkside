@@ -18,9 +18,10 @@ bool TeamPlayGame();
 // An Online Team Play game (OSDK_gameMode 3: matchmade or a lobby session, not an EASHL club game):
 // where vote kick is (online/client/match/vote_kick.h).
 bool OnlineTeamPlay();
-// EASHL 3 on 3 (online/client/match/three_on_three.cpp): a lobby session made with Skaters 3 (NHL_3V3=1 forces it).
+// EASHL 3 on 3 (online/client/match/three_on_three.cpp): a lobby session made with Skaters 3 or a 3 on 3
+// club match (online/client/lobby/club_format.cpp). NHL_3V3=1 forces it.
 bool ThreeOnThree();
-// A 3 on 3 game's outdoor rink lays its ice decals onto the frosty ice (NHL_3V3_OUTDOOR_ICE=0: off,
+// A 3 on 3 game's outdoor rink (not a club match's: it keeps the EASHL arena) lays its ice decals onto the frosty ice (NHL_3V3_OUTDOOR_ICE=0: off,
 // for a before/after look).
 bool ThreeOnThreeOutdoorIce();
 void SetThreeOnThreeSession(bool on);

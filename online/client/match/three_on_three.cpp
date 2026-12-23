@@ -1,5 +1,6 @@
 // EASHL 3 on 3: three skaters and a goalie a side, the whole game (a lobby Team Play session made
-// with Skaters 3, online/client/lobby/session_settings.cpp; documentation/online/eashl-3v3.md).
+// with Skaters 3, online/client/lobby/session_settings.cpp, or a 3 on 3 club match,
+// online/client/lobby/club_format.cpp; documentation/online/eashl-3v3.md).
 //
 // The strength itself is the NHL's 3 on 3 overtime (shared/gameplay/overtime.cpp): three each, and a penalty
 // gives the other team an extra skater. Here only the mode: every copy of a match decides alike,
@@ -25,6 +26,10 @@ bool Forced() {
   return on;
 }
 
+// Played on the outdoor rink: every 3 on 3 game but a club match (OSDK_gameMode 5), which stays in
+// the arena a 5 on 5 club match has.
+bool Outdoors() { return nhl::online::ThreeOnThree() && nhl::online::OnlineGameMode() != 5; }
+
 }  // namespace
 
 namespace nhl::online {
@@ -33,7 +38,7 @@ bool ThreeOnThree() { return Forced() || g_session.load(std::memory_order_relaxe
 
 bool ThreeOnThreeOutdoorIce() {
   static const bool off = [] { const char *v = std::getenv("NHL_3V3_OUTDOOR_ICE"); return v && *v == '0'; }();
-  return !off && ThreeOnThree();
+  return !off && Outdoors();
 }
 
 void SetThreeOnThreeSession(bool on) {
@@ -101,7 +106,7 @@ extern "C" REX_FUNC(sub_832F0240) {
 
 // Outdoors: the rink a game loads is its arena's stadium (sub_836110E8: the game's arena object, game
 // *0x83BFE99C + 44, its stadium id at +96; 254 in practice) and the center ice its presentation's logo
-// (sub_8369D298 reads game + 124 -> +124, 9999 for none). A 3 on 3 game is played in the Winter
+// (sub_8369D298 reads game + 124 -> +124, 9999 for none). A 3 on 3 game (not a club match) is played in the Winter
 // Classic's outdoor stadium (Heinz Field, rendering/stadium/stadium_700) with the EASHL Arena's center
 // ice (centerlogo_510, EASHL's own arena 186).
 namespace {
@@ -113,7 +118,7 @@ REX_EXTERN(__imp__sub_836110E8);
 extern "C" REX_FUNC(sub_836110E8) {
   __imp__sub_836110E8(ctx, base);
   const int32_t stadium = ctx.r3.s32;
-  if (!nhl::online::ThreeOnThree() || stadium < 0 || stadium == kPracticeStadium) return;
+  if (!Outdoors() || stadium < 0 || stadium == kPracticeStadium) return;
   if (stadium != kOutdoorStadium) {
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 4) REXLOG_INFO("[3v3] stadium {} -> {} (outdoors)", stadium, kOutdoorStadium);
@@ -126,7 +131,7 @@ extern "C" REX_FUNC(sub_836110E8) {
 // the presentation's u16 at look + 2 * (index + 2), index = s32 0x83B1E190[slot] (-1: id 0, the
 // blank ad). The outdoor rink draws its frost only where a piece's decal is opaque, so a blank ad
 // (see-through ice white) and the center ice's corners showed as clean white rectangles on the
-// frosty ice. In a 3 on 3 game every ad slot takes the blank ad, and shared/filesystem/loose_tree_device.cpp
+// frosty ice. In an outdoor 3 on 3 game every ad slot takes the blank ad, and shared/filesystem/loose_tree_device.cpp
 // serves it and centerlogo_510 opaque, laid onto the ice white.
 namespace {
 constexpr uint32_t kIceSlotIndex = 0x83B1E190;
@@ -142,7 +147,7 @@ extern "C" REX_FUNC(sub_8369D298) {
     return;
   }
   const uint32_t slot = ctx.r3.u32;
-  const bool three = nhl::online::ThreeOnThree();
+  const bool three = Outdoors();
   uint32_t ad = 0;  // the slot's ad id in the look, when it has one
   if (slot >= kFirstAdSlot && slot <= kLastAdSlot) {
     const int32_t index = int32_t(REX_LOAD_U32(kIceSlotIndex + slot * 4));

@@ -12526,6 +12526,96 @@
         }
       ]
     },
+    "Zamboni3.Components.Blaze.MySeasonDetails": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "DIV",
+          "name": "mDivision",
+          "ty": {
+            "k": "int",
+            "w": "i8"
+          }
+        },
+        {
+          "tag": "DRNK",
+          "name": "mDivisionRank",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "DSR",
+          "name": "mDivisionStartingRank",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "ORNK",
+          "name": "mOverallRank",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "SID",
+          "name": "mSeasonId",
+          "ty": {
+            "k": "int",
+            "w": "u32"
+          }
+        },
+        {
+          "tag": "TELG",
+          "name": "mTournamentEligible",
+          "ty": {
+            "k": "int",
+            "w": "bool"
+          }
+        },
+        {
+          "tag": "TSTA",
+          "name": "mTournamentStatus",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        }
+      ]
+    },
+    "Zamboni3.Components.Blaze.MySeasonDetailsRequest": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "MID",
+          "name": "mMemberId",
+          "ty": {
+            "k": "int",
+            "w": "i64"
+          }
+        },
+        {
+          "tag": "MTYP",
+          "name": "mMemberType",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "SID",
+          "name": "mSeasonId",
+          "ty": {
+            "k": "int",
+            "w": "u32"
+          }
+        }
+      ]
+    },
     "Zamboni3.Components.Blaze.MyTournamentDetails": {
       "tdf_id": 0,
       "fields": [

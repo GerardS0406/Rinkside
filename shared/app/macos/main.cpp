@@ -33,6 +33,7 @@
 #include "online/client/network/online.h"
 #include "shared/app/macos/social.h"
 #include "shared/profile/profile.h"
+#include "shared/profile/save_guard.h"
 #include "online/client/social/chat.h"
 #include "shared/app/language.h"
 #include "shared/frontend/branding.h"
@@ -208,6 +209,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     if (error) return std::unexpected(rex::Error(rex::ErrorCategory::kIO, error.message()));
     nhl::language::Initialize(user);
     nhl::schedule::Initialize(user);
+    nhl::save_guard::Initialize(user);
     nhl::roster_upgrade::Initialize(user);
     // Keep local data patches and optional mod folders out of public matchmaking.
     const char* installed = std::getenv("RINKSIDE_ROSTER_ROOT");

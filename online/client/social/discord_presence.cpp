@@ -415,7 +415,7 @@ std::string OnlineModeName(int osdk_game_mode, bool eashl, bool lobby_session, b
       if (eashl) return lobby_session ? "EASHL Lobby" : "EASHL Drop-In";
       return "Online Team Play";
     case 5:
-      return "EASHL Club";
+      return three_on_three ? "EASHL Club 3 on 3" : "EASHL Club";
     case 6:
       return "Hockey Ultimate Team";
     default:

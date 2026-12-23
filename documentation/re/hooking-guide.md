@@ -724,6 +724,7 @@ and the headers listed in section 12 were read in full.
 | `shared/gpu/hooks/d3d9_resources.cpp` | `sub_827E2140 sub_827E3140 sub_827E5938 sub_827E5DB8 sub_827E6480 sub_827EB7D0 sub_827EB928 sub_827EF8E0 sub_827F1C88 sub_827FFEC8 sub_82800798 sub_83739050` (D3D9 resource graph, `NHL_HIGHCUT`, reference-only) |
 | `online/client/social/chat_hooks.cpp` | `sub_82520218 sub_82E972E8` |
 | `shared/frontend/favorite_team_probe.cpp` | `sub_826EB0E8 sub_826EB1D8 sub_826EBA18 sub_826F1948 sub_829F9E18 sub_82A7E588 sub_82ACF1A8 sub_82BAC198 sub_82BD0FE0 sub_82BDB1B0` |
+| `shared/profile/save_guard.cpp` | `sub_830685D0` (XamContentClose) |
 | `online/client/lobby/lobby_pictures.cpp` | `sub_825AC9D0 sub_825AF500 sub_825AF628` |
 | `shared/diagnostics/menu_probe.cpp` | `sub_826FBD68 sub_8299B4A8` (FE update) |
 | `online/client/profile/name_tag_hooks.cpp` | `sub_82E2CE90 sub_82E302D0 sub_83610A68 sub_83614068 sub_836589C8 sub_83665BC0` |
@@ -751,6 +752,7 @@ and the headers listed in section 12 were read in full.
 | `online/client/lobby/session_settings.cpp` | `sub_831E76E0 sub_831E99E8 sub_8326AAB0 sub_8326E018 sub_8326E078 sub_8327BD60 sub_8327BE20 sub_832C19B0` |
 | `online/client/netplay/sync_vote.cpp` | `sub_831417E0 sub_8320E8C0 sub_8320ECA0` |
 | `online/client/match/three_on_three.cpp` | `sub_832F0240 sub_836110E8 sub_8369D298` |
+| `online/client/lobby/club_format.cpp` | `sub_82E7CA00 sub_82EFCA60 sub_832F4808 sub_832F4870` |
 | `online/client/network/tunnel_reuse.cpp`, `version_refusal.cpp`, `versus_repeat.cpp` | `sub_82503C18`; `sub_826EAF48 sub_826EF6F8 sub_826F3830 sub_82E63B88 sub_82E64230 sub_82E651C8 sub_82E78330 sub_82EB9208`; `sub_825831F0 sub_8320F170` |
 
 ## 12. Files read in full for this guide

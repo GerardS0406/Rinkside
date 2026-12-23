@@ -145,6 +145,7 @@ async fn club_game(srv: &Arc<Server>, db: &Db, game: u64, match_id: &str, report
         let result = if line.wins > 0 { "W" } else if line.overtime_losses > 0 { "OTL" } else if line.losses > 0 { "L" }
             else if line.score > oppo.1.score { "W" } else if overtime { "OTL" } else { "L" };
         db.record_club_game(*club, result, oppo.0, &named[1 - i].1).await?;
+        crate::hut::seasons::record_club_result(db, *club, result, line.score as i32, oppo.1.score as i32).await;
     }
     Ok(())
 }

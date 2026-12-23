@@ -24,6 +24,10 @@ thread_local int provider_favorite = -1;
 thread_local uint32_t favorite_list = 0;
 thread_local int favorite_count = -1;
 thread_local bool favorite_getter_once = false;
+// The clubs in the list being built (bit n: team n), and whether the last picker list had the roster's
+// own Seattle and Vegas (teams 30 and 31, the 32-team roster).
+thread_local uint32_t favorite_clubs = 0;
+thread_local bool favorite_native = false;
 int FrontendId(int index) {
   return index == 30   ? nhl::modern::kSeattle
          : index == 31 ? nhl::modern::kVegas
@@ -211,6 +215,9 @@ REX_HOOK_RAW(sub_82BDB1B0) {
 // itself, tools/content/pwhl_merge.py), so the list becomes its 12 teams (Hockey Ultimate Team's My Collection, tools/content/ui_patch.py
 // HUT_PWHL_TAB, lists their jersey and logo cards).
 constexpr uint32_t kPwhlLeague = 16;
+// The 32 clubs in the picker's order (by city), as nhl::schedule::kClubs indices.
+constexpr uint32_t kClubsByCity[] = {0,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
+                                     17, 18, 19, 20, 21, 23, 24, 30, 25, 26, 27, 22, 28, 31, 29, 1};
 constexpr uint32_t kPwhlTeams[] = {478, 479, 480, 481, 482, 483, 484, 485, 508, 486, 509, 487};
 REX_HOOK_RAW(sub_82BD0FE0) {
   favorite_getter_once = false;
@@ -224,6 +231,7 @@ REX_HOOK_RAW(sub_82BD0FE0) {
   const int previous_count = favorite_count;
   favorite_list = picker || pwhl ? ctx.r8.u32 : 0;
   favorite_count = 0;
+  favorite_clubs = 0;
   __imp__sub_82BD0FE0(ctx, base);
   if (pwhl) {
     const int native = favorite_count;
@@ -242,7 +250,26 @@ REX_HOOK_RAW(sub_82BD0FE0) {
       REXLOG_INFO("[pwhl] the PWHL's league lists its {} teams (filter {}, the game's list had {})",
                   std::size(kPwhlTeams), filter, native);
   }
-  if (picker && favorite_count == 30) {
+  favorite_native = picker && (favorite_clubs >> 30) != 0;
+  if (favorite_native) {
+    // The 32-team roster: the game's list is by city and stops at 30 teams, so it has the roster's Seattle
+    // and Vegas but not Washington and Winnipeg. Add the clubs it left out.
+    rex::CallFrame call(ctx);
+    call.ctx.r1.u32 -= 0x70;
+    const int listed = favorite_count;
+    const uint32_t clubs = favorite_clubs;
+    int count = listed;
+    for (const uint32_t team : kClubsByCity) {
+      if (clubs >> team & 1) continue;
+      call.ctx.r3.u32 = favorite_list;
+      call.ctx.r4.u32 = uint32_t(count++);
+      call.ctx.r5.u32 = team;
+      __imp__sub_826EBA18(call.ctx, base);
+    }
+    REXLOG_INFO("[modern-team] favorite picker: the roster's {} clubs and the {} its list left out", listed,
+                count - listed);
+    favorite_getter_once = true;
+  } else if (picker && favorite_count == 30) {
     rex::CallFrame call(ctx);
     call.ctx.r1.u32 -= 0x70;
     for (int i = 0; i < 2; ++i) {
@@ -284,8 +311,10 @@ REX_HOOK_RAW(sub_82A70D30) {
   __imp__sub_826EB1D8(call.ctx, base);
 }
 REX_HOOK_RAW(sub_826EBA18) {
-  if (favorite_list && ctx.r3.u32 == favorite_list && ctx.r4.u32 < 128)
+  if (favorite_list && ctx.r3.u32 == favorite_list && ctx.r4.u32 < 128) {
     favorite_count = int(ctx.r4.u32) + 1;
+    if (ctx.r5.u32 < 32) favorite_clubs |= 1u << ctx.r5.u32;
+  }
   __imp__sub_826EBA18(ctx, base);
 }
 
@@ -298,13 +327,14 @@ REX_HOOK_RAW(sub_826F1948) {
   // API and must continue receiving a real roster team.
   const bool picker = favorite_getter_once;
   favorite_getter_once = false;
-  if (!picker || extra < 0 || !nhl::modern::ArtReady(FrontendId(extra))) {
+  const bool native = favorite_native;  // the list has teams 30 and 31, not the frontend-only IDs
+  if (!picker || extra < 0 || (!native && !nhl::modern::ArtReady(FrontendId(extra)))) {
     __imp__sub_826F1948(ctx, base);
     return;
   }
   rex::CallFrame call(ctx);
   call.ctx.r1.u32 -= 0x70;
-  call.ctx.r3.u32 = FrontendId(extra);
+  call.ctx.r3.u32 = native ? uint32_t(extra) : uint32_t(FrontendId(extra));
   sub_82478EB8(call.ctx, base);
   ctx.r3 = call.ctx.r3;
 }

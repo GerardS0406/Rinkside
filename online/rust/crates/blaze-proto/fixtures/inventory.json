@@ -3361,6 +3361,15 @@
           "handler": "OSDKSeasonalPlayComponent.SeasonDetailsRequestAsync"
         },
         {
+          "id": 4,
+          "name": "4",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.MySeasonDetailsRequest",
+          "decode_as": "Zamboni3.Components.Blaze.MySeasonDetailsRequest",
+          "response": "Zamboni3.Components.Blaze.MySeasonDetails",
+          "handler": "SeasonalPlayComponent.MySeasonDetailsAsync"
+        },
+        {
           "id": 6,
           "name": "6",
           "answered": true,
@@ -4200,12 +4209,12 @@
     }
   ],
   "summary": {
-    "commands_declared": 384,
-    "commands_answered": 214,
-    "request_types": 170,
-    "response_types": 131,
+    "commands_declared": 385,
+    "commands_answered": 215,
+    "request_types": 171,
+    "response_types": 132,
     "notifications_sent": 46,
-    "tdf_types_needed": 499,
+    "tdf_types_needed": 501,
     "enums_needed": 117,
     "variable_targets": 11,
     "by_assembly": {
@@ -4234,10 +4243,10 @@
         "fields": 607
       },
       "blazeserver": {
-        "structs": 24,
+        "structs": 26,
         "unions": 0,
         "enums": 1,
-        "fields": 216
+        "fields": 226
       }
     },
     "blaze3sdk_tdf_types_total": 821,

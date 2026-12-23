@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use blaze_proto::types::{DisconnectReason, GameSettings, GameState, UserSessionDisconnectReason};
 use serde_json::{json, Value as Json};
 
-use crate::components::matchmaking::rule;
+use crate::components::matchmaking::{club_three_on_three, rule};
 use crate::links::matchserver;
 use crate::log::{log_info, log_warn};
 use crate::state::games::Gm;
@@ -24,7 +24,8 @@ const RESEND: Duration = Duration::from_secs(20);
 /// A club game's grouping (two database reads) is reused this long while its players stay the same.
 const CLUB_GROUPS_FOR: Duration = Duration::from_secs(60);
 
-/// A search's or a game's mode. A game's Drop-In says its format (Skaters); a search's says none.
+/// A search's or a game's mode. A game's Drop-In says its format (Skaters); a search's says none. A
+/// club game and its search say 3v3; "EASHL Club" alone is 5v5.
 fn mode_name(mode: &str, club_rules: &str, ranked: bool, skaters: Option<&str>) -> &'static str {
     match mode {
         "1" => if ranked { "Ranked" } else { "Versus" },
@@ -34,6 +35,7 @@ fn mode_name(mode: &str, club_rules: &str, ranked: bool, skaters: Option<&str>) 
             Some("3") => "EASHL Drop-In (3v3)",
             Some(_) => "EASHL Drop-In (5v5)",
         },
+        "5" if skaters == Some("3") => "EASHL Club (3v3)",
         "5" => "EASHL Club",
         "6" => "HUT",
         _ => "Online",
@@ -48,7 +50,8 @@ pub fn mode_of(g: &crate::state::games::Game) -> &'static str {
 pub fn status_of(gm: &Gm, p: &Player) -> String {
     if let Some(q) = gm.queued(p) {
         let ranked = q.req.game_settings.0 & GameSettings::Ranked.0 != 0;
-        return format!("Queue: {}", mode_name(&rule(&q.req, "OSDK_gameMode"), &rule(&q.req, "ClubRules"), ranked, None));
+        let skaters = club_three_on_three(&q.req).then_some("3");
+        return format!("Queue: {}", mode_name(&rule(&q.req, "OSDK_gameMode"), &rule(&q.req, "ClubRules"), ranked, skaters));
     }
     if let Some(g) = gm.playing_in(p).and_then(|id| gm.games.get(&id)) {
         let mode = mode_name(g.attr("OSDK_gameMode").unwrap_or(""), g.attr("ClubRules").unwrap_or(""), g.is_ranked(), Some(g.attr("Skaters").unwrap_or("")));

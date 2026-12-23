@@ -83,6 +83,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     online/client/hut/online_lineup.cpp
     online/client/hut/uniforms.cpp
 
+    online/client/lobby/club_format.cpp
     online/client/lobby/lobby_positions.cpp
     online/client/lobby/session_settings.cpp
 
@@ -169,6 +170,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/media/movie_shutdown.cpp
 
     shared/profile/profile.cpp
+    shared/profile/save_guard.cpp
 
     shared/rosters/guest_roster.cpp
 
