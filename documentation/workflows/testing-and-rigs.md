@@ -304,7 +304,8 @@ match) and uses fixed waits for Select Teams and Select Jerseys; `-ClassicMenu` 
 the optimized build on an i7-8700K.
 `-Churn "<steps>"` with `-Copies <n>` plays one match in which copies join, leave, crash and come back, step by step,
 and stops at the first thing wrong (a copy out of step, a join that never comes in, a pause menu that does not open):
-`-Copies 4 -Churn "join 3 H:LW, 4 A:RD; leave 1; join 1 A:C; kill 3; boot 3; join 3 H:RD"`. The steps are listed at
+`-Copies 4 -Churn "join 3 H:LW, 4 A:RD; leave 1; join 1 A:C; kill 3; boot 3; join 3 H:RD"`. Always add
+`-Picks "LD,RW" -ChangeTeams 3` or the like: two centres on the first two teams hide what joins get wrong. The steps are listed at
 the top of `tools/e2e/rig/churn.ps1`. A whistle every 45 s of play (`NHL_TEST_WHISTLE`) brings joiners in quickly;
 `-Env "NHL_TEST_SLOTS=4,NHL_DEDICATED_TEST_SLOTS=4"` reaches the reuse of a leaver's slot in a few joins.
 

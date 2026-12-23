@@ -143,6 +143,10 @@
 #   -MidJoinsOff       the host turns Allow Mid-Game Joining off on the create screen (with -Churn "refused 3 H:LW mid-game")
 #   -Copies <n>        with -Churn: game copies (default 4; Player1 and Player2 start the match)
 #   -SameSide          Player2 picks Player1's side (home) instead of the other
+#   -Picks "<p1>,<p2>" the positions the two pick on side select (C, RW, LW, RD, LD, G; default C,C).
+#                      Players pick any position and any team: a rig of two centres on the first two
+#                      teams never saw a mid-match join mix up positions, builds, teams and name tags.
+#   -ChangeTeams <n>   both captains press Change Team n times and Change Jersey once
 #   -ThreeOnThree      Player1's session is EASHL 3 on 3 (NHL_TEST_SKATERS=3: Skaters 3, 8 players)
 #   -InviteKeyCheck    (Team Play, implies -Tunnel) Player1 presses the left stick in the main
 #                      menu, the room, side select and the loading screen: RinkSide's invite
@@ -211,6 +215,8 @@ param(
     [switch]$JoinerStrategy,
     [int]$JoinerQuitAfter = -1,
     [switch]$SameSide,
+    [string]$Picks = "C,C",
+    [int]$ChangeTeams = 0,
     [switch]$Slots,
     [int]$SwitchAt = -1,
     [switch]$ToEnd,
@@ -1458,8 +1464,15 @@ try {
             $ok = $true; Say "done (joiner invite)"; return
         }
         $from = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
-        Send 1 @("shot p_06_sides", "LEFT", "wait 800", "A"); Send 2 @("shot p_06_sides", $(if ($SameSide) { "LEFT" } else { "RIGHT" }), "wait 800", "A")
+        $down = @($Picks -split "," | ForEach-Object { , (@("DOWN", "wait 400") * [array]::IndexOf(@("C", "RW", "LW", "RD", "LD", "G"), $_.Trim())) })
+        Send 1 (@("shot p_06_sides", "LEFT", "wait 800") + $down[0] + "A")
+        Send 2 (@("shot p_06_sides", $(if ($SameSide) { "LEFT" } else { "RIGHT" }), "wait 800") + $down[1] + "A")
         Until "sides picked" 20 { @(1, 2 | Where-Object { -not ((LogFrom $_ $from[$_]) -match "Player1, key = _GI" -and (LogFrom $_ $from[$_]) -match "Player2, key = _GI") }).Count -eq 0 }
+        if ($ChangeTeams) {
+            Pause 1.5
+            foreach ($n in 1, 2) { Send $n ((@("Y", "wait 900") * ($ChangeTeams + $n - 1)) + @("X", "wait 900", "shot p_07_teams")) }
+            Pause (1.2 * ($ChangeTeams + 3))
+        }
     } else {
         $sides = @("wait 5000", "shot p_06_sides", "PAD", "wait 2500", "A", "wait 5000", "shot p_07_lineups", "A",
             "wait 4000", "mark lineups")
@@ -1786,6 +1799,23 @@ try {
         # -Churn: only one that lasted (rig/churn.ps1); the clock of an open one runs on after the match, so it counts.
         $lasting = if ($Churn) { @(DesyncSpells (Join-Path $Out "blaze.log") | Where-Object { $_ -gt 20000 }).Count } else { $relayDesync.Count }
         Verdict "no player out of step at the relay (DESYNC)" ($lasting -eq 0) "$($relayDesync.Count) line(s)"
+        if ($Churn) {
+            # What a joiner's copy cannot see for itself: the teams, whose entry it takes, whose tag it draws.
+            $logs = @(Get-ChildItem (Join-Path $Out "nhllegacy_p*.log"))
+            $all = @($logs | Select-String -Pattern "\[teams\] (this match|from the players): (.*)" | ForEach-Object { $_.Matches[0].Groups[2].Value })
+            $kinds = @($all | Sort-Object -Unique)
+            Verdict "every copy played the same two teams and jerseys ([teams])" ($all.Count -ge 3 -and $kinds.Count -eq 1) "$($all.Count) copies: $($kinds -join ' / ')"
+            # The first line tells two teams' data apart; a hand-over logs the lines the club's players made instead.
+            $data = @($logs | Select-String -Pattern "team (\d first line from its team data: .*)" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Where-Object { $_ -notmatch "C 1 RW 2 LW 0 RD 13 LD 12" })
+            Verdict "every copy played with the same team data" ($data.Count -ge 6 -and @($data | Sort-Object -Unique).Count -eq 2) (@($data | Sort-Object -Unique) -join ' / ')
+            $taken = @($logs | Select-String -Pattern "team \d entry \d had owner")
+            Verdict "nobody was given a position a human was playing" ($taken.Count -eq 0) "$($taken.Count) line(s)"
+            $tags = @{}
+            foreach ($log in $logs) {
+                foreach ($m in Select-String -Path $log -Pattern "indicator label for gamertag (Player\d+)") { $tags["$($log.BaseName)"] = @($tags["$($log.BaseName)"]) + $m.Matches[0].Groups[1].Value | Where-Object { $_ } | Sort-Object -Unique }
+            }
+            Say "name tags drawn: $(($tags.Keys | Sort-Object | ForEach-Object { "$_ [$($tags[$_] -join ' ')]" }) -join ', ')"
+        }
         # A copy whose sim thread is held at a faceoff keeps its last cut-in camera while the others play
         # (run s11: 4745 ms, "zoomed in on the ice" at a period's start); [versus-pace] logs how long.
         $held = 0
