@@ -7,7 +7,7 @@
 // checkpoint (online/client/spectating/c1.h; the relay stream's SNAP, or the players' files in NHL_C1_DIR) it
 // drops every record before that faceoff's X and pushes X. Then, on this copy:
 // - X's first frame (the skip check): the frame-skip counter and staged flags are set to the
-//   capturing player's, so this copy skips the same frames and R comes on the same record;
+//   capturing player's until its A tick, so this copy skips the same frames and R comes on the same record;
 // - X's A tick: when the milestone driver returns, the clock stops (AD+0xC9 = 1); at the SITCOM
 //   driver a busy script is flushed and the state is forced into SYNCHING, whose update sees X's
 //   all-valid 0x10 and runs the stock exit into FACEOFF, which requests the restore (f5 finding 8);
@@ -331,11 +331,16 @@ bool AutoConfirm() {
 }
 
 bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object) {
-  if (!g_entry_pending.exchange(false)) return false;
+  // Every frame until X's A tick, whose own check the players' counter was read at. Set at X's first frame only, it
+  // was one frame ahead when the A tick came on the second: this copy then skipped other frames than theirs for as
+  // long as every slot's 0x200 stayed up, and ran a tick apart from them (run lw1 2026-12-23).
+  const bool first = g_entry_pending.exchange(false);
+  if (!first && !g_force_pending.load()) return false;
   const nhl::c1::Checkpoint& c = *g_c1;
   REX_STORE_U32(skip_object + 0x1C, c.skip_counter);
   if (const uint32_t input = REX_LOAD_U32(kInputSystem))
     std::memcpy(REX_RAW_ADDR(input + 0x14), c.staged.data(), c.staged.size());
+  if (!first) return true;
   g_x_index = nhl::probe::StreamIndex();
   g_force_pending = true;
   REXLOG_INFO("[join] X's first frame: skip counter {} and staged flags set (record index here {})", c.skip_counter,

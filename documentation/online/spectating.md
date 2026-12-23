@@ -224,7 +224,7 @@ Disabled by `NHL_LIVE_JOIN=0`. Full design in `documentation/online/spectating-l
 
 1. **kPreGame**: pushes the first record again and again (one at a time) until this copy's game-start milestone is taken (`mgr+0x15`, `mgr = *(*0x83C1E89C + 0x174)`).
 2. **kHold -> X**: `NewestC1(from)` takes the newest SNAP (`NewestSnap()`) else a file in `NHL_C1_DIR` (`c1_<X>_s<slot>.bin`, lowest slot first). Records before X's window (`kXWindow = 48`) are dropped (`kDrop`); X is the record whose byte 2 equals the checkpoint's `seq_x` and whose 12 flag entries are all-valid 0x10; no X within the window logs the window and waits for the next checkpoint. The index of a record is `n - g_n_first`.
-3. **kAtX**: `JoinApplyXEntry` (called from `c1_capture.cpp`'s skip-check hook, see `online/client/netplay/det_clock.cpp` `c1::OnSkipCheck`) sets the frame-skip counter and staged flags; hooks below force SYNCHING and restore.
+3. **kAtX**: `JoinApplyXEntry` (called from `c1_capture.cpp`'s skip-check hook, see `online/client/netplay/det_clock.cpp` `c1::OnSkipCheck`) sets the frame-skip counter and staged flags on every frame until X's A tick (the players' counter is read at that tick's own check; set on X's first frame only, the copy ran one frame ahead while everybody's 0x200 stayed up); hooks below force SYNCHING and restore.
 4. **kLive**: pushes everything; the x8 catch-up runs to live. Later whistles need nothing: the copy takes its own milestones.
 
 Hooks in this file:
