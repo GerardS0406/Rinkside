@@ -146,7 +146,8 @@
 #   -Picks "<p1>,<p2>" the positions the two pick on side select (C, RW, LW, RD, LD, G; default C,C).
 #                      Players pick any position and any team: a rig of two centres on the first two
 #                      teams never saw a mid-match join mix up positions, builds, teams and name tags.
-#   -ChangeTeams <n>   both captains press Change Team n times and Change Jersey once
+#   -ChangeTeams <n>   Player1 changes to the team n down the list from the default, Player2 n + 1 down;
+#                      both take their team's next jersey
 #   -ThreeOnThree      Player1's session is EASHL 3 on 3 (NHL_TEST_SKATERS=3: Skaters 3, 8 players)
 #   -InviteKeyCheck    (Team Play, implies -Tunnel) Player1 presses the left stick in the main
 #                      menu, the room, side select and the loading screen: RinkSide's invite
@@ -1470,8 +1471,8 @@ try {
         Until "sides picked" 20 { @(1, 2 | Where-Object { -not ((LogFrom $_ $from[$_]) -match "Player1, key = _GI" -and (LogFrom $_ $from[$_]) -match "Player2, key = _GI") }).Count -eq 0 }
         if ($ChangeTeams) {
             Pause 1.5
-            foreach ($n in 1, 2) { Send $n ((@("Y", "wait 900") * ($ChangeTeams + $n - 1)) + @("X", "wait 900", "shot p_07_teams")) }
-            Pause (1.2 * ($ChangeTeams + 3))
+            foreach ($n in 1, 2) { Send $n (@("Y", "wait 2000") + (@("DOWN", "wait 500") * ($ChangeTeams + $n - 1)) + @("A", "wait 2000", "X", "wait 1500", "DOWN", "wait 700", "shot p_07_jersey", "A", "wait 1500", "shot p_07_picked")) }
+            Pause (11 + 0.7 * ($ChangeTeams + 1))
         }
     } else {
         $sides = @("wait 5000", "shot p_06_sides", "PAD", "wait 2500", "A", "wait 5000", "shot p_07_lineups", "A",
@@ -1808,6 +1809,15 @@ try {
             # The first line tells two teams' data apart; a hand-over logs the lines the club's players made instead.
             $data = @($logs | Select-String -Pattern "team (\d first line from its team data: .*)" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Where-Object { $_ -notmatch "C 1 RW 2 LW 0 RD 13 LD 12" })
             Verdict "every copy played with the same team data" ($data.Count -ge 6 -and @($data | Sort-Object -Unique).Count -eq 2) (@($data | Sort-Object -Unique) -join ' / ')
+            # The files a match loads name its arena, ice, jerseys, logos and gear: a joiner sees what the players see.
+            $files = @{}
+            foreach ($log in $logs) {
+                $files[$log.Name] = @(Select-String -Path $log -Pattern "asset-open\] (rendering\\\S+)" | ForEach-Object { $_.Matches[0].Groups[1].Value } |
+                                      Where-Object { $_ -match "logo|jersey|arena|rink|ice|uniform|crowd" } | Sort-Object -Unique)
+            }
+            $other = @(); $mine = $files["nhllegacy_p1.log"]
+            foreach ($name in $files.Keys) { if ($files[$name].Count) { $other += @(Compare-Object $mine $files[$name] | ForEach-Object { "$name $($_.SideIndicator) $($_.InputObject)" }) } }
+            Verdict "every copy loaded the same jerseys, logos and arena" ($mine.Count -ge 50 -and $other.Count -eq 0) "$($mine.Count) files; $(($other | Select-Object -First 4) -join ', ')"
             $taken = @($logs | Select-String -Pattern "team \d entry \d had owner")
             Verdict "nobody was given a position a human was playing" ($taken.Count -eq 0) "$($taken.Count) line(s)"
             $tags = @{}

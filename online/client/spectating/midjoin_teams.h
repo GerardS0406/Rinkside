@@ -15,7 +15,7 @@ struct MatchTeams {
 // ION_GameSetup.SetTeam ran (its hook, team_source_guards.cpp).
 void NoteTeam(uint32_t side, uint32_t team);
 // A player's copy, as its match setup starts: what the side select screen set.
-void NoteMatchTeams(PPCContext& ctx, uint8_t* base);
+void NoteMatchTeams();
 MatchTeams TeamsOfMatch();
 // A copy that starts from the checkpoint, at the same point.
 void TakeMatchTeams(PPCContext& ctx, uint8_t* base, const MatchTeams& teams);

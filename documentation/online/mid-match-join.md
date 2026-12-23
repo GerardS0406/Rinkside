@@ -545,6 +545,7 @@ not a loss; results are written once (idempotent).
   with the last two teams it had: other logos, jerseys, CPU players and ratings, and it fell out of
   step. The checkpoint names both teams and jerseys (tag `TMS1`), and the copy sets them as the
   side select does, before its match setup reads the team data (`midjoin_teams.cpp`). A spectator's too.
+  The jersey is the one set (`SetUniform`): `GetUniform` answers the team's default after a captain picked another.
 - **Name tags.** A match draws its twelve gamertags while it loads. A joiner's copy loads without ids, so
   every tag was its team's first entry's. `midjoin_tags.cpp` sets the table and draws a new human's tag again.
 - **Lobby listing.** In-match games had no OpenToBrowsing, so the room listed none: the room's

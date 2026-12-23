@@ -344,7 +344,7 @@ extern "C" REX_FUNC(sub_83216400) {
   const uint32_t setup = ctx.r3.u32;
   if (!On()) {
     // Only Team Play takes joins; the other modes' team source can be missing (team_source_guards.cpp).
-    if (nhl::online::TeamPlayGame()) nhl::midjoin::NoteMatchTeams(ctx, base);
+    if (nhl::online::TeamPlayGame()) nhl::midjoin::NoteMatchTeams();
   } else if (const auto first = nhl::c1::Parse(nhl::observer::NewestSnap())) {
     nhl::midjoin::TakeMatchTeams(ctx, base, first->teams);
   } else {
