@@ -41,6 +41,7 @@
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/match/team_play_lines.h"
 #include "shared/gameplay/skater_state.h"
+#include "offline/pwhl/pwhl.h"
 
 using nhl::skaters::kPenaltyBox;
 using nhl::skaters::Penalty;
@@ -558,12 +559,14 @@ extern "C" REX_FUNC(sub_829B3BB8) {
 REX_EXTERN(__imp__sub_83311BA8);
 extern "C" REX_FUNC(sub_83311BA8) {
   g_three_on_three = false;
+  nhl::pwhl::EndJailbreak();
   __imp__sub_83311BA8(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_8331E470);
 extern "C" REX_FUNC(sub_8331E470) {
   g_three_on_three = false;
+  nhl::pwhl::EndJailbreak();
   __imp__sub_8331E470(ctx, base);
 }
 

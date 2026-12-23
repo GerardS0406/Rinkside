@@ -34,6 +34,12 @@ add_custom_command(OUTPUT "${goalie_source}"
     DEPENDS tools/codegen/goalie_interference_gen.py tools/codegen/gmc32_gen.py ${recomp_units}
     VERBATIM)
 
+set(pwhl_source "${CMAKE_CURRENT_BINARY_DIR}/pwhl_patched.gen.cpp")
+add_custom_command(OUTPUT "${pwhl_source}"
+    COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/codegen/pwhl_gen.py" --out "${pwhl_source}"
+    DEPENDS tools/codegen/pwhl_gen.py tools/codegen/pwhl_sites.py tools/codegen/gmc32_gen.py ${recomp_units}
+    VERBATIM)
+
 set(replay_source "${CMAKE_CURRENT_BINARY_DIR}/macos_replay.gen.cpp")
 add_custom_command(OUTPUT "${replay_source}"
     COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/codegen/macos_replay_gen.py" --out "${replay_source}"
@@ -87,16 +93,9 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/gm-connected/gmc_ice.cpp
     shared/frontend/apt_trace.cpp
     online/client/lobby/lobby_positions.cpp
-    online/client/match/team_play_lines.cpp
     online/client/match/three_on_three.cpp
-    shared/gameplay/overtime.cpp
     shared/diagnostics/camera_probe.cpp
-    shared/gameplay/shootout_camera.cpp
-    shared/gameplay/pro_unlocks.cpp
-    shared/gameplay/goalie_interference.cpp
-    "${goalie_source}"
     "${replay_source}"
-    shared/gameplay/hybrid_icing.cpp
     offline/franchise/list_guard.cpp
     offline/mods/mods.cpp
     offline/rosters/roster_upgrade.cpp
@@ -105,11 +104,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     offline/franchise/bagm32.cpp
     online/client/gm-connected/gmc32.cpp
     shared/app/macos/league.cpp)
-set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-# The Mac target does not build the offline PWHL expansion. The shared
-# strength hooks must call the original penalty routines on this target.
-set_source_files_properties(shared/gameplay/overtime.cpp PROPERTIES COMPILE_DEFINITIONS
-    "pwhl_sub_83322870=__imp__sub_83322870;pwhl_sub_83324440=__imp__sub_83324440")
+target_match_gameplay(nhllegacy "${goalie_source}" "${pwhl_source}")
 rexglue_setup_target(nhllegacy)
 target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_DIR}/thirdparty/xxHash")
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)
