@@ -180,12 +180,12 @@ pub fn relay(g: &Game) -> Option<&(String, u16)> {
     g.instance.as_ref().filter(|_| g.topology == Topology::Dedicated)
 }
 
-/// The game index an observer gets: the last slot, or with the alias (A2-12) 12. A match that takes
-/// joins gives the alias when a player holds the last slot: a full lobby someone left has room again.
+/// The game index an observer gets: the last slot, or 12 (the alias, A2-12) when a player holds it, as
+/// in every Versus match and full lobby.
 pub fn slot(cfg: &Config, g: &Game) -> u8 {
     let last = g.slots().saturating_sub(1) as u8;
     let held = g.members.iter().any(|m| m.entry.slot_id == last);
-    if cfg.observer_alias_slot || (held && super::midmatch_flow::takes_joins_cfg(cfg, g)) { 12 } else { last }
+    if cfg.observer_alias_slot || held { 12 } else { last }
 }
 
 /// A player who left the match and comes back is in its history too: its lobby and their leaving,
@@ -245,11 +245,6 @@ pub fn refusal_for(cfg: &Config, g: &Game, admitted: bool) -> Option<u16> {
     if g.lobby_settings.0 & open == 0 && !admitted {
         return Some(403);
     }
-    // Without the alias index the observer needs the last slot, which a full lobby's player holds.
-    let s = slot(cfg, g);
-    if !cfg.observer_alias_slot && g.observers.is_empty() && g.members.iter().any(|m| m.entry.slot_id == s) {
-        return Some(403);
-    }
     if taken(g) >= cfg.max_observers_per_game.max(0) as usize {
         return Some(429);
     }
@@ -261,8 +256,14 @@ pub fn spectatable(cfg: &Config, g: &Game) -> bool {
     spectatable_for(cfg, g, false)
 }
 
+/// Versus, Team Play or EASHL with the league's own teams, which every copy has. A HUT team is its owner's
+/// cards and a GM Connected one its league's players: a spectator's game would play others.
+pub fn known_teams(g: &Game) -> bool {
+    matches!(g.attr("OSDK_gameMode"), Some("1" | "3" | "5")) && matches!(g.attr("MudCompetitionId"), None | Some("" | "0"))
+}
+
 pub fn spectatable_for(cfg: &Config, g: &Game, admitted: bool) -> bool {
-    !cfg.observer_key.is_empty() && g.data.game_state == GameState::IN_GAME && relay(g).is_some() && refusal_for(cfg, g, admitted).is_none()
+    known_teams(g) && !cfg.observer_key.is_empty() && g.data.game_state == GameState::IN_GAME && relay(g).is_some() && refusal_for(cfg, g, admitted).is_none()
 }
 
 /// The settings an observer is told: always open (the framework leaves a game it finds locked).
