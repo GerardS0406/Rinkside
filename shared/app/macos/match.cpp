@@ -20,7 +20,6 @@ std::atomic<uint32_t> input_index{0};
 // The native launcher only joins as a player.
 namespace nhl::observer {
 bool On() { return false; }
-bool Active() { return false; }
 uint16_t RelayPort() { return relay_port.load(); }
 void OnGame(uint32_t game, const std::function<std::string(const char*)>& attribute) {
   // Windows derives the per-match simulation seed from this Blaze attribute,

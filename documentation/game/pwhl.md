@@ -23,23 +23,15 @@ HUT or GM Connected**. 2026-12-20: HUT gets the PWHL's logo and jersey cards, st
 
 ## Engine changes
 
-`target_match_gameplay` in the root `CMakeLists.txt` registers the shared gameplay sources for both clients.
-Add new shared gameplay files there. Both builds use the same `offline/pwhl/pwhl.cpp`, `jailbreak.cpp` and
-the complete list of instruction changes in `tools/codegen/pwhl_sites.py`.
-
-`tools/codegen/pwhl_gen.py` copies each affected function from `generated/default/*.cpp` and checks the
-instruction text before applying each change. On Windows, regenerate the checked-in
-`offline/pwhl/pwhl_patched.gen.cpp` after updating the sites or recompiling the game with the Windows SDK.
+`tools/codegen/pwhl_sites.py` lists every changed instruction (with the reason); `tools/codegen/pwhl_gen.py` copies
+each function from `generated/default/*.cpp`, applies the changes (checking each instruction's text) and writes
+`offline/pwhl/pwhl_patched.gen.cpp`. Rerun it after a recompile:
 
     python tools/codegen/pwhl_gen.py
 
-The Mac build runs the same generator automatically and writes `pwhl_patched.gen.cpp` in its build
-directory. This preserves the Metal SDK's register, stack and SIMD helpers. Both builds apply 41 changes
-in 29 functions. The Windows save converter is separate from these gameplay changes.
-
-`shared/gameplay/overtime.cpp` wraps `sub_83322870` and `sub_83324440` on both platforms. The generator
-names the patched copies `pwhl_sub_*` and checks that the wrappers call them. Calling the original
-`__imp__sub_*` functions here would bypass No Escape.
+41 changes in 29 functions. Two of them were already wrapped in `shared/gameplay/overtime.cpp` (`sub_83322870`, `sub_83324440`):
+the generator names those copies `pwhl_sub_*` and the wrappers call them in place of `__imp__sub_*`; the generator
+stops if a wrapper does not. The dead team-colour probe on `sub_829BCC18` (`shared/diagnostics/diag_hooks.cpp`) was removed.
 
 Each site was found by mapping the update's x86 byte patches (the md's patch list on the 0.33.7 exe) back to the
 guest instruction the recompiled code had there.

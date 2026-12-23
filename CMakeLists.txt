@@ -6,26 +6,10 @@ cmake_minimum_required(VERSION 3.25)
 # C is enabled for the plume shader-embed (.c blobs from plume_file_to_c); CXX is the project.
 project(nhllegacy LANGUAGES C CXX)
 
+list(APPEND RINKSIDE_GAME_SOURCES offline/pwhl/jailbreak.cpp)
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-# Register match gameplay once for both clients. Each SDK supplies its own
-# recompiled functions with the same goalie and PWHL changes applied.
-function(target_match_gameplay target goalie_source pwhl_source)
-    target_sources(${target} PRIVATE
-        shared/gameplay/overtime.cpp
-        shared/gameplay/goalie_interference.cpp
-        "${goalie_source}"
-        shared/gameplay/hybrid_icing.cpp
-        shared/gameplay/shootout_camera.cpp
-        shared/gameplay/pro_unlocks.cpp
-        online/client/match/team_play_lines.cpp
-        offline/pwhl/pwhl.cpp
-        offline/pwhl/jailbreak.cpp
-        "${pwhl_source}")
-    set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES
-        COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-ffp-contract=off>")
-endfunction()
 
 if(APPLE)
     include(tools/build/macos/configure.cmake)
@@ -171,6 +155,7 @@ rexglue_setup_target(nhllegacy)
 # NHL_VK_BACKEND env gate (shared/app/nhllegacy_app.h) and link the Vulkan graphics system.
 option(NHLLEGACY_VULKAN_BACKEND "Link the SDK's Vulkan ROV backend (needs an SDK built with REXGLUE_USE_VULKAN=ON)" OFF)
 if(NHLLEGACY_VULKAN_BACKEND)
+    target_sources(nhllegacy PRIVATE ${RINKSIDE_GAME_SOURCES})
     target_compile_definitions(nhllegacy PRIVATE NHL_HAVE_VULKAN_BACKEND=1)
     # Compiled ONLY in the Vulkan build dir — links the SDK's Vulkan backend symbols
     # that the default (D3D12-only) SDK does not export.
@@ -344,15 +329,31 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/hut/auction_prices.cpp)
     # A dedicated game after a peer game: the peer game's tunnel is left out (online/client/network/tunnel_reuse.cpp).
     target_sources(nhllegacy PRIVATE online/client/network/tunnel_reuse.cpp)
-    target_match_gameplay(nhllegacy shared/gameplay/goalie_interference.gen.cpp offline/pwhl/pwhl_patched.gen.cpp)
-    # Windows save conversion for saves from before the PWHL update.
-    target_sources(nhllegacy PRIVATE offline/pwhl/save_convert.cpp offline/pwhl/rinksave/upgrade.cpp)
+    # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
+    target_sources(nhllegacy PRIVATE shared/gameplay/overtime.cpp)
+    # Goalie interference is penalized only if a goal follows, humans as CPU (tools/codegen/goalie_interference_gen.py).
+    target_sources(nhllegacy PRIVATE shared/gameplay/goalie_interference.cpp shared/gameplay/goalie_interference.gen.cpp)
+    # Hybrid icing compares the first playable puck tick for both teams.
+    target_sources(nhllegacy PRIVATE shared/gameplay/hybrid_icing.cpp)
+    set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES
+        COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:Clang,GNU>:-ffp-contract=off>")
+    # Team Play controller handoff when Club Rules are off.
+    target_sources(nhllegacy PRIVATE online/client/match/team_play_lines.cpp)
+    # PWHL expansion: the changed game functions (tools/codegen/pwhl_gen.py, documentation/game/pwhl.md); its
+    # rules play offline only. overtime.cpp's penalty wrappers call two of them (pwhl_sub_*).
+    # Saves from before it are converted at boot with the update's converter (offline/pwhl/save_convert.h).
+    target_sources(nhllegacy PRIVATE offline/pwhl/pwhl.cpp offline/pwhl/pwhl_patched.gen.cpp offline/pwhl/save_convert.cpp
+        offline/pwhl/rinksave/upgrade.cpp)
+    # Online shootouts: the shootout camera follows the shooter, not into the crowd.
+    target_sources(nhllegacy PRIVATE shared/gameplay/shootout_camera.cpp)
     # Dev aid: match camera orientation probe (NHL_CAM_PROBE=1).
     target_sources(nhllegacy PRIVATE shared/diagnostics/camera_probe.cpp)
     # Match cameras: sim and render threads take turns in the camera director (no mirrored camera).
     target_sources(nhllegacy PRIVATE shared/gameplay/camera_director_lock.cpp)
     # Helmets/gloves: equipment composites read their own resolve, not the last player's.
     target_sources(nhllegacy PRIVATE shared/media/composite_readback.cpp)
+    # EASHL / Be A Pro: big attribute XP pool, Hockey Shop all unlocked.
+    target_sources(nhllegacy PRIVATE shared/gameplay/pro_unlocks.cpp)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
     target_sources(nhllegacy PRIVATE shared/diagnostics/dev_watch.cpp)
     # Player crash reports: a fatal fault writes logs/crash_*.txt (the launcher uploads it).

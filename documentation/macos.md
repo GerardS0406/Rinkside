@@ -333,10 +333,8 @@ In a Club Rules lobby with `Skaters=3`, the [strength hooks](../shared/gameplay/
 select three skaters per side from the opening faceoff and apply the
 [3-on-3 penalty rules](online/eashl-3v3.md). Loading the outdoor rink alone
 does not establish that the on-ice lineups agree. The same code also handles
-NHL regular-season overtime. Both clients register these gameplay files through `target_match_gameplay`
-in the root `CMakeLists.txt`. The Mac build applies the full [PWHL changes](game/pwhl.md#engine-changes)
-to the Metal SDK's recompiled functions. The Play Now helper supplies the settings for Jailbreak, No Escape
-and high-sticking the puck. Both clients ignore all three rules online, including in Direct Play.
+NHL regular-season overtime. The Mac target calls the original game penalty
+routines where Windows uses its offline PWHL variants.
 
 For an offline check, launch the packaged game with `NHL_3V3=1` and
 `NHL_3V3_TRACE=1` and play a CPU vs CPU Play Now game. Check the first
