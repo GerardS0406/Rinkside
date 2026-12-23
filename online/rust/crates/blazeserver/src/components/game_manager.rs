@@ -323,8 +323,10 @@ pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
             spectate(srv, &mut gm, id, &p, None)?;
             return joined(id);
         }
-        // Never a player in it instead: a match being played that can't be watched stays closed to them.
-        if game.data.game_state == GameState::IN_GAME && (website_watch(&r) || !observers::known_teams(game)) {
+        // Never a player in it instead: a match being played that can't be watched stays closed to them, and so
+        // does a Versus match, whichever player hosts it.
+        if game.data.game_state == GameState::IN_GAME
+            && (website_watch(&r) || !observers::known_teams(game) || game.attr("OSDK_gameMode") == Some("1")) {
             log_info!("GameManager", "{}: joinGame {id} refused (the match can't be watched)", p.name);
             return Err(code(GM_ERR_GAME_IN_PROGRESS));
         }

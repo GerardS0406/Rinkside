@@ -353,6 +353,14 @@ fn watching(report: &Report, blaze: &Blaze, node: &Node) -> Result<(), String> {
     let last = setup.as_ref().map(roster).unwrap_or_default().last().cloned().unwrap_or_default();
     report.check("a Versus match is watched, past its two slots", joined == 0 && has(&mode, "RSMODE", "versus") && last.int("SID") == Some(12),
         format!("{} {:?} slot {:?}", error_name(joined), setup.as_ref().err().map(|c| error_name(*c)), last.int("SID")));
+    // Nobody plays in it but its two players: not from the stands, not by asking for a position.
+    let _ = leave(&mut w, gid);
+    let mut asks = Vec::new();
+    for seat in ["H:LW", "A:C"] {
+        asks.push(w.call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", PROTOCOL).with("JMET", 1u8)
+            .with("ATTR", client::str_map(&[("RSSEAT", seat)]))).map_err(e)?.error);
+    }
+    report.check("a Versus match gives nobody a position", asks.iter().all(|a| *a != 0), format!("{:?}", asks.iter().map(|a| error_name(*a)).collect::<Vec<_>>()));
     for c in [&mut w, &mut g, &mut h] {
         let _ = leave(c, gid);
     }
