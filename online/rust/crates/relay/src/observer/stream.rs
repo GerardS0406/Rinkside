@@ -50,7 +50,7 @@ const TOKEN_LIFE_S: i64 = 6 * 3600;
 
 /// u8 relay slot, then the join it is ("<team>:<lineup entry>:<gamertag>"): before the slot's first input.
 pub const OWNER: u8 = 5;
-/// u8 length, the same join text, then the joiner's own player (CreatedPlayer's 556 bytes): right before its OWNER.
+/// u8 length, the same join text, then the joiner's own player (CreatedPlayer's 556 bytes, then his six control settings): right before its OWNER.
 pub const PRO: u8 = 6;
 /// A player as the joiner's game sends it ('P'), at most.
 const PRO_LIMIT: usize = 1024;

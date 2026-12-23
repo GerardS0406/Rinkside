@@ -29,6 +29,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/spectating/midjoin.h"
+#include "online/client/spectating/midjoin_controls.h"
 #include "online/client/spectating/observer.h"
 
 REX_EXTERN(__imp__sub_836B09C8);
@@ -211,6 +212,12 @@ std::vector<uint8_t> OwnPro(PPCContext& ctx, uint8_t* base, uint32_t entry) {
 }
 
 void KeepPro(const std::string& join, std::vector<uint8_t> player) {
+  Controls controls;
+  if (player.size() % kProSize == controls.size()) {
+    std::copy(player.end() - controls.size(), player.end(), controls.begin());
+    player.resize(player.size() - controls.size());
+    KeepControls(join, controls);
+  }
   std::lock_guard lock(g_mutex);
   g_kept[join] = std::move(player);
 }

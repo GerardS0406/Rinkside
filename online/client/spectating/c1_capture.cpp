@@ -521,6 +521,7 @@ constexpr char kGaussTag[4] = {'G', 'A', 'U', '1'};
 constexpr uint32_t kGauss = 0x83C87110;  // u8: one is kept; +4 float: it
 constexpr char kStoppageTag[4] = {'S', 'T', 'P', '1'};
 constexpr char kTeamsTag[4] = {'T', 'M', 'S', '1'};
+constexpr char kControlsTag[4] = {'C', 'T', 'L', '1'};
 // The injured skaters' handling at a stoppage (sub_833D9578: +0 its state, 3 = done; +4, +8 its timers), asked before
 // play goes on: done on the players' copies, a newcomer's would start it. And where the last stoppage was (x, y, z).
 constexpr std::array<uint32_t, 6> kStoppage{0x83C7292C, 0x83C72930, 0x83C72934, 0x83C1FC70, 0x83C1FC74, 0x83C1FC78};
@@ -734,6 +735,13 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     out.insert(out.end(), kTeamsTag, kTeamsTag + 4);
     for (const uint32_t id : {c.teams.team[0], c.teams.team[1], c.teams.uniform[0], c.teams.uniform[1]}) Put32(out, id);
   }
+  // One for each of the humans above, in their order; the first byte 0 where none is known.
+  out.insert(out.end(), kControlsTag, kControlsTag + 4);
+  for (const HumanEntry& h : c.humans) {
+    const auto controls = h.controls.value_or(nhl::midjoin::Controls{});
+    out.push_back(h.controls ? 1 : 0);
+    out.insert(out.end(), controls.begin(), controls.end());
+  }
   return out;
 }
 
@@ -851,6 +859,16 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
     r.at += 4;
     for (uint32_t* id : {&c.teams.team[0], &c.teams.team[1], &c.teams.uniform[0], &c.teams.uniform[1]}) *id = r.U32();
     c.teams.set = r.ok;
+  }
+  if (r.ok && r.at + 4 + 7 * c.humans.size() <= bytes.size() && std::memcmp(bytes.data() + r.at, kControlsTag, 4) == 0) {
+    r.at += 4;
+    for (HumanEntry& h : c.humans) {
+      std::array<uint8_t, 1> known{};
+      nhl::midjoin::Controls controls{};
+      r.Bytes(known);
+      r.Bytes(controls);
+      if (known[0]) h.controls = controls;
+    }
   }
   return c;
 }

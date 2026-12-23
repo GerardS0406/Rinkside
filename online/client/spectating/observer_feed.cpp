@@ -553,8 +553,9 @@ bool SendJoinReady() {
   return send(g_socket, &j, 1, 0) == 1;
 }
 
-bool SendOwnPro(const std::vector<uint8_t>& player) {
-  // 'P', u16 length, the player.
+bool SendOwnPro(std::vector<uint8_t> player, const nhl::midjoin::Controls& controls) {
+  // 'P', u16 length, the player (none without a created one), his control settings (KeepPro takes them apart).
+  player.insert(player.end(), controls.begin(), controls.end());
   std::string message = "P";
   message += char(uint8_t(player.size()));
   message += char(uint8_t(player.size() >> 8));

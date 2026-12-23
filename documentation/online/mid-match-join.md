@@ -343,9 +343,21 @@ checkpoint's, which put a changed skater 0.2 off his faceoff spot; `TakeRatings`
 | `STP1` | the state of the injured skaters' handling (`sub_833D9578`, 3 = done), and where the last stoppage was | a newcomer's copy starts that handling, which play waits for |
 | controllers | the sender's own under his slot's code, not 0, and one for each slot | nobody got the stick of the player whose copy sent it; with a slot given again, a newcomer could take its last player's (run fc3) |
 
-Every skater's height is set at the restore on every copy, not a tick later. And a copy that had played a match
-since it was started had lost the input system's per-slot settings (`0x002b` for `0x07EB`): with bit `+0x5C` off a
-human who does not touch his pad is steered by the AI, on that copy only (`midjoin.cpp` `InputSettings`).
+Every skater's height is set at the restore on every copy, not a tick later.
+
+**Control settings** (`midjoin_controls.cpp`). Each copy works out every human's pad with that human's own settings: the
+control scheme and five switches (auto back-skate, left stick hitting, ...), in the lineup entry at `+0x20`, `+0x24` and
+`+0x2C`..`+0x2F`. `sub_8313D6F0` puts them in the input system and the controllers. The hand-over used to copy another
+human's entry, settings and all, and then switch every setting on for everybody, the copy's own player too. The next
+match's lineup is built from the input system, so the settings stayed on for later matches. Now:
+
+- a joiner sends their own settings after their player ('P': six more bytes), and every copy writes those in the entry;
+- the faceoff checkpoint names each human's (tag `CTL1`, last), for a copy that starts after a pause-menu change;
+- nothing else writes them. A copy that had played a match before had empty input system rows (`0x002b`) only because the
+  entry it was given had none.
+
+`NHL_TEST_CONTROLS=<six digits>@<profile>[+...]` gives a rig copy its settings (scheme, `+0x24`, then the four). The rig
+checks that every copy plays a joiner with the same ones and that nobody's saved settings change.
 
 **The rig's own whistle** (`NHL_TEST_WHISTLE`) used a penalty's stoppage, which takes up the match's last penalty from the
 event list again (`sub_833119D8`). A copy that joined since has no such event, so its skaters moved a last bit

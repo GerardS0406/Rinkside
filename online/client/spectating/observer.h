@@ -24,6 +24,8 @@
 #include <string_view>
 #include <vector>
 
+#include "online/client/spectating/midjoin_controls.h"
+
 struct PPCContext;
 
 namespace nhl::observer {
@@ -40,7 +42,7 @@ bool CatchingUp();
 // stream is open.
 bool SendJoinReady();
 // Before it: the player this copy brings into the match (midjoin_pro.h; empty: none).
-bool SendOwnPro(const std::vector<uint8_t>& player);
+bool SendOwnPro(std::vector<uint8_t> player, const nhl::midjoin::Controls& controls);
 // A spectator asks for an open position ("H:RW"; "" withdraws): 'S', u8 length, the text on the
 // same stream. Blaze claims it (or refuses) and announces it in RSWAIT / RSJOIN. False when no
 // stream is open.

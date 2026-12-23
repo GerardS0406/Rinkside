@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "online/client/netplay/sim_pass.h"
+#include "online/client/spectating/midjoin_controls.h"
 #include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/midjoin_teams.h"
 
@@ -30,6 +31,8 @@ struct Controller {
 struct HumanEntry {
   uint8_t team = 0, entry = 0, slot = 0, roster = 0;
   std::string name;
+  // Their control settings (midjoin_controls.h), behind the tag "CTL1" at the very end of the checkpoint.
+  std::optional<nhl::midjoin::Controls> controls = std::nullopt;
 };
 struct Checkpoint {
   uint32_t x = 0, r = 0;        // the capturing copy's record indices of X and R (NHL_PROBE's)

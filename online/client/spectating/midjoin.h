@@ -37,8 +37,6 @@ std::vector<nhl::c1::HumanEntry> HumanEntries(uint8_t* base);
 // Also at a later faceoff's restore, for an earlier joiner's entry replayed during the catch-up.
 // Returns the game indices handed over.
 std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::vector<nhl::c1::HumanEntry>& humans);
-// Every human's controller with the input settings a match starts with (midjoin.cpp). Sim thread.
-void InputSettings(uint8_t* base);
 
 // The joiner's copy, once the relay made it a player: the observer role lets its input driver
 // and comm receive run (observer.cpp), and its own flag tests are a player's.
