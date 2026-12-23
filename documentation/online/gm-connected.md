@@ -282,7 +282,7 @@ rows were unusable), so those stay the official league's and each league team (k
   alone, 2026-11-29's first such upload gave 511 league records another man's name and contract and doubled
   1,038 players (the league's copy a free agent or on the same club, the roster's with its own junior club);
 - a league player among the roster's own free agents gets its looks and ratings as well, and is a free agent. Until
-  2026-12-23 he kept the official ratings (player report: free agents rated 3 to 8 above the uploaded roster);
+  2026-12-23 he kept the official ratings (player report: free agents rated up to 8 off the uploaded roster);
 - the same man under a second id (his name and birth date, a league record already taken) keeps the first row;
 - a placed player whose stored overall is more than `STALE_BY` (5) from what his ratings make gets that overall
   ([Python](../../online/matchserver/gmc_overall.py), [Rust](../../online/rust/crates/matchserver/src/gmconnected/overall_fit.rs)): roster editors change ratings and leave the stored overall, and GM
