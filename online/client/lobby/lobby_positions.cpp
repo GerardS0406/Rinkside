@@ -36,6 +36,11 @@
 // the 2nd-line RW, a C pick the 3rd-line RW). The match's own team data shows the same first line at
 // the first faceoff ("first line in the match's team data"). A byte that is not a roster player (or
 // no team data) falls back to the fixed number.
+// With Club Rules on the lobby exchange brings each human's position with them (entry +0x18), and the
+// CreatedPlayer apply after the controller pass holds them to its player, but they too sit in join order.
+// A mid-match join takes the entry index for the position (online/client/spectating/midjoin.cpp): a match
+// with a LD picked first offered "LD" while he played it, and gave the joiner's build to him. So the same
+// placing runs there from +0x18, which a joiner's copy has as well (PlaceClubRules).
 // NHL_LOBBY_POSITIONS=0 turns it off (the lineup is still logged).
 
 #include <algorithm>
@@ -70,7 +75,8 @@
 namespace {
 
 constexpr uint32_t kGameData = 0x83BFE99C;
-constexpr uint32_t kEntry = 48, kEntries = 6, kHeld = 0x28;
+constexpr uint32_t kEntry = 48, kEntries = 6, kPosition = 0x18, kHeld = 0x28;
+constexpr uint32_t kUsers = 0x83C172EC + 4;  // u32[12]: the user records
 constexpr uint32_t kCpu = 0xFFFFFFFFu;
 constexpr const char *kPositions[] = {"C", "RW", "LW", "RD", "LD", "G"};
 constexpr int32_t kPositionPlayer[] = {1, 2, 0, 13, 12, 18};
@@ -173,43 +179,73 @@ void LogLineupBytes(uint8_t *base, const char *why) {
       }
 }
 
-// One team's lineup with every human who picked a position in that position's entry, held to its
-// player. The others keep their entry when it is free, else take the first free one (CPU entries
-// fill the rest in their order). Two humans with one position (never, the side select refuses it):
-// the first keeps it.
-void Place(uint8_t *base, uint32_t team, uint32_t lineup, const std::array<int32_t, kEntries> &line,
-           const std::map<std::string, int> &picks) {
-  std::array<std::array<uint8_t, kEntry>, kEntries> was{}, now{};
+// One team's lineup with every human who picked a position (`pick`: by entry, -1 none) in that position's
+// entry. The others keep their entry when it is free, else take the first free one (CPU entries fill the
+// rest in their order). Two humans with one position (never, the side select refuses it): the first keeps
+// it. Returns where each entry went.
+std::array<int, kEntries> Arrange(uint8_t *base, uint32_t lineup, const std::array<int, kEntries> &pick) {
+  std::array<std::array<uint8_t, kEntry>, kEntries> was{};
   std::array<int, kEntries> to{};
-  std::array<bool, kEntries> taken{};
+  std::array<bool, kEntries> human{}, taken{};
+  to.fill(-1);
   for (uint32_t e = 0; e < kEntries; ++e) {
     std::memcpy(was[e].data(), REX_RAW_ADDR(lineup + e * kEntry), kEntry);
-    to[e] = -1;
+    human[e] = REX_LOAD_U32(lineup + e * kEntry) != kCpu;
   }
-  auto human = [&](uint32_t e) { return REX_LOAD_U32(lineup + e * kEntry) != kCpu; };
-  bool moved = false;
   for (uint32_t e = 0; e < kEntries; ++e) {
-    if (!human(e)) continue;
-    const auto pick = picks.find(Name(base, lineup + e * kEntry + 4));
-    if (pick == picks.end() || pick->second < 0 || pick->second >= int(kEntries) || taken[pick->second]) continue;
-    to[e] = pick->second;
-    taken[pick->second] = true;
+    if (!human[e] || pick[e] < 0 || pick[e] >= int(kEntries) || taken[pick[e]]) continue;
+    to[e] = pick[e];
+    taken[pick[e]] = true;
   }
   for (int pass = 0; pass < 2; ++pass)  // humans without a pick first, then the CPUs
     for (uint32_t e = 0; e < kEntries; ++e) {
-      if (to[e] >= 0 || human(e) != (pass == 0)) continue;
+      if (to[e] >= 0 || human[e] != (pass == 0)) continue;
       int t = taken[e] ? -1 : int(e);
       for (uint32_t f = 0; t < 0 && f < kEntries; ++f)
         if (!taken[f]) t = int(f);
       to[e] = t;
       taken[t] = true;
     }
+  for (uint32_t e = 0; e < kEntries; ++e) std::memcpy(REX_RAW_ADDR(lineup + to[e] * kEntry), was[e].data(), kEntry);
+  return to;
+}
+
+// Club Rules on (see the header), on every copy alike. The user records name the entry too (+84 team, +88
+// entry), and the drop handler looks a leaver up by it (sub_8313DFB8).
+void PlaceClubRules(uint8_t *base, uint32_t team, uint32_t lineup) {
+  constexpr int kEntryOf[] = {5, 4, 3, 2, 0, 1};  // by +0x18: G, LD, RD, LW, C, RW
+  std::array<int, kEntries> pick{};
+  pick.fill(-1);
   for (uint32_t e = 0; e < kEntries; ++e) {
-    now[to[e]] = was[e];
-    if (to[e] != int(e)) moved = true;
+    const uint32_t at = lineup + e * kEntry, position = REX_LOAD_U32(at + kPosition);
+    if (REX_LOAD_U32(at) == kCpu) continue;
+    if (REX_LOAD_U32(at + kHeld) != 0xFFFFFFFFu) return;  // held already: not a match's start but a hand-over
+    if (position < kEntries) pick[e] = kEntryOf[position];
   }
+  const auto to = Arrange(base, lineup, pick);
+  bool moved = false;
+  for (uint32_t e = 0; e < kEntries; ++e) moved |= to[e] != int(e);
+  if (!moved) return;
+  for (uint32_t i = 0; i < 12; ++i) {
+    const uint32_t user = REX_LOAD_U32(kUsers + 4 * i);
+    if (!user || REX_LOAD_U32(user + 84) != team) continue;
+    if (const uint32_t e = REX_LOAD_U32(user + 88); e < kEntries) REX_STORE_U32(user + 88, uint32_t(to[e]));
+  }
+  REXLOG_INFO("[lineup] team {} placed by position:{}", team, Humans(base, lineup));
+}
+
+// Club Rules off: every human who picked a position, held to its player.
+void Place(uint8_t *base, uint32_t team, uint32_t lineup, const std::array<int32_t, kEntries> &line,
+           const std::map<std::string, int> &picks) {
+  std::array<int, kEntries> wanted{};
+  wanted.fill(-1);
+  auto human = [&](uint32_t e) { return REX_LOAD_U32(lineup + e * kEntry) != kCpu; };
+  for (uint32_t e = 0; e < kEntries; ++e)
+    if (const auto pick = picks.find(Name(base, lineup + e * kEntry + 4)); human(e) && pick != picks.end()) wanted[e] = pick->second;
+  const auto to = Arrange(base, lineup, wanted);
+  bool moved = false;
+  for (uint32_t e = 0; e < kEntries; ++e) moved |= to[e] != int(e);
   for (uint32_t e = 0; e < kEntries; ++e) {
-    std::memcpy(REX_RAW_ADDR(lineup + e * kEntry), now[e].data(), kEntry);
     if (!human(e)) continue;
     const auto pick = picks.find(Name(base, lineup + e * kEntry + 4));
     if (pick == picks.end() || pick->second != int(e)) continue;
@@ -566,6 +602,7 @@ extern "C" REX_FUNC(sub_8313D6F0) {
         for (uint32_t e = 0; e < kEntries; ++e) text += fmt::format(" {} {}", kPositions[e], line[e]);
         REXLOG_INFO("[lineup] team {} first line from its team data:{}", team, text);
         if (place) Place(base, team, lineup, line, picks);
+        else if (Enabled() && nhl::online::LobbySessionClubRules() == 1) PlaceClubRules(base, team, lineup);
       }
   LogLineupBytes(base, "controller pass");
   __imp__sub_8313D6F0(ctx, base);
@@ -587,8 +624,7 @@ void LogLineup(uint8_t *base, const char *why) {
     }
 }
 
-// This copy's player's position, for the live score. The lineup entry is not it with Club Rules on
-// (humans keep their join order there), so it is the first-line place of the player they are held
+// This copy's player's position, for the live score: the first-line place of the player they are held
 // to; nobody is held in Versus, HUT or Ranked. Held players can move between lines later in Team
 // Play, so the first faceoff's answer stays for the match.
 void NotePosition(uint8_t *base) {
