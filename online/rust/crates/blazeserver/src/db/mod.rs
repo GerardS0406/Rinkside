@@ -196,6 +196,8 @@ const SCHEMA: &[&str] = &[
                 game_id NUMERIC(20,0) PRIMARY KEY,
                 created BIGINT NOT NULL
             );",
+    // Clubs.cs: the club's Online Season (hut/seasons.rs Record, as JSON)
+    "ALTER TABLE clubs ADD COLUMN IF NOT EXISTS season TEXT NOT NULL DEFAULT '';",
     // KnownUsers.cs
     "CREATE TABLE IF NOT EXISTS known_users (
                     blaze_id BIGINT PRIMARY KEY,

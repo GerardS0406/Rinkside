@@ -28,7 +28,7 @@ The build has three stages, in this order:
 | Build and install the SDK | `tools/build/_ffx_sdk_build_install.bat [Release]` |
 | Dev build of the game | `tools/build/_game_ffx_build.bat` -> `out/build/win-amd64-vk-ffx/nhllegacy.exe` |
 | Optimized build | `tools/build/_build_vk_opt.bat configure`, then `tools/build/_build_vk_opt.bat` -> `out/build/win-amd64-vk-opt` |
-| PGO build | `tools/build/_build_vk_pgogen.bat`, play, `llvm-profdata merge`, `tools/build/_build_vk_pgo.bat` |
+| PGO profile | `tools/build/_build_vk_pgogen.bat`, `tools/e2e/pgo_capture.ps1` -> `tools/build/pgo/nhllegacy.profdata`, used by the optimized build |
 | Build caches and the junction "view" | `tools/build/build_view.ps1`, `tools/build/_env.bat` (`RINKSIDE_CACHE_DIR`, `RINKSIDE_BUILD_VIEW`), `documentation/workflows/build-speed.md` |
 | CMake options and the source list | `CMakeLists.txt` (`NHLLEGACY_SOURCES`, `NHLLEGACY_VULKAN_BACKEND`, ...) |
 | Precompiled header and its exceptions | `CMakeLists.txt` last block (`_nhl_no_pch_regex`), `shared/app/pch_fixup.h`, `documentation/workflows/build-speed-src.md` |
@@ -203,20 +203,41 @@ Always run from the repo root or by full path; each calls `_env.bat` first. `*.b
 | `_ffx_sdk_build_install.bat [Release]` | Builds and installs Release (`rexruntime.dll`, no `rd` suffix, the shipped runtime) then RelWithDebInfo (`rexruntimerd.dll`, what the dev build links); the argument `Release` stops after the first. | `...\out\install\win-amd64-ffx` |
 | `_sdk_build_rexruntime.bat` | Builds only the Release `rexruntime` target (A/B tests); no install | `...\out\win-amd64\Release\rexruntime.dll` |
 | `_game_ffx_build.bat` | Dev build. Re-runs itself through `build_view.ps1`; configures only a new build dir (Ninja re-runs CMake by itself afterwards; delete the dir to change options): `-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo`, clang, `-fuse-ld=lld` plus ThinLTO cache flags (required: the SDK's static libs are LLVM bitcode that `link.exe` cannot read), ccache, `CMAKE_PREFIX_PATH=SDK install`, `NHLLEGACY_VULKAN_BACKEND=ON`; builds target `nhllegacy` | `out/build/win-amd64-vk-ffx` |
-| `_build_vk_opt.bat [configure]` | Optimized non-PGO build. Release base with flags overridden to `-O3 -DNDEBUG -march=x86-64-v3 -flto=thin`, lld, ccache; packager and trace tools OFF. Without `RX2FFI_LIB` it warns; with `RX2FFI_REQUIRE=ON` (as `release.ps1` sets) the configure fails instead. `configure` argument only configures; no argument builds `nhllegacy`. Prints `CONFIGURE_EXIT=n` / `BUILD_EXIT=n`. Goes through the view. | `out/build/win-amd64-vk-opt` |
-| `_build_vk_pgogen.bat [configure]` | PGO stage 1: same base plus `-fprofile-generate` and `-DNHL_PGO_INSTRUMENT` (C++ only); no ThinLTO (instrumentation plus LTO is slow and unnecessary). Runs slower by design. The instrumented exe flushes its profile on Exit Game, on `OnShutdown`, or after `NHL_PGO_DUMP_AFTER=<seconds>`. Builds in place (no view). | `out/build/win-amd64-vk-pgogen` |
-| `_build_vk_pgo.bat [configure]` | PGO stage 2: `-fprofile-use=%REPO_ROOT%/pgo/nhllegacy.profdata` plus ThinLTO; warnings for unprofiled/out-of-date silenced; packager ON, trace tools OFF; requires `RX2FFI_LIB` (`NHLLEGACY_REQUIRE_RX2FFI=ON`); builds `nhllegacy` and `nhl-legacy-builder` so both link the same runtime DLL. Builds in place (no view). | `out/build/win-amd64-vk-pgo` |
+| `_build_vk_opt.bat [configure]` | Optimized build, with the PGO profile when `tools/build/pgo/nhllegacy.profdata` exists. Release base with flags overridden to `-O3 -DNDEBUG -march=x86-64-v3 -flto=thin`, lld, ccache; packager and trace tools OFF. Without `RX2FFI_LIB` it warns; with `RX2FFI_REQUIRE=ON` (as `release.ps1` sets) the configure fails instead. `configure` argument only configures; no argument builds `nhllegacy`. Prints `CONFIGURE_EXIT=n` / `BUILD_EXIT=n`. Goes through the view. | `out/build/win-amd64-vk-opt` |
+| `_build_vk_pgogen.bat [configure]` | PGO stage 1: same base plus `-fprofile-generate` and `-DNHL_PGO_INSTRUMENT` (C++ only); no ThinLTO (instrumentation plus LTO is slow and unnecessary). Runs slower by design. The instrumented exe flushes its profile on Exit Game, on `OnShutdown`, after `NHL_PGO_DUMP_AFTER=<seconds>`, or once the file named by `NHL_PGO_DUMP_FILE` exists. Builds in place (no view). | `out/build/win-amd64-vk-pgogen` |
+| `_build_vk_pgo.bat [configure]` | Older separate PGO build (`_build_vk_opt.bat` now covers it): `-fprofile-use=%REPO_ROOT%/pgo/nhllegacy.profdata` plus ThinLTO; warnings for unprofiled/out-of-date silenced; packager ON, trace tools OFF; requires `RX2FFI_LIB` (`NHLLEGACY_REQUIRE_RX2FFI=ON`); builds `nhllegacy` and `nhl-legacy-builder` so both link the same runtime DLL. Builds in place (no view). | `out/build/win-amd64-vk-pgo` |
 | `_build_vkffx_incr.bat` | Calls `_game_ffx_build.bat` (incremental dev build alias) | |
 | `_build_vk.bat` | DEPRECATED shim (2026-06-17): the plain non-FFX `-vk` build is retired; calls `_game_ffx_build.bat` | |
 | `_build_beta.bat`, `_build_highcut_ffx.bat` | Stale: hard-coded `e:\Repositories\nhl-legacy-recomp` paths; reference build dirs that were deleted in the 2026-06-17 consolidation. Do not use. | |
 | `_anim_compile.bat` | Configures the dev dir and compiles only `shared/gpu/hooks/anim_capture.cpp.obj` (a compile check) | |
 | `build_view.ps1 <script.bat> [args]` | Runs a build script through the junction view (below) | |
 
-PGO flow: `_build_vk_pgogen.bat configure`, then `_build_vk_pgogen.bat`; play a representative
-session and Exit Game (writes `*.profraw`); `llvm-profdata merge -output=pgo\nhllegacy.profdata
-*.profraw`; `_build_vk_pgo.bat configure`; `_build_vk_pgo.bat`. Re-capture the profile after any
-base or flag change. Clang names a profile's static functions by full source path, so a profile
-captured at one path silently misses them at another; that is why the PGO scripts build in place.
+PGO: `_build_vk_opt.bat configure` uses `tools/build/pgo/nhllegacy.profdata` when it exists, so `release.ps1` does too;
+`NHL_PGO=0` (set for the configure) builds without it. To capture a profile: `_build_vk_pgogen.bat configure`,
+`_build_vk_pgogen.bat`, then `tools\e2e\pgo_capture.ps1 -GameRoot <game> -Profile <dir>` (unattended: two seeded
+CPU-vs-CPU matches with the menus on the way and the pause menu; about 5 minutes). The profile holds execution counts, no
+game data. CMake (`NHLLEGACY_PGO_PROFILE`) decides at configure time:
+- no profile: the normal build, no message.
+- a profile this clang cannot read (corrupt, or written by a newer LLVM): a warning, then the normal build.
+- the profile's `.id` file (clang major version, names and sizes of the generated sources) does not match: a warning, and the
+  profile is still used. Clang checks each function's control-flow hash and drops the counts of changed ones, which
+  are then built as without a profile. Recapture after a codegen change or a clang upgrade.
+
+Static functions are named without their source path (`-static-func-full-module-prefix=false` in both builds), so a profile
+fits any checkout and the build view. PGO is given to the game target only, not to the vendored libraries. It changes
+no floating-point flag; `tools\e2e\determinism_check.ps1 -Exe <normal> -Exe2 <pgo>` proves both builds play the same match
+and must pass before a release with a new profile.
+
+Measured 2026-12-23 (i5-13420H, RTX 2050, 640x360 lowest settings, same source with and without the profile, interleaved runs,
+same match): simulation CPU per tick -10.1% +- 4.2% (3 runs a side), and -9.1% +- 8.7% with the game limited to 4 logical
+processors (5 a side). Fps rose 1.4% (near the 144 Hz display rate) and 3.9% (not significant). Same match on seeds 3, 5
+and 7, over 2700 ticks each.
+
+**ISO volatile was dropped** (`-fno-ms-volatile` for `generated/`, 2026-12-22; never measured in the game). On Windows clang
+gives volatile acquire/release meaning, so no guest register can move across a guest load or store. The flag lifts that,
+but the generated code relies on it: `lwsync`, `sync` and `eieio` emit nothing (504 sites), and 84,207 vector accesses, 802
+`lwarx`/`ldarx` loads and 128 `dcbz` clears are not volatile at all. It would need codegen changes for all of them,
+too large a threading risk for lockstep play.
 
 **Never `-march=native`.** On an AMD dev box it enables SSE4a and LLVM then emits `EXTRQ`/`INSERTQ`,
 which raise `#UD` (0xC000001D) on Intel CPUs (commit `49e6650`, from an end-user crash dump). All
@@ -374,6 +395,7 @@ variables read inside the SDK.
 | 33 | `sdl-gamepads-on-ui-thread` | Gamepads opened and closed only on the UI thread; guest threads apply axis/button events and leave adds/removes queued | Prod 0.24.x crashes (DualSense, Switch Pro, 8BitDo): device setup ran on a guest thread's stack in the middle of an XInput call |
 | 35 | `sdl-player-one-slot` | SDL input driver: a new pad takes the first free slot (not SDL's player index, i.e. its Windows XInput slot); a real pad (SDL joystick type `GAMEPAD`) arriving takes slot 0 from a guitar, drum kit, wheel, stick or dance pad; a real pad's button press takes slot 0 when it is empty, not a real pad, or never pressed since added (`SwapSlotsLocked`, keystroke state reset; no SDL call off the UI thread). Log: `SDL: player 1 and player N swapped devices.` E2E: `tools/e2e/late_controller.ps1` | A pad plugged in after start (or after a guitar/keyboard/virtual pad) came in as player 2; the game signs in only user 0, so the player got "error connecting to Xbox servers" and could not reach RinkSide |
 | 37 | `rosetta-vdswap-scalar-zero` | `VdSwap_entry` (`xboxkrnl_video.cpp`) builds its 64-dword swap packet on the stack and writes it into the guest ring buffer with 32-bit volatile stores, instead of `Zero()` plus `as_array` writes (which compiled to 256-bit AVX `vmovups` stores) | Under Rosetta (Apple Silicon Macs running the game through Wine) a write fault on an AVX store can't be resumed (`rosetta error: unexpectedly need to EmulateForward on a synchronous exception`): the ring page is write-watched, the store faulted, and the guest render thread died, freezing the game mid-match |
+| 38 | `rt-cheaper-passes` | Host render target path, same pixels with fewer passes. `forward_constant_depth_clears`: a D24S8 depth buffer a rectangle has just cleared to one value is cleared in the next render target too, not copied. `claim_only_rectangle_rows`: a rectangle draw leaves the tile rows above it where they are. `direct_host_resolve` (existing cvar, now used by Vulkan at 1x): 8888 and D24S8 resolves go from the image to shared memory without the EDRAM buffer. All of it only on Intel integrated GPUs unless cvar `cheaper_render_target_passes` (`auto`, `on`, `off`) says otherwise. Shaders: `tools/sdk/shaders-1_5x/`. Checks and profiler passes: renderer.md section 3.4 | The game clears each small target with a rectangle in another MSAA layout, so depth was copied between layouts about 11 times a frame, with 8 more passes each on NVIDIA for stencil |
 | SDL3 | `sdl3-audio-device-fixes` (applied inside the SDK's `thirdparty/sdl3` submodule by `setup_sdk.ps1` step 2c) | Upstream SDL commits 613635884 (zombie stages), 774728b6f (disconnect callback by device id), 5ff9c119f (linked-list `prev` when logical devices move to a new default) and c4cfa42f2 (format-change crash), cherry-picked onto the pinned snapshot 8bf3b7215; only `src/audio/SDL_audio.c` changes. E2E: `tools/e2e/audio_device_switch_test.ps1` (default-output flips, `-Remove` disables and re-enables the default device) | Prod 0.32.10-0.33.2, 7 players: access violation on the `SDLAudioP*` thread 1-11 s after a lone `XamVoiceSetMicArrayIdleUsers STUB` (an output device changed); calguy98's site `mov 0x38(%r15),%r15; mov 0x10(%r15)` walks a freed `SDL_LogicalAudioDevice` (`next` +0x38, `paused` +0x10) |
 | - | `vp6-sharedmem-fixes` (**not applied** by `setup_sdk.ps1`) | Historical (VP6 investigation, commits `af40b81`, `ef504a6`): overlaps the title patch (shadow, BC5, readback, VP6 pitch fix) and adds (a) in-place, locked `valid := valid_and_gpu_written` (the old swap raced guest invalidation callbacks), (b) torn-upload re-copy until two passes match, (c) resolve copy-out declared as WRITE usage in `VulkanSharedMemory::GetUsageMasks`, (d) `NtCreateFile` exports the last opened `.vp6` guest path as `NHL_VP6_LAST_OPEN`, plus `NHL_VP6_SM`/`NHL_VP6_REQ`/`NHL_VP6_TAP` traces | (unknown) whether a rebuilt tree still needs (a)-(c); the game's bridge also reads `NHL_VP6_LAST_OPEN_HOST` exported by `shared/filesystem/loose_tree_device.cpp`, so (d) is only a fallback. Applying it on top of the others would conflict. |
 

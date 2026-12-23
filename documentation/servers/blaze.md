@@ -335,8 +335,17 @@ response for `getUserSetGameListSubscription`, so `ZamboniCoreServer.UserSetGame
 in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). Team Play games (mode 3 or 5) get a
 `band` attribute (`3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
 `tools/content/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
-`Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
+`Skaters=3`, or a club game: mode 5, `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
 in `online/client/match/three_on_three.cpp`).
+
+**EASHL club searches: 5v5 or 3v3** (`IsClubThreeOnThree`; Rust `matchmaking.rs` `club_three_on_three`). A mode 5 search whose
+first `Skaters` value is `3` is 3v3; `5`, `abstain` or no rule (older games) is 5v5. Searches pair only within a
+format, still two different clubs; no other mode is grouped by `Skaters`. A matchmade 3v3 game has `Skaters=3`, 8
+places (whatever size the search asks) and a 5v5 club game's period length (`PeriodLength=5`); a 5v5 one is as
+before (`Skaters`, when asked, is `5`). A 3v3 search by a party of more than 4 is refused with
+`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`, as a search after a team select split is, and logged. The live format
+change (Rust `messaging.rs`) and the slots kept for it are for lobby sessions only. Club records and EASHL stats count
+both formats alike.
 
 `ZamboniCoreServer.cs`: logs `joinGame` and Rooms/game-browser packets at Debug (component, command, length; no body),
 answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN_LOST`).
@@ -499,7 +508,7 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
 - `Presence.cs`: a 5 s timer refreshes room populations, then `Push` posts JSON `{players: {name: status}, rooms,
   games, slot, draining}` to `{MatchServerUrl}/api/server/presence` with `X-Server-Key` (resent at least every 20 s
   even if unchanged; observers excluded). Statuses: `In menus`, `Queue: <mode>`, `Lobby: <mode>`, `Playing <mode>`;
-  modes from `ModeName` (Ranked, Versus, Team Play, EASHL Drop-In (3v3/5v5), EASHL Club, HUT, Online). EASHL club
+  modes from `ModeName` (Ranked, Versus, Team Play, EASHL Drop-In (3v3/5v5), EASHL Club (5v5), EASHL Club (3v3), HUT, Online); a club search says 3v3 too. EASHL club
   games group players by club (cached 60 s, two DB reads). The reply feeds `Slots.SetOutdated`, `Moderation.Set` and `SignOutListed`.
   `StatusOf` also feeds the leaderboard Status column.
 - `TelemetryForwarder.cs`: `Start` enables `ZamboniDedicated.Telemetry.TelemetrySink` and runs a `TelemetryUploader` to
@@ -624,14 +633,36 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
 
 - `StatsComponent.cs`: leaderboards. Folder `main` with board `RinkSide_Elo` (id 1; every match-server account by rating;
   columns rank, name, status, tier, Elo, W, L, GP; the on-screen player card in `shared/frontend/branding_assets.cpp` reads cells by
-  position, so keep this order), folder `Club` with boards `ClubRankLB`, `ClubRankSeasonalLB` (same table), and folder
+  position, so keep this order), folder `Club` with boards `ClubRankLB` (every EASHL club by all-time points) and
+  `ClubRankSeasonalLB` (by its Online Season: division, season points, goal difference; HUT's columns), folder
+  `ClubsSeasonalPlay` (the EASHL Seasons hub's Leaderboards; answered with the Elo board until 2026-12-23) with
+  `ClubRankSeasonalLB`, the region boards `ClubRank_region_<name>` (the season board with that region's clubs; `Regions` maps
+  ClubSettings' region 1..15 as guest `sub_8313CD30` does), and folder
   `HUTSeasonalPlay` (HUT Online Seasons > Leaderboards) or `HUT` (the HUT hub's Stats > Leaderboards; answered with
   another folder's tree until 2026-12-19, so that screen spun for good) with board `HUTSeasonRankLB`: every HUT club
   (`SportsSeasonsComponent.Standings`: `hut_gamer_info` joined with `hut_general_info` and the `HutSeason` settings) by
   division, season points, goal difference, all-time wins; columns rank, team, overall W-L-OTL, "Division N", PTS, season W,
   L, GP, in the Elo board's order for the player card. A leaderboard screen asks for its folder's tree and then for the default group (empty name, id -1); that
   answer names the board it shows, so the default is the board of the folder the connection asked for last
-  (`LastFolder`), else `RinkSide_Elo`. The tree
+  (`LastFolder`), else `RinkSide_Elo`.
+  **The `Club` folder is a real tree** (`ClubTree`): the club screens load a board by its place, (board, index,
+  variation) (guest `OSDK_LeaderboardAdaptor.LoadLeaderboard`), the last two being the screen's dropdowns. Board 0 is Club
+  Standings: Season / All-Time (`ClubRankLB`) / Region (the 15 region boards); board 1 Player Stats: Skaters (points, goals,
+  assists, wins) and Goalies (wins, save %, shutouts), boards `ClubPlayer*LB` / `ClubGoalie*LB` (`PlayerBoards`). A node's
+  children are the ids `CHDS` up to `CHDE`, **not included**; the flat trees of the other folders count it in, so the game
+  finds nothing by place there and asks for the default group. Until 2026-12-23 the `Club` folder was flat too: Player Stats
+  showed clubs and the dropdowns were empty. The player boards count every pro with an EASHL game by the same query as one
+  player's career (`EashlStats.BoardPlayers`), kept 60 s. A centred request for a player not on a board answers their own
+  zero row under everyone's; for a club not in a region, no row.
+  **Column metadata** is `alignment|width|link|entity link|hidden|property` (guest `sub_82F49640`): a summary card finds its
+  values by the property number (`Card`), and a hidden column is one only the card shows (`Hidden`). Season card
+  (LeaderboardSeasonsCard): 1 name, 2 W, 3 L, 4 OTL, 5 season, 6 league titles, 7 / 8 cups won / entered, 9 titles, 10
+  promotions, 11 relegations, 12 best division, 13 the badge (11 - division). Player Stats card (leaderboardCreatedCard): 2
+  name, 9 club, 12 overall, 13 G, 14 A, 15 PTS, 16 to 21 the goalie's W, L, OTL, GAA, SV%, SO, 22 the big line's first half
+  (the gamertag), 23 its second (`W-L-OTL   LVL n`, as the lobby's player card), 24 to 26 position, team play and stats
+  grades, 27 W. A club's record on its card is read from the columns **named** `wins`, `losses` and `ties` (guest
+  `sub_82F48EF0`), so OTL is named `ties`. The card's Monthly Rank is `getMySeasonDetails` (OSDK seasonal play 2257,
+  command 4: `MID` club, `DRNK` its season rank; `SeasonalPlayComponent`); without an answer it reads "undefined". The tree
   and EASHL stat values are sent as notifications after an empty answer (`GetLeaderboardTreeAsyncAsync`,
   `GetStatsByGroupAsyncAsync`). Entity ids: an online player's Blaze id, else a stable hash of the name.
 - `EashlStats.cs`: stat groups the game asks for by name (`StatPerformanceTracker`, `StatPerformanceTrackerRankedOTP`,
@@ -694,11 +725,17 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   every matchmade HUT game counts, in the sandbox too. `getDivisionSizes` (8; the game's `GetDivisionSizesRequest {SID}` /
   `Response {DMAP: division -> clubs}`, member tables at guest `0x82161BEC` / `0x82161BF8`) counts every HUT club, one with
   no season game in division 10; the hub and the Leaderboards item's World Table ask for it (before, "command not found"
-  left Leaderboards bouncing back to the hub),
+  left Leaderboards bouncing back to the hub). The World Table draws its bars a cup at a time (guest `sub_8318D810`), so the
+  config names one cup, without a name, that every division is in (`CUPL`, the divisions' `CID`): with none it was empty;
   points 2/1/1/0, hold/promotion/title thresholds in `DivisionOf`; a club's record lives in the user setting `HutSeason`
   (JSON `Record`). `RecordResult` (called through `UltimateTeam.SeasonGameFinished` set in `UltimateTeamHost`) ends the
   season on game 10 and pays coins through `ZamboniUltimateTeam.HutHelper.Deposit`. EASHL asks the same component by club
-  id (`ClubRecord`). `getRecentGames` (7) answers an empty `GAML` list of `RecentGame` structs (`GRES`, `OID`, `SCO`;
+  id (`ClubRecord`): its Online Seasons have the same divisions, points and ten games, without the coins. A club's season is
+  the `clubs.season` column (the same JSON), moved by `RecordClubResult` with every club game that counts on the club's
+  record, 5 on 5 and 3 on 3 (`Clubs.NoteGameReport`), one at a time. Clubs started at season 1, division 10 on
+  2026-12-23; the overall record is the club's all-time one (`ClubSeason` fills `Past*` from it). The game names EASHL's
+  season with id 2 (HUT's is 1): `getSeasonConfig` (`SEAS`) then answers EASHL's config and `getDivisionSizes` (`SID`)
+  counts the EASHL clubs. `getRecentGames` (7) answers an empty `GAML` list of `RecentGame` structs (`GRES`, `OID`, `SCO`;
   guest tables `0x82161BE0` / `0x83A75000`; an int list carries the wrong element type). `getCurrentSeasonInfo` (5): `PPTS` is the
   hub's Projected (points at the season's pace, -1 = N/A), `PSEA` / `PPPT` the points / projection before the latest game
   (guest names prevPoints / prevProjPoints; until 2026-11-28 the server put previous-season values there, so Projected

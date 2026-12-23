@@ -61,6 +61,7 @@
 #include "online/client/spectating/observer.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/network/online.h"
+#include "online/client/netplay/netplay.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/match/waiting_players.h"
 
@@ -114,6 +115,22 @@ bool On() {
   if (forced >= 0) return forced == 1;
   return nhl::online::TeamPlayGame();
 }
+
+// Rigs only (NHL_DET_STORYPIN=<A ticks>, offline; tools/e2e/determinism_check.ps1): the gated states'
+// presentation counts as done that many A ticks after their first readiness call, on every run.
+// Without it a run's scripts, which advance once per main-loop pass, end a tick earlier or later
+// when a hitch makes a pass catch up several ticks, and the same seed then plays another match.
+uint32_t StoryPin() {
+  static const uint32_t pin = [] {
+    const char* v = std::getenv("NHL_DET_STORYPIN");
+    return v ? uint32_t(std::strtoul(v, nullptr, 10)) : 0u;
+  }();
+  // Never in an online game of any mode (Versus and HUT too), its lobby, direct netplay or spectating.
+  if (!pin || nhl::online::InOnlineGame() || nhl::netplay::Active() || nhl::observer::Active()) return 0;
+  return pin;
+}
+int64_t g_pin_from = -1;  // A tick of this visit's first readiness call (sim thread)
+bool g_pin_opened = false;
 
 // This copy's own flag word (the game's flag setter sub_8360D630 writes only a valid entry). The
 // table has 12 entries (sub_8360D7B8); a failed local-index lookup leaves the slot byte at 0xFF.
@@ -276,7 +293,7 @@ extern "C" REX_FUNC(sub_82E268C0) {
   const uint32_t req = REX_LOAD_U32(game + 0x30);
   const uint32_t state = REX_LOAD_U32(kSitcom);
   const bool gated = state == g_gates[0].state || state == g_gates[1].state;
-  if (On() && gated && cur == 2 && req != 2 && req != 3) {
+  if ((On() || StoryPin()) && gated && cur == 2 && req != 2 && req != 3) {
     if (!g_holding) {
       g_holding = true;
       g_held_from = nhl::probe::StreamIndex();
@@ -303,11 +320,13 @@ REX_EXTERN(__imp__sub_8330D460);
 
 extern "C" REX_FUNC(sub_83315EB8) {
   __imp__sub_83315EB8(ctx, base);
+  g_pin_from = -1, g_pin_opened = false;
   if (On()) Leave(base, g_gates[0]);
 }
 
 extern "C" REX_FUNC(sub_8330D460) {
   __imp__sub_8330D460(ctx, base);
+  g_pin_from = -1, g_pin_opened = false;
   if (On()) Leave(base, g_gates[1]);
 }
 
@@ -319,8 +338,23 @@ extern "C" REX_FUNC(sub_834D52F8) {
   // were running is a skip; done with them idle is the presentation's own end.
   const bool running = ((REX_LOAD_U8(scripts + 1004) | REX_LOAD_U8(scripts + 1384)) & 0x80) != 0;
   __imp__sub_834D52F8(ctx, base);
-  if (!On()) return;
   const uint32_t state = REX_LOAD_U32(kSitcom);
+  if (const uint32_t pin = StoryPin(); pin && !On()) {
+    for (const Gate& g : g_gates) {
+      if (state != g.state || lr != g.ready_call) continue;
+      const uint32_t now = nhl::dev::BenchATicks();
+      if (g_pin_from < 0) g_pin_from = now;
+      const bool local = (ctx.r3.u32 & 0xFF) != 0, open = now - g_pin_from >= pin;
+      if (open && !g_pin_opened) {
+        g_pin_opened = true;
+        REXLOG_INFO("[story-pin] {} from A tick {}, opened at {}{}", g.name, g_pin_from, now,
+                    local ? "" : " with its scripts still running");
+      }
+      ctx.r3.u64 = open ? 1 : 0;
+    }
+    return;
+  }
+  if (!On()) return;
   for (Gate& g : g_gates)
     if (state != g.state) Leave(base, g);  // in case the state was left without its exit running
   for (Gate& g : g_gates) {

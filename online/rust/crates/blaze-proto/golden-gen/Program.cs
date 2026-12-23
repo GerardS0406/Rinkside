@@ -89,7 +89,8 @@ RecreateDir(tdfDir);
 // case to case).
 string[] late = ["Blaze3SDK.Blaze.GameManager.GetUserSetGameListSubscriptionRequest",
     "ZamboniUltimateTeam.Requests.GetGameRewardsRequest", "ZamboniUltimateTeam.Responses.GetGameRewardsResponse",
-    "Zamboni3.Components.Blaze.OverallSeasonInfo"];
+    "Zamboni3.Components.Blaze.OverallSeasonInfo", "Zamboni3.Components.Blaze.MySeasonDetailsRequest",
+    "Zamboni3.Components.Blaze.MySeasonDetails"];
 var lateFiller = new Filler(inventory.VariableTargets);
 // Types whose members changed after their cases were made, with the values their old shape took
 // from the filler: they keep their place but fill from a filler of their own, and the main one

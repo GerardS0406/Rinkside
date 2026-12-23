@@ -50,6 +50,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | Create Game Session rows: Ejections, Skaters, Club Rules default (its row reads "Use EASHL Player": `tools/content/roster_default.py` `RENAMED_TEXTS`) | `online/client/lobby/session_settings.cpp` |
 | Each human starts at the position they picked (lobby sessions) | `online/client/lobby/lobby_positions.cpp` `OnAptTrace`, `Place`, `sub_8313D6F0` |
 | EASHL 3 on 3 mode, outdoor rink | `online/client/match/three_on_three.cpp` |
+| A club match's 5 on 5 / 3 on 3 choice, sent with the club's search | `online/client/lobby/club_format.cpp` (`sub_832F4808`, `sub_832F4870`, `sub_82EFCA60`, `sub_82E7CA00`; [eashl-3v3.md](eashl-3v3.md) "Club matches") |
 | Local guests (a second controller on the same PC, online Versus) | `online/client/social/local_guests.cpp`; `shared/profile/profile.cpp` `SignInGuest` (section 5.2) |
 | Co-op Play a Friend (both friends on one side vs the CPU) | `match_rules.cpp` `CoopVersus`; `three_on_three.cpp` `sub_832F0240`; menus `online/client/lobby/coop_versus_assets.inc` (section 5.1) |
 | EASHL fights need both players' Y | `online/client/match/fight_rules.cpp` `sub_833C7BA0` |
@@ -325,7 +326,7 @@ and calls `nhl_gmc32_enter()` (online/client/gm-connected/gmc32.h). Details: [gm
 |---|---|
 | `sub_831ECC80` (setting registration) | Adds a 3 minute option before 5/10/15/20 for setting 1 (period length; label key `3MIN` added by `tools/content/roster_default.py`). Also calls `BeforeSettingRegistered` (section 2). |
 | `sub_82BCB3C0` / `sub_82BCB480` | Tuner-set "not current" and "download failed" (r5 != 1) are turned into the "success" event `sub_82BCB360`; online only. Spectators' loading otherwise stopped at "Dynamic Ratings could not be downloaded". |
-| `sub_831855A8`, `sub_83185758`, `sub_82C43360` | EASHL hub omits Leaderboards (id 2); HUT hub keeps Play Game (0), My Team (2) and Leaderboards (3: the World Table of division sizes, then the `HUTSeasonalPlay` board, see servers/blaze.md), and omits Playoffs (1) and Trophies (4). |
+| `sub_83185758`, `sub_82C43360` | EASHL's hub (`sub_831855A8`) keeps every item, Leaderboards (id 2) too since 2026-12-23; HUT hub keeps Play Game (0), My Team (2) and Leaderboards (3: the World Table of division sizes, then the `HUTSeasonalPlay` board, see servers/blaze.md), and omits Playoffs (1) and Trophies (4). |
 | `sub_82E6DF78` | OSDK sign-in task: sets `g_sign_in_started` (`SignInStarted()`), and ends the 20 s wait for the country once the Live user-info request (NetConnStatus `'xnfo'`) is not `'~inp'`. |
 | `sub_8326ED88` / `sub_8326EDE8` (`otp_card.cpp`) | The online player card (`game.custom.playerModule.PlayerModuleComponent`: Team Play lobby header, its selected player, View Sessions) asks `GetUser().LoadUserAttributesSlot(gamertag)` for a slot, then `GetAttributeSlot(slot, attribute)` for attributes 21..25 (wins, losses, OTL, versus rank, skill level), which nothing filled (0, 0-0-0, 1). The first hook notes each slot's gamertag and fetches its Team Play line (every finished team game, Club Rules on or off: `name_tags::FetchOtpLine`, match server `/api/players/<name>/otp`, again after 60 s); the second answers 21..25 from it (W, L, OTL, points in the rank attribute, the player level 1..100 in the skill level one: Blaze `EashlStats.Level`), waiting up to 1.5 s for a line still on its way; an unknown player or no answer reads 0, and LVL 1. `WithOtpPlayerCard` (shared/frontend/branding_assets.cpp) labels the two `PTS` and `LVL`. Logs `[otp-card]`. |
 
@@ -412,7 +413,7 @@ Derived state, accessors in `online.h`:
   Server counterpart: `online/blazeserver/ResultForwarder.cs IsEashl`.
 - `TeamPlayGame()`: mode 3 or 5 (the dedicated relay's games; used by the desync trace and 3v3).
 - `EashlFights()`: mode 5, or mode 3 with ClubRules neither empty, "abstain" nor "0".
-- `SetThreeOnThreeSession(mode==3 && ClubRules=="1" && Skaters=="3")`.
+- `SetThreeOnThreeSession(Skaters=="3" && (mode==5 || (mode==3 && ClubRules=="1")))`.
 - `LobbySession()` / `LobbySessionClubRules()`: a lobby session is mode 3 with ClubRules "0" or "1" (returns 0/1; -1 otherwise).
 - Logs one line per change: `[match-rules] game ...`.
 
@@ -639,6 +640,7 @@ Problem (3-copy rig, 2026-11-19): STORYTELLER (SITCOM 0xA) and PRE_FACEOFF (1) m
 and that answer is per copy (script completion, animation streaming). The game's own barrier (SYNCHING, 0x10) is only at the faceoff, so copies left
 these states up to 40 records apart (STORYTELLER 219/220/222 for a faceoff at 225; PRE_FACEOFF 5792/5833 for 5836) and the sim state (positions,
 AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in those records reached different states on different copies.
+The barrier runs in Club and Team Play games (`TeamPlayGame()`); Versus and HUT leave these states on each copy's own readiness (from the code, not tested).
 - Gates: STORYTELLER (update `sub_83328930`, readiness call returning to `0x833289DC`, bits `0x10000000` In / `0x20000000` Busy) and PRE_FACEOFF
   (update `sub_8330D278`, call returning to `0x8330D298`, bits `0x40000000` / `0x80000000`).
 - `sub_834D52F8` hook: calls the original (skip votes, force-advance still run). At a gate's call site: writes this copy's In bit and, while its own

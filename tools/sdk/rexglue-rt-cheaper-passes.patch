@@ -1,0 +1,1289 @@
+diff --git a/include/rex/graphics/pipeline/render_target/cache.h b/include/rex/graphics/pipeline/render_target/cache.h
+index 47d5ee8a..56d74b93 100644
+--- a/include/rex/graphics/pipeline/render_target/cache.h
++++ b/include/rex/graphics/pipeline/render_target/cache.h
+@@ -30,6 +30,11 @@
+ 
+ namespace rex::graphics {
+ 
++// Whether forward_constant_depth_clears, claim_only_rectangle_rows and the Vulkan
++// part of direct_host_resolve apply (cvar cheaper_render_target_passes). Set by
++// the backend when it knows the device; off until then.
++extern bool g_cheaper_render_target_passes;
++
+ class RenderTargetCache {
+  public:
+   // High-level emulation logic implementation path.
+@@ -316,6 +321,14 @@ class RenderTargetCache {
+     uint32_t end_tiles;
+     RenderTarget* source;
+     RenderTarget* host_depth_source;
++    // The source range is known to hold this single depth and stencil value
++    // (forward_constant_depth_clears) - the destination may be cleared to it
++    // instead of copying. Only for depth destinations.
++    bool is_constant_depth = false;
++    // Only the stencil is known, the depth still has to be copied.
++    bool is_constant_stencil = false;
++    uint8_t constant_stencil = 0;
++    float constant_depth = 0.0f;
+     Transfer(uint32_t start_tiles, uint32_t end_tiles, RenderTarget* source,
+              RenderTarget* host_depth_source)
+         : start_tiles(start_tiles),
+diff --git a/include/rex/graphics/util/draw_extent_estimator.h b/include/rex/graphics/util/draw_extent_estimator.h
+index 735eb090..7bfcaa44 100644
+--- a/include/rex/graphics/util/draw_extent_estimator.h
++++ b/include/rex/graphics/util/draw_extent_estimator.h
+@@ -40,8 +40,10 @@ class DrawExtentEstimator {
+   // with 3 vertices, as used for screen-space clears), the rectangle in render
+   // target pixels, with the pixel center and window offset applied. False if
+   // the draw isn't one or its vertices can't be computed on the CPU.
++  // constant_depth_out (optional) receives the depth of the whole rectangle if
++  // it's exactly 0 or 1 without any rounding involved, or -1 otherwise.
+   bool GetSingleRectangle(const Shader& vertex_shader, float& left, float& top, float& right,
+-                          float& bottom);
++                          float& bottom, float* constant_depth_out = nullptr);
+ 
+  private:
+   class PositionYExportSink : public ShaderInterpreter::ExportSink {
+@@ -52,6 +54,7 @@ class DrawExtentEstimator {
+     void Reset() {
+       position_x_.reset();
+       position_y_.reset();
++      position_z_.reset();
+       position_w_.reset();
+       point_size_.reset();
+       vertex_kill_.reset();
+@@ -59,6 +62,7 @@ class DrawExtentEstimator {
+ 
+     const std::optional<float>& position_x() const { return position_x_; }
+     const std::optional<float>& position_y() const { return position_y_; }
++    const std::optional<float>& position_z() const { return position_z_; }
+     const std::optional<float>& position_w() const { return position_w_; }
+     const std::optional<float>& point_size() const { return point_size_; }
+     const std::optional<uint32_t>& vertex_kill() const { return vertex_kill_; }
+@@ -66,6 +70,7 @@ class DrawExtentEstimator {
+    private:
+     std::optional<float> position_x_;
+     std::optional<float> position_y_;
++    std::optional<float> position_z_;
+     std::optional<float> position_w_;
+     std::optional<float> point_size_;
+     std::optional<uint32_t> vertex_kill_;
+diff --git a/include/rex/graphics/vulkan/render_target_cache.h b/include/rex/graphics/vulkan/render_target_cache.h
+index 8b866ece..0a59a048 100644
+--- a/include/rex/graphics/vulkan/render_target_cache.h
++++ b/include/rex/graphics/vulkan/render_target_cache.h
+@@ -767,9 +767,20 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+ 
+   struct DirectResolvePushConstants {
+     draw_util::ResolveCopyShaderConstants resolve;
+-    uint32_t source_base_tiles;
+-    uint32_t source_pitch_tiles;
+-    uint32_t dispatch_first_tile;
++    // See resolve_direct.xesli.
++    uint32_t source;
++  };
++
++  // A resolve that reads the host render target itself.
++  struct DirectResolve {
++    VkPipeline pipeline;
++    VkPipelineLayout pipeline_layout;
++    VkDescriptorSet source_descriptor_set;
++    uint32_t source_constant;
++    uint32_t group_count_x;
++    uint32_t group_count_y;
++    bool is_depth;
++    bool is_multisampled;
+   };
+ 
+   struct DirectResolvePipelineKey {
+@@ -814,9 +825,19 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+ 
+   VkPipeline GetDumpPipeline(DumpPipelineKey key);
+   VkPipeline GetDirectResolvePipeline(DirectResolvePipelineKey key);
+-  bool TryResolveCopyDirectly(const draw_util::ResolveInfo& resolve_info,
+-                              draw_util::ResolveCopyShaderIndex copy_shader,
+-                              bool draw_resolution_scaled);
++  // Whether the resolve can skip the EDRAM buffer (1x resolution scale, one 32bpp
++  // render target with the resolve's own layout). Transitions the source if so.
++  bool PrepareDirectResolve(const draw_util::ResolveInfo& resolve_info,
++                            draw_util::ResolveCopyShaderIndex copy_shader,
++                            DirectResolve& direct_resolve_out);
++  // NHL_VK_DEPTH_FORWARD_CHECK=1: whether the source of a transfer replaced with a
++  // clear really holds only that value.
++  void CheckConstantDepth(const Transfer& transfer);
++  // NHL_VK_DIRECT_RESOLVE_CHECK=1: compares what the usual path has written to
++  // what the direct one would write.
++  void CheckDirectResolve(const DirectResolve& direct_resolve,
++                          const DirectResolvePushConstants& constants,
++                          VkDescriptorSet descriptor_set_dest, VkBuffer dest_buffer);
+ 
+   // Writes contents of host render targets within rectangles from
+   // ResolveInfo::GetCopyEdramTileSpan to edram_buffer_.
+diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeline/render_target/cache.cpp
+index c34e4e72..dfa258cf 100644
+--- a/src/graphics/pipeline/render_target/cache.cpp
++++ b/src/graphics/pipeline/render_target/cache.cpp
+@@ -40,6 +40,12 @@ REXCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu_for_psi_render_backend, tru
+ REXCVAR_DEFINE_BOOL(snorm16_render_target_full_range, true, "GPU",
+                     "Use full range for SNORM16 render targets");
+ 
++REXCVAR_DEFINE_BOOL(forward_constant_depth_clears, true, "GPU",
++                    "Clear depth render targets instead of copying a depth buffer the game has "
++                    "just cleared to a single value with a rectangle");
++REXCVAR_DEFINE_BOOL(claim_only_rectangle_rows, true, "GPU",
++                    "Don't bring the rows above a screen-space rectangle draw into the render "
++                    "target configuration it uses");
+ REXCVAR_DEFINE_BOOL(skip_transfers_into_full_overwrites, true, "GPU",
+                     "Don't copy EDRAM contents into a host render target for a draw that "
+                     "replaces all of them (a full-screen clear rectangle with no blending, "
+@@ -52,6 +58,8 @@ REXCVAR_DEFINE_BOOL(direct_host_resolve, true, "GPU",
+ 
+ namespace rex::graphics {
+ 
++bool g_cheaper_render_target_passes = false;
++
+ // NHL_VK_RT_TRACE=<seconds>: log EDRAM ownership claims, starting that long after
+ // the first claim (to skip boot and menus), 900 lines at most.
+ static bool NhlRtOwnershipTraceLine() {
+@@ -365,7 +373,28 @@ void RenderTargetCache::InitializeCommon() {
+                                                   RenderTargetKey(), RenderTargetKey()));
+ }
+ 
++// Depth render targets whose EDRAM range [start, end) holds one depth and stencil
++// value: written by a rectangle draw covering it, and not drawn to, copied to or
++// cleared since. Kept out of the class like the other additions, so its layout
++// stays the same; command processor thread only.
++struct ConstantDepthRange {
++  uint32_t render_target_key;
++  uint32_t start_tiles;
++  uint32_t end_tiles;
++  // Exactly 0 or 1, or negative if only the stencil is known.
++  float depth;
++  uint8_t stencil;
++};
++static std::vector<ConstantDepthRange> constant_depth_ranges;
++
++static void ForgetConstantDepth(uint32_t render_target_key) {
++  std::erase_if(constant_depth_ranges, [render_target_key](const ConstantDepthRange& range) {
++    return range.render_target_key == render_target_key;
++  });
++}
++
+ void RenderTargetCache::DestroyAllRenderTargets(bool shutting_down) {
++  constant_depth_ranges.clear();
+   ownership_ranges_.clear();
+   if (!shutting_down) {
+     ownership_ranges_.emplace(std::piecewise_construct, std::forward_as_tuple(uint32_t(0)),
+@@ -386,6 +415,7 @@ void RenderTargetCache::ShutdownCommon() {
+ }
+ 
+ void RenderTargetCache::ClearCache() {
++  constant_depth_ranges.clear();
+   // Keep only render targets currently owning any EDRAM data.
+   if (!render_targets_.empty()) {
+     std::unordered_set<RenderTargetKey, RenderTargetKey::Hasher> used_render_targets;
+@@ -713,10 +743,35 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+   // draw with whatever contents currently are in the render target in this
+   // case).
+ 
++  // A single screen-space rectangle, such as a clear.
++  float rect_left = 0.0f, rect_top = 0.0f, rect_right = 0.0f, rect_bottom = 0.0f;
++  float rect_depth = -1.0f;
++  const bool is_rectangle =
++      !interlock_barrier_only &&
++      g_cheaper_render_target_passes &&
++      draw_extent_estimator_.GetSingleRectangle(vertex_shader, rect_left, rect_top, rect_right,
++                                                rect_bottom, &rect_depth);
++  // It can't touch the rows of tiles above it, so they may stay where they are.
++  // NHL Legacy clears the last, half-covered row of tiles of its 640x360 1x
++  // targets with a rectangle of its own, which used to bring the whole target
++  // from 4x MSAA to 1x, and the next rectangle back.
++  uint32_t rect_skipped_rows = 0;
++  if (is_rectangle && REXCVAR_GET(claim_only_rectangle_rows) && rect_top > 2.0f) {
++    // Two pixels of margin for any rounding.
++    rect_skipped_rows =
++        uint32_t(std::min(rect_top - 2.0f, float(xenos::kTexture2DCubeMaxWidthHeight))) /
++        (xenos::kEdramTileHeightSamples >> uint32_t(msaa_samples >= xenos::MsaaSamples::k2X));
++  }
++
+   for (uint32_t i = 0; i < edram_bases_sorted_count; ++i) {
+     const std::pair<uint32_t, uint32_t>& rt_base_index = edram_bases_sorted[i];
+     uint32_t rt_bit_index = rt_base_index.second;
+-    ChangeOwnership(rt_keys[rt_bit_index], 0, rt_lengths_tiles[i],
++    uint32_t rt_skipped_tiles = (rect_skipped_rows * pitch_tiles_at_32bpp)
++                                << ((rts_are_64bpp >> rt_bit_index) & 1);
++    if (rt_skipped_tiles >= rt_lengths_tiles[i]) {
++      rt_skipped_tiles = 0;
++    }
++    ChangeOwnership(rt_keys[rt_bit_index], rt_skipped_tiles, rt_lengths_tiles[i] - rt_skipped_tiles,
+                     interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
+   }
+ 
+@@ -725,6 +780,35 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+     return true;
+   }
+ 
++  // The depth source may have just been cleared to a single value (see below) -
++  // then the copy is a clear too. Host depth sources only add precision the
++  // cleared value (exactly 0 or 1) doesn't have.
++  const bool depth_used = (depth_and_color_rts_used_bits & 1) != 0;
++  if (depth_used && g_cheaper_render_target_passes && REXCVAR_GET(forward_constant_depth_clears)) {
++    for (Transfer& transfer : last_update_transfers_[0]) {
++      RenderTargetKey source_key = transfer.source->key();
++      if (!source_key.is_depth || source_key.resource_format != rt_keys[0].resource_format) {
++        continue;
++      }
++      for (const ConstantDepthRange& range : constant_depth_ranges) {
++        if (range.render_target_key == source_key.key &&
++            transfer.start_tiles >= range.start_tiles && transfer.end_tiles <= range.end_tiles) {
++          transfer.is_constant_depth = range.depth >= 0.0f;
++          transfer.is_constant_stencil = !transfer.is_constant_depth;
++          transfer.constant_depth = range.depth;
++          transfer.constant_stencil = range.stencil;
++          break;
++        }
++      }
++    }
++  }
++  if (depth_used && (!last_update_transfers_[0].empty() || normalized_depth_control.stencil_enable ||
++                     (normalized_depth_control.z_enable &&
++                      normalized_depth_control.z_write_enable))) {
++    // About to be modified by the copies or the draw.
++    ForgetConstantDepth(rt_keys[0].key);
++  }
++
+   // Skip copying old contents into render targets this draw completely
+   // overwrites without reading them. NHL Legacy clears its small render targets
+   // with a full-screen rectangle at 4x MSAA between 2x MSAA passes over the
+@@ -736,12 +820,26 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+     for (size_t i = 0; i < rex::countof(last_update_transfers_); ++i) {
+       any_transfers |= !last_update_transfers_[i].empty();
+     }
++    // A rectangle replacing the depth buffer, or just the stencil, may also leave
++    // one value in it.
++    const bool may_clear_depth =
++        depth_used && g_cheaper_render_target_passes && GetPath() == Path::kHostRenderTargets &&
++        rt_keys[0].GetDepthFormat() == xenos::DepthRenderTargetFormat::kD24S8 &&
++        !(pixel_shader && pixel_shader->writes_depth()) &&
++        !regs.Get<reg::PA_SU_SC_MODE_CNTL>().poly_offset_front_enable &&
++        !regs.Get<reg::PA_SU_SC_MODE_CNTL>().poly_offset_back_enable &&
++        !regs.Get<reg::PA_SU_SC_MODE_CNTL>().poly_offset_para_enable &&
++        normalized_depth_control.stencil_enable &&
++        (!normalized_depth_control.z_enable ||
++         normalized_depth_control.zfunc == xenos::CompareFunction::kAlways);
+     auto rb_colorcontrol = regs.Get<reg::RB_COLORCONTROL>();
+-    float rect_left, rect_top, rect_right, rect_bottom;
+-    if (any_transfers && !(pixel_shader && pixel_shader->kills_pixels()) &&
++    if ((any_transfers || may_clear_depth) &&
++        !(pixel_shader && pixel_shader->kills_pixels()) &&
+         !rb_colorcontrol.alpha_test_enable && !rb_colorcontrol.alpha_to_mask_enable &&
+-        draw_extent_estimator_.GetSingleRectangle(vertex_shader, rect_left, rect_top, rect_right,
+-                                                  rect_bottom)) {
++        (is_rectangle ||
++         (!g_cheaper_render_target_passes &&
++          draw_extent_estimator_.GetSingleRectangle(vertex_shader, rect_left, rect_top, rect_right,
++                                                    rect_bottom)))) {
+       // Clip the rectangle by the window and the screen scissors.
+       auto pa_sc_window_offset = regs.Get<reg::PA_SC_WINDOW_OFFSET>();
+       auto window_scissor_tl = regs.Get<reg::PA_SC_WINDOW_SCISSOR_TL>();
+@@ -773,7 +871,8 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+       for (uint32_t i = 0; i < edram_bases_sorted_count; ++i) {
+         uint32_t rt_bit_index = edram_bases_sorted[i].second;
+         std::vector<Transfer>& rt_transfers = last_update_transfers_[rt_bit_index];
+-        if (rt_transfers.empty() || ((rts_are_64bpp >> rt_bit_index) & 1)) {
++        if ((rt_transfers.empty() && !(may_clear_depth && rt_bit_index == 0)) ||
++            ((rts_are_64bpp >> rt_bit_index) & 1)) {
+           continue;
+         }
+         // The rows of EDRAM tiles (from the top of the render target) that the
+@@ -798,17 +897,25 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+         if (rt_bit_index == 0) {
+           const reg::RB_DEPTHCONTROL& dc = normalized_depth_control;
+           auto stencil_ref_mask = regs.Get<reg::RB_STENCILREFMASK>();
+-          overwrites = dc.z_enable && dc.z_write_enable &&
+-                       dc.zfunc == xenos::CompareFunction::kAlways && dc.stencil_enable &&
+-                       dc.stencilfunc == xenos::CompareFunction::kAlways &&
+-                       dc.stencilzpass == xenos::StencilOp::kReplace &&
+-                       stencil_ref_mask.stencilwritemask == 0xFF;
+-          if (overwrites && dc.backface_enable) {
+-            auto stencil_ref_mask_bf =
+-                regs.Get<reg::RB_STENCILREFMASK>(XE_GPU_REG_RB_STENCILREFMASK_BF);
+-            overwrites = dc.stencilfunc_bf == xenos::CompareFunction::kAlways &&
+-                         dc.stencilzpass_bf == xenos::StencilOp::kReplace &&
+-                         stencil_ref_mask_bf.stencilwritemask == 0xFF;
++          auto stencil_ref_mask_bf =
++              regs.Get<reg::RB_STENCILREFMASK>(XE_GPU_REG_RB_STENCILREFMASK_BF);
++          bool overwrites_stencil =
++              (!dc.z_enable || dc.zfunc == xenos::CompareFunction::kAlways) && dc.stencil_enable &&
++              dc.stencilfunc == xenos::CompareFunction::kAlways &&
++              dc.stencilzpass == xenos::StencilOp::kReplace &&
++              stencil_ref_mask.stencilwritemask == 0xFF;
++          if (overwrites_stencil && dc.backface_enable) {
++            overwrites_stencil = dc.stencilfunc_bf == xenos::CompareFunction::kAlways &&
++                                 dc.stencilzpass_bf == xenos::StencilOp::kReplace &&
++                                 stencil_ref_mask_bf.stencilwritemask == 0xFF;
++          }
++          overwrites = overwrites_stencil && dc.z_enable && dc.z_write_enable;
++          if (overwrites_stencil && may_clear_depth &&
++              (!dc.backface_enable ||
++               stencil_ref_mask_bf.stencilref == stencil_ref_mask.stencilref)) {
++            constant_depth_ranges.push_back({rt_key.key, rt_key.base_tiles, covered_end_tiles,
++                                             overwrites ? rect_depth : -1.0f,
++                                             uint8_t(stencil_ref_mask.stencilref)});
+           }
+         } else {
+           uint32_t color_index = rt_bit_index - 1;
+@@ -861,6 +968,15 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+     for (size_t i = 0; i < rex::countof(last_update_transfers_); ++i) {
+       any_transfers |= !last_update_transfers_[i].empty();
+     }
++    if (any_transfers) {
++      for (const Transfer& transfer : last_update_transfers_[0]) {
++        if (transfer.is_constant_depth && NhlRtOwnershipTraceLine()) {
++          REXGPU_INFO("[nhl-rt]   cleared to depth {} stencil {} instead of copying tiles {}-{}",
++                      transfer.constant_depth, transfer.constant_stencil, transfer.start_tiles,
++                      transfer.end_tiles);
++        }
++      }
++    }
+     if (any_transfers && NhlRtOwnershipTraceLine()) {
+       auto draw = regs.Get<reg::VGT_DRAW_INITIATOR>();
+       auto scissor_tl = regs.Get<reg::PA_SC_WINDOW_SCISSOR_TL>();
+@@ -1309,8 +1425,23 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+   depth_render_target_out = depth_render_target;
+   depth_transfers_out.clear();
+   if (depth_render_target) {
++    ForgetConstantDepth(depth_render_target_key.key);
+     ChangeOwnership(depth_render_target_key, depth_clear_start_tiles_base_relative,
+                     depth_clear_length_tiles, &depth_transfers_out, &clear_rectangle);
++    // About to hold a single value again if whole rows of tiles are cleared.
++    uint32_t clear_rows =
++        (clear_rectangle.height_pixels << msaa_samples_y_log2) / xenos::kEdramTileHeightSamples;
++    if (g_cheaper_render_target_passes && !clear_rectangle.x_pixels && !clear_rectangle.y_pixels && clear_rows &&
++        clear_rectangle.width_pixels >= pitch_pixels && !depth_clear_start_tiles_base_relative &&
++        depth_render_target_key.GetDepthFormat() == xenos::DepthRenderTargetFormat::kD24S8) {
++      uint32_t clear_depth = resolve_info.rb_depth_clear >> 8;
++      constant_depth_ranges.push_back(
++          {depth_render_target_key.key, depth_render_target_key.base_tiles,
++           depth_render_target_key.base_tiles +
++               std::min(clear_rows * pitch_tiles_at_32bpp, depth_clear_length_tiles),
++           clear_depth == 0 ? 0.0f : (clear_depth == 0xFFFFFF ? 1.0f : -1.0f),
++           uint8_t(resolve_info.rb_depth_clear & 0xFF)});
++    }
+   }
+   color_render_target_out = color_render_target;
+   color_transfers_out.clear();
+diff --git a/src/graphics/util/draw_extent_estimator.cpp b/src/graphics/util/draw_extent_estimator.cpp
+index 6c2bc01b..93d4a42a 100644
+--- a/src/graphics/util/draw_extent_estimator.cpp
++++ b/src/graphics/util/draw_extent_estimator.cpp
+@@ -70,6 +70,9 @@ void DrawExtentEstimator::PositionYExportSink::Export(ucode::ExportRegister expo
+     if (value_mask & 0b0010) {
+       position_y_ = value[1];
+     }
++    if (value_mask & 0b0100) {
++      position_z_ = value[2];
++    }
+     if (value_mask & 0b1000) {
+       position_w_ = value[3];
+     }
+@@ -347,8 +350,12 @@ uint32_t DrawExtentEstimator::EstimateMaxY(bool try_to_estimate_vertex_max_y,
+ }
+ 
+ bool DrawExtentEstimator::GetSingleRectangle(const Shader& vertex_shader, float& left, float& top,
+-                                             float& right, float& bottom) {
++                                             float& right, float& bottom,
++                                             float* constant_depth_out) {
+   const RegisterFile& regs = register_file_;
++  if (constant_depth_out) {
++    *constant_depth_out = -1.0f;
++  }
+ 
+   auto vgt_draw_initiator = regs.Get<reg::VGT_DRAW_INITIATOR>();
+   if (vgt_draw_initiator.prim_type != xenos::PrimitiveType::kRectangleList ||
+@@ -430,7 +437,7 @@ bool DrawExtentEstimator::GetSingleRectangle(const Shader& vertex_shader, float&
+     offset_y += float(pa_sc_window_offset.window_y_offset);
+   }
+ 
+-  float xs[3], ys[3];
++  float xs[3], ys[3], zs[3];
+   shader_interpreter_.SetShader(vertex_shader);
+   PositionYExportSink export_sink;
+   shader_interpreter_.SetExportSink(&export_sink);
+@@ -457,6 +464,10 @@ bool DrawExtentEstimator::GetSingleRectangle(const Shader& vertex_shader, float&
+       x /= export_sink.position_w().value();
+       y /= export_sink.position_w().value();
+     }
++    zs[i] = export_sink.position_z().value_or(-1.0f);
++    if (!pa_cl_vte_cntl.vtx_z_fmt) {
++      zs[i] = export_sink.position_w().value_or(0.0f) == 1.0f ? zs[i] : -1.0f;
++    }
+     xs[i] = x * viewport_x_scale + viewport_x_offset + offset_x;
+     ys[i] = y * viewport_y_scale + viewport_y_offset + offset_y;
+     if (!std::isfinite(xs[i]) || !std::isfinite(ys[i])) {
+@@ -485,7 +496,25 @@ bool DrawExtentEstimator::GetSingleRectangle(const Shader& vertex_shader, float&
+     }
+     corners |= uint32_t(1) << ((at_right ? 1 : 0) | (at_bottom ? 2 : 0));
+   }
+-  return left < right && top < bottom && rex::bit_count(corners) == 3;
++  if (!(left < right && top < bottom && rex::bit_count(corners) == 3)) {
++    return false;
++  }
++  if (constant_depth_out && zs[0] == zs[1] && zs[0] == zs[2] && (zs[0] == 0.0f || zs[0] == 1.0f)) {
++    // Only values the host computes exactly, however it orders the operations.
++    float scale = pa_cl_vte_cntl.vport_z_scale_ena
++                      ? regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_ZSCALE)
++                      : 1.0f;
++    float offset = pa_cl_vte_cntl.vport_z_offset_ena
++                       ? regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_ZOFFSET)
++                       : 0.0f;
++    float depth = zs[0] * scale + offset;
++    if ((zs[0] == 0.0f || scale == 0.0f || std::abs(scale) == 1.0f) && std::isfinite(scale) &&
++        (offset == 0.0f || offset == 1.0f) &&
++        (depth == 0.0f || depth == 1.0f)) {
++      *constant_depth_out = depth;
++    }
++  }
++  return true;
+ }
+ 
+ }  // namespace rex::graphics
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 633e205b..4c96f98c 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -132,6 +132,11 @@ PFN_vkGetQueryPoolResults GetQueryPoolResultsFunction(const ui::vulkan::VulkanDe
+ class GpuProfiler {
+  public:
+   static constexpr uint64_t kKeyFrameStart = 0, kKeyResolve = 1, kKeySwap = 2;
++  // Passes the emulation adds, marked from the caches through GpuProfileMark.
++  static constexpr const char* kPassNames[] = {
++      "resolve dump",    "color transfer", "depth transfer", "depth transfer (stencil bits)",
++      "resolve clear",   "texture load",   "depth clear forward"};
++  static constexpr uint64_t kKeyFirstPass = 3;
+ 
+   void BeginFrame(const ui::vulkan::VulkanDevice* device, DeferredCommandBuffer& command_buffer,
+                   uint64_t frame) {
+@@ -230,7 +235,11 @@ class GpuProfiler {
+     for (size_t i = 0; i < order.size() && i < 24; ++i) {
+       const auto& entry = totals_[order[i].second];
+       uint64_t key = order[i].second;
+-      const char* kind = key == kKeyResolve ? "resolve" : key == kKeySwap ? "swap" : "draw";
++      const char* kind = key == kKeyResolve ? "resolve"
++                         : key == kKeySwap  ? "swap"
++                         : key >= kKeyFirstPass && key < kKeyFirstPass + std::size(kPassNames)
++                             ? kPassNames[key - kKeyFirstPass]
++                             : "draw";
+       auto shaders = draw_shaders_.find(key);
+       bool named = shaders != draw_shaders_.end();
+       REXGPU_INFO("[nhl-gpu-profile]   {:6.3f} ms {:6.1f}x  {} vs {:016X} ps {:016X} depth {} msaa {}x",
+@@ -264,6 +273,16 @@ class GpuProfiler {
+ };
+ GpuProfiler gpu_profiler;
+ 
++}  // namespace
++
++void GpuProfileMark(DeferredCommandBuffer& command_buffer, uint32_t pass) {
++  if (gpu_profiler.enabled()) {
++    gpu_profiler.Mark(command_buffer, GpuProfiler::kKeyFirstPass + pass);
++  }
++}
++
++namespace {
++
+ // glslang default built-in resource limits.
+ constexpr TBuiltInResource kGlslangDefaultTBuiltInResource = {
+     /* .maxLights = */ 32,
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+index 1774c156..dedbde46 100644
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -65,11 +65,21 @@ REXCVAR_DEFINE_STRING(render_target_path_vulkan, "", "GPU/Vulkan",
+ //     "always FB because the FSI path is much slower now).",
+ //     "GPU");
+ 
++REXCVAR_DEFINE_STRING(cheaper_render_target_passes, "auto", "GPU",
++                      "Fewer render target copies, same pixels (forward_constant_depth_clears, "
++                      "claim_only_rectangle_rows, direct_host_resolve): on, off, or auto = only "
++                      "on Intel integrated GPUs, where it measured faster")
++    .allowed({"auto", "on", "off"});
++
+ namespace rex::graphics::vulkan {
+ 
++// NHL_VK_GPU_PROFILE: charges the GPU time since the last mark to a pass
++// (GpuProfiler::kPassNames in command_processor.cpp).
++void GpuProfileMark(DeferredCommandBuffer& command_buffer, uint32_t pass);
++
+ // NHL_VK_RT_TRACE=<seconds>: log host render target resolves and dumps, starting
+ // that long after the first resolve (to skip boot and menus), 900 lines at most.
+-static bool NhlRtTraceLine() {
++bool NhlRtTraceLine() {
+   static const double delay = [] {
+     const char* value = std::getenv("NHL_VK_RT_TRACE");
+     return value ? std::atof(value) : -1.0;
+@@ -85,6 +95,8 @@ static bool NhlRtTraceLine() {
+ 
+ // Generated with `xb buildshaders`.
+ namespace shaders {
++#include "../shaders/vulkan_spirv/depth_constant_check_1xmsaa_cs.h"
++#include "../shaders/vulkan_spirv/depth_constant_check_msaa_cs.h"
+ #include "../shaders/vulkan_spirv/host_depth_store_1xmsaa_cs.h"
+ #include "../shaders/vulkan_spirv/host_depth_store_2xmsaa_cs.h"
+ #include "../shaders/vulkan_spirv/host_depth_store_4xmsaa_cs.h"
+@@ -98,6 +110,14 @@ namespace shaders {
+ #include "../shaders/vulkan_spirv/resolve_clear_64bpp_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_clear_64bpp_scaled_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_clear_64bpp_scaled_3_2_cs.h"
++#include "../shaders/vulkan_spirv/resolve_direct_color_1xmsaa_cs.h"
++#include "../shaders/vulkan_spirv/resolve_direct_color_1xmsaa_check_cs.h"
++#include "../shaders/vulkan_spirv/resolve_direct_color_2xmsaa_cs.h"
++#include "../shaders/vulkan_spirv/resolve_direct_color_2xmsaa_check_cs.h"
++#include "../shaders/vulkan_spirv/resolve_direct_depth_1xmsaa_cs.h"
++#include "../shaders/vulkan_spirv/resolve_direct_depth_1xmsaa_check_cs.h"
++#include "../shaders/vulkan_spirv/resolve_direct_depth_2xmsaa_cs.h"
++#include "../shaders/vulkan_spirv/resolve_direct_depth_2xmsaa_check_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled_3_2_cs.h"
+@@ -256,6 +276,21 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
+   } else {
+     path_ = Path::kHostRenderTargets;
+   }
++  // Measured faster on an Intel integrated GPU (UHD). On an RTX 2050 the GPU was
++  // less busy, but the average frame rate didn't change and the median frame got
++  // longer, so everything else stays as it was until measured.
++  const std::string cheaper_passes = REXCVAR_GET(cheaper_render_target_passes);
++  if (cheaper_passes == "on" || cheaper_passes == "off") {
++    g_cheaper_render_target_passes = cheaper_passes == "on";
++  } else {
++    VkPhysicalDeviceProperties physical_device_properties;
++    ifn.vkGetPhysicalDeviceProperties(physical_device, &physical_device_properties);
++    g_cheaper_render_target_passes =
++        physical_device_properties.vendorID == 0x8086 &&
++        physical_device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
++  }
++  REXGPU_INFO("Cheaper render target passes: {} ({})",
++              g_cheaper_render_target_passes ? "on" : "off", cheaper_passes);
+   // Fragment shader interlock is a feature implemented by pretty advanced GPUs,
+   // closer to Direct3D 11 / OpenGL ES 3.2 level mainly, not Direct3D 10 /
+   // OpenGL ES 3.1. Thus, it's fine to demand a wide range of other optional
+@@ -1439,18 +1474,20 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
+     if (copy_shader != draw_util::ResolveCopyShaderIndex::kUnknown) {
+       const draw_util::ResolveCopyShaderInfo& copy_shader_info =
+           draw_util::resolve_copy_shader_info[size_t(copy_shader)];
+-      bool direct_resolved = false;
++      static const bool direct_resolve_check = std::getenv("NHL_VK_DIRECT_RESOLVE_CHECK") != nullptr;
++      DirectResolve direct_resolve = {};
++      bool direct_resolve_possible = false;
+       if (GetPath() == Path::kHostRenderTargets) {
+-        if (REXCVAR_GET(direct_host_resolve)) {
+-          direct_resolved =
+-              TryResolveCopyDirectly(resolve_info, copy_shader, draw_resolution_scaled);
+-          if (direct_resolved) {
++        if (g_cheaper_render_target_passes && REXCVAR_GET(direct_host_resolve)) {
++          direct_resolve_possible =
++              PrepareDirectResolve(resolve_info, copy_shader, direct_resolve);
++          if (direct_resolve_possible) {
+             ++direct_resolve_success_count_;
+           } else {
+             ++direct_resolve_fallback_count_;
+           }
+         }
+-        if (!direct_resolved) {
++        if (!direct_resolve_possible || direct_resolve_check) {
+           // Dump the current contents of the render targets owning the affected
+           // range to edram_buffer_.
+           uint32_t dump_base;
+@@ -1536,31 +1573,55 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
+                               std::pair<uint32_t, uint32_t>(uint32_t(copy_dest_use_start),
+                                                             uint32_t(copy_dest_use_length)));
+           }
+-          UseEdramBuffer(EdramBufferUsage::kComputeRead);
+-          command_processor_.BindExternalComputePipeline(
+-              resolve_copy_pipelines_[size_t(copy_shader)]);
+-          VkDescriptorSet descriptor_sets[kResolveCopyDescriptorSetCount] = {};
+-          descriptor_sets[kResolveCopyDescriptorSetEdram] = edram_storage_buffer_descriptor_set_;
+-          descriptor_sets[kResolveCopyDescriptorSetDest] = descriptor_set_dest;
+-          command_buffer.CmdVkBindDescriptorSets(
+-              VK_PIPELINE_BIND_POINT_COMPUTE, resolve_copy_pipeline_layout_, 0,
+-              uint32_t(rex::countof(descriptor_sets)), descriptor_sets, 0, nullptr);
+-          if (draw_resolution_scaled) {
++          DirectResolvePushConstants direct_resolve_constants;
++          direct_resolve_constants.resolve = copy_shader_constants;
++          direct_resolve_constants.resolve.dest_base -=
++              uint32_t(write_descriptor_set_dest_buffer_info.offset);
++          direct_resolve_constants.source = direct_resolve.source_constant;
++          if (direct_resolve_possible && !direct_resolve_check) {
++            command_processor_.BindExternalComputePipeline(direct_resolve.pipeline);
++            const VkDescriptorSet direct_descriptor_sets[] = {
++                descriptor_set_dest, direct_resolve.source_descriptor_set};
++            command_buffer.CmdVkBindDescriptorSets(
++                VK_PIPELINE_BIND_POINT_COMPUTE, direct_resolve.pipeline_layout, 0,
++                uint32_t(rex::countof(direct_descriptor_sets)), direct_descriptor_sets, 0, nullptr);
+             command_buffer.CmdVkPushConstants(
+-                resolve_copy_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+-                sizeof(copy_shader_constants.dest_relative), &copy_shader_constants.dest_relative);
++                direct_resolve.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
++                sizeof(direct_resolve_constants), &direct_resolve_constants);
++            command_processor_.SubmitBarriers(true);
++            command_buffer.CmdVkDispatch(direct_resolve.group_count_x,
++                                         direct_resolve.group_count_y, 1);
+           } else {
+-            // TODO(Triang3l): Proper dest_base in case of one 512 MB shared
+-            // memory binding, or multiple shared memory bindings in case of
+-            // splitting due to maxStorageBufferRange overflow.
+-            copy_shader_constants.dest_base -=
+-                uint32_t(write_descriptor_set_dest_buffer_info.offset);
+-            command_buffer.CmdVkPushConstants(
+-                resolve_copy_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+-                sizeof(copy_shader_constants), &copy_shader_constants);
++            UseEdramBuffer(EdramBufferUsage::kComputeRead);
++            command_processor_.BindExternalComputePipeline(
++                resolve_copy_pipelines_[size_t(copy_shader)]);
++            VkDescriptorSet descriptor_sets[kResolveCopyDescriptorSetCount] = {};
++            descriptor_sets[kResolveCopyDescriptorSetEdram] = edram_storage_buffer_descriptor_set_;
++            descriptor_sets[kResolveCopyDescriptorSetDest] = descriptor_set_dest;
++            command_buffer.CmdVkBindDescriptorSets(
++                VK_PIPELINE_BIND_POINT_COMPUTE, resolve_copy_pipeline_layout_, 0,
++                uint32_t(rex::countof(descriptor_sets)), descriptor_sets, 0, nullptr);
++            if (draw_resolution_scaled) {
++              command_buffer.CmdVkPushConstants(
++                  resolve_copy_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
++                  sizeof(copy_shader_constants.dest_relative), &copy_shader_constants.dest_relative);
++            } else {
++              // TODO(Triang3l): Proper dest_base in case of one 512 MB shared
++              // memory binding, or multiple shared memory bindings in case of
++              // splitting due to maxStorageBufferRange overflow.
++              copy_shader_constants.dest_base -=
++                  uint32_t(write_descriptor_set_dest_buffer_info.offset);
++              command_buffer.CmdVkPushConstants(
++                  resolve_copy_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
++                  sizeof(copy_shader_constants), &copy_shader_constants);
++            }
++            command_processor_.SubmitBarriers(true);
++            command_buffer.CmdVkDispatch(copy_group_count_x, copy_group_count_y, 1);
++            if (direct_resolve_possible) {
++              CheckDirectResolve(direct_resolve, direct_resolve_constants, descriptor_set_dest,
++                                 write_descriptor_set_dest_buffer_info.buffer);
++            }
+           }
+-          command_processor_.SubmitBarriers(true);
+-          command_buffer.CmdVkDispatch(copy_group_count_x, copy_group_count_y, 1);
+ 
+           // Invalidate textures and mark the range as scaled if needed.
+           texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
+@@ -4865,6 +4926,20 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+     resolve_clear_rect.layerCount = 1;
+   }
+ 
++  static const bool check_constant_depth = std::getenv("NHL_VK_DEPTH_FORWARD_CHECK") != nullptr;
++  if (check_constant_depth) {
++    for (uint32_t i = 0; i < render_target_count; ++i) {
++      if (!render_targets[i]) {
++        continue;
++      }
++      for (const Transfer& transfer : render_target_transfers[i]) {
++        if (transfer.is_constant_depth || transfer.is_constant_stencil) {
++          CheckConstantDepth(transfer);
++        }
++      }
++    }
++  }
++
+   // Do host depth storing for the depth destination (assuming there can be only
+   // one depth destination) where depth destination == host depth source.
+   bool host_depth_store_set_up = false;
+@@ -4880,7 +4955,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+     }
+     const std::vector<Transfer>& depth_transfers = render_target_transfers[i];
+     for (const Transfer& transfer : depth_transfers) {
+-      if (transfer.host_depth_source != dest_rt) {
++      if (transfer.is_constant_depth || transfer.host_depth_source != dest_rt) {
+         continue;
+       }
+       if (!host_depth_store_set_up) {
+@@ -4972,7 +5047,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+     bool dest_used_previously_as_source = false;
+     for (uint32_t j = 0; j < i; ++j) {
+       for (const Transfer& previous_transfer : render_target_transfers[j]) {
+-        if (previous_transfer.source == dest_rt || previous_transfer.host_depth_source == dest_rt) {
++        if (!previous_transfer.is_constant_depth &&
++            (previous_transfer.source == dest_rt ||
++             previous_transfer.host_depth_source == dest_rt)) {
+           dest_used_previously_as_source = true;
+           break;
+         }
+@@ -4998,6 +5075,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+     // Transition the sources, only if not going to be used as destinations
+     // earlier.
+     for (const Transfer& transfer : dest_transfers) {
++      if (transfer.is_constant_depth) {
++        continue;
++      }
+       bool source_previously_used_as_dest = false;
+       bool host_depth_source_previously_used_as_dest = false;
+       for (uint32_t j = 0; j < i; ++j) {
+@@ -5150,6 +5230,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+         // handle these separately. Stencil never has a host depth source.
+         // Clear previously set sort indices.
+         for (const Transfer& transfer : current_transfers) {
++          if (transfer.is_constant_depth) {
++            continue;
++          }
+           auto host_depth_source_vulkan_rt =
+               static_cast<VulkanRenderTarget*>(transfer.host_depth_source);
+           if (host_depth_source_vulkan_rt) {
+@@ -5160,6 +5243,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+           source_vulkan_rt.SetTemporarySortIndex(UINT32_MAX);
+         }
+         for (const Transfer& transfer : current_transfers) {
++          if (transfer.is_constant_depth) {
++            continue;
++          }
+           assert_not_null(transfer.source);
+           auto& source_vulkan_rt = *static_cast<VulkanRenderTarget*>(transfer.source);
+           VulkanRenderTarget* host_depth_source_vulkan_rt =
+@@ -5180,6 +5266,10 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+               (host_depth_source_vulkan_rt && !host_depth_source_is_copy)
+                   ? host_depth_source_vulkan_rt->key().msaa_samples
+                   : xenos::MsaaSamples::k1X;
++          if (j && transfer.is_constant_stencil) {
++            // Cleared to the value below.
++            continue;
++          }
+           if (j) {
+             new_transfer_shader_key.mode = source_rt_key.is_depth
+                                                ? TransferMode::kDepthToStencilBit
+@@ -5258,6 +5348,50 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+       command_processor_.SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+           transfer_render_pass, transfer_framebuffer, transfer_dest_view, dest_rt_key.is_depth);
+ 
++      // Contents known to be a single value.
++      if (dest_rt_key.is_depth) {
++        for (const Transfer& transfer : current_transfers) {
++          if (!transfer.is_constant_depth &&
++              !(transfer.is_constant_stencil && need_stencil_bit_draws)) {
++            continue;
++          }
++          Transfer::Rectangle rectangles[Transfer::kMaxRectanglesWithCutout];
++          uint32_t rectangle_count = transfer.GetRectangles(
++              dest_rt_key.base_tiles, dest_pitch_tiles, dest_rt_key.msaa_samples, dest_is_64bpp,
++              rectangles, resolve_clear_rectangle);
++          if (!rectangle_count) {
++            continue;
++          }
++          VkClearRect clear_rects[Transfer::kMaxRectanglesWithCutout];
++          for (uint32_t j = 0; j < rectangle_count; ++j) {
++            const Transfer::Rectangle& rectangle = rectangles[j];
++            VkClearRect& clear_rect = clear_rects[j];
++            clear_rect.rect.offset.x =
++                int32_t(ScaleAxis(rectangle.x_pixels, draw_resolution_scale_x()));
++            clear_rect.rect.offset.y =
++                int32_t(ScaleAxis(rectangle.y_pixels, draw_resolution_scale_y()));
++            clear_rect.rect.extent.width =
++                ScaleAxis(rectangle.x_pixels + rectangle.width_pixels, draw_resolution_scale_x()) -
++                uint32_t(clear_rect.rect.offset.x);
++            clear_rect.rect.extent.height =
++                ScaleAxis(rectangle.y_pixels + rectangle.height_pixels, draw_resolution_scale_y()) -
++                uint32_t(clear_rect.rect.offset.y);
++            clear_rect.baseArrayLayer = 0;
++            clear_rect.layerCount = 1;
++          }
++          VkClearAttachment clear_attachment;
++          clear_attachment.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
++          if (transfer.is_constant_depth) {
++            clear_attachment.aspectMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
++          }
++          clear_attachment.colorAttachment = 0;
++          clear_attachment.clearValue.depthStencil.depth = std::max(transfer.constant_depth, 0.0f);
++          clear_attachment.clearValue.depthStencil.stencil = transfer.constant_stencil;
++          command_buffer.CmdVkClearAttachments(1, &clear_attachment, rectangle_count, clear_rects);
++        }
++        GpuProfileMark(command_buffer, 6);
++      }
++
+       if (stencil_clear_rectangle_count) {
+         VkClearAttachment* stencil_clear_attachment;
+         VkClearRect* stencil_clear_rect_write_ptr;
+@@ -5269,6 +5403,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+         stencil_clear_attachment->clearValue.depthStencil.depth = 0.0f;
+         stencil_clear_attachment->clearValue.depthStencil.stencil = 0;
+         for (const Transfer& transfer : current_transfers) {
++          if (transfer.is_constant_depth || transfer.is_constant_stencil) {
++            continue;
++          }
+           Transfer::Rectangle transfer_stencil_clear_rectangles[Transfer::kMaxRectanglesWithCutout];
+           uint32_t transfer_stencil_clear_rectangle_count = transfer.GetRectangles(
+               dest_rt_key.base_tiles, dest_pitch_tiles, dest_rt_key.msaa_samples, dest_is_64bpp,
+@@ -5570,6 +5707,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+             command_buffer.CmdVkDraw(transfer_vertex_count, 1, 0, 0);
+           }
+         }
++        GpuProfileMark(command_buffer, !dest_rt_key.is_depth ? 1 : transfer_is_stencil_bit ? 3 : 2);
+       }
+     }
+ 
+@@ -5701,6 +5839,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+         }
+       }
+       command_buffer.CmdVkClearAttachments(1, &resolve_clear_attachment, 1, &resolve_clear_rect);
++      GpuProfileMark(command_buffer, 4);
+     }
+   }
+ }
+@@ -6253,69 +6392,381 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(DumpPipelineKey key) {
+   return pipeline;
+ }
+ 
++// A small host-visible buffer for the comparing checks, zeroed. Null if failed.
++static const uint32_t* CreateCheckCounters(const ui::vulkan::VulkanDevice* vulkan_device,
++                                           VkBuffer& buffer_out) {
++  VkDeviceMemory memory;
++  void* mapping = nullptr;
++  if (!ui::vulkan::util::CreateDedicatedAllocationBuffer(
++          vulkan_device, 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
++          ui::vulkan::util::MemoryPurpose::kUpload, buffer_out, memory) ||
++      vulkan_device->functions().vkMapMemory(vulkan_device->device(), memory, 0, VK_WHOLE_SIZE, 0,
++                                             &mapping) != VK_SUCCESS) {
++    return nullptr;
++  }
++  std::memset(mapping, 0, 256);
++  return static_cast<const uint32_t*>(mapping);
++}
++
++static void WriteCheckCountersDescriptor(const ui::vulkan::VulkanDevice* vulkan_device,
++                                         VkDescriptorSet descriptor_set, VkBuffer buffer) {
++  VkDescriptorBufferInfo buffer_info = {buffer, 0, 256};
++  VkWriteDescriptorSet write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
++  write.dstSet = descriptor_set;
++  write.descriptorCount = 1;
++  write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
++  write.pBufferInfo = &buffer_info;
++  vulkan_device->functions().vkUpdateDescriptorSets(vulkan_device->device(), 1, &write, 0, nullptr);
++}
++
++void VulkanRenderTargetCache::CheckConstantDepth(const Transfer& transfer) {
++  // Diagnostics only: kept until the process exits.
++  static VkPipelineLayout layout;
++  static VkPipeline pipelines[2];
++  static VkBuffer counter_buffer;
++  static const uint32_t* counters;
++  static uint64_t check_count;
++  struct Constants {
++    int32_t origin[2];
++    int32_t size[2];
++    float depth;
++    uint32_t stencil;
++    int32_t sample_count;
++  } constants;
++  const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
++  const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
++  const VkDevice device = vulkan_device->device();
++  if (counter_buffer == VK_NULL_HANDLE) {
++    counters = CreateCheckCounters(vulkan_device, counter_buffer);
++  }
++  const VkDescriptorSetLayout storage_buffer_layout =
++      command_processor_.GetSingleTransientDescriptorLayout(
++          VulkanCommandProcessor::SingleTransientDescriptorLayout::kStorageBufferCompute);
++  if (layout == VK_NULL_HANDLE) {
++    const VkDescriptorSetLayout set_layouts[] = {storage_buffer_layout,
++                                                 descriptor_set_layout_sampled_image_x2_};
++    VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants)};
++    VkPipelineLayoutCreateInfo create_info = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
++    create_info.setLayoutCount = uint32_t(rex::countof(set_layouts));
++    create_info.pSetLayouts = set_layouts;
++    create_info.pushConstantRangeCount = 1;
++    create_info.pPushConstantRanges = &range;
++    dfn.vkCreatePipelineLayout(device, &create_info, nullptr, &layout);
++  }
++  auto& source = *static_cast<VulkanRenderTarget*>(transfer.source);
++  const RenderTargetKey source_key = source.key();
++  const bool is_multisampled = source_key.msaa_samples != xenos::MsaaSamples::k1X;
++  VkPipeline& pipeline = pipelines[is_multisampled];
++  if (pipeline == VK_NULL_HANDLE) {
++    pipeline = ui::vulkan::util::CreateComputePipeline(
++        vulkan_device, layout,
++        is_multisampled ? shaders::depth_constant_check_msaa_cs
++                        : shaders::depth_constant_check_1xmsaa_cs,
++        is_multisampled ? sizeof(shaders::depth_constant_check_msaa_cs)
++                        : sizeof(shaders::depth_constant_check_1xmsaa_cs));
++  }
++  VkDescriptorSet counter_set = command_processor_.AllocateSingleTransientDescriptor(
++      VulkanCommandProcessor::SingleTransientDescriptorLayout::kStorageBufferCompute);
++  if (!counters || layout == VK_NULL_HANDLE || pipeline == VK_NULL_HANDLE ||
++      counter_set == VK_NULL_HANDLE) {
++    return;
++  }
++  WriteCheckCountersDescriptor(vulkan_device, counter_set, counter_buffer);
++
++  command_processor_.PushImageMemoryBarrier(
++      source.image(),
++      ui::vulkan::util::InitializeSubresourceRange(VK_IMAGE_ASPECT_DEPTH_BIT |
++                                                   VK_IMAGE_ASPECT_STENCIL_BIT),
++      source.current_stage_mask(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++      source.current_access_mask(), VK_ACCESS_SHADER_READ_BIT, source.current_layout(),
++      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++  source.SetUsage(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
++                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++  DeferredCommandBuffer& command_buffer = command_processor_.deferred_command_buffer();
++  command_processor_.BindExternalComputePipeline(pipeline);
++  const VkDescriptorSet sets[] = {counter_set, source.GetDescriptorSetTransferSource()};
++  command_buffer.CmdVkBindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0,
++                                         uint32_t(rex::countof(sets)), sets, 0, nullptr);
++  // 2x is emulated as samples 0 and 3 of 4x if the device doesn't support it.
++  constants.sample_count = is_multisampled ? 1 << uint32_t(source_key.msaa_samples) : 1;
++  constants.depth = transfer.is_constant_depth ? transfer.constant_depth : -1.0f;
++  constants.stencil = transfer.constant_stencil;
++  Transfer::Rectangle rectangles[Transfer::kMaxRectanglesWithoutCutout];
++  uint32_t rectangle_count =
++      transfer.GetRectangles(source_key.base_tiles, source_key.GetPitchTiles(),
++                             source_key.msaa_samples, false, rectangles);
++  for (uint32_t i = 0; i < rectangle_count; ++i) {
++    const Transfer::Rectangle& rectangle = rectangles[i];
++    constants.origin[0] = int32_t(ScaleAxis(rectangle.x_pixels, draw_resolution_scale_x()));
++    constants.origin[1] = int32_t(ScaleAxis(rectangle.y_pixels, draw_resolution_scale_y()));
++    constants.size[0] = int32_t(ScaleAxis(rectangle.x_pixels + rectangle.width_pixels,
++                                          draw_resolution_scale_x())) -
++                        constants.origin[0];
++    constants.size[1] = int32_t(ScaleAxis(rectangle.y_pixels + rectangle.height_pixels,
++                                          draw_resolution_scale_y())) -
++                        constants.origin[1];
++    command_buffer.CmdVkPushConstants(layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants),
++                                      &constants);
++    command_processor_.SubmitBarriers(true);
++    command_buffer.CmdVkDispatch(uint32_t(constants.size[0] + 7) >> 3,
++                                 uint32_t(constants.size[1] + 7) >> 3, 1);
++  }
++  if (++check_count % 500 == 0) {
++    REXGPU_INFO(
++        "[nhl-depth-forward] checked {} copies of a constant depth buffer: samples compared (mod "
++        "2^32) {}, different {}",
++        check_count, counters[0], counters[1]);
++  }
++}
++
+ VkPipeline VulkanRenderTargetCache::GetDirectResolvePipeline(DirectResolvePipelineKey key) {
+   auto pipeline_it = direct_resolve_pipelines_.find(key);
+   if (pipeline_it != direct_resolve_pipelines_.end()) {
+     return pipeline_it->second;
+   }
+-  VkPipeline pipeline = VK_NULL_HANDLE;
+-  // Until dedicated direct host RT -> shared memory shaders are added, reuse
+-  // the resolve copy pipelines to keep all resolve shader modes wired for the
+-  // direct preflight path.
+-  size_t copy_shader_index = size_t(key.copy_shader);
+-  if (copy_shader_index < size_t(draw_util::ResolveCopyShaderIndex::kCount)) {
+-    pipeline = resolve_copy_pipelines_[copy_shader_index];
++  const bool is_multisampled = key.dump_pipeline_key.msaa_samples != xenos::MsaaSamples::k1X;
++  const uint32_t* code;
++  size_t code_size;
++  if (key.dump_pipeline_key.is_depth) {
++    code = is_multisampled ? shaders::resolve_direct_depth_2xmsaa_cs
++                           : shaders::resolve_direct_depth_1xmsaa_cs;
++    code_size = is_multisampled ? sizeof(shaders::resolve_direct_depth_2xmsaa_cs)
++                                : sizeof(shaders::resolve_direct_depth_1xmsaa_cs);
++  } else {
++    code = is_multisampled ? shaders::resolve_direct_color_2xmsaa_cs
++                           : shaders::resolve_direct_color_1xmsaa_cs;
++    code_size = is_multisampled ? sizeof(shaders::resolve_direct_color_2xmsaa_cs)
++                                : sizeof(shaders::resolve_direct_color_1xmsaa_cs);
+   }
++  VkPipeline pipeline = ui::vulkan::util::CreateComputePipeline(
++      command_processor_.GetVulkanDevice(),
++      key.dump_pipeline_key.is_depth ? direct_resolve_pipeline_layout_depth_
++                                     : direct_resolve_pipeline_layout_color_,
++      code, code_size);
++  if (pipeline == VK_NULL_HANDLE) {
++    REXGPU_ERROR("VulkanRenderTargetCache: Failed to create a direct resolve pipeline");
++  }
++  // Null too, not to try again.
+   direct_resolve_pipelines_.emplace(key, pipeline);
+   return pipeline;
+ }
+ 
+-bool VulkanRenderTargetCache::TryResolveCopyDirectly(const draw_util::ResolveInfo& resolve_info,
+-                                                     draw_util::ResolveCopyShaderIndex copy_shader,
+-                                                     bool draw_resolution_scaled) {
+-  ++direct_resolve_attempt_count_;
+-  (void)copy_shader;
+-  (void)draw_resolution_scaled;
+-  if (direct_resolve_pipeline_layout_color_ == VK_NULL_HANDLE ||
++bool VulkanRenderTargetCache::PrepareDirectResolve(const draw_util::ResolveInfo& resolve_info,
++                                                   draw_util::ResolveCopyShaderIndex copy_shader,
++                                                   DirectResolve& direct_resolve_out) {
++  if (IsDrawResolutionScaled() || direct_resolve_pipeline_layout_color_ == VK_NULL_HANDLE ||
+       direct_resolve_pipeline_layout_depth_ == VK_NULL_HANDLE) {
+     return false;
+   }
++  const bool is_full = copy_shader == draw_util::ResolveCopyShaderIndex::kFull32bpp;
++  if (!is_full && copy_shader != draw_util::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA) {
++    return false;
++  }
+ 
++  // A single render target must hold everything the resolve reads.
+   uint32_t dump_base;
+   uint32_t dump_row_length_used;
+   uint32_t dump_rows;
+   uint32_t dump_pitch;
+   resolve_info.GetCopyEdramTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
+-  GetResolveCopyDispatchesToDump(dump_base, dump_row_length_used, dump_rows, dump_pitch,
+-                                 dump_rectangles_, direct_resolve_dispatches_);
+-  if (direct_resolve_dispatches_.empty()) {
++  GetResolveCopyRectanglesToDump(dump_base, dump_row_length_used, dump_rows, dump_pitch,
++                                 dump_rectangles_);
++  if (dump_rectangles_.size() != 1) {
++    return false;
++  }
++  const ResolveCopyDumpRectangle& rectangle = dump_rectangles_.front();
++  if (rectangle.row_first || rectangle.rows != dump_rows || rectangle.row_first_start ||
++      rectangle.row_last_end < dump_row_length_used) {
+     return false;
+   }
+ 
+-  for (const ResolveCopyDumpRectangle& rectangle : dump_rectangles_) {
+-    const auto* render_target = static_cast<const VulkanRenderTarget*>(rectangle.render_target);
+-    if (render_target == nullptr) {
++  // With the layout the resolve was set up for, so guest pixels map to the
++  // pixels of the render target with only an offset.
++  auto& render_target = *static_cast<VulkanRenderTarget*>(rectangle.render_target);
++  RenderTargetKey rt_key = render_target.key();
++  const bool is_depth = resolve_info.IsCopyingDepth();
++  draw_util::ResolveEdramInfo edram_info =
++      is_depth ? resolve_info.depth_edram_info : resolve_info.color_edram_info;
++  if (bool(rt_key.is_depth) != is_depth || rt_key.Is64bpp() || edram_info.format_is_64bpp ||
++      rt_key.msaa_samples != edram_info.msaa_samples ||
++      rt_key.msaa_samples > xenos::MsaaSamples::k2X || rt_key.pitch_tiles_at_32bpp != dump_pitch ||
++      edram_info.pitch_tiles != dump_pitch || !dump_pitch) {
++    return false;
++  }
++  if (is_depth) {
++    if (rt_key.GetDepthFormat() != xenos::DepthRenderTargetFormat::kD24S8) {
+       return false;
+     }
+-    DumpPipelineKey dump_pipeline_key;
+-    dump_pipeline_key.msaa_samples = render_target->key().msaa_samples;
+-    dump_pipeline_key.resource_format = render_target->key().resource_format;
+-    dump_pipeline_key.is_depth = render_target->key().is_depth;
+-    if (GetDumpPipeline(dump_pipeline_key) == VK_NULL_HANDLE) {
++  } else {
++    // Stored in the host render target as the same four 8-bit components.
++    auto is_8_8_8_8 = [](xenos::ColorRenderTargetFormat format) {
++      return format == xenos::ColorRenderTargetFormat::k_8_8_8_8 ||
++             format == xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA;
++    };
++    if (!is_8_8_8_8(rt_key.GetColorFormat()) ||
++        !is_8_8_8_8(xenos::ColorRenderTargetFormat(edram_info.format)) ||
++        (rt_key.GetColorFormat() == xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA &&
++         gamma_render_target_as_unorm16_)) {
+       return false;
+     }
+-    DirectResolvePipelineKey direct_pipeline_key;
+-    direct_pipeline_key.dump_pipeline_key = dump_pipeline_key;
+-    direct_pipeline_key.copy_shader = copy_shader;
+-    direct_pipeline_key.draw_resolution_scaled = draw_resolution_scaled;
+-    if (GetDirectResolvePipeline(direct_pipeline_key) == VK_NULL_HANDLE) {
++  }
++  const bool is_multisampled = rt_key.msaa_samples != xenos::MsaaSamples::k1X;
++  const auto sample_select = resolve_info.copy_dest_coordinate_info.copy_sample_select;
++  uint32_t first_sample = 0;
++  if (is_multisampled) {
++    if (sample_select == xenos::CopySampleSelect::k1) {
++      first_sample = 1;
++    } else if (sample_select != xenos::CopySampleSelect::k0 &&
++               !(is_full && sample_select == xenos::CopySampleSelect::k01)) {
+       return false;
+     }
++  } else if (sample_select != xenos::CopySampleSelect::k0) {
++    return false;
++  }
++
++  const uint32_t msaa_samples_y_log2 = uint32_t(is_multisampled);
++  const uint32_t base_offset_tiles =
++      (edram_info.base_tiles - rt_key.base_tiles) & (xenos::kEdramTileCount - 1);
++  const uint32_t source_x = (base_offset_tiles % dump_pitch) * xenos::kEdramTileWidthSamples;
++  const uint32_t source_y = (base_offset_tiles / dump_pitch) *
++                            (xenos::kEdramTileHeightSamples >> msaa_samples_y_log2);
++  const uint32_t width = uint32_t(resolve_info.coordinate_info.width_div_8) << 3;
++  const uint32_t height = resolve_info.height_div_8 << 3;
++  if (source_x + (uint32_t(resolve_info.coordinate_info.edram_offset_x_div_8) << 3) + width >
++          dump_pitch * xenos::kEdramTileWidthSamples ||
++      source_y + (uint32_t(resolve_info.coordinate_info.edram_offset_y_div_8) << 3) + height >
++          GetRenderTargetHeight(dump_pitch, rt_key.msaa_samples) ||
++      source_x > 0x1FFF || source_y > 0x1FFF) {
++    return false;
+   }
+ 
+-  // Dedicated direct resolve dispatches are staged behind the same preflight;
+-  // keep using the existing dump path until source-image direct shaders land.
+-  return DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch);
++  DirectResolvePipelineKey pipeline_key;
++  pipeline_key.dump_pipeline_key.msaa_samples = rt_key.msaa_samples;
++  pipeline_key.dump_pipeline_key.is_depth = rt_key.is_depth;
++  pipeline_key.copy_shader = draw_util::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA;
++  pipeline_key.draw_resolution_scaled = false;
++  direct_resolve_out.pipeline = GetDirectResolvePipeline(pipeline_key);
++  if (direct_resolve_out.pipeline == VK_NULL_HANDLE) {
++    return false;
++  }
++  direct_resolve_out.pipeline_layout =
++      is_depth ? direct_resolve_pipeline_layout_depth_ : direct_resolve_pipeline_layout_color_;
++  direct_resolve_out.source_descriptor_set = render_target.GetDescriptorSetTransferSource();
++  auto host_sample = [&](uint32_t guest_sample) {
++    return is_multisampled ? draw_util::GetD3D10SampleIndexForGuest2xMSAA(
++                                 guest_sample, msaa_2x_attachments_supported_)
++                           : 0;
++  };
++  // See resolve_direct.xesli.
++  direct_resolve_out.source_constant = source_x | (source_y << 13) |
++                                       (uint32_t(host_sample(first_sample)) << 26) |
++                                       (uint32_t(host_sample(1)) << 28) |
++                                       (uint32_t(is_full) << 30);
++  direct_resolve_out.group_count_x = (width + 63) >> 6;
++  direct_resolve_out.group_count_y = (height + 7) >> 3;
++  direct_resolve_out.is_depth = is_depth;
++  direct_resolve_out.is_multisampled = is_multisampled;
++
++  command_processor_.PushImageMemoryBarrier(
++      render_target.image(),
++      ui::vulkan::util::InitializeSubresourceRange(
++          is_depth ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
++                   : VK_IMAGE_ASPECT_COLOR_BIT),
++      render_target.current_stage_mask(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++      render_target.current_access_mask(), VK_ACCESS_SHADER_READ_BIT,
++      render_target.current_layout(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++  render_target.SetUsage(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
++                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++  return true;
++}
++
++void VulkanRenderTargetCache::CheckDirectResolve(const DirectResolve& direct_resolve,
++                                                 const DirectResolvePushConstants& constants,
++                                                 VkDescriptorSet descriptor_set_dest,
++                                                 VkBuffer dest_buffer) {
++  // Diagnostics only: kept until the process exits.
++  static VkPipelineLayout layouts[2];
++  static VkPipeline pipelines[2][2];
++  static VkBuffer counter_buffer;
++  static const uint32_t* counters;
++  static uint64_t resolve_count;
++  const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
++  const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
++  const VkDevice device = vulkan_device->device();
++  const VkDescriptorSetLayout storage_buffer_layout =
++      command_processor_.GetSingleTransientDescriptorLayout(
++          VulkanCommandProcessor::SingleTransientDescriptorLayout::kStorageBufferCompute);
++  if (counter_buffer == VK_NULL_HANDLE) {
++    counters = CreateCheckCounters(vulkan_device, counter_buffer);
++  }
++  if (!counters) {
++    return;
++  }
++  VkPipelineLayout& layout = layouts[direct_resolve.is_depth];
++  if (layout == VK_NULL_HANDLE) {
++    const VkDescriptorSetLayout set_layouts[] = {
++        storage_buffer_layout,
++        direct_resolve.is_depth ? descriptor_set_layout_sampled_image_x2_
++                                : descriptor_set_layout_sampled_image_,
++        storage_buffer_layout};
++    VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants)};
++    VkPipelineLayoutCreateInfo create_info = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
++    create_info.setLayoutCount = uint32_t(rex::countof(set_layouts));
++    create_info.pSetLayouts = set_layouts;
++    create_info.pushConstantRangeCount = 1;
++    create_info.pPushConstantRanges = &range;
++    if (dfn.vkCreatePipelineLayout(device, &create_info, nullptr, &layout) != VK_SUCCESS) {
++      return;
++    }
++  }
++  VkPipeline& pipeline = pipelines[direct_resolve.is_depth][direct_resolve.is_multisampled];
++  if (pipeline == VK_NULL_HANDLE) {
++    static constexpr std::pair<const uint32_t*, size_t> kCode[2][2] = {
++        {{shaders::resolve_direct_color_1xmsaa_check_cs,
++          sizeof(shaders::resolve_direct_color_1xmsaa_check_cs)},
++         {shaders::resolve_direct_color_2xmsaa_check_cs,
++          sizeof(shaders::resolve_direct_color_2xmsaa_check_cs)}},
++        {{shaders::resolve_direct_depth_1xmsaa_check_cs,
++          sizeof(shaders::resolve_direct_depth_1xmsaa_check_cs)},
++         {shaders::resolve_direct_depth_2xmsaa_check_cs,
++          sizeof(shaders::resolve_direct_depth_2xmsaa_check_cs)}}};
++    const auto& code = kCode[direct_resolve.is_depth][direct_resolve.is_multisampled];
++    pipeline =
++        ui::vulkan::util::CreateComputePipeline(vulkan_device, layout, code.first, code.second);
++    if (pipeline == VK_NULL_HANDLE) {
++      return;
++    }
++  }
++  VkDescriptorSet counter_set = command_processor_.AllocateSingleTransientDescriptor(
++      VulkanCommandProcessor::SingleTransientDescriptorLayout::kStorageBufferCompute);
++  if (counter_set == VK_NULL_HANDLE) {
++    return;
++  }
++  const uint32_t kind = uint32_t(direct_resolve.is_depth) * 2 + direct_resolve.is_multisampled;
++  WriteCheckCountersDescriptor(vulkan_device, counter_set, counter_buffer);
++
++  DeferredCommandBuffer& command_buffer = command_processor_.deferred_command_buffer();
++  command_processor_.PushBufferMemoryBarrier(
++      dest_buffer, 0, VK_WHOLE_SIZE, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
++  command_processor_.BindExternalComputePipeline(pipeline);
++  const VkDescriptorSet sets[] = {descriptor_set_dest, direct_resolve.source_descriptor_set,
++                                  counter_set};
++  command_buffer.CmdVkBindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0,
++                                         uint32_t(rex::countof(sets)), sets, 0, nullptr);
++  command_buffer.CmdVkPushConstants(layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants),
++                                    &constants);
++  command_processor_.SubmitBarriers(true);
++  command_buffer.CmdVkDispatch(direct_resolve.group_count_x, direct_resolve.group_count_y, 1);
++  static uint64_t kinds[8];
++  ++kinds[kind * 2 + ((direct_resolve.source_constant >> 30) & 1)];
++  if (++resolve_count % 500 == 0) {
++    REXGPU_INFO(
++        "[nhl-direct-resolve] checked {} resolves (color 1x {} + {} converting, 2x {} + {}, depth "
++        "1x {}, 2x {}), {} not direct: pixels compared (mod 2^32) {}, different {}",
++        resolve_count, kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], kinds[6],
++        direct_resolve_fallback_count_, counters[0], counters[1]);
++  }
+ }
+ 
+ bool VulkanRenderTargetCache::DumpRenderTargets(uint32_t dump_base, uint32_t dump_row_length_used,
+@@ -6459,6 +6910,7 @@ bool VulkanRenderTargetCache::DumpRenderTargets(uint32_t dump_base, uint32_t dum
+            (kDumpSamplesPerGroupY - 1)) /
+               kDumpSamplesPerGroupY,
+           1);
++      GpuProfileMark(command_buffer, 0);
+     }
+     MarkEdramBufferModified();
+   }
+diff --git a/src/graphics/vulkan/texture_cache.cpp b/src/graphics/vulkan/texture_cache.cpp
+index 06ba40a5..f7cf5f1d 100644
+--- a/src/graphics/vulkan/texture_cache.cpp
++++ b/src/graphics/vulkan/texture_cache.cpp
+@@ -54,6 +54,13 @@ REXCVAR_DEFINE_INT32(shadow_softness, 0, "GPU",
+ 
+ namespace rex::graphics::vulkan {
+ 
++// NHL_VK_GPU_PROFILE: charges the GPU time since the last mark to a pass
++// (GpuProfiler::kPassNames in command_processor.cpp).
++void GpuProfileMark(DeferredCommandBuffer& command_buffer, uint32_t pass);
++// NHL_VK_RT_TRACE (render_target_cache.cpp).
++bool NhlRtTraceLine();
++
++
+ // Generated with `xb buildshaders`.
+ namespace shaders {
+ #include "../shaders/vulkan_spirv/texture_load_128bpb_cs.h"
+@@ -1948,6 +1955,13 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+                               softness_passes);
+     }
+   }
++  GpuProfileMark(command_buffer, 5);
++  if (NhlRtTraceLine()) {
++    REXGPU_INFO("[nhl-rt] texture load {:08X} {}x{}x{} {} base {} mips {} of {}",
++                uint32_t(texture_key.base_page) << 12, width, height, depth_or_array_size,
++                guest_format_info->name, load_base, load_mips,
++                uint32_t(texture_key.mip_max_level));
++  }
+ 
+   return true;
+ }

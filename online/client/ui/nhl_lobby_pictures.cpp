@@ -153,8 +153,8 @@ void NhlLobbyPictures::OnDraw(ImGuiIO& io) {
     draw->AddRectFilled(b0, b1, IM_COL32(0, 0, 0, int(255 * card.alpha)));  // hide the game's card under see-through art
     bg::Canvas canvas{draw, b0, b1, s, card.alpha, ImGui::GetTime(), tag ? tag->color : 0xF26A21u,
                       ChatFont() ? ChatFont() : ImGui::GetFont(), bg::PictureColorOf(card.gamertag)};
-    // The centrepiece (Tournament Champion's cup) in the old picture square, off the text.
-    canvas.focus_min = b0;
+    // The centrepiece (Tournament Champion's cup) in the old picture square (Player Stats: the right end), off the text.
+    canvas.focus_min = ImVec2(origin.x + card.picture_x0 * scale, b0.y);
     canvas.focus_max = ImVec2(origin.x + card.picture_x1 * scale, b1.y);
     bg::Find(id).draw(canvas);
     draw->PopClipRect();

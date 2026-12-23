@@ -262,10 +262,23 @@ public class ServerGame
 
     private static async Task<ServerGame> CreateMatchmadeAsync(ServerPlayer creator, StartMatchmakingRequest request, ZamboniTopology zamboniTopology)
     {
+        var attribs = ToStringDictionary(request.mCriteriaData);
+        // The size the search asks for: 2 for Versus, up to 12 for Online Team Play
+        // and EASHL Drop-In (more searchers join it as an open game).
+        var slots = Math.Max((ushort)2, request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity);
+        if (attribs.GetValueOrDefault("OSDK_gameMode") == "5")
+        {
+            if (GameManager.IsClubThreeOnThree(request))
+            {
+                // As a 3 on 3 lobby session has: 8 players. Its periods are a 5 on 5 club game's.
+                slots = Math.Min(slots, (ushort)GameManager.ThreeOnThreePlayers);
+            }
+            else if (attribs.ContainsKey("Skaters")) attribs["Skaters"] = "5"; // "abstain" too
+        }
         return await CreateAsync(creator, new CreateGameRequest
         {
             mEntryCriteriaMap = request.mEntryCriteriaMap,
-            mGameAttribs = ToStringDictionary(request.mCriteriaData),
+            mGameAttribs = attribs,
             mGameEntryType = request.mGameEntryType,
             mGameProtocolVersionString = request.mGameProtocolVersionString,
             mGameSettings = request.mGameSettings,
@@ -277,12 +290,7 @@ public class ServerGame
             mNetworkTopology = ToBlazeNetworkTopology(zamboniTopology),
             mPresenceMode = PresenceMode.PRESENCE_MODE_STANDARD,
             mQueueCapacity = 0,
-            // The size the search asks for: 2 for Versus, up to 12 for Online Team Play
-            // and EASHL Drop-In (more searchers join it as an open game).
-            mSlotCapacities = new List<ushort>()
-            {
-                0, Math.Max((ushort)2, request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity)
-            },
+            mSlotCapacities = new List<ushort> { 0, slots },
             mVoipNetwork = VoipTopology.VOIP_DISABLED
         }, zamboniTopology);
     }

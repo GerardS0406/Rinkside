@@ -36,7 +36,9 @@ internal class GameManager : GameManagerBase.Server
         // Same mode and, as the client demands (OSDK_matchExact), the same
         // roster: different rosters in one lockstep game desync. Online Team Play
         // and EASHL's Drop-In are both mode 3; ClubRules tells them apart.
-        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => string.Join("|", MatchRules.Select(r => Rule(u, r))));
+        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => string.Join("|", MatchRules.Select(r => Rule(u, r))) +
+            // A club search also agrees on its format (3 on 3 or 5 on 5).
+            (IsClubThreeOnThree(u.StartMatchmakingRequest) ? "|3" : "|"));
 
         foreach (var group in grouped)
         {
@@ -76,7 +78,8 @@ internal class GameManager : GameManagerBase.Server
 
                 Logger.Info($"match: {queuedPlayerA.ServerPlayer.UserIdentification.mName} (host) vs " +
                             $"{queuedPlayerB.ServerPlayer.UserIdentification.mName}" +
-                            string.Concat(rest.Select(r => ", " + r.ServerPlayer.UserIdentification.mName)));
+                            string.Concat(rest.Select(r => ", " + r.ServerPlayer.UserIdentification.mName)) +
+                            (IsClubThreeOnThree(queuedPlayerA.StartMatchmakingRequest) ? " (3v3 club game)" : ""));
                 _ = SendToMatchMakingGame(queuedPlayerA, queuedPlayerB, queuedPlayerA.StartMatchmakingRequest, rest);
             }
         }
@@ -169,6 +172,11 @@ internal class GameManager : GameManagerBase.Server
     // practice searches as a Drop-In (mode 3, ClubRules 1) with its club in ClubIDPractice:
     // it only meets the same club's practice, and a Drop-In never lands in a practice.
     private static readonly string[] MatchRules = { "OSDK_gameMode", "OSDK_rosterVersion", "ClubRules", "ClubIDPractice" };
+
+    // A club search (mode 5) for 3 on 3. Any other Skaters value, or none (older games), is 5 on 5;
+    // no other mode is searched by format.
+    public static bool IsClubThreeOnThree(StartMatchmakingRequest request) =>
+        Rule(request, "OSDK_gameMode") == "5" && Rule(request, "Skaters") == "3";
 
     private static string Rule(QueuedPlayer player, string name) => Rule(player.StartMatchmakingRequest, name);
 
@@ -306,6 +314,7 @@ internal class GameManager : GameManagerBase.Server
         // Searching again after a failed match: leave that game first.
         ServerManager.GetServerGame(serverPlayer)?.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
         RefuseSearchAfterSplit(serverPlayer, request);
+        RefuseBigThreeOnThreeParty(serverPlayer, request);
         Logger.Info($"{serverPlayer.UserIdentification.mName}: searching (mode {genericRulePrefs.mDesiredValues[0]}, " +
                     $"roster {Rule(request, "OSDK_rosterVersion")[..Math.Min(6, Rule(request, "OSDK_rosterVersion").Length)]})");
 
@@ -333,6 +342,19 @@ internal class GameManager : GameManagerBase.Server
         if (Rule(request, "OSDK_gameMode") != "1" || DateTime.UtcNow - left > SearchAfterSplitWindow) return;
         Logger.Info($"{player.UserIdentification.mName}: search refused, it followed a team select split by " +
                     $"{(DateTime.UtcNow - left).TotalSeconds:0.0} s");
+        throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES);
+    }
+
+    // A goalie and three skaters a club: a bigger party has no place in the game (the game shows its
+    // "no opponents" answer, as above).
+    private const int ThreeOnThreeParty = 4;
+
+    private static void RefuseBigThreeOnThreeParty(ServerPlayer player, StartMatchmakingRequest request)
+    {
+        if (!IsClubThreeOnThree(request)) return;
+        var party = 1 + QueuedPlayer.CompanionsOf(player, request).Count;
+        if (party <= ThreeOnThreeParty) return;
+        Logger.Info($"{player.UserIdentification.mName}: 3v3 club search refused, a party of {party} (at most {ThreeOnThreeParty})");
         throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES);
     }
 
@@ -1256,12 +1278,12 @@ internal class GameManager : GameManagerBase.Server
     // EASHL 3 on 3 (online/client/match/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
     // and Skaters "3" has three skaters and a goalie a side, so at most 8 players (ServerGame.PlayerCapacity:
     // joins past 8 are refused as a full game's; cutting the session's slots instead crashed the host's
-    // game when the next player joined).
+    // game when the next player joined). An EASHL club game (mode 5) with Skaters "3" is one too.
     public const int ThreeOnThreePlayers = 8;
 
     public static bool IsThreeOnThree(IDictionary<string, string>? attribs) =>
-        attribs != null && attribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "3" &&
-        attribs.TryGetValue("ClubRules", out var rules) && rules == "1" &&
+        attribs != null && attribs.TryGetValue("OSDK_gameMode", out var mode) &&
+        (mode == "5" || (mode == "3" && attribs.TryGetValue("ClubRules", out var rules) && rules == "1")) &&
         attribs.TryGetValue("Skaters", out var skaters) && skaters == "3";
 
     private static void LogCreate(string rpc, ServerPlayer? host, CreateGameRequest request)

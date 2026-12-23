@@ -321,7 +321,12 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
     crate::eashl::run(&report, core, &fake);
 
     // ---- matchmaking (test_versus_afk.cs), and a forfeit, in parallel ----
+    // The lobby's players are quiet from here on: the server drops a connection silent for 2 minutes.
+    for c in lobby.iter_mut().flat_map(|(j, k, _)| [j, k]).chain([&mut user1]) {
+        let _ = c.call("UtilComponent.ping", &Struct::new());
+    }
     std::thread::scope(|s| {
+        s.spawn(|| report.section("club searches, 3v3 and 5v5", || crate::lobby::club_formats(&report, core, &fake)));
         s.spawn(|| report.section("away guest", || {
             let (mut host, mut guest, gid) = matched(core, "hostleaves", 1100)?;
             report.check("matchmaking: two Versus searches are matched into one game", gid > 0, format!("game {gid}"));

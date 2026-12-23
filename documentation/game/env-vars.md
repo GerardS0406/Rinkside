@@ -110,6 +110,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_DEV_OVERLAYS` | `1` keeps the SDK developer overlays (F3 debug, F4 settings, backtick console) and shows the overlay's Developer page | `app.h`, `shared/renderer/core/nhl_overlay.cpp` |
 | `NHL_CPU_SAMPLE` / `NHL_CPU_SAMPLE_SECONDS` / `NHL_CPU_SAMPLE_STACKS` | Built-in CPU sampler (delay s / window s, default 20 / stack thread names, default `GPU Commands`) | `shared/diagnostics/cpu_sampler.cpp` |
 | `NHL_PGO_DUMP_AFTER` | PGO builds only (`NHL_PGO_INSTRUMENT`): seconds, then write the profile and hard exit | `app.h` |
+| `NHL_PGO_DUMP_FILE` | PGO builds only: write the profile and hard exit once this file exists (`tools/e2e/pgo_capture.ps1`) | `app.h` |
 
 ## Vulkan backend
 
@@ -129,6 +130,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_VK_READBACK_MODE` | `full`, `fast` or `some` (default `some`) for `readback_resolve` | `app.h` |
 | `NHL_VK_READBACK_DUMP_DIR` | Test aid: the SDK writes each equipment composite readback (while `readback_resolve_ignore_size_gate` is on) to `<dir>/rbNNNN_<addr>_f<fmt>_p<pitch>_h<height>.bin`, tiled guest bytes; read by `tools/e2e/composite_readback_compare.py` | `tools/sdk/rexglue-vk-resolution-scale-1-5x.patch` |
 | `NHL_VK_READBACK_MAX_LEN` | Byte threshold for the size-gated readback (defaulted to 3000000 by `_putenv_s`; 0 disables the gate); honoured by the SDK | `app.h` |
+| `NHL_VK_DIRECT_RESOLVE_CHECK` | Any: every direct resolve also takes the old path and is compared on the GPU (slow; `[nhl-direct-resolve]`, renderer.md section 3.4) | SDK `render_target_cache.cpp` |
+| `NHL_VK_DEPTH_FORWARD_CHECK` | Any: the depth buffer behind each forwarded clear is read and compared (slow; `[nhl-depth-forward]`) | SDK `render_target_cache.cpp` |
 | `NHL_VK_WINDOW` | `<w>x<h>`: window size for test rigs, whatever the launcher saved | `app.h` |
 | `NHL_MUTE` | `1`: silence to the speakers (SDK `audio_mute`, voice output marked silent); the game's audio still runs and is timed as usual. Every script that starts the game sets it unless already set (`NHL_MUTE=0` to hear test copies) | `app.h`, `voice_wasapi.cpp` |
 | `NHL_HEADLESS` | `1`: the window is cloaked by DWM (still composed and painted, so the overlay and presents run as usual; off-screen windows are never painted), has no taskbar button and is never activated (`WH_CBT` and `WH_CALLWNDPROCRET` hooks installed before the SDK creates it). For pad-driven rigs: scripts that bring the game to the front for keyboard input do not work with it | `headless.cpp` |
@@ -279,6 +282,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `online/client/match/fight_rules.cpp` |
 | `NHL_WAITING_PLAYERS` | `0`: never show the "waiting to skip / resume" gamertag strip | `online/client/match/waiting_players.cpp` |
 | `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `online/client/netplay/story_barrier.cpp` |
+| `NHL_DET_STORYPIN` | rigs, offline: STORYTELLER and PRE_FACEOFF end that many A ticks after their first readiness call, not when the scripts end (`determinism_check.ps1` sets 120) | `online/client/netplay/story_barrier.cpp` |
 | `NHL_STORY_BARRIER` | `0` off, `1` forces on the STORYTELLER / PRE_FACEOFF flag-word barrier; default on in online team games | `online/client/netplay/story_barrier.cpp` |
 | `NHL_TEST_P<N>_ENV` | Rig only (`tools\e2e\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `tools/e2e/online_local.ps1` |
 | `NHL_GMC32` | `1`/`0` forces the 32-team GM Connected mode (30 or 32 NHL teams, 60 or 64 league teams follow it) | `online/client/gm-connected/gmc32.cpp` |

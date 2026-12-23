@@ -27,6 +27,8 @@
 #   -PadSide Away|Home  (-Classic) the scripted pad controls a player on that team (it stays idle)
 #   -CpuVsCpu         explicitly centre the controller on the fast menu path and capture confirmation
 #   -LeaveRunning     return control and keep the match open after measurements
+#   -Affinity <hex>   logical processors the game may use while measured, a stand-in for a smaller
+#                     CPU (F = the first four). Set once in play: the SDK resets it at boot
 #   -Shots <n>        n extra screenshots spread over the measured play
 #                     (play_01.png ...), for checking rendering changes
 #   -PadMoves <file>  dev pad commands played over the measured play in place of its wait (the run still
@@ -57,6 +59,7 @@ param(
     [string]$Profile = "",
     [string]$UserFiles = "",
     [string]$ExtraArgs = "",
+    [string]$Affinity = "",
     [int]$Shots = 0,
     [string]$PadMoves = "",
     [switch]$Classic,
@@ -270,6 +273,19 @@ public static class BenchFg {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  // A dialog that holds the foreground can refuse the plain call: share its input queue for it.
+  public static bool Take(IntPtr h) {
+    uint me = GetCurrentThreadId(), other = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero);
+    bool on = other != 0 && other != me && AttachThreadInput(me, other, true);
+    BringWindowToTop(h); SetForegroundWindow(h);
+    if (on) AttachThreadInput(me, other, false);
+    return GetForegroundWindow() == h;
+  }
 }
 '@
 $p.Refresh()
@@ -278,6 +294,14 @@ if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
     [BenchFg]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)   # Alt up
     [BenchFg]::ShowWindow($p.MainWindowHandle, 9) | Out-Null   # SW_RESTORE
     [BenchFg]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+    for ($i = 0; $i -lt 5 -and [BenchFg]::GetForegroundWindow() -ne $p.MainWindowHandle; $i++) {
+        Start-Sleep -Milliseconds 200
+        [BenchFg]::Take($p.MainWindowHandle) | Out-Null
+    }
+}
+if ($Affinity) {
+    $p.ProcessorAffinity = [IntPtr][Convert]::ToInt64($Affinity, 16)
+    $p.Refresh(); Write-Host ("game limited to logical processors 0x{0:X}" -f [int64]$p.ProcessorAffinity)
 }
 if ($Classic) { Start-Sleep -Seconds 1 }
 $measure = @("shot 04_gameplay", "mark ingame")

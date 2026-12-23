@@ -19,18 +19,34 @@ are never driven by simulated direction presses. The server reserves room to exp
 8-player session. The browser and join checks still cap 3v3 at eight. Other server versions
 do not expose the host control.
 
+## Club matches
+
+A club picks 5 vs 5 (the default) or 3 vs 3 in its dressing room before it searches for a match. The match then
+plays as a 3 on 3 lobby session does (the parts below), except for the rink: a club match stays in the normal EASHL
+arena, as in 5 vs 5 (`three_on_three.cpp` `Outdoors`).
+
+| Piece | Where |
+|---|---|
+| The Format choice in the dressing room, its lineup check (C, one D, one wing, G: 4 at most) and how the room's members share it | `tools/content/ui_patch.py`, [ui-scripts-and-assets.md](../re/ui-scripts-and-assets.md) |
+| The room's format on each copy: setting 100 of `ION_OnlineSession.SetClubMatchupSetting` / `GetClubMatchupSetting` | `online/client/lobby/club_format.cpp` (`sub_832F4870`, `sub_832F4808`) |
+| The search (`sub_82EFCA60`, the club quick match) gets one more matchmaking rule, `Skaters` "3"; a 5 vs 5 search has none, as older builds | `online/client/lobby/club_format.cpp` (`sub_82E7CA00`) |
+| The server pairs 3 vs 3 clubs with each other only; the game carries `Skaters` "3" | [blaze.md](../servers/blaze.md) |
+
+Club practice and club challenges are always 5 vs 5. Logs: `[club-format] dressing room: 3 on 3`,
+`[club-format] club search: 3 on 3`, then `[3v3] session: 3 skaters a side`. Rig: `tools/e2e/club_3v3.ps1`.
+
 ## The parts
 
 | Piece | Where |
 |---|---|
 | The **Format** row (5 vs 5 / 3 vs 3, the game's setting "Skaters" 5 / 3) in Create Game Session, right under OTP Club Rules; shown, changeable and sent as the game's `Skaters` attribute only while Club Rules is on (off: hidden, back to 5). It is the online setting 20 (EA SPORTS Arena's tournament id, unused since Arena is gone), as Ejections is setting 21. | `online/client/lobby/session_settings.cpp` (`DefineSkaters`, `ShowSkaters`) |
 | Its texts (TXT_SKATERS, TXT_SKATERS_HELP, TXT_SKATERS_5, TXT_SKATERS_3) | `tools/content/roster_default.py` (`EJECTION_TEXTS`) |
-| Every copy decides from the joined Blaze game's attributes (OSDK_gameMode 3, ClubRules "1", Skaters "3") | `online/client/match/match_rules.cpp` -> `SetThreeOnThreeSession` |
+| Every copy decides from the joined Blaze game's attributes (Skaters "3" with OSDK_gameMode 3 and ClubRules "1", or with OSDK_gameMode 5: a club match) | `online/client/match/match_rules.cpp` -> `SetThreeOnThreeSession` |
 | 8 players at most: Skaters 3 sets Max Number of Players to 8, so the game makes an 8-player session and each side holds 4 (NHLOTPSession's mMaxUsersPerGroup is half the game's size); the server also refuses a 9th join (`ServerGame.PlayerCapacity`) | `online/client/lobby/session_settings.cpp` (`ShowSkaters`), `online/blazeserver/ServerGame.cs`, `GameManager.IsThreeOnThree` |
 | Positions: G, C, LD or RD and LW or RW (NHLOTPUser's C 0, RW 1, LW 2, RD 3, LD 4, G 5); a wing is taken when a teammate holds the other one, and a D when a teammate holds the other D (until 2026-12 RD was never offered). Team Play's `IsPositionAvailableByCache` (Side Select's and Position Lock's rows and the arbitrator's check) asks the native `ION_GameSetup.IsSelectPlayNowOnBoot()`, which in any Team Play game answers "3 on 3 session" (the game's own value, a profile setting read at boot, is on for many players and gave 5 on 5 sessions 3 on 3 positions). The side select empties the row a player's cursor leaves (in 3 on 3 a wing reads taken while a teammate holds the other one, which left the player in two rows) | `tools/content/ui_patch.py` (`three_on_three_positions`), `online/client/match/three_on_three.cpp` |
 | The strength: three a side the whole game, and a penalty takes the penalized team's skater off with no one in their place (3 on 2, then 3 on 1, then 3 on 0; 2 on 2 when both sides are short), so no CPU skater ever joins the ice. A penalty a team takes with no skater left waits until one of its penalties ends (the game's stacked penalties). A penalty that ends (its time or a power-play goal) gives the skater back, at most 3. At every faceoff and line change the strength is set again from the penalty box, so a period starts 3 on 3 or with the penalties that carry over | `shared/gameplay/overtime.cpp` (`SetBoxStrength`, `sub_83311140`, `sub_8330BEA0`, `sub_83384D08`, `sub_833C25B8`), `online/client/match/three_on_three.cpp` |
 | Who skates: only even-strength lines (never the game's 4- and 5-man power-play / penalty-kill units), and of each line only C, the D a human holds (else LD) and the wing a human holds (else LW), less anyone in the box, at most the team's strength; every other spot stays empty, so no bench CPU replaces a penalized player. At 3 on 0 the team plays its goalie alone and the other side takes the faceoff uncontested | `shared/gameplay/overtime.cpp` (`KeepSlots`, `sub_833CCE18`, `sub_833CC3E0`, `sub_833C25B8`) |
-| The rink: the Winter Classic's outdoor stadium (700) with the EASHL center ice (510). Its frost is drawn only where an ice piece's decal is opaque, so the ad pieces' see-through ads and the center ice's corners showed as clean white rectangles; in 3 on 3 every ad slot takes the blank ad (id 0) and the blank ads and centerlogo_510 are served opaque, laid onto the ice white (only while a 3 on 3 game is on: other games read them as shipped). Check: `tools/e2e/rink_shots.ps1 -ThreeOnThree` (sheet.png) | `online/client/match/three_on_three.cpp` (`sub_836110E8`, `sub_8369D298`), `shared/filesystem/loose_tree_device.cpp` (`kOutdoorIceDecals`), `shared/frontend/branding_assets.cpp` (`OntoOutdoorIce`) |
+| The rink (not in a club match): the Winter Classic's outdoor stadium (700) with the EASHL center ice (510). Its frost is drawn only where an ice piece's decal is opaque, so the ad pieces' see-through ads and the center ice's corners showed as clean white rectangles; in 3 on 3 every ad slot takes the blank ad (id 0) and the blank ads and centerlogo_510 are served opaque, laid onto the ice white (only while a 3 on 3 game is on: other games read them as shipped). Check: `tools/e2e/rink_shots.ps1 -ThreeOnThree` (sheet.png) | `online/client/match/three_on_three.cpp` (`sub_836110E8`, `sub_8369D298`), `shared/filesystem/loose_tree_device.cpp` (`kOutdoorIceDecals`), `shared/frontend/branding_assets.cpp` (`OntoOutdoorIce`) |
 | The scorebug banner shows the real strength: "3-ON-2 PP", "3-ON-1 PP", "3-ON-0 PP" (the game only has 5-ON-4 / 5-ON-3 / 4-ON-3 texts) | `shared/gameplay/overtime.cpp` (`sub_829B3BB8`) |
 
 ## How the engine counts skaters

@@ -1,0 +1,132 @@
+// NHL Legacy: resolves a host render target straight to the tiled guest texture
+// in shared memory - rendering-target dumping (VulkanRenderTargetCache::
+// GetDumpPipeline) and resolve_fast_32bpp_1x2xmsaa / resolve_full_32bpp in one
+// pass, without going through the EDRAM buffer. The arithmetic is theirs, so the
+// result is bit-identical (NHL_VK_DIRECT_RESOLVE_CHECK=1 compares them).
+// 1x resolution scale, 1x / 2x MSAA, k_8_8_8_8(_GAMMA as UNORM8) or D24S8.
+//
+// XE_RESOLVE_DIRECT_MSAA: the source is multisampled.
+// XE_RESOLVE_DIRECT_DEPTH: depth / stencil source.
+// XE_RESOLVE_DIRECT_CHECK: compare with the destination instead of writing it.
+
+#define XE_RESOLVE_DIRECT
+#include "endian.xesli"
+#include "resolve.xesli"
+
+#ifdef XE_RESOLVE_DIRECT_CHECK
+layout(set = 0, binding = 0, std430) readonly buffer XeDest { uvec4 data[]; } xe_dest;
+layout(set = 2, binding = 0, std430) buffer XeCheck { uint compared; uint different; } xe_check;
+#else
+layout(set = 0, binding = 0, std430) writeonly buffer XeDest { uvec4 data[]; } xe_dest;
+#endif
+#ifdef XE_RESOLVE_DIRECT_MSAA
+#define XE_RESOLVE_DIRECT_TEXTURE(name) name##MS
+#else
+#define XE_RESOLVE_DIRECT_TEXTURE(name) name
+#endif
+layout(set = 1, binding = 0) uniform XE_RESOLVE_DIRECT_TEXTURE(texture2D) xe_source;
+#ifdef XE_RESOLVE_DIRECT_DEPTH
+layout(set = 1, binding = 1) uniform XE_RESOLVE_DIRECT_TEXTURE(utexture2D) xe_source_stencil;
+#endif
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+// One host sample as the 32 bits the render target dump stores.
+uint XeResolveDirectLoad(ivec2 p, int host_sample) {
+#ifdef XE_RESOLVE_DIRECT_DEPTH
+  uint depth = uint(roundEven(texelFetch(xe_source, p, host_sample).r * float(0xFFFFFF)));
+  return bitfieldInsert(texelFetch(xe_source_stencil, p, host_sample).r, depth, 8, 24);
+#else
+  uvec4 n = uvec4(texelFetch(xe_source, p, host_sample) * 255.0 + 0.5);
+  return n.r | (n.g << 8u) | (n.b << 16u) | (n.a << 24u);
+#endif
+}
+
+uvec4 XeResolveDirectLoad4(ivec2 p, int host_sample) {
+  return uvec4(XeResolveDirectLoad(p, host_sample),
+               XeResolveDirectLoad(p + ivec2(1, 0), host_sample),
+               XeResolveDirectLoad(p + ivec2(2, 0), host_sample),
+               XeResolveDirectLoad(p + ivec2(3, 0), host_sample));
+}
+
+#ifndef XE_RESOLVE_DIRECT_DEPTH
+// XeResolveLoad4RGBAColors and XePack32bpp4Pixels of resolve_full_32bpp.
+uvec4 XeResolveDirectConvert4(XeResolveInfo resolve_info, ivec2 p, int first_sample,
+                              int second_sample) {
+  uvec4 packed_0 = XeResolveDirectLoad4(p, first_sample);
+  vec4 pixel_0 = XeUnpackR8G8B8A8UNorm(packed_0.x);
+  vec4 pixel_1 = XeUnpackR8G8B8A8UNorm(packed_0.y);
+  vec4 pixel_2 = XeUnpackR8G8B8A8UNorm(packed_0.z);
+  vec4 pixel_3 = XeUnpackR8G8B8A8UNorm(packed_0.w);
+  float exp_bias = resolve_info.dest_exp_bias_factor;
+#ifdef XE_RESOLVE_DIRECT_MSAA
+  if (resolve_info.sample_select >= kXenosCopySampleSelect_01) {
+    exp_bias *= 0.5f;
+    uvec4 packed_1 = XeResolveDirectLoad4(p, second_sample);
+    pixel_0 += XeUnpackR8G8B8A8UNorm(packed_1.x);
+    pixel_1 += XeUnpackR8G8B8A8UNorm(packed_1.y);
+    pixel_2 += XeUnpackR8G8B8A8UNorm(packed_1.z);
+    pixel_3 += XeUnpackR8G8B8A8UNorm(packed_1.w);
+  }
+#endif
+  pixel_0 *= exp_bias;
+  pixel_1 *= exp_bias;
+  pixel_2 *= exp_bias;
+  pixel_3 *= exp_bias;
+  if (resolve_info.dest_swap) {
+    pixel_0 = pixel_0.bgra;
+    pixel_1 = pixel_1.bgra;
+    pixel_2 = pixel_2.bgra;
+    pixel_3 = pixel_3.bgra;
+  }
+  return XePack32bpp4Pixels(pixel_0, pixel_1, pixel_2, pixel_3, resolve_info.dest_format);
+}
+#endif
+
+void XeResolveDirectStore(uint address, uvec4 value) {
+#ifdef XE_RESOLVE_DIRECT_CHECK
+  uvec4 expected = xe_dest.data[address];
+  atomicAdd(xe_check.compared, 4u);
+  uvec4 difference = uvec4(notEqual(value, expected));
+  uint count = difference.x + difference.y + difference.z + difference.w;
+  if (count != 0u) {
+    atomicAdd(xe_check.different, count);
+  }
+#else
+  xe_dest.data[address] = value;
+#endif
+}
+
+void main() {
+  // 1 thread = 8 pixels.
+  XeResolveInfo resolve_info = XeResolveGetInfo();
+  if (gl_GlobalInvocationID.x >= resolve_info.width_div_8_scaled) {
+    return;
+  }
+  uvec2 pixel_index = gl_GlobalInvocationID.xy << uvec2(3u, 0u);
+  // Bits: 0-12 X and 13-25 Y of the resolve's EDRAM base in the source,
+  // 26-27 and 28-29 the host samples to read, 30 converting (full) copy.
+  uint source = push_const_xe(xe_resolve_direct_source);
+  ivec2 p = ivec2(pixel_index + resolve_info.edram_offset_scaled +
+                  uvec2(source & 0x1FFFu, (source >> 13u) & 0x1FFFu));
+  int first_sample = int((source >> 26u) & 3u);
+  int second_sample = int((source >> 28u) & 3u);
+  uvec4 pixels_0123, pixels_4567;
+#ifndef XE_RESOLVE_DIRECT_DEPTH
+  if ((source & (1u << 30u)) != 0u) {
+    pixels_0123 = XeResolveDirectConvert4(resolve_info, p, first_sample, second_sample);
+    pixels_4567 =
+        XeResolveDirectConvert4(resolve_info, p + ivec2(4, 0), first_sample, second_sample);
+  } else
+#endif
+  {
+    pixels_0123 = XeResolveDirectLoad4(p, first_sample);
+    pixels_4567 = XeResolveDirectLoad4(p + ivec2(4, 0), first_sample);
+    XeResolveSwap8PixelsRedBlue32bpp(resolve_info, pixels_0123, pixels_4567);
+  }
+  uint dest_address = XeResolveDestPixelAddress(resolve_info, pixel_index, 2u) >> 4u;
+  XeResolveDirectStore(dest_address, XeEndianSwap32(pixels_0123, resolve_info.dest_endian_128));
+  dest_address += XeResolveDestRightConsecutiveBlocksOffset(
+                      pixel_index.x, 2u, resolve_info.resolution_scale) >> 4u;
+  XeResolveDirectStore(dest_address, XeEndianSwap32(pixels_4567, resolve_info.dest_endian_128));
+}

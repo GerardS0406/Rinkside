@@ -86,6 +86,7 @@ struct CardText {
 struct Card {
   std::string gamertag;
   float x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // the card, in the menus' 1280x720 space
+  float picture_x0 = 0;  // its picture square's left edge (Player Stats: the header's right end)
   float picture_x1 = 0;                   // the picture square's right edge (the square: x0..picture_x1, y0..y1)
   float alpha = 1;
   std::vector<CardText> texts;  // the gamertag (moved for its picture, as drawn) and the stats

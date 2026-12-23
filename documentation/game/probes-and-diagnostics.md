@@ -247,6 +247,7 @@ Related fixes (not probes): `shared/gameplay/camera_director_lock.cpp` (`NHL_CAM
 Purpose: built-in CPU sampler needing no admin rights or external profiler. Started from a static initializer
 (`g_started`) in an anonymous namespace, so setting the env var is enough:
 
+- Without a PDB (the opt build) guest functions are named from the recompiler's table; the body of a hooked function and host code show as `fn+<rva>`.
 - `NHL_CPU_SAMPLE=<delay seconds>`: start sampling this long after launch (unset/empty = off).
 - `NHL_CPU_SAMPLE_SECONDS=<n>`: sample window length in seconds (default 20, minimum 1).
 - `NHL_CPU_SAMPLE_STACKS=<name;name>`: thread-name substrings (separated by `,` or `;`) to record call stacks for

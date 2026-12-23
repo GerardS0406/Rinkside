@@ -14,10 +14,15 @@
 #     -Out <dir>       run folder (default out\determinism\s<seed>-<time>)
 #     -Env2 <k=v;...>  extra environment for run 2 only: proves a render-only setting does not change
 #                      the match (e.g. -Env2 "NHL_PERF_HIDE=all;NHL_CROWD=2", shared/performance/perf_mode.cpp)
+#     -Exe2 <path>     another build for run 2: proves a compiler or flag change does not change the match
 #
 # Same switches as tools\e2e\bench_playnow.ps1's fast path: NHL_DET_TICKCLOCK, NHL_DET_RNGSEED,
 # NHL_DEV_BENCHSEED, NHL_DET_CAMGATE, NHL_PROBE; the intro is skipped with presses on fixed A ticks
 # (dev pad "tick"), so both runs see the same input on the same game state; no press in live play.
+#
+# NHL_DET_STORYPIN=120 ends the intro's two presentation states on a fixed A tick: without it they
+# end when the scripts say so, a tick earlier or later after a hitch, and one build could play two
+# different matches (2026-12-22: seed 5 on the same exe twice).
 #
 # Artifacts: run-1\ and run-2\ (game.log, probe_digest_<pid>.csv, shots), compare.txt (the
 # digest_compare.py report), summary.txt, result.json.
@@ -41,6 +46,7 @@ param(
     [int]$Seconds = 30,
     [string]$Out = "",
     [string]$Env2 = "",
+    [string]$Exe2 = "",
     [int]$Budget = 900
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
@@ -50,6 +56,7 @@ Import-Module (Join-Path $PSScriptRoot "rig\Rig.psm1") -Force -DisableNameChecki
 function Full([string]$p) { if (-not $p) { return "" }; if ([IO.Path]::IsPathRooted($p)) { $p } else { Join-Path $repo $p } }
 if (-not $Exe) { $Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe" }
 $Exe = Full $Exe
+$Exe2 = if ($Exe2) { Full $Exe2 } else { $Exe }
 if (-not $GameRoot) { $GameRoot = Join-Path $env:USERPROFILE "Downloads\RinksideGameFile\game" }
 if (-not $Profile) { $Profile = "out\menu-latency\profile-template" }
 $Profile = Full $Profile
@@ -63,11 +70,11 @@ Start-Rig -Name determinism -Out $Out -Exe $Exe -Budget $Budget -Seed "$Seed" -O
 }
 $reachedMenu = $false
 function Play([int]$n) {
-    $vars = @{ NHL_PROBE = "1"; NHL_DET_TICKCLOCK = "1"; NHL_DET_RNGSEED = "$Seed"; NHL_DEV_BENCHSEED = "$Seed"; NHL_DET_CAMGATE = "1" }
+    $vars = @{ NHL_PROBE = "1"; NHL_DET_TICKCLOCK = "1"; NHL_DET_RNGSEED = "$Seed"; NHL_DEV_BENCHSEED = "$Seed"; NHL_DET_CAMGATE = "1"; NHL_DET_STORYPIN = "120" }
     if ($n -eq 2 -and $Env2) {
         foreach ($kv in $Env2 -split ';') { $k, $v = $kv -split '=', 2; if ($k) { $vars[$k.Trim()] = "$v" } }
     }
-    $script:game = Start-RigGame -Exe $Exe -GameRoot $GameRoot -Dir (Join-Path $Out "run-$n") -Profile $Profile -Name "run$n" `
+    $script:game = Start-RigGame -Exe $(if ($n -eq 2) { $Exe2 } else { $Exe }) -GameRoot $GameRoot -Dir (Join-Path $Out "run-$n") -Profile $Profile -Name "run$n" `
         -Cache (Join-Path $Out "cache") -Env $vars
     $log = $game.Log
     Wait-RigMainMenu $game 240
@@ -121,6 +128,7 @@ try {
     Verdict "same seed, same match (digests identical)" $same $(if ($same) { "" } else { "$first; $groups" })
     Set-RigInfo "artifacts" @("compare.txt", "run-1/game.log", "run-2/game.log")
     $env2Arg = if ($Env2) { ' -Env2 "' + $Env2 + '"' } else { "" }
+    if ($Exe2 -ne $Exe) { $env2Arg += ' -Exe2 "' + $Exe2 + '"' }
     Set-RigInfo "repro" ("powershell -ExecutionPolicy Bypass -File tools\e2e\determinism_check.ps1 -Seed $Seed -Seconds $Seconds -Exe `"$Exe`"" + $env2Arg)
 } catch {
     $failure = $_.Exception.Message
