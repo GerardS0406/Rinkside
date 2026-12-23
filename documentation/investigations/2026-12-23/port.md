@@ -44,6 +44,22 @@ bash tools/e2e/macos_release_guards.sh
 | Direct Play | Both local clients applied P1 and P2 input on the same frames and matched 180 live simulation ticks. Host confirmations for ticks 1 and 121 were 3.967 seconds apart after pacing the swaps. Before pacing the virtual 30 Hz clock could advance at 60 swaps per second. |
 | Offline Play Now | Windowed 1280×720, 60 FPS cap, display sync off, system scaling. The bundled game reached puck drop and averaged 60.0 FPS over 492 live frames using the existing library with an isolated profile. |
 
+## Launcher verification
+
+The staged launcher and the previously installed game each ran a local
+Colorado–Vegas game using disposable profiles and the same linked library.
+Both displayed about six seconds of game clock per second in the opening
+stretch. With `NHL_TEST_EVENTS=1:log,61:log,121:log,181:log,241:log`, the
+new client recorded 240 live simulation steps in 7.996 seconds. The two
+processes averaged 57.3 and 59.4 rendered frames per second respectively
+while running together. Both exited normally.
+
+For audio, the staged game used a disposable profile with `voice=1`,
+`NHL_VOICE_LOOPBACK=1`, `NHL_VOICE_TONE=440`, `NHL_VOICE_STATS=1` and
+`NHL_VOICE_SILENT=1`. The last sample logged 6,016 sent, 6,016 received
+and zero concealed frames. The optional WAV dump had nonzero signal.
+This exercises the shared codec and SDL output without opening a microphone.
+
 ## Scope still to verify
 
 No Windows executable or mixed-platform session ran here. Use the baseline
