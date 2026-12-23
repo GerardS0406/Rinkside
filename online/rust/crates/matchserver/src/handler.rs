@@ -42,6 +42,8 @@ const MAX_SERVER_POSTS: usize = 10000;
 const MAX_NETSTATS: usize = 64 * 1024;
 /// A batch of Blaze's webhook events (POST /api/server/events).
 const MAX_EVENTS_BODY: usize = 256 * 1024;
+/// A Blaze presence report: it grows with everybody online (60 players and 12 matches are ~4 KB).
+const MAX_PRESENCE: usize = 1024 * 1024;
 
 /// Everything the routes use (Python's make_handler arguments and closures).
 pub struct App {
@@ -189,7 +191,11 @@ fn server_key(app: &App, req: &crate::http::Request) -> Result<()> {
 
 /// `_body`: a JSON object of at most 4096 bytes ({} when empty).
 async fn body_json(body: &mut BodyReader<'_>) -> Result<Map<String, Value>> {
-    let raw = body.raw_body(4096).await?;
+    body_json_within(body, 4096).await
+}
+
+async fn body_json_within(body: &mut BodyReader<'_>, limit: usize) -> Result<Map<String, Value>> {
+    let raw = body.raw_body(limit).await?;
     let raw: &[u8] = if raw.is_empty() { b"{}" } else { &raw };
     match crate::pyjson::loads(raw) {
         Ok(Value::Object(m)) => Ok(m),
@@ -1122,7 +1128,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         };
     }
     if post && path == "/api/server/presence" {
-        let b = body_json(body).await?;
+        let b = body_json_within(body, MAX_PRESENCE).await?;
         server_key(app, req)?;
         let header = req.header_or_empty("X-Blaze-Slot");
         let slot = if !header.is_empty() { header.to_string() } else { str_or_empty(get(&b, "slot")) };

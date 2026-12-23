@@ -131,6 +131,7 @@ can check from outside what the unit tests patch inside. A port of the match ser
 | `LOBBIES_CACHE_TTL`, `PLAYERS_CACHE_TTL`, `PLAYERS_REBUILD_MIN`, `ONLINE_CACHE_TTL` | response caches: 1 s, 5 s, 1 s, 2 s |
 | `LOBBIES_INPUTS` | posts that invalidate the `/api/lobbies` cache: presence, live, telemetry |
 | `MAX_REPORT`, `MAX_REPORTS`, `MAX_DESYNC_TRACES`, `MAX_NETSTATS`, `UPLOADS_PER_HOUR` | 4 MB, 200 logs kept, 1000 traces kept, 64 KB, per-hour caps `{reports 10, desync 20, netstats 120}` |
+| `MAX_PRESENCE` | 1 MB: a Blaze presence report grows with everybody online (60 players and 12 matches are ~4 KB, the limit of the other JSON bodies) |
 | `TELEMETRY_POSTS_PER_MIN` | 600 per sender address |
 | `SPECTATES_PER_ACCOUNT`, `SPECTATE_WINDOW` | 10 Watch presses per 300 s per account |
 | `MAX_SERVER_POSTS` | 10000 remembered idempotent answers |

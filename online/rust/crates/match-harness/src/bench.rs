@@ -285,8 +285,7 @@ fn signed_in(s: &Server, cfg: &Cfg, _: usize) -> R<Value> {
     })
 }
 
-/// A Blaze report as large as the server takes: /api/server/presence reads its body with the
-/// 4096-byte JSON limit (a bigger report gets 413), so 60 players, 4 rooms, 12 games.
+/// A Blaze report of a middling evening: 60 players, 4 rooms, 12 games.
 fn presence_body(n: u64) -> Vec<u8> {
     let mut players = Map::new();
     for p in 1..=60 {
@@ -298,7 +297,6 @@ fn presence_body(n: u64) -> Vec<u8> {
     let games: Vec<Value> = (0..12).map(|g| json!({"id": format!("{}", 1000 + g), "mode": "Versus", "playing": g % 3 != 0,
         "minutes": g % 20, "capacity": 2, "players": [seed::name(g * 2 + 1), seed::name(g * 2 + 2)], "clubs": null})).collect();
     let body = json!({"players": players, "rooms": rooms, "games": games, "draining": false, "slot": "", "n": n}).to_string();
-    assert!(body.len() <= 4096, "presence body {} bytes", body.len());
     body.into_bytes()
 }
 

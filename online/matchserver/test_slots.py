@@ -95,6 +95,13 @@ class PresenceRouteSlotsTest(ServerTest):
         self.assertEqual(status, 200, out)
         return out
 
+    def test_a_busy_server_is_listed(self):
+        # 2026-12-23: past 4 KB every report was refused, and the lobby list stayed empty.
+        games = [{**GAME, "id": str(1000 + g), "players": [f"user_{g * 12 + k}" for k in range(12)]} for g in range(100)]
+        players = {n: "Playing EASHL Drop-In" for g in games for n in g["players"]}
+        self.post({"players": players, "games": games})
+        self.assertEqual(len(self.call("GET", "/api/lobbies")[1]["games"]), 100)
+
     def test_slot_from_header_or_body(self):
         self.register("Ann_1")
         self.register("Cal_1")

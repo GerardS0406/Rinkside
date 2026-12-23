@@ -1809,11 +1809,11 @@ try {
             # The first line tells two teams' data apart; a hand-over logs the lines the club's players made instead.
             $data = @($logs | Select-String -Pattern "team (\d first line from its team data: .*)" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Where-Object { $_ -notmatch "C 1 RW 2 LW 0 RD 13 LD 12" })
             Verdict "every copy played with the same team data" ($data.Count -ge 6 -and @($data | Sort-Object -Unique).Count -eq 2) (@($data | Sort-Object -Unique) -join ' / ')
-            # The files a match loads name its arena, ice, jerseys, logos and gear: a joiner sees what the players see.
+            # The files a match loads name its arena, ice, jerseys, logos and gear: a joiner sees what the players see. The fans' clothes are each copy's own draw.
             $files = @{}
             foreach ($log in $logs) {
                 $files[$log.Name] = @(Select-String -Path $log -Pattern "asset-open\] (rendering\\\S+)" | ForEach-Object { $_.Matches[0].Groups[1].Value } |
-                                      Where-Object { $_ -match "logo|jersey|arena|rink|ice|uniform|crowd" } | Sort-Object -Unique)
+                                      Where-Object { $_ -match "logo|jersey|arena|rink|ice|uniform" -and $_ -notmatch "\\crowd\\" } | Sort-Object -Unique)
             }
             $other = @(); $mine = $files["nhllegacy_p1.log"]
             foreach ($name in $files.Keys) { if ($files[$name].Count) { $other += @(Compare-Object $mine $files[$name] | ForEach-Object { "$name $($_.SideIndicator) $($_.InputObject)" }) } }
