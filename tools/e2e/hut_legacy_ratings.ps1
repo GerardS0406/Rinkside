@@ -96,8 +96,8 @@ try {
     if ($players.Count -ne 6) { throw "want 6 Legacy cards in the lineups" }
 
     Start-Rig -Keep
-    # New Items' arena made active, the hub; Play Game, Online Seasons, Play Game, the lines (Y: their tip), Advance.
-    Step "4_hub" "A;wait 3500;A;wait 9000;A;wait 6000"
+    # New Items' arena made active (Y: the tip a new profile gets), the hub; Play Game, Online Seasons, Play Game, the lines (Y: their tip), Advance.
+    Step "4_hub" "A;wait 3500;Y;wait 2500;A;wait 9000"
     Step "5_lines" "A;wait 3500;A;wait 9000;A;wait 7000;Y;wait 2500;START;wait 3000"
     Step "6_matched" "A;wait 15000"
     Step "7_sides" "RIGHT;wait 3000" "LEFT;wait 3000"
@@ -114,13 +114,16 @@ try {
         Check "copy $n gives all six Legacy players their original ratings" (-not (Compare-Object $want $ids))
     }
     Check "both copies use the same numbers" ($got[1].Count -and ($got[1] -join "|") -eq ($got[2] -join "|"))
+    # One of the two copies compares its state with the other's (sync_vote.cpp).
+    $compared = 0; $bad = 0
     foreach ($n in 1, 2) {
         $t = LogText $n
         $m = [regex]::Matches($t, "\[sync-check\] (\d+) records compared, (\d+) differed")
-        $last = if ($m.Count) { $m[$m.Count - 1] } else { $null }
-        Say "  copy ${n}: $(if ($last) { $last.Value } else { 'no sync-check line' })"
-        Check "copy $n still in step after $PlaySeconds s" ($last -and [int]$last.Groups[1].Value -gt 0 -and [int]$last.Groups[2].Value -eq 0 -and $t -notmatch "out of step|desync (found|detected)")
+        if ($m.Count) { $compared += [int]$m[$m.Count - 1].Groups[1].Value; $bad += [int]$m[$m.Count - 1].Groups[2].Value }
+        if ($t -match "out of step") { $bad++ }
+        if ($t -notmatch "HUT game start: online") { $bad++; Say "  copy ${n}: no online HUT game" }
     }
+    Check "the copies are in step: $compared records compared, $bad differed" ($compared -gt 0 -and $bad -eq 0)
 } catch { $failed++; Say "FAIL $($_.Exception.Message)" } finally {
     foreach ($n in 1, 2) { Copy-Item (Join-Path $ol "p$n\nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Stop *> $null

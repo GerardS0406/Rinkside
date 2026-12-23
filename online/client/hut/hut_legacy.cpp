@@ -7,8 +7,9 @@
 // source as the card's own numbers).
 //
 // The builder's 20 entries (120 bytes, the player's id at +0) name no card, only its player: both
-// makers of entries take sub_82F98DC8(card), the low 24 bits of the card's DBID (u32 at +24). Bits 24 up
-// are the card's variant, 0 for a current player: any other is a Legacy card or a legend.
+// makers of entries take sub_82F98DC8(card), the low 24 bits of the card's DBID. The whole DBID is the card's
+// u32 at +616 (sub_82F991C8 fills in both). Bits 24 up are the card's variant: 0 a current player, 24 a Legacy
+// card, 33-35 and 40 the legends (tools/content/hut_cards.py).
 // - The local club: sub_82F82DE0 makes the entries from its cards and calls the builder.
 // - The online opponent: his console sends his entries in the pre-game packet (sub_82F7B0E0(packet), the
 //   entries at +364), and sub_82F82F48 gives them to the builder here. The sender marks a Legacy card in
@@ -28,7 +29,7 @@
 #include "online/client/hut/hut_legacy.h"
 
 namespace {
-constexpr uint32_t kCardDbId = 24, kRecordRatings = 130, kPlayerBits = 0xFFFFFF;
+constexpr uint32_t kCardDbId = 616, kRecordRatings = 130, kPlayerBits = 0xFFFFFF;
 constexpr uint32_t kEntrySize = 120, kPacketEntries = 364, kMark = 72 + 35;
 constexpr uint8_t kLegacyMark = 0x4C;
 constexpr int kLineup = 20, kSkaterRatings = 25, kGoalieRatings = 19;
@@ -54,6 +55,8 @@ struct Players {
 thread_local bool t_reading_cards = false, t_building = false;
 thread_local Players t_legacy;
 thread_local uint32_t t_next = 0;
+
+bool IsLegacy(uint32_t variant) { return variant == 24 || (variant >= 33 && variant <= 35) || variant == 40; }
 
 const Original* Find(uint32_t player) {
   const auto* it = std::lower_bound(std::begin(kOriginals), std::end(kOriginals), player,
@@ -112,7 +115,7 @@ extern "C" REX_FUNC(sub_82F98DC8) {
   __imp__sub_82F98DC8(ctx, base);
   if (!t_reading_cards || !card) return;
   const uint32_t id = REX_LOAD_U32(card + kCardDbId);
-  if (id > kPlayerBits) t_legacy.Add(id & kPlayerBits);
+  if (IsLegacy(id >> 24)) t_legacy.Add(id & kPlayerBits);
 }
 
 extern "C" REX_FUNC(sub_82F7EA00) {
