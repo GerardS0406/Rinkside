@@ -170,8 +170,9 @@ fn start_with<'a>(blaze: &Blaze, node: &'a Node, tag: &str, count: usize, xuid: 
     for i in 0..count {
         players.push(sign(blaze.core, &format!("{tag}_{i}"), xuid + i as u64)?);
     }
+    let settings = if more.iter().any(|(k, _)| *k == "MudCompetitionId") { 4u32 } else { 15 };
     let mut req = Struct::new();
-    for (t, v) in client::create_game("3", 12).with("GSET", 15u32).fields {
+    for (t, v) in client::create_game("3", 12).with("GSET", settings).fields {
         req.fields.push((t, if t == blaze_proto::tdf::tag("ATTR") {
             client::str_map(&[&[("ClubRules", "1"), ("OSDK_gameMode", "3"), ("OSDK_rosterVersion", "harness")], more].concat())
         } else { v }));
@@ -377,9 +378,28 @@ fn watching(report: &Report, blaze: &Blaze, node: &Node) -> Result<(), String> {
         let _ = leave(c, gid);
     }
 
+    // A friends' Versus match: a friend of a player in it (the match server says who is) watches it, nobody else.
+    let (mut h, mut g) = (sign(blaze.core, "user_fh", 7770)?, sign(blaze.core, "user_fg", 7771)?);
+    let r = h.call("GameManager.resetDedicatedServer", &client::create_game("1", 2).with("GSET", 4u32)).map_err(e)?;
+    let gid = r.body.int("GID").unwrap_or(-1);
+    h.wait_note("GameManager.NotifyGameSetup", 10 * S, |n| game_id(n) == gid).ok_or("friends' Versus: no NotifyGameSetup")?;
+    g.call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", PROTOCOL).with("JMET", 1u8)).map_err(e)?;
+    h.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+    let stranger = watch(&mut w, gid)?.is_ok();
+    let let_in = crate::conformance::http("POST", &format!("{}/join-grant", blaze.api), Some("harness-observer-key"),
+        Some(&json!({"player": "user_vw", "game": gid as u64, "password": "", "friend": true}).to_string()));
+    let friend = watch(&mut w, gid)?;
+    report.check("a friends' Versus match is watched by a friend, not by a stranger", !stranger && let_in == 200 && friend.is_ok(),
+        format!("stranger {stranger}, let in {let_in}, friend {:?}", friend.err().map(error_name)));
+    for c in [&mut w, &mut g, &mut h] {
+        let _ = leave(c, gid);
+    }
+
     // HUT and GM Connected are watched too, and give nobody from outside a position.
-    for (what, more, id) in [("HUT", ("OSDK_gameMode", "6"), 7800), ("GM Connected", ("MudCompetitionId", "12"), 7820)] {
-        let (m, mut p) = start_with(blaze, node, &format!("user_x{id}"), 2, id, &[more])?;
+    for (what, more, id) in [("HUT", vec![("OSDK_gameMode", "6")], 7800),
+        // As the game makes a league's: invite only.
+        ("GM Connected", vec![("OSDK_gameMode", "1"), ("MudCompetitionId", "12")], 7820)] {
+        let (m, mut p) = start_with(blaze, node, &format!("user_x{id}"), 2, id, &more)?;
         let r = watch(&mut w, m.gid)?;
         report.check(&format!("a {what} match is watched"), r.is_ok(), format!("{:?}", r.err().map(error_name)));
         let _ = leave(&mut w, m.gid);

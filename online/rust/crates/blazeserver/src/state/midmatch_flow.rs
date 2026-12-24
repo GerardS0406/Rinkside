@@ -353,7 +353,7 @@ pub fn join_info(srv: &Server, g: &Game) -> serde_json::Value {
     let playing = g.data.game_state == GameState::IN_GAME;
     let why = if playing && observers::relay(g).is_none() {
         Some("the players are connected directly to each other")
-    } else if g.attr("MudCompetitionId").is_some_and(|l| !l.is_empty() && l != "0") {
+    } else if observers::league(g) {
         Some("only its GM Connected league plays in it")
     } else if !observers::takes_players(g) {
         Some("it's a one-on-one game")

@@ -257,8 +257,8 @@ pub fn spectatable(cfg: &Config, g: &Game) -> bool {
 }
 
 /// Online modes with a match to watch: Versus and GM Connected (1), Team Play (3), EASHL (5) and HUT (6). A HUT
-/// team is its owner's cards and a GM Connected one its league's players, but each player's game sends its own
-/// team's record to the other before the match, and the relay replays that to a spectator's.
+/// team is its owner's cards and a GM Connected one its league's players, which one player's game
+/// sends to the relay for the spectators' (relay stream.rs, TEAMS).
 pub fn known_teams(g: &Game) -> bool {
     matches!(g.attr("OSDK_gameMode"), Some("1" | "3" | "5" | "6"))
 }
@@ -266,7 +266,12 @@ pub fn known_teams(g: &Game) -> bool {
 /// A match in progress someone may enter as a player: Team Play or EASHL. Never a head-to-head one (Versus, HUT), nor
 /// a GM Connected league's, whose players are its members.
 pub fn takes_players(g: &Game) -> bool {
-    matches!(g.attr("OSDK_gameMode"), Some("3" | "5")) && matches!(g.attr("MudCompetitionId"), None | Some("" | "0"))
+    matches!(g.attr("OSDK_gameMode"), Some("3" | "5")) && !league(g)
+}
+
+/// A GM Connected league's match.
+pub fn league(g: &Game) -> bool {
+    !matches!(g.attr("MudCompetitionId"), None | Some("" | "0"))
 }
 
 pub fn spectatable_for(cfg: &Config, g: &Game, admitted: bool) -> bool {

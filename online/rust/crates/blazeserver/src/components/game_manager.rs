@@ -298,8 +298,8 @@ pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
             return Err(code(GM_ERR_PROTOCOL_MISMATCH));
         }
         // Reached from a friend's invite or session (not the game browser): a friends' game
-        // takes them (join_access).
-        if found != Some(r.game_id as u64) && game.data.game_state == GameState::IN_GAME {
+        // takes them (join_access). Not a Watch or Join pressed on a page: the match server grants those to friends.
+        if !website_watch(&r) && found != Some(r.game_id as u64) && game.data.game_state == GameState::IN_GAME {
             srv.join_grants.add(&p.name, id);
         }
         let admitted = crate::state::join_access::may_join(srv, game, &p);

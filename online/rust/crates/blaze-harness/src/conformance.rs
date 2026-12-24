@@ -68,7 +68,7 @@ fn status(api: &str) -> Json {
     ureq::get(&format!("{api}/status")).timeout(5 * S).call().ok().and_then(|r| r.into_json().ok()).unwrap_or(Json::Null)
 }
 
-fn http(method: &str, url: &str, key: Option<&str>, body: Option<&str>) -> u16 {
+pub fn http(method: &str, url: &str, key: Option<&str>, body: Option<&str>) -> u16 {
     let mut req = ureq::request(method, url).timeout(5 * S);
     if let Some(k) = key {
         req = req.set("X-Observer-Key", k);
