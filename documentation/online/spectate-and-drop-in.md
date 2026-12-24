@@ -98,11 +98,20 @@ sends the two finished team records to the relay at StartMatch, behind the loadi
 (it stores words of its own there) and at StartMatch (`TakeTeamRecords`).
 Without them by then it leaves, rather than show another match. Versus, Team Play and EASHL send none.
 
+The 124-byte settings record goes with them (kind 2 of the match's store: the arena at +96, the home side's share of the
+crowd at +88). The match load builds it from the club's cards, so a spectator got another arena. That is more than looks: its boards
+are a hair apart, and the match left the players' at the first puck carried into them. The spectator's copy swaps the
+players' in just before the load stores it, and the load goes on with that arena.
+
 `[match-teams]` in the log has a digest of both records: a spectator's must be the players'.
 
 The front end's mode number says whether a match is Ultimate Team's (1001 to 1006; `sub_833E5450`, `sub_833E53B8`). A
 spectator comes past those menus, so both answer yes on their copy while they watch one. Without that every line gets full
 chemistry there, so other ratings.
+
+The match works out line chemistry only now and then, from the strength on the ice at that moment. So an Ultimate Team
+checkpoint also carries what chemistry adds to each skater's 29 ratings (tag `CHM1`, about 1.3 KB, `c1_capture.cpp`),
+and a copy that starts there takes it.
 
 **A league's match is open to everyone.** The game makes it invite only, but nobody outside the league can play in it
 anyway (`join_access::access`).
