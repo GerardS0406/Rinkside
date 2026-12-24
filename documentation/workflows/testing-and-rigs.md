@@ -321,6 +321,11 @@ and stops at the first thing wrong (a copy out of step, a join that never comes 
 the top of `tools/e2e/rig/churn.ps1`. A whistle every 45 s of play (`NHL_TEST_WHISTLE`) brings joiners in quickly;
 `-Env "NHL_TEST_SLOTS=4,NHL_DEDICATED_TEST_SLOTS=4"` reaches the reuse of a leaver's slot in a few joins.
 
+
+The copies show the game's own screens, as players have them: `otp_match.ps1` and `three_humans.ps1` set
+`NHL_FULLSCREEN_MENU=0`, and Player2 joins from Player1's actions in the room's list (**Join Game Session**). Only the
+switches that drive the RinkSide full-screen lobby turn it on: `-PointerMenu`, `-CustomLobby`, `-SessionGrid` and
+`-FormatSwitch` (or `-FullScreenMenu` for any run) here, `-PlayerRoom` in `three_humans.ps1`.
 During play each copy skates a different move pattern (`LX/LY/A/X` + `wait 1760`, 8 s a loop) and presses A every 2 s
 through the intro to skip it.
 
