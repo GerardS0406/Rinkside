@@ -26,6 +26,13 @@ pub const NOT_ENOUGH_CREDITS: u32 = 329828;
 pub const NOT_IMPLEMENTED: u32 = 6162532;
 pub const UNKNOWN: u32 = 6490212;
 pub const NO_SUCH_TRADE: u32 = 1050724;
+// What a refused bid, buy-out or card offer answers: the game shows each code's own text.
+pub const PERMISSION_DENIED: u32 = 198756; // 3 buys of this seller today
+pub const CARD_MISMATCH: u32 = 919652; // over the card's price ceiling
+pub const TRADE_CLOSED: u32 = 1181796;
+pub const TRADE_YOUR_CARD: u32 = 1247332;
+pub const CARD_ALREADY_OFFERED: u32 = 1640548;
+pub const TRADE_MISMATCH: u32 = 1706084; // not over the standing bid
 pub const NO_TOURNAMENT_DATA: u32 = 6293604;
 
 /// The HutStartingCredits the HUT set's server runs with, so its clubs can buy packs and bid (the
@@ -53,6 +60,12 @@ pub fn err(code: u32) -> String {
         NOT_IMPLEMENTED => "CARDHOUSE_ERR_NOT_IMPLEMENTED".into(),
         UNKNOWN => "CARDHOUSE_ERR_UNKNOWN".into(),
         NO_SUCH_TRADE => "CARDHOUSE_ERR_NO_SUCH_TRADE".into(),
+        PERMISSION_DENIED => "CARDHOUSE_ERR_PERMISSION_DENIED".into(),
+        CARD_MISMATCH => "CARDHOUSE_ERR_CARD_MISMATCH".into(),
+        TRADE_CLOSED => "CARDHOUSE_ERR_TRADE_CLOSED".into(),
+        TRADE_YOUR_CARD => "CARDHOUSE_ERR_TRADE_YOUR_CARD".into(),
+        CARD_ALREADY_OFFERED => "CARDHOUSE_ERR_TRADE_CARD_ALREADY_OFFERED".into(),
+        TRADE_MISMATCH => "CARDHOUSE_ERR_TRADE_MISMATCH".into(),
         NO_TOURNAMENT_DATA => "CARDHOUSE_ERR_NO_TOURNAMENT_DATA".into(),
         c => error_name(c),
     }
@@ -262,6 +275,24 @@ pub fn cards_only(exe: &Path, out: &Path) -> serde_json::Value {
     crate::conformance::finish(report, started, serde_json::json!({}))
 }
 
+/// `hutmarket`: only the auction house and Single Player's opponents, under a minute.
+pub fn market_only(exe: &Path, out: &Path) -> serde_json::Value {
+    let report = Report::default();
+    let started = std::time::Instant::now();
+    let fake = FakeMatch::start().expect("fake match server");
+    report.section("HUT: market only", || {
+        let pg = Pg::start("market")?;
+        pg.reset().and_then(|_| dbchecks::seed_hut(&pg))?;
+        let srv = dbchecks::start(exe, &out.join("main"), &pg, &fake, &[format!("HutStartingCredits: {}", STARTING_CREDITS - DAY_1).as_str()])?;
+        report.section("HUT: opponents", || opponents(&report, &srv, &pg));
+        report.section("HUT: trades", || trades(&report, &srv, &pg));
+        report.section("HUT: refused purchases", || purchases(&report, &srv, &pg));
+        report.section("HUT: offers", || offers(&report, &srv, &pg));
+        Ok(())
+    });
+    crate::conformance::finish(report, started, serde_json::json!({}))
+}
+
 /// Opens the sections of the HUT set on a fresh database and one server.
 pub fn run(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
     if let Err(x) = pg.reset().and_then(|_| dbchecks::seed_hut(pg)) {
@@ -287,7 +318,9 @@ pub fn run(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
         report.section("HUT: daily reward", || daily(report, &srv, pg));
         report.section("HUT: coins earned in other modes", || outside(report, &srv, pg));
         report.section("HUT: squads", || squads(report, &srv, pg));
+        report.section("HUT: opponents", || opponents(report, &srv, pg));
         report.section("HUT: trades", || trades(report, &srv, pg));
+        report.section("HUT: refused purchases", || purchases(report, &srv, pg));
         report.section("HUT: offers", || offers(report, &srv, pg));
         report.section("HUT: watching", || watching(report, &srv, pg));
         report.section("HUT: tournaments", || tournaments(report, &srv, pg));
@@ -617,7 +650,7 @@ fn trades(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Str
     let low = bid(&mut b, tid, 250)?;
     let seen = search(&mut b, false)?;
     report.check("HUT: trades: an outbid bidder is refunded, the new high bid is taken, a bid under it is refused",
-        r.error == 0 && pucks(pg, cb) == STARTING_CREDITS && pucks(pg, cc) == 19_700 && low.error != 0
+        r.error == 0 && pucks(pg, cb) == STARTING_CREDITS && pucks(pg, cc) == 19_700 && low.error == TRADE_MISMATCH
             && trade(&seen, tid).is_some_and(|t| t.int("HBID") == Some(300) && t.int("YBID") == Some(1)),
         format!("B {} C {} low bid {}", pucks(pg, cb), pucks(pg, cc), err(low.error)));
     let r = bid(&mut b, tid, 1000)?;
@@ -627,7 +660,7 @@ fn trades(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Str
             && pucks(pg, cb) == STARTING_CREDITS - 1000 && pucks(pg, cc) == STARTING_CREDITS,
         format!("{} card {} trade state {state}, coins A {} B {} C {}", err(r.error), card_row(pg, x), pucks(pg, ca), pucks(pg, cb), pucks(pg, cc)));
     let late = bid(&mut c, tid, 1200)?;
-    report.check("HUT: trades: a bid on a closed trade is refused and takes no coins", late.error != 0 && pucks(pg, cc) == STARTING_CREDITS, err(late.error));
+    report.check("HUT: trades: a bid on a closed trade is refused and takes no coins", late.error == TRADE_CLOSED && pucks(pg, cc) == STARTING_CREDITS, err(late.error));
 
     // The Auction Assistant: the sale's price on the card's type, by any reply that shows the card;
     // kept when a side clears the closed trade (the game does so once it has shown it).
@@ -648,14 +681,14 @@ fn trades(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Str
     let mine = bid(&mut a, own, 50)?;
     let over = bid(&mut b, own, 900_000)?;
     report.check("HUT: trades: a buy-out over the card's ceiling is listed at the ceiling; a bid over it and a bid on one's own listing are refused",
-        (1_500..=225_000).contains(&at) && mine.error != 0 && over.error != 0 && n(pg, &format!("SELECT trade_state FROM hut_trade_info WHERE trade_id = {own}")) == 1,
+        (1_500..=225_000).contains(&at) && mine.error == TRADE_YOUR_CARD && over.error == CARD_MISMATCH && n(pg, &format!("SELECT trade_state FROM hut_trade_info WHERE trade_id = {own}")) == 1,
         format!("listed at {at} own {} bid {}", err(mine.error), err(over.error)));
     pg.sql(&format!("INSERT INTO hut_sales (db_id, credits, cards, seller_id, buyer_id, sold_at_seconds) \
         SELECT {zdb}, 100, 0, {ca}, {cc}, EXTRACT(EPOCH FROM now())::bigint FROM generate_series(1, 3)"))?;
     let fourth = bid(&mut c, own, 50)?;
     let other = bid(&mut b, own, 50)?;
     report.check("HUT: trades: a club that bought 3 cards of one seller today cannot buy a fourth, another club can",
-        fourth.error != 0 && other.error == 0, format!("{} {}", err(fourth.error), err(other.error)));
+        fourth.error == PERMISSION_DENIED && other.error == 0, format!("{} {}", err(fourth.error), err(other.error)));
     pg.sql(&format!("UPDATE hut_trade_info SET created_at_seconds = created_at_seconds - 5000 WHERE trade_id = {own}"))?;
     search(&mut c, false)?;
 
@@ -688,6 +721,185 @@ fn trades(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Str
         held == before_b - 100 && n(pg, &format!("SELECT trade_state FROM hut_trade_info WHERE trade_id = {t4}")) == 3
             && card_row(pg, w).starts_with(&format!("{ca}|1|")) && pucks(pg, cb) == before_b,
         format!("coins while held {held}, after {} (want {before_b}), card {}", pucks(pg, cb), card_row(pg, w)));
+    Ok(())
+}
+
+/// A squad's 31 places as the game saves them: 18 skaters, the 2 goalies at 18 and 19, then the scratches (0: none).
+fn lineup(c: &mut Client, cards: &[i64]) -> Result<(Vec<i64>, [i64; 2]), String> {
+    let r = must(c, "viewCards", Struct::new().with("CARD", ids_value(cards)))?;
+    let of = |goalie: bool| -> Vec<i64> {
+        r.body.list("CDAT").unwrap_or(&[]).iter().filter_map(|c| c.as_struct())
+            .filter(|c| c.int("SUB").is_some_and(|s| if goalie { s == 5 } else { (0..5).contains(&s) }))
+            .filter_map(|c| c.int("CID")).map(|v| v as i64).collect()
+    };
+    let (skaters, goalies) = (of(false), of(true));
+    if skaters.len() < 18 || goalies.len() < 2 {
+        return Err(format!("the starter pack has {} skaters and {} goalies", skaters.len(), goalies.len()));
+    }
+    let mut team = skaters[..18].to_vec();
+    team.extend(&goalies[..2]);
+    team.resize(31, 0);
+    Ok((team, [goalies[0], goalies[1]]))
+}
+
+/// squadSearch as Single Player's opponent list asks it, `times` over (it draws ten clubs at random): (club, squad).
+fn search_opponents(c: &mut Client, times: usize) -> Result<Vec<(i64, i64)>, String> {
+    let mut seen = Vec::new();
+    for _ in 0..times {
+        let r = must(c, "squadSearch", Struct::new().with("NAME", "").with("MAXN", 10))?;
+        for t in r.body.list("RTLT").unwrap_or(&[]).iter().filter_map(|t| t.as_struct()) {
+            // OID the club, SQID its squad.
+            let id = (t.int("OID").unwrap_or(0) as i64, t.int("SQID").unwrap_or(0) as i64);
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+    }
+    Ok(seen)
+}
+
+/// What is wrong with an opponent as the game would load it (squadLoad): "" for a full lineup.
+fn lineup_fault(c: &mut Client, club: i64, squad: i64) -> Result<String, String> {
+    let r = ch(c, "squadLoad", Struct::new().with("UID", club).with("SQID", squad))?;
+    if r.error != 0 {
+        return Ok(err(r.error));
+    }
+    let sub: Vec<i128> = r.body.list("PLRS").unwrap_or(&[]).iter().filter_map(|p| p.as_struct())
+        .map(|p| if p.int("CID").unwrap_or(0) == 0 { -1 } else { p.int("SUB").unwrap_or(-1) }).collect();
+    let goalies = (18..20).filter(|i| sub.get(*i) == Some(&5)).count();
+    let skaters = (0..18).filter(|i| sub.get(*i).is_some_and(|s| (0..5).contains(s))).count();
+    Ok(if (skaters, goalies) == (18, 2) { String::new() } else { format!("{skaters} skaters, {goalies} goalies") })
+}
+
+// 4a. Single Player's opponents. A squad keeps its cards' ids after they are gone, so every way a lineup loses its
+// goalie (or a skater) is made here: sold, quick sold, moved to the Trade Pile, never filled, a skater in goal.
+fn opponents(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
+    let (mut me, _) = sign(srv.core, ("hut_op0", 4300))?;
+    club(&mut me, "HUT Opp Me")?;
+    let faults = ["full", "goalie sold", "goalie quick sold", "goalie on the Trade Pile", "a skater in goal", "nothing saved", "a skater quick sold"];
+    let (mut clubs, mut teams) = (Vec::new(), Vec::new());
+    for (i, what) in faults.iter().enumerate() {
+        let name = format!("hut_op{}", i + 1);
+        let (mut c, _) = sign(srv.core, (&name, 4301 + i as u64))?;
+        club(&mut c, &format!("HUT Opp {i}"))?;
+        let cards = starter(&mut c)?;
+        let (mut team, goalies) = lineup(&mut c, &cards)?;
+        to_sticker_book(&mut c, &team[..20])?;
+        match *what {
+            "a skater in goal" => team.swap(0, 18),
+            "nothing saved" => team = vec![0; 31],
+            _ => {}
+        }
+        let sq = squad_save(&mut c, 0, what, 1, &[1, 2, 3], &team)?.body.int("SQID").unwrap_or(0) as i64;
+        match *what {
+            "goalie sold" => {
+                let tid = list_card(&mut c, goalies[0], 100, 500, 3600)?;
+                let r = bid(&mut me, tid, 500)?;
+                if r.error != 0 {
+                    return Err(format!("buying the goalie: {}", err(r.error)));
+                }
+            }
+            "goalie quick sold" => { must(&mut c, "discardCard", Struct::new().with("CID", goalies[0]).with("CRED", 0))?; }
+            "goalie on the Trade Pile" => { must(&mut c, "moveCard", Struct::new().with("CID", goalies[0]).with("DECK", 5u32).with("SWAP", 0))?; }
+            "a skater quick sold" => { must(&mut c, "discardCard", Struct::new().with("CID", team[3]).with("CRED", 0))?; }
+            _ => {}
+        }
+        teams.push((c.id, sq, goalies[0]));
+        clubs.push(c);
+    }
+    let name = |club: i64| teams.iter().position(|t| t.0 == club).map_or(club.to_string(), |i| faults[i].to_string());
+    // Every opponent the search can give, loaded as the game loads it.
+    let offered = search_opponents(&mut me, 12)?;
+    let mut bad = Vec::new();
+    for (club, squad) in &offered {
+        let fault = lineup_fault(&mut me, *club, *squad)?;
+        if !fault.is_empty() {
+            bad.push(format!("{}: {fault}", name(*club)));
+        }
+    }
+    report.check("HUT: opponents: every club squadSearch offers has 18 skaters and 2 goalies when squadLoad gives its lineup",
+        bad.is_empty() && !offered.is_empty(), format!("{} offered, wrong: {bad:?}", offered.len()));
+    report.check("HUT: opponents: the club with a full lineup is offered", offered.contains(&(teams[0].0, teams[0].1)), format!("{:?}", offered.iter().map(|o| name(o.0)).collect::<Vec<_>>()));
+    // Stats > Leaderboards' Challenge Team names the club alone (SQID 0).
+    let play = |c: &mut Client, club: i64| ch(c, "squadLoad", Struct::new().with("UID", club).with("SQID", 0)).map(|r| r.error);
+    let (whole, broken) = (play(&mut me, teams[0].0)?, play(&mut me, teams[1].0)?);
+    report.check("HUT: opponents: Challenge Team on a club without its goalie is refused (the game says it has no valid roster), on a full one it loads",
+        whole == 0 && broken == UNKNOWN, format!("full {} without {}", err(whole), err(broken)));
+    // The Trade Pile's goalie goes back to the collection: the club is an opponent again.
+    let back = &mut clubs[3];
+    must(back, "stickerBookCard", Struct::new().with("CID", teams[3].2).with("SWAP", 0))?;
+    // A second, whole squad stands in for a broken active one.
+    let c = &mut clubs[4];
+    let cards = pg.sql(&format!("SELECT array_to_string(array_agg(card_id ORDER BY sub_type = 5, card_id), ',') FROM hut_cards WHERE user_id = {} AND sub_type <= 5 AND deck_type = 7", teams[4].0))?;
+    let mut ids: Vec<i64> = cards.trim().split(',').filter_map(|v| v.parse().ok()).collect();
+    ids.resize(31, 0);
+    let second = squad_save(c, 0, "Second", 1, &[1, 2, 3], &ids)?.body.int("SQID").unwrap_or(0) as i64;
+    let offered = search_opponents(&mut me, 12)?;
+    report.check("HUT: opponents: a club whose goalie is back in its collection is offered again; one with a broken active squad and a full second one, by the second",
+        offered.contains(&(teams[3].0, teams[3].1)) && offered.contains(&(teams[4].0, second)), format!("{:?}, second {second}", offered.iter().map(|o| (name(o.0), o.1)).collect::<Vec<_>>()));
+    Ok(())
+}
+
+// 4b. Purchases the server must not refuse, and the refusals' reasons.
+fn purchases(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
+    let (mut a, _) = sign(srv.core, ("hut_pa", 4380))?;
+    let (mut b, _) = sign(srv.core, ("hut_pb", 4381))?;
+    let (mut c, _) = sign(srv.core, ("hut_pc", 4382))?;
+    for (u, name) in [(&mut a, "HUT Buys A"), (&mut b, "HUT Buys B"), (&mut c, "HUT Buys C")] {
+        club(u, name)?;
+    }
+    let cards = starter(&mut a)?;
+    let mine = starter(&mut b)?; // before he buys any: a club with cards gets no starter pack
+    let cards = players(&mut a, &cards)?;
+    let (ca, cb, cc) = (a.id, b.id, c.id);
+    let state = |t: i64| n(pg, &format!("SELECT trade_state FROM hut_trade_info WHERE trade_id = {t}"));
+
+    // A new card set rates a listed player lower: his listing's own Buy Now is over the new ceiling (v0.35.0's Legacy cards).
+    pg.sql(&format!("UPDATE hut_cards SET rating = 79, rare_flag = 0 WHERE card_id = {}", cards[0]))?;
+    let t = list_card(&mut a, cards[0], 100, 7_500, 3600)?;
+    pg.sql(&format!("UPDATE hut_cards SET rating = 74 WHERE card_id = {}", cards[0]))?;
+    let r = bid(&mut b, t, 7_500)?;
+    report.check("HUT: purchases: Buy Now at the listed price works after a new card set lowered the card's price ceiling",
+        r.error == 0 && state(t) == 4 && card_row(pg, cards[0]).starts_with(&format!("{cb}|1|")), format!("{} state {}, card {}", err(r.error), state(t), card_row(pg, cards[0])));
+
+    // The high bidder buys the card out: his own bid, still held, is part of the price.
+    pg.sql(&format!("UPDATE hut_cards SET rating = 79, rare_flag = 0 WHERE card_id = {}", cards[1]))?;
+    pg.sql(&format!("UPDATE hut_general_info SET pucks = 5000 WHERE user_id = {cc}"))?;
+    let t = list_card(&mut a, cards[1], 100, 4_500, 3600)?;
+    let before = pucks(pg, ca);
+    let first = bid(&mut c, t, 3_000)?;
+    let r = bid(&mut c, t, 4_500)?;
+    report.check("HUT: purchases: the high bidder with 5,000 coins, 3,000 of them in the bid, can Buy Now at 4,500 and has 500 left",
+        first.error == 0 && r.error == 0 && pucks(pg, cc) == 500 && pucks(pg, ca) == before + 4_500 && card_row(pg, cards[1]).starts_with(&format!("{cc}|1|")),
+        format!("{} coins C {} A {} (from {before}), card {}", err(r.error), pucks(pg, cc), pucks(pg, ca), card_row(pg, cards[1])));
+    let t = list_card(&mut a, cards[2], 100, 1_000, 3600)?;
+    let r = bid(&mut c, t, 1_000)?;
+    report.check("HUT: purchases: without the coins: CARDHOUSE_ERR_NOT_ENOUGH_CREDITS, nothing changes", r.error == NOT_ENOUGH_CREDITS && pucks(pg, cc) == 500 && state(t) == 1,
+        format!("{} coins {}", err(r.error), pucks(pg, cc)));
+
+    // An auction that ran out while the buyer looked at it, not settled yet: over, and the high bidder's.
+    let held = bid(&mut c, t, 200)?;
+    pg.sql(&format!("UPDATE hut_trade_info SET created_at_seconds = created_at_seconds - 5000 WHERE trade_id = {t}"))?;
+    let r = bid(&mut b, t, 1_000)?;
+    search(&mut b, false)?;
+    report.check("HUT: purchases: Buy Now on an auction whose time ran out: CARDHOUSE_ERR_TRADE_CLOSED, and the card is its high bidder's",
+        held.error == 0 && r.error == TRADE_CLOSED && card_row(pg, cards[2]).starts_with(&format!("{cc}|1|")), format!("{} card {}", err(r.error), card_row(pg, cards[2])));
+    // Two buyers at once: one gets it, the other is told the auction is over.
+    let t = list_card(&mut a, cards[3], 100, 300, 3600)?;
+    let (r1, r2) = std::thread::scope(|s| {
+        let one = s.spawn(|| bid(&mut b, t, 300));
+        let two = bid(&mut c, t, 300);
+        (one.join().map_err(|_| "a bid panicked".to_string()).and_then(|r| r), two)
+    });
+    let mut got = [r1?.error, r2?.error];
+    got.sort_unstable();
+    report.check("HUT: purchases: two Buy Nows at once: one buys, the other gets CARDHOUSE_ERR_TRADE_CLOSED", got == [0, TRADE_CLOSED], format!("{} {}", err(got[0]), err(got[1])));
+    // An offered card already up for trade.
+    list_card(&mut b, mine[0], 100, 0, 3600)?;
+    let t = list_card(&mut a, cards[4], 0, 0, 3600)?;
+    let r = ch(&mut b, "ISOfferTrade", Struct::new().with("TID", t).with("CRED", 0).with("CARD", ids_value(&[mine[0]])))?;
+    report.check("HUT: purchases: offering a card that is up for trade: CARDHOUSE_ERR_TRADE_CARD_ALREADY_OFFERED, no offer is kept",
+        r.error == CARD_ALREADY_OFFERED && n(pg, &format!("SELECT count(*) FROM hut_offer_info WHERE trade_id = {t}")) == 0, err(r.error));
     Ok(())
 }
 

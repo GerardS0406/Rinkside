@@ -115,16 +115,16 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 701 | ISStart | `ISStartAsync` | list a card: `HutTradeManager.InsertTrade`; a start or buy-out (0 = none) over the card's `PriceCeiling` is listed at the ceiling (see Key flows: auction coin transfers) |
 | 702 | ISSearch | `ISSearchAsync` | `SearchTradesAsync` |
 | 703 | ISViewTrade | `ISViewTradeAsync` | `ViewTradeAsync`; `REM` 1 clears a finished trade of the caller's (as seller or bidder) from the trade pile (`HardDeleteTrade`) |
-| 704 | ISOfferTrade | `ISOfferTradeAsync` | bid or card offer: `InsertOffer`; refused (`TRADE_MISMATCH`) on one's own listing, above the card's price ceiling, or after 3 buys from that seller in 24 hours |
+| 704 | ISOfferTrade | `ISOfferTradeAsync` | bid or card offer: `InsertOffer`; each refusal has its own error (Key flows, Auction refusals) |
 | 705 | ISGetOffers | `ISGetOffersAsync` | `SearchOffersAsync` |
 | 706 | ISAdminOffer | `ISAdminOfferAsync` | seller accepts or rejects an offer |
-| 707 | squadLoad | `SquadLoadAsync` | a squad (own and make active, or another user's by `mUserId`); another club with no squad id: its active squad (see Key flows). Made active only if the squad is the caller's: older servers unset every squad of a club given a squad id it did not own, and such a club was never an offline opponent (repaired at startup: a club with no active squad gets its first) |
+| 707 | squadLoad | `SquadLoadAsync` | a squad (own and make active, or another user's by `mUserId`); another club with no squad id: its active squad (see Key flows), refused (`UNKNOWN`: "This team does not have a valid roster") when its lineup is not full. Made active only if the squad is the caller's: older servers unset every squad of a club given a squad id it did not own, and such a club was never an offline opponent (repaired at startup: a club with no active squad gets its first) |
 | 708 | squadSave | `SquadSaveAsync` | `HutManager.SaveSquadInfo`: `SQID` 0 inserts a new squad, any other id updates that squad of the caller's (`CARDHOUSE_ERR_UNKNOWN` if it is not theirs) |
 | 709 | getSquadList | `GetSquadListAsync` | squad summaries; active squad first |
 | 710 | squadRename | `SquadRenameAsync` | |
 | 711 | squadLoadActive | `SquadLoadActiveAsync` | active squad plus active badge/kit/stadium cards |
 | 712 | squadDelete | `SquadDeleteAsync` | `HardDeleteSquad` |
-| 713 | squadSearch | `SquadSearchAsync` | Single Player's opponents (the game's EAUHL 24/7 league): up to 10 random other clubs, each with its active squad, or its first when none is active. An empty list leaves only the game's own teams (rig 2026-12-20: Krefeld in place of the other club) |
+| 713 | squadSearch | `SquadSearchAsync` | Single Player's opponents (the game's EAUHL 24/7 league): up to 10 random other clubs, each with its active squad, or its first when none is active, of the squads with a full lineup (Key flows, Opponents without a goalie). An empty list leaves only the game's own teams (rig 2026-12-20: Krefeld in place of the other club) |
 | 800 | stickerBookStats2 | `StickerBookStats2Async` | collection counts per context (top, per league/year); with `AHSD` set, `AHST` holds the Auction Assistant's prices of the card `VALU` names (`HutTradeManager.AuctionHistory`) |
 | 802 | stickerBookSearch | `StickerBookSearchAsync` | `HutManager.GetCardList(userId, request)`; with `AHSD`, `AHST` holds the Auction Assistant's prices of the cards found |
 | 803 | activateCard | `ActivateCardAsync` | make a kit/logo/other card active (kit state from the card's own home/away byte, not the client's guess) |
@@ -270,8 +270,23 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   70: 1,500; 70-74: 3,000; 75-79: 7,500; 80-84: 25,000; 85-89: 60,000; 90+: 150,000; non-players 5,000; rares half
   again), above what packs make such a card worth. A dearer listing goes up at the ceiling; a bid or offer over it is
   refused. There is no lowest price (0 is a listing without a start). A club cannot bid on its own listing and buys at
-  most 3 cards from one seller in 24 hours (`PairBuysPerDay`, counted in `hut_sales`). The game's only word for a
-  refusal is "There was a server error and your request was not processed".
+  most 3 cards from one seller in 24 hours (`PairBuysPerDay`, counted in `hut_sales`).
+- **Auction refusals** (`InsertOffer`, 704; #540): the auction screens show the text of the server's error code (guest
+  `sub_82F95520` maps code to key), so the code is the message. Until 2026-12-23 every refusal but missing coins was
+  `TRADE_MISMATCH`, "An error has occurred. Please try again.". `NOT_ENOUGH_CREDITS` and `TRADE_CLOSED` (bought, ended,
+  or its time ran out) have the game's own texts; the others get theirs from `tools/content/roster_default.py`
+  `HUT_TRADE_ERRORS`, in the roster pack (with an older pack they stay generic): `PERMISSION_DENIED` 3 buys from the
+  seller in 24 hours, `CARD_MISMATCH` over the price ceiling, `TRADE_YOUR_CARD`, `TRADE_CARD_ALREADY_OFFERED` (25) an
+  offered card that is not free, `TRADE_MISMATCH` not over the standing bid. Deploy the servers before that pack: an
+  older server answers `TRADE_MISMATCH` for all of them.
+  A listing's own prices are always payable: a new card set re-rates owned cards, and a buy-out over the new, lower
+  ceiling was refused until the listing ran out. The high bidder's own bid is refunded before the new one is charged.
+- **Opponents without a goalie** (#515): a squad keeps the ids of cards its club has sold, quick sold or put on the Trade
+  Pile, and `squadLoad` returns an empty card for them; the game then has no player there (guest `sub_82F82DE0`), so such a
+  club played with six skaters and no goalie. Places 1-18 of `players` are the skaters, 19-20 the goalies, the rest
+  scratches. `FULL_LINEUP` (`hut/store.rs`; `HutManager.FullLineup`) wants 20 different cards of the club's own
+  collection there, goalies in the last two only. A squad id given with 707 is loaded as it is (online games).
+  Check for both: `rinkside-blaze-harness hutmarket`.
 - **Sales ledger** (`hut_sales`, 2026-12-21): every trade done is written there by `ExecuteTrade` (type, coins, number of
   cards given, both clubs, time) and stays. The trade's own rows do not: the game clears a closed trade as soon as one
   side has seen it (`ISViewTrade` `REM` 1), which took the last price and the day's count with it.
