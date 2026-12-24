@@ -99,6 +99,7 @@ constexpr Effect effects[] = {
     {@"Glass reflections", perf::kHideGlassReflection}, {@"Shadows", perf::kHideShadows},
     {@"Coaches", perf::kHideCoaches}, {@"Camera flashes", perf::kHideCrowdFlashes},
     {@"Skate spray and particles", perf::kHideParticles},
+    {@"Four officials", perf::kHideExtraOfficials},
 };
 constexpr int resetRow = 1 + int(std::size(effects));
 
@@ -210,7 +211,7 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
     if (selected == resetRow) {
       if (action != Action::Accept) return;
       perf::SetCrowdMode(perf::kCrowdFull);
-      perf::SetHidden(0);
+      perf::SetHidden(perf::GetHidden() & perf::kHideExtraOfficials);
       SaveCrowdMode(perf::kCrowdFull);
       SavePerfHide(0);
     } else if (selected == 0) {
@@ -224,7 +225,10 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
                         action == Action::Right ? current & ~bit : current ^ bit;
       if (next != current) {
         perf::SetHidden(next);
-        SavePerfHide(next & ~perf::kHideExtraOfficials);
+        if (bit == perf::kHideExtraOfficials)
+          SaveFourOfficials(!(next & bit));
+        else
+          SavePerfHide(next & ~perf::kHideExtraOfficials);
       }
     }
     return;
@@ -474,8 +478,9 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
     hits.push_back({box,action,-1});
   };
   if (panel == Panel::Performance) {
-    const CGFloat x = 22, y = (h - 458) / 2, width = 396;
-    card(NSMakeRect(x,y,width,458), @"PERFORMANCE");
+    constexpr CGFloat footer = 79 + 38 * resetRow, height = footer + 75;
+    const CGFloat x = 22, y = (h - height) / 2, width = 396;
+    card(NSMakeRect(x,y,width,height), @"PERFORMANCE");
     Label(frameRate ? [NSString stringWithFormat:@"%d FPS",frameRate] : @"— FPS",
           NSMakeRect(x+260,y+5,116,38),17,ice,NSFontWeightBold,NSTextAlignmentRight);
     NSString* thermal = @"Normal";
@@ -510,13 +515,13 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
       }
       hits.push_back({line,Action::Accept,i});
     }
-    NSRect reset = NSMakeRect(x+10,y+383,246,36);
+    NSRect reset = NSMakeRect(x+10,y+footer,246,36);
     Fill(reset,selected == resetRow ? ice : 0x213b55);
     Label(@"Restore full quality",reset,15,selected == resetRow ? dark : white,NSFontWeightBold,NSTextAlignmentCenter);
     hits.push_back({reset,Action::Accept,resetRow});
-    button(NSMakeRect(x+264,y+383,122,36),@"Done",Action::Back);
+    button(NSMakeRect(x+264,y+footer,122,36),@"Done",Action::Back);
     Label(@"↑ ↓  Select      ← →  Adjust      A  Toggle      B / Esc  Close",
-          NSMakeRect(x+12,y+423,width-24,30),13,muted,NSFontWeightMedium,NSTextAlignmentCenter);
+          NSMakeRect(x+12,y+footer+40,width-24,30),13,muted,NSFontWeightMedium,NSTextAlignmentCenter);
   } else if (panel == Panel::Invite) {
     bool playing = chat::InMatch();
     CGFloat x = playing ? w-398 : (w-458)/2, y = playing ? 16 : (h-162)/2;

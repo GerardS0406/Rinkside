@@ -9,6 +9,7 @@ set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "")
 enable_language(OBJC OBJCXX)
 add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 target_include_directories(rexgpu-xenos-metal PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shared/gpu/macos")
+target_link_libraries(rexgpu-xenos-metal PRIVATE rexkernel)
 
 rexglue_project(nhllegacy_macos OUTPUT_DIR generated/default)
 if(REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
@@ -93,6 +94,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/match/team_play_lines.cpp
     online/client/match/three_on_three.cpp
     shared/gameplay/overtime.cpp
+    shared/gameplay/animation_blend.cpp
     shared/diagnostics/camera_probe.cpp
     shared/gameplay/shootout_camera.cpp
     shared/gameplay/pro_unlocks.cpp
@@ -116,7 +118,7 @@ set_source_files_properties(shared/gameplay/overtime.cpp PROPERTIES COMPILE_DEFI
 rexglue_setup_target(nhllegacy)
 target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_DIR}/thirdparty/xxHash")
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)
-target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos
+target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos rexgpu-xenos-metal
     "-framework AppKit" "-framework CoreGraphics" "-framework CoreFoundation")
 set_source_files_properties(online/client/social/friends_invites.cpp online/client/social/local_guests.cpp online/client/network/xnet.cpp online/client/network/datagrams.cpp
     PROPERTIES INCLUDE_DIRECTORIES "${REXSDK_DIR}/src")
