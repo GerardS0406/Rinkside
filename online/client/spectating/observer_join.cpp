@@ -41,6 +41,7 @@
 #include "online/client/spectating/midjoin.h"
 #include "shared/diagnostics/test_events.h"
 #include "online/client/spectating/midjoin_pro.h"
+#include "online/client/spectating/ai_agents.h"
 #include "online/client/spectating/c1.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/diagnostics/probe.h"
@@ -378,5 +379,9 @@ extern "C" REX_FUNC(sub_83426430) {
   g_join_restore = loaded;
   __imp__sub_83426430(ctx, base);
   g_join_restore = false;
+  if (nhl::observer::On() || nhl::observer::RelayPort()) {
+    nhl::observer::RenewAiAgents(ctx, base);
+    nhl::observer::ForgetEvents(base);
+  }
   nhl::probe::DumpStatics(base);
 }

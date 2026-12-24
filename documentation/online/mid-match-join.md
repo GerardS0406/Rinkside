@@ -345,6 +345,9 @@ checkpoint's, which put a changed skater 0.2 off his faceoff spot; `TakeRatings`
 
 Every skater's height is set at the restore on every copy, not a tick later.
 
+Two more are not carried but dropped at the faceoff on every copy, for what they held is of no use after it: the computer
+skaters' decision agents and their memory of earlier events (spectating.md 3.5, "What every copy forgets at R").
+
 **Control settings** (`midjoin_controls.cpp`). Each copy works out every human's pad with that human's own settings: the
 control scheme and five switches (auto back-skate, left stick hitting, ...), in the lineup entry at `+0x20`, `+0x24` and
 `+0x2C`..`+0x2F`. `sub_8313D6F0` puts them in the input system and the controllers. The hand-over used to copy another
