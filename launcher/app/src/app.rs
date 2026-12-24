@@ -119,7 +119,16 @@ fn pack_downloads(rosters: Option<&packs::Progress>, pictures: Option<&packs::Pr
         (None, Some(p)) => ("photos and logos", p.done(), p.total()),
         (None, None) => return String::new(),
     };
-    format!("Downloading {what}... {}%", done * 100 / total)
+    format!("Downloading {what}... {}% ({} of {})", done * 100 / total, bytes_text(done), bytes_text(total))
+}
+
+/// "512 MB" or "1.2 GB".
+fn bytes_text(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1e9)
+    } else {
+        format!("{} MB", bytes / 1_000_000)
+    }
 }
 
 fn roster_save_note(name: &str) -> String {

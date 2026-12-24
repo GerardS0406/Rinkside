@@ -11,7 +11,8 @@
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use crate::http::{self, HttpResult};
 use crate::{join_rel, sha256_hex};
@@ -38,33 +39,26 @@ impl Progress {
     }
 }
 
-/// A pack being downloaded into memory, after `before` bytes of earlier ones.
-struct Counted<'a> {
-    pack: &'a mut Vec<u8>,
-    before: u64,
-    progress: &'a Progress,
-}
+/// Picture chunks downloaded at the same time.
+const ART_FETCHES: usize = 4;
 
-impl std::io::Write for Counted<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.pack.extend_from_slice(bytes);
-        self.progress.done.store(self.before + self.pack.len() as u64, Ordering::Relaxed);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// Downloads a pack of about `size` bytes (as its listing says: the body arrives gzipped, without a length).
-fn download_pack(server: &str, path: &str, size: u64, progress: &Progress) -> (HttpResult, Vec<u8>) {
-    let before = progress.done();
+/// Downloads a pack of about `size` bytes (as its listing says: the body arrives gzipped, without a length). A chunk can
+/// be over 100 MB: a dropped or stalled connection picks up where it stopped. Several can add to `progress` at once.
+fn download_pack(server: &str, path: &str, size: u64, progress: &Progress, cancel: &dyn Fn() -> bool) -> (HttpResult, Vec<u8>) {
     let mut pack = Vec::with_capacity(size.min(1 << 30) as usize);
-    let got = http::retrying(|| {
-        pack.clear();
-        http::get_to(server, path, "", &mut Counted { pack: &mut pack, before, progress })
-    });
+    let mut counted = 0u64;
+    let got = http::download_resuming(
+        server,
+        path,
+        "",
+        &mut pack,
+        &mut |done, _| {
+            // Wrapping: a download that starts over takes its bytes back.
+            progress.done.fetch_add(done.wrapping_sub(counted), Ordering::Relaxed);
+            counted = done;
+        },
+        cancel,
+    );
     (got, pack)
 }
 
@@ -269,7 +263,7 @@ pub fn sync_roster_pack(server: &str, install: &Path, progress: &Progress) -> Re
     }
     let size = info.body["size"].as_u64().unwrap_or(0);
     progress.start(size);
-    let (got, pack) = download_pack(server, "/rosters/latest.nhlpack", size, progress);
+    let (got, pack) = download_pack(server, "/rosters/latest.nhlpack", size, progress, &|| false);
     if !got.ok() {
         return Err(got.error);
     }
@@ -333,7 +327,8 @@ pub fn remove_art_packs(install: &Path) {
 /// at /updates/art/, listed in index.json {"chunks": [{"name", "file",
 /// "sha256"}]}. The chunks applied are kept in _mods/artpacks.json {name:
 /// {"sha256", "files"}}; only new or changed ones are downloaded, and the
-/// files of a chunk the server no longer lists are removed. `options`: picture options the player picked (ART_OPTIONS),
+/// files of a chunk the server no longer lists are removed. Up to ART_FETCHES
+/// chunks download at once. `options`: picture options the player picked (ART_OPTIONS),
 /// each listed in option-<name>.json {"chunks", "replaces"}: its chunks take
 /// the place of the chunks it names (an option the server has not is skipped).
 pub fn sync_art_packs(
@@ -399,64 +394,78 @@ pub fn sync_art_packs(
         remove_chunk(&mut state, &name);
     }
     progress.start(wanted.iter().filter_map(|c| c["size"].as_u64()).sum());
-    let mut n = 0;
-    for c in wanted {
+    // Chunks are read and written one at a time, under the lock: only their downloads run side by side.
+    let state = Mutex::new((state, 0));
+    let (next, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let fetch = |c: &Value| -> Result<(), String> {
         let (name, file) = (s(c, "name"), s(c, "file"));
         if file.is_empty() || file.contains('/') || file.contains("..") {
-            continue;
+            return Ok(());
         }
         let size = c["size"].as_u64().unwrap_or(0);
-        let (got, pack) = download_pack(server, &format!("/updates/art/{file}"), size, progress);
+        let stopped = || stop.load(Ordering::Relaxed);
+        let (got, pack) = download_pack(server, &format!("/updates/art/{file}"), size, progress, &stopped);
         if !got.ok() {
-            save(&state);
             return Err(format!("downloading pictures: {}", got.error));
         }
         if sha256_hex(&pack) != s(c, "sha256") {
-            save(&state);
             return Err("a picture pack arrived damaged; try again".into());
         }
-        let (outputs, header) = match read_pack(&pack, install) {
-            Ok(r) => r,
-            Err(e) => {
-                save(&state);
-                return Err(e);
-            }
-        };
+        let mut held = state.lock().map_err(|_| "the picture sync stopped".to_string())?;
+        let (state, n) = &mut *held;
+        let (outputs, header) = read_pack(&pack, install)?;
         if state.contains_key(name) {
-            remove_chunk(&mut state, name);
+            remove_chunk(state, name);
         }
-        if let Err(e) = write_outputs(&outputs) {
-            save(&state);
-            return Err(e);
-        }
+        write_outputs(&outputs)?;
         state.insert(name.to_string(), json!({"sha256": s(c, "sha256"), "files": file_list(&header)}));
-        n += 1;
-        if n % 10 == 0 {
-            save(&state);
+        *n += 1;
+        if *n % 10 == 0 {
+            save(state);
         }
-    }
-    save(&state);
-    Ok(())
+        Ok(())
+    };
+    let failure = Mutex::new(None);
+    std::thread::scope(|scope| {
+        for _ in 0..ART_FETCHES.min(wanted.len()) {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let Some(c) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                    if let Err(e) = fetch(c) {
+                        // The first error is the one to tell: the others stop because of it.
+                        if !stop.swap(true, Ordering::Relaxed) {
+                            *failure.lock().unwrap() = Some(e);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    save(&state.into_inner().map_err(|_| "the picture sync stopped".to_string())?.0);
+    failure.into_inner().unwrap().map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::time::Duration;
 
     /// A pack with one file: 4 bytes copied from the original, then "XY".
-    fn make_pack(original: &[u8], name: &str) -> Vec<u8> {
+    fn make_pack_at(original: &[u8], name: &str, path: &str) -> Vec<u8> {
         let mut out = original[..4].to_vec();
         out.extend_from_slice(b"XY");
-        let header = json!({
-            "name": name,
-            "files": [{
-                "path": "db/a.bin",
-                "source_sha256": sha256_hex(original),
-                "target_sha256": sha256_hex(&out),
-                "target_size": out.len(),
-            }]
-        })
-        .to_string();
+        let mut file = json!({
+            "path": path,
+            "source_sha256": sha256_hex(original),
+            "target_sha256": sha256_hex(&out),
+            "target_size": out.len(),
+        });
+        if path != "db/a.bin" {
+            file["source"] = json!("db/a.bin");
+        }
+        let header = json!({ "name": name, "files": [file] }).to_string();
         let mut pack = b"NHLRPAK1".to_vec();
         pack.extend_from_slice(&(header.len() as u32).to_le_bytes());
         pack.extend_from_slice(header.as_bytes());
@@ -468,6 +477,102 @@ mod tests {
         pack.extend_from_slice(b"XY");
         pack.push(2);
         pack
+    }
+
+    fn make_pack(original: &[u8], name: &str) -> Vec<u8> {
+        make_pack_at(original, name, "db/a.bin")
+    }
+
+    /// One canned answer of the local picture server.
+    #[derive(Clone)]
+    struct Reply {
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        cut_after: Option<usize>,
+    }
+
+    fn reply(status: u16, body: Vec<u8>, headers: &[(&str, &str)], cut_after: Option<usize>) -> Reply {
+        Reply {
+            status,
+            headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            body,
+            cut_after,
+        }
+    }
+
+    /// A local HTTP server answering by path from a script: each path's answers are served
+    /// in order (the last one repeats). Keeps every request head it saw.
+    struct PictureServer {
+        base: String,
+        stop: Arc<AtomicBool>,
+        seen: Arc<Mutex<Vec<String>>>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl PictureServer {
+        fn start(routes: Vec<(String, Vec<Reply>)>) -> Self {
+            use std::io::{Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let stop = Arc::new(AtomicBool::new(false));
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let routes: HashMap<String, Vec<Reply>> = routes.into_iter().collect();
+            let routes = Arc::new(Mutex::new(routes));
+            let (stop_srv, seen_srv) = (Arc::clone(&stop), Arc::clone(&seen));
+            let thread = std::thread::spawn(move || {
+                while !stop_srv.load(Ordering::Relaxed) {
+                    let Ok((mut socket, _)) = listener.accept() else {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    };
+                    let _ = socket.set_nonblocking(false);
+                    let mut head = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match socket.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => head.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&head).to_string();
+                    let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
+                    seen_srv.lock().unwrap().push(text);
+                    let answer = {
+                        let mut all = routes.lock().unwrap();
+                        all.get_mut(&path).and_then(|q| if q.len() > 1 { Some(q.remove(0)) } else { q.first().cloned() })
+                    };
+                    let Some(r) = answer else {
+                        let _ = socket.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        continue;
+                    };
+                    let mut out = format!("HTTP/1.1 {} X\r\nConnection: close\r\n", r.status);
+                    for (k, v) in &r.headers {
+                        out.push_str(&format!("{k}: {v}\r\n"));
+                    }
+                    out.push_str("\r\n");
+                    let _ = socket.write_all(out.as_bytes());
+                    let n = r.cut_after.map(|n| n.min(r.body.len())).unwrap_or(r.body.len());
+                    let _ = socket.write_all(&r.body[..n]);
+                    let _ = socket.flush();
+                }
+            });
+            PictureServer { base, stop, seen, thread: Some(thread) }
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.seen.lock().unwrap().clone()
+        }
+
+        fn stop(mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
     }
 
     #[test]
@@ -541,11 +646,18 @@ mod tests {
         assert_eq!(progress.total(), 0);
 
         let chunk = |name: &str| json!({"name": name, "file": format!("{name}.nhlpack"), "sha256": sha256_hex(&pack), "size": size});
+        let index = json!({"chunks": [chunk("a")]}).to_string().into_bytes();
+        let (base, server) = crate::http::serve(vec![(200, index), (200, pack.clone())]);
+        assert_eq!(sync_art_packs(&base, &dir, &[], &progress), Ok(()));
+        server.join().unwrap();
+        assert_eq!((progress.done(), progress.total()), (size, size));
+
+        // A chunk the server has lost: an error, and the one already here stays.
         let index = json!({"chunks": [chunk("a"), chunk("b")]}).to_string().into_bytes();
-        let (base, server) = crate::http::serve(vec![(200, index.clone()), (200, pack.clone()), (404, Vec::new())]);
+        let (base, server) = crate::http::serve(vec![(200, index.clone()), (404, Vec::new())]);
         assert!(sync_art_packs(&base, &dir, &[], &progress).is_err());
         server.join().unwrap();
-        assert_eq!((progress.done(), progress.total()), (size, 2 * size));
+        assert_eq!(progress.total(), size);
 
         // Only the chunk still missing counts.
         let (base, server) = crate::http::serve(vec![(200, index), (200, pack.clone())]);
@@ -562,5 +674,93 @@ mod tests {
         assert!(join_rel(base, "/etc/x").is_none());
         assert!(join_rel(base, "C:/x").is_none());
         assert_eq!(join_rel(base, "a/b.txt").unwrap(), base.join("a").join("b.txt"));
+    }
+
+    #[test]
+    fn a_chunk_cut_short_is_resumed_rather_than_fetched_again() {
+        let dir = std::env::temp_dir().join(format!("rinkside-art-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("game/_compiled/db")).unwrap();
+        let original = b"ABCDEFGH".to_vec();
+        std::fs::write(dir.join("game/_compiled/db/a.bin"), &original).unwrap();
+        let pack = make_pack(&original, "3d-helmet");
+        let index = json!({"chunks": [{"name": "3d-helmet", "file": "3d-helmet-1.nhlpack",
+                                       "sha256": sha256_hex(&pack), "size": pack.len()}]});
+        let cut = pack.len() / 2;
+        let rest = pack[cut..].to_vec();
+        let server = PictureServer::start(vec![
+            (
+                "/updates/art/index.json".into(),
+                vec![reply(200, index.to_string().into_bytes(), &[], None)],
+            ),
+            (
+                "/updates/art/3d-helmet-1.nhlpack".into(),
+                vec![
+                    reply(200, pack.clone(), &[("Content-Length", &pack.len().to_string())], Some(cut)),
+                    reply(
+                        206,
+                        rest.clone(),
+                        &[
+                            ("Content-Length", &rest.len().to_string()),
+                            ("Content-Range", &format!("bytes {cut}-{}/{}", pack.len() - 1, pack.len())),
+                        ],
+                        None,
+                    ),
+                ],
+            ),
+        ]);
+        let progress = Progress::default();
+        sync_art_packs(&server.base, &dir, &[], &progress).unwrap();
+        assert_eq!(std::fs::read(dir.join("game/_mods/db/a.bin")).unwrap(), b"ABCDXY");
+        assert_eq!((progress.done(), progress.total()), (pack.len() as u64, pack.len() as u64));
+        let seen = server.requests();
+        server.stop();
+        let chunk: Vec<&String> = seen.iter().filter(|r| r.contains("/updates/art/3d-helmet-1.nhlpack")).collect();
+        assert_eq!(chunk.len(), 2, "a cut chunk is resumed, not fetched again: {seen:?}");
+        assert!(
+            chunk[1].to_ascii_lowercase().contains(&format!("range: bytes={cut}-")),
+            "the second request resumes at byte {cut}: {}",
+            chunk[1]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_chunks_are_fetched_together_and_recorded() {
+        let dir = std::env::temp_dir().join(format!("rinkside-art-parallel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("game/_compiled/db")).unwrap();
+        let original = b"ABCDEFGH".to_vec();
+        std::fs::write(dir.join("game/_compiled/db/a.bin"), &original).unwrap();
+        let names = ["chunk-a", "chunk-b", "chunk-c"];
+        let mut chunks = Vec::new();
+        let mut routes = Vec::new();
+        let mut total = 0u64;
+        for name in names {
+            let pack = make_pack_at(&original, name, &format!("db/{name}.bin"));
+            total += pack.len() as u64;
+            let file = format!("{name}-1.nhlpack");
+            chunks.push(json!({"name": name, "file": file, "sha256": sha256_hex(&pack), "size": pack.len()}));
+            routes.push((
+                format!("/updates/art/{file}"),
+                vec![reply(200, pack.clone(), &[("Content-Length", &pack.len().to_string())], None)],
+            ));
+        }
+        let index = json!({"chunks": chunks});
+        routes.push((
+            "/updates/art/index.json".into(),
+            vec![reply(200, index.to_string().into_bytes(), &[], None)],
+        ));
+        let server = PictureServer::start(routes);
+        let progress = Progress::default();
+        sync_art_packs(&server.base, &dir, &[], &progress).unwrap();
+        for name in names {
+            assert_eq!(std::fs::read(dir.join(format!("game/_mods/db/{name}.bin"))).unwrap(), b"ABCDXY");
+        }
+        assert_eq!((progress.done(), progress.total()), (total, total));
+        let state = read_json(&dir.join("game/_mods/artpacks.json"));
+        assert_eq!(state.as_object().unwrap().len(), 3);
+        server.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

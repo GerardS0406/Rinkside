@@ -286,7 +286,7 @@ paths in `hwid::wants_hwid`, the machine's hardware ID as `X-RinkSide-Hwid`, `la
 the token in the result (the launcher signs out on a 401 only if it is still the current one).
 `get`, `get_to` (streams to a writer; error bodies not written), `retrying` (up to 3
 tries, waits 1 s then 3 s, retries status 0 and 5xx only), `download_resuming(base, path,
-token, out: &mut dyn Sink, progress, cancel)` (the updater's files and Setup's archive): when
+token, out: &mut dyn Sink, progress, cancel)` (the updater's files, Setup's archive and the packs): when
 a connection drops, stalls past the 60 s read timeout or ends short, the next try asks for
 `Range: bytes=<received>-` and appends; `Sink::restart` empties the output when the server
 answers a range with a whole file (200), the wrong range or 416. The first try takes the
@@ -685,7 +685,11 @@ Code: `launcher/core/src/packs.rs`. Pack makers: `tools/content/roster_pack.py`,
   `file` must not contain `/` or `..`), stale chunks' files are deleted, state saved every 10
   chunks and on errors. `remove_art_packs` deletes them all.
 - Both count the bytes of the packs they download in a `packs::Progress` (sizes from the listings);
-  the launcher's status line shows the percentage (`pack_downloads` in `app.rs`).
+  the launcher's status line shows the percentage and the bytes (`pack_downloads` in `app.rs`).
+- `download_pack` fetches both kinds with `http::download_resuming`, so a dropped connection
+  carries on where it stopped. Up to `ART_FETCHES` (4) picture chunks download at once; they are
+  checked in parallel but read and written one at a time. The first error stops the others, and
+  the chunks already written stay recorded for the next sync.
 - Server-side install of pictures: `tools/deploy/art_install.sh` deletes unlisted chunks,
   moves new chunks in, then swaps the index JSON last, so a launcher mid-sync never gets a 404.
 
