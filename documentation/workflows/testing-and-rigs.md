@@ -795,6 +795,8 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
 - `hutmarket` (20 s, needs PostgreSQL; part of `conformance --db`): the auction house (bids, Buy Now, card offers, each
   refusal's error, a card re-rated while listed) and that every Single Player opponent has 18 skaters and 2 goalies,
   with clubs whose lineup is broken in six ways.
+- `hutreset` (under a minute, needs PostgreSQL; part of `conformance --db`): a server start on an older `ClubsGeneration` deletes
+  every club, and a new one gets its coins, starter pack, squad and market.
 - `hutawards` (about 4 minutes, the shortest game that pays; needs PostgreSQL): the award rates sent to the game and the coins
   of finished HUT games, offline, online and over the cap.
 - `eashlstats [--blaze2 B] [--data dump.sql]` (about 25 s with two builds, needs PostgreSQL; `statsquery.rs`): every EASHL stat group

@@ -12,14 +12,16 @@ use crate::log::{log_info, log_warn};
 
 /// Every club starts over once per generation (UltimateTeamHost.ClubsGeneration; master #243):
 /// the first start with a higher one than hut_reset holds deletes every club's cards, squads,
-/// coins, trades, tournaments, season record and name reservations. Generation 1 (2026-11-27):
-/// the end of the unlimited-coins sandbox.
-pub const CLUBS_GENERATION: i32 = 1;
+/// coins, trades, tournaments, season record and name reservations, and who had the starting coins
+/// (every new club gets them again). Generation 1 (2026-11-27): the end of the unlimited-coins
+/// sandbox. Generation 2 (2026-12-24): everyone starts over on the new packs, odds and prices.
+pub const CLUBS_GENERATION: i32 = 2;
 
-/// The tables a club lives in (the reset empties them).
+/// The tables a club lives in (the reset empties them). hut_version_info stays and is raised: a game left running
+/// holds its decks by these numbers, and a new club counting from 1 again could match them and show the old cards.
 const CLUB_TABLES: [&str; 11] = [
     "hut_watching", "hut_offer_info", "hut_trade_info", "hut_sales", "hut_cards", "hut_squad_info",
-    "hut_gamer_info", "hut_version_info", "hut_general_info", "hut_tournaments", "hut_name_reservations",
+    "hut_gamer_info", "hut_general_info", "hut_tournaments", "hut_name_reservations", "hut_credit_grants",
 ];
 
 /// The user setting holding a club's Online Seasons record (SportsSeasonsComponent.SettingKey).
@@ -189,6 +191,8 @@ pub async fn reset_clubs(db: &Db) -> Result<(), Error> {
         // A fixed list of this server's own table names.
         tx.batch_execute(&format!("DELETE FROM {t}")).await?;
     }
+    tx.batch_execute("UPDATE hut_version_info SET escrow_version = COALESCE(escrow_version, 0) + 1, \
+        general_version = COALESCE(general_version, 0) + 1, unassigned_version = COALESCE(unassigned_version, 0) + 1").await?;
     tx.execute("DELETE FROM user_settings WHERE config_key = $1", &[&SEASON_KEY]).await?;
     tx.batch_execute("DELETE FROM hut_reset").await?;
     tx.execute("INSERT INTO hut_reset (generation) VALUES ($1)", &[&CLUBS_GENERATION]).await?;

@@ -4,7 +4,7 @@
 //! set (conformance --db); the helpers are also what `dbchecks` (dbcompat) and `bench` (--hut) use.
 //!
 //! Every section signs in players of its own, so one failing section leaves the rest running on
-//! the same server. The database is seeded with `hut_reset` at generation 1 (dbchecks::seed_hut):
+//! the same server. The database is seeded with `hut_reset` at generation 2 (dbchecks::seed_hut):
 //! C# turns HUT off on a database that never had its tables.
 
 use std::path::Path;
@@ -271,6 +271,18 @@ pub fn cards_only(exe: &Path, out: &Path) -> serde_json::Value {
         report.section("HUT: coach cards", || coach_cards(&report, &srv, &pg, exe, &out.join("coach"), &fake));
         report.section("HUT: Change Team cards", || change_team(&report, &srv, &pg, exe, &out.join("team"), &fake));
         Ok(())
+    });
+    crate::conformance::finish(report, started, serde_json::json!({}))
+}
+
+/// `hutreset`: only the reset of every club at a server start, under a minute.
+pub fn reset_only(exe: &Path, out: &Path) -> serde_json::Value {
+    let report = Report::default();
+    let started = std::time::Instant::now();
+    let fake = FakeMatch::start().expect("fake match server");
+    report.section("HUT: clubs reset", || {
+        let pg = Pg::start("hutreset")?;
+        reset(&report, exe, &out.join("reset"), &pg, &fake)
     });
     crate::conformance::finish(report, started, serde_json::json!({}))
 }
@@ -1759,8 +1771,9 @@ fn reloaded(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), S
 
 // 9. ClubsGeneration: a server start on an older generation deletes every club.
 fn reset(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) -> Result<(), String> {
-    const CLUB_TABLES: [&str; 10] = ["hut_watching", "hut_offer_info", "hut_trade_info", "hut_cards", "hut_squad_info", "hut_gamer_info",
-        "hut_version_info", "hut_general_info", "hut_tournaments", "hut_name_reservations"];
+    const CLUB_TABLES: [&str; 11] = ["hut_watching", "hut_offer_info", "hut_trade_info", "hut_sales", "hut_cards", "hut_squad_info", "hut_gamer_info",
+        "hut_general_info", "hut_tournaments", "hut_name_reservations", "hut_credit_grants"];
+    let versions = |user: i64| pg.sql(&format!("SELECT escrow_version || ',' || general_version || ',' || unassigned_version FROM hut_version_info WHERE user_id = {user}"));
     pg.reset().and_then(|_| dbchecks::seed_hut(pg))?;
     // The first server makes the tables and a real club; rows in the tables no request fills are put in by hand.
     let (user, trade_id);
@@ -1778,27 +1791,49 @@ fn reset(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) -> 
     }
     pg.sql(&format!("INSERT INTO hut_watching VALUES ({user}, {trade_id}); \
         INSERT INTO hut_offer_info (trade_id, user_id, offer_state, credits, created_at_seconds) VALUES ({trade_id}, {user}, 1, 1, 1); \
-        INSERT INTO user_settings VALUES ({user}, 'HutSeason', '{{}}'), ({user}, 'hk_opt', 'on'); UPDATE hut_reset SET generation = 0"))?;
+        INSERT INTO hut_sales (db_id, credits, cards, seller_id, buyer_id, sold_at_seconds) VALUES (1, 1, 0, {user}, 1, 1); \
+        INSERT INTO user_settings VALUES ({user}, 'HutSeason', '{{}}'), ({user}, 'hk_opt', 'on'); UPDATE hut_reset SET generation = 1; \
+        INSERT INTO hut_cards (user_id, db_id, sub_type, deck_type, state_id) SELECT 9000000 + g % 5000, 1, 0, 7, 1 FROM generate_series(1, 500000) g"))?;
+    let old_versions = versions(user)?;
     let count = |t: &str| n(pg, &format!("SELECT count(*) FROM {t}"));
     let seeded: Vec<(&str, i64)> = CLUB_TABLES.iter().map(|t| (*t, count(t))).collect();
-    report.check("HUT: reset: setup, every club table has rows and hut_reset says generation 0", seeded.iter().all(|(_, c)| *c > 0)
-        && n(pg, "SELECT max(generation) FROM hut_reset") == 0, format!("{seeded:?}"));
-    let srv = dbchecks::start(exe, &dir.join("2"), pg, fake, &[])?;
+    report.check("HUT: reset: setup, every club table has rows and hut_reset says generation 1", seeded.iter().all(|(_, c)| *c > 0)
+        && n(pg, "SELECT max(generation) FROM hut_reset") == 1, format!("{seeded:?}"));
+    let began = std::time::Instant::now();
+    let srv = dbchecks::start(exe, &dir.join("2"), pg, fake, &["HutStartingCredits: 1000"])?;
     pg.poll("SELECT count(*) FROM hut_cards", 10 * S, |r| r == "0");
     let left: Vec<(&str, i64)> = CLUB_TABLES.iter().map(|t| (*t, count(t))).collect();
-    report.check("HUT: reset: a start on an older generation deletes every club's rows (all ten club tables)", left.iter().all(|(_, c)| *c == 0), format!("{left:?}"));
+    report.check("HUT: reset: a start on an older generation deletes every club's rows (all eleven club tables)", left.iter().all(|(_, c)| *c == 0), format!("{left:?}"));
+    report.check("HUT: reset: 500,000 cards go within 30 s of the start (a deploy waits 90 s for the server)", began.elapsed().as_secs() < 30, format!("{:?}", began.elapsed()));
+    let raised = versions(user)?;
+    let nums = |s: &str| s.split(',').filter_map(|v| v.parse::<i64>().ok()).collect::<Vec<_>>();
+    report.check("HUT: reset: the deck versions rise (a game left running reads its decks again)", nums(&raised).len() == 3
+        && nums(&raised).iter().zip(nums(&old_versions)).all(|(a, b)| *a > b), format!("{old_versions} -> {raised}"));
     report.check("HUT: reset: the HutSeason settings go, other user_settings stay",
         n(pg, "SELECT count(*) FROM user_settings WHERE config_key = 'HutSeason'") == 0 && n(pg, "SELECT count(*) FROM user_settings WHERE config_key = 'hk_opt'") == 1, String::new());
     let generation = pg.sql("SELECT string_agg(generation::text, ',') FROM hut_reset")?;
-    report.check("HUT: reset: the new generation (1) is stored, one row", generation == "1", generation);
+    report.check("HUT: reset: the new generation (2) is stored, one row", generation == "2", generation);
     let (mut c, _) = sign(srv.core, ("hut_rs", 4300))?;
     let info = ch(&mut c, "gamerGetInfo", Struct::new())?;
     report.check("HUT: reset: the player has no club afterwards (CARDHOUSE_ERR_NO_PLAYER_INFO)", info.error == 67684, err(info.error));
-    // The pre-reset grant row stays (hut_credit_grants is not a club table): what a new club gets then is the server's.
+    // Someone else can have the old club's name.
+    let (mut other, _) = sign(srv.core, ("hut_rs2", 4301))?;
+    let taken = club(&mut other, "HUT Reset")?;
     let new = club(&mut c, "HUT Reset New")?;
-    println!("note HUT: reset: a new club of a player who had the starting credits before the reset starts on {new} credits (hut_credit_grants rows: {})",
-        count("hut_credit_grants"));
-    starter(&mut c)?;
+    report.check("HUT: reset: every new club gets the starting coins (1,000) and day 1, a player's who had them before too; old names are free",
+        new == 1000 + DAY_1 && taken == new, format!("{new} and {taken}"));
+    let cards = starter(&mut c)?;
+    let team = players(&mut c, &cards)?;
+    let goalies = n(pg, &format!("SELECT count(*) FROM hut_cards WHERE user_id = {user} AND sub_type = 5"));
+    to_sticker_book(&mut c, &team)?;
+    let saved = squad_save(&mut c, 0, "New Squad", 1, &[1], &team)?;
+    let squads = squad_list(&mut c)?.0.len();
+    let lists = search(&mut other, false)?.len();
+    let bought = ch(&mut c, "createPack", Struct::new().with("PTYP", 60))?;
+    report.check("HUT: reset: the new club opens the starter pack (22 players, 2 goalies), saves a squad, buys a pack; the market is empty",
+        team.len() == 22 && goalies == 2 && saved.error == 0 && squads == 1 && bought.error == 0 && lists == 0,
+        format!("{} players, {goalies} goalies, save {}, {squads} squads, pack {}, {lists} listings", team.len(), err(saved.error), err(bought.error)));
+    drop(other);
     drop(c);
     drop(srv);
     // What the next start fixes: training stored the old way (a training card's id, 1: slot 0 +3)
@@ -1823,8 +1858,8 @@ fn reset(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) -> 
         std::fs::write(third.join(file), text).map_err(e)?;
     }
     let srv = dbchecks::start(exe, &third, pg, fake, &[])?;
-    let name = pg.sql("SELECT team_name FROM hut_gamer_info")?;
-    report.check("HUT: reset: a second start (same generation) leaves the new club alone", name == "HUT Reset New" && n(pg, "SELECT max(generation) FROM hut_reset") == 1
+    let name = pg.sql(&format!("SELECT team_name FROM hut_gamer_info WHERE user_id = {user}"))?;
+    report.check("HUT: reset: a second start (same generation) leaves the new club alone", name == "HUT Reset New" && n(pg, "SELECT max(generation) FROM hut_reset") == 2
         && n(pg, "SELECT count(*) FROM hut_reset") == 1, format!("club {name:?}"));
     let row = pg.sql(&format!("SELECT list_training_cards::text || '|' || uses_remaining FROM hut_cards WHERE card_id = {player}"))?;
     report.check("HUT: start: training stored as card ids becomes category boosts (once: hut_migrations), a player card holds 99 games",

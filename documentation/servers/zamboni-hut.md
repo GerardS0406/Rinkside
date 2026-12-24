@@ -41,12 +41,15 @@ Blaze host: `documentation/servers/blaze.md`.
    tables (`UltimateDatabase.CreateTables`, all `IF NOT EXISTS`) so a new database starts with HUT on.
    `ResetClubs`: when the code's `ClubsGeneration` is above the one stored in `hut_reset`, deletes every club in one
    transaction (`hut_watching`, `hut_offer_info`, `hut_trade_info`, `hut_sales`, `hut_cards`, `hut_squad_info`, `hut_gamer_info`,
-   `hut_version_info`, `hut_general_info`, `hut_tournaments`, `hut_name_reservations`, and the `HutSeason` user
-   settings), stores the generation and logs `clubs reset to generation N`; an advisory lock keeps the two
+   `hut_general_info`, `hut_tournaments`, `hut_name_reservations`, `hut_credit_grants`, and the `HutSeason` user
+   settings), raises every `hut_version_info` (a game left running reads its decks again), stores the generation and logs `clubs reset to generation N`; an advisory lock keeps the two
    blue/green slots from both doing it. Every player then gets Name Your Team, the Starter Pack and
    `HutStartingCredits` (name reservations go too, because `IsFirstTeam` gives the starting coins only to a
    player with at most one reservation). Generation 1 (2026-11-27): the end of the unlimited-coins sandbox.
-   Raise it to make everyone start over again.
+   Generation 2 (2026-12-24): everyone starts over on the new packs, odds and prices. Raise it to make everyone start
+   over again. The first start of such a build does it, wherever it is deployed, and `--rollback` does not bring clubs
+   back: dump the `hut_*` tables and `user_settings` first (no daily backup has them), and have the old slot stopped,
+   not draining (its players could save parts of an old club again). Check: `rinkside-blaze-harness hutreset`.
 2. `LoadStaticTables`: for each `Static/*.sql` (ordered), if its SHA-256 differs from `hut_static_files`, it
    rewrites `public.fcc12_` to `public.fcc_`, then in one transaction drops and recreates the table and bulk
    imports the `COPY` rows (so blue/green slots keep serving the old table until the new one is complete). After
@@ -158,7 +161,7 @@ touch when adding an RPC; then add Request/Response structs and the handler over
 | `hut_cards` | `card_id` (bigserial) | one row per owned card (`user_id`, `db_id`, `deck_type`, `state_id`, `sub_type`, rating, attributes, stats, `list_training_cards`, `uses_remaining`, `team_id`, `changed_team` (the team a Change Team card gave, else NULL), ...); index `(user_id, deck_type, sub_type)` |
 | `hut_trade_info` | `trade_id` | auction listing: `card_id`, `starting_price`, `highest_bid`, `buy_out_price`, `trade_state`, `duration_seconds`, `created_at_seconds`; index `(trade_state)` |
 | `hut_offer_info` | `offer_id` | bids and card offers: `trade_id`, `offer_state`, `credits`, `card_ids`; index `(trade_id)` |
-| `hut_credit_grants` | `user_id` | accounts that had the starting credits (kept by `resetUser`) |
+| `hut_credit_grants` | `user_id` | accounts that had the starting credits (kept by `resetUser`, emptied by the `ClubsGeneration` reset) |
 | `hut_watching` | `(user_id, trade_id)` | watch list |
 | `hut_sales` | `sale_id` | every trade done, for good (see Key flows: Sales ledger) |
 | `hut_tournaments` | `(user_id, tournament_type)` | `tournament_data BYTEA` (opaque client blob) |

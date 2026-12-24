@@ -179,13 +179,16 @@ public class UltimateTeamHost : IServerProvider
     // no club (CARDHOUSE_ERR_NO_PLAYER_INFO) and opens Name Your Team and the Starter Pack.
     // The generation is stored in hut_reset, so the other blue/green slot and later starts
     // leave the new clubs alone. Generation 1 (2026-11-27): the end of the unlimited-coins
-    // sandbox, every club starts on HutStartingCredits.
-    public const int ClubsGeneration = 1;
+    // sandbox, every club starts on HutStartingCredits. Generation 2 (2026-12-24): everyone starts
+    // over on the new packs, odds and prices; hut_credit_grants goes too, or nobody who had the
+    // starting coins before would get them. hut_version_info stays and is raised: a game left running
+    // holds its decks by these numbers, and a new club counting from 1 again could match them.
+    public const int ClubsGeneration = 2;
 
     private static readonly string[] ClubTables =
     {
         "hut_watching", "hut_offer_info", "hut_trade_info", "hut_sales", "hut_cards", "hut_squad_info",
-        "hut_gamer_info", "hut_version_info", "hut_general_info", "hut_tournaments", "hut_name_reservations"
+        "hut_gamer_info", "hut_general_info", "hut_tournaments", "hut_name_reservations", "hut_credit_grants"
     };
 
     private static void ResetClubs(string connectionString)
@@ -216,6 +219,9 @@ public class UltimateTeamHost : IServerProvider
                            "ELSE (SELECT COUNT(*) FROM hut_gamer_info) END") is long n ? n : 0;
         foreach (var table in ClubTables)
             Run($"DO $$ BEGIN IF to_regclass('public.{table}') IS NOT NULL THEN DELETE FROM {table}; END IF; END $$");
+        Run("DO $$ BEGIN IF to_regclass('public.hut_version_info') IS NOT NULL THEN UPDATE hut_version_info SET " +
+            "escrow_version = COALESCE(escrow_version, 0) + 1, general_version = COALESCE(general_version, 0) + 1, " +
+            "unassigned_version = COALESCE(unassigned_version, 0) + 1; END IF; END $$");
         Run("DO $$ BEGIN IF to_regclass('public.user_settings') IS NOT NULL THEN " +
             $"DELETE FROM user_settings WHERE config_key = '{Components.Blaze.SportsSeasonsComponent.SettingKey}'; END IF; END $$");
         Run("DELETE FROM hut_reset");
