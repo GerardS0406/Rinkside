@@ -7,6 +7,9 @@
 // and the relay gives them to every spectator ahead of the input (relay stream.rs, TEAMS). Versus, Team Play and EASHL
 // do not send any: their teams are the roster's, and TakeMatchTeams (midjoin_teams.cpp) names them.
 //
+// With them goes the match's settings record (kind 2: the arena at +96, the home side's share of the crowd at +88). The
+// match load builds it from the club's cards; a spectator's came out as another arena, and its puck left the players'.
+//
 // The match's store holds them at gd + 0x7C + 4 x team; the sim copies them from there every tick (sub_8289FF38).
 #include "online/client/spectating/team_records.h"
 
@@ -33,6 +36,8 @@ namespace {
 constexpr uint32_t kGameData = 0x83BFE99C, kRecords = 0x7C, kLocalSlot = 0x83D18BF1;
 constexpr uint32_t kSimRecords = 0x83C1D610;  // u32: the sim's two records, one after the other
 constexpr uint32_t kTeam = 38520;
+constexpr uint32_t kSettingsKind = 2, kSettingsRecord = 0x2C, kSettings = 124;
+constexpr uint32_t kAll = 2 * kTeam + kSettings;
 // Where the match's load writes the two records with its own words in them (sub_82A2B7B0's part of sub_82A2A5D0).
 constexpr uint32_t kLoadWrites[] = {0x82A2B744, 0x82A2B760};
 // Words that differ between two copies of a match in step (desync_trace.cpp): each copy keeps its own.
@@ -45,6 +50,11 @@ std::vector<uint8_t> g_packed;  // under g_mutex
 uint32_t RecordOf(uint8_t* base, uint32_t team) {
   const uint32_t gd = REX_LOAD_U32(kGameData);
   return gd ? REX_LOAD_U32(gd + kRecords + 4 * team) : 0;
+}
+
+uint32_t SettingsOf(uint8_t* base) {
+  const uint32_t gd = REX_LOAD_U32(kGameData);
+  return gd ? REX_LOAD_U32(gd + kSettingsRecord) : 0;
 }
 
 // Runs of {u16 zeros, u16 literals, literals}.
@@ -64,7 +74,7 @@ std::vector<uint8_t> Pack(const std::vector<uint8_t>& raw) {
   return out;
 }
 
-// Empty unless it is exactly two records.
+// Empty unless it is exactly the two teams and the settings.
 std::vector<uint8_t> Unpack(const std::vector<uint8_t>& in) {
   std::vector<uint8_t> raw;
   if (in.size() < 4 || std::memcmp(in.data(), "RSTD", 4) != 0) return raw;
@@ -72,17 +82,20 @@ std::vector<uint8_t> Unpack(const std::vector<uint8_t>& in) {
   while (at + 4 <= in.size()) {
     const size_t zeros = in[at] | size_t(in[at + 1]) << 8, count = in[at + 2] | size_t(in[at + 3]) << 8;
     at += 4;
-    if (count > in.size() - at || raw.size() + zeros + count > 2 * kTeam) return {};
+    if (count > in.size() - at || raw.size() + zeros + count > kAll) return {};
     raw.resize(raw.size() + zeros);
     raw.insert(raw.end(), in.begin() + at, in.begin() + at + count);
     at += count;
   }
-  if (at != in.size() || raw.size() != 2 * kTeam) return {};
+  if (at != in.size() || raw.size() != kAll) return {};
   return raw;
 }
 
 std::vector<uint8_t> Read(uint8_t* base) {
-  std::vector<uint8_t> raw(2 * kTeam);
+  std::vector<uint8_t> raw(kAll);
+  const uint32_t settings = SettingsOf(base);
+  if (!settings) return {};
+  std::memcpy(raw.data() + 2 * kTeam, REX_RAW_ADDR(settings), kSettings);
   for (uint32_t team = 0; team < 2; ++team) {
     const uint32_t record = RecordOf(base, team);
     if (!record) return {};
@@ -136,8 +149,17 @@ bool TakeTeamRecords(uint8_t* base, const char* when) {
     Put(base, RecordOf(base, team), raw, team);
     if (sim) Put(base, sim + team * kTeam, raw, team);
   }
-  REXLOG_INFO("[teams] {}: the players' two team records, {} bytes were different here", when, differ);
+  std::memcpy(REX_RAW_ADDR(SettingsOf(base)), raw.data() + 2 * kTeam, kSettings);
+  REXLOG_INFO("[teams] {}: the players' two team records and settings, {} bytes were different here", when, differ);
   return true;
+}
+
+// Before the match load stores its settings: it goes on to load the arena from the same buffer.
+static void TakeSettings(uint8_t* base, uint32_t buffer) {
+  if (!On() || !g_own.load(std::memory_order_relaxed)) return;
+  std::lock_guard lock(g_mutex);
+  const std::vector<uint8_t> raw = Unpack(g_packed);
+  if (!raw.empty()) std::memcpy(REX_RAW_ADDR(buffer), raw.data() + 2 * kTeam, kSettings);
 }
 
 }  // namespace nhl::observer
@@ -155,9 +177,10 @@ extern "C" REX_FUNC(sub_833E53B8) {
   ctx.r3.u64 = 1;
 }
 
-// The match store's write (r3 store, r4 team, r5 kind: 6 a team's record).
+// The match store's write (r3 store, r4 team, r5 kind: 2 the settings, 6 a team's record; r6 from, r7 bytes).
 extern "C" REX_FUNC(sub_82C37508) {
   const uint32_t kind = ctx.r5.u32, team = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  if (kind == kSettingsKind && ctx.r7.u32 == kSettings) nhl::observer::TakeSettings(base, ctx.r6.u32);
   __imp__sub_82C37508(ctx, base);
   if (kind == 6 && lr == kLoadWrites[team & 1] && nhl::observer::On()) nhl::observer::TakeTeamRecords(base, "match load");
 }

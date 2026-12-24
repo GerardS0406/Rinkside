@@ -307,9 +307,9 @@ void LogMismatches(const std::vector<SyncMismatch>& found, uint64_t compared) {
                   m.mine.time, m.slot, m.mine.tag, m.mine.state, m.theirs.tag, m.theirs.state, g_mismatches,
                   compared);
   }
-  static uint64_t reported = 0;
-  if (compared >= reported + 500) {
-    reported = compared;
+  static uint64_t next = 100;  // then every 500
+  if (compared >= next) {
+    next = compared + 500;
     REXLOG_INFO("[observer] self-check: {} records compared, {} differed", compared, g_mismatches);
   }
 }
