@@ -369,6 +369,8 @@ function Long-Periods {
 
 $env:NHL_TEST_LIGHT = "1"; $env:NHL_FAST_BOOT = "4"; $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1"
 $env:RINKSIDE_SERVERS = if ($Python) { "" } else { "rust" }
+# Player2 leaves by the full pause menu, which opens only while play is stopped (run gw6: no whistle for 160 s).
+if ($Watch) { $env:NHL_TEST_WHISTLE = "45" }
 $setup = $true
 $code = 1
 Start-Rig -Name gmc-advance -Out $Out -Exe $Exe -Budget $Budget -OnStuck { Shot 1 "stuck"; Shot 2 "stuck"; Start-Sleep 2 }
