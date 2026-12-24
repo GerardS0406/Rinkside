@@ -483,7 +483,7 @@ impl Hut {
         let attributes: Vec<u8> = (1..=8).map(|n| i(n) as u8).collect();
         let rating = i(0) as i16 as u8;
         let rare = i(13) as u8;
-        Ok(CardData {
+        let mut card = CardData {
             salary_cap: super::salary(&attributes),
             card_state_id: CardState::CARDHOUSE_CARDSTATE_FREE,
             card_db_id: db_id,
@@ -504,10 +504,11 @@ impl Hut {
             team_id: i(15) as u32,
             list_training_cards: Some(vec![]),
             uses_remaining: super::PLAYER_CONTRACTS,
-            jersey_number: self.jersey_of(db_id),
             attributes: Some(attributes),
             ..Default::default()
-        })
+        };
+        self.complete(&mut card);
+        Ok(card)
     }
 
     /// A new card that is not a player, not saved yet.
@@ -533,7 +534,7 @@ impl Hut {
             uses_remaining: if super::TROPHY_TYPES.contains(&t) { 1 } else { 0 },
             ..Default::default()
         };
-        self.fill_coach(&mut card);
+        self.complete(&mut card);
         Ok(card)
     }
 

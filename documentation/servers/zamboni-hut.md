@@ -520,6 +520,16 @@ its side that the club lacks, of its team, else its league (`UltimateTeamHost.Re
 `schema::replace_undrawable_jerseys`); the card keeps its id, pile and state, and the club's versions rise. Check:
 `rinkside-blaze-harness hutpacks`, section "jerseys with no picture".
 
+A card sent without its stats hangs the list the same way (issues 541, 549, 2026-12-24). The game reads the cards of
+New Items one after another into one record it clears once (`sub_82FB01B0`), and `sub_82FAAC00` writes only the stats
+(`STAT`) and strings (`STRD`) a card brings, so a card with an empty list keeps those of the card before it. A jersey,
+logo or arena card takes `STAT[0]` as its asset and `STAT[3]` as its kind (`sub_82F991C8`): a jersey after a coach asked
+for the jersey of the coach's boost mask, which most teams lack (the game log has `jersey_1_-1_0.big` not found), and a
+logo after a +2 training card was drawn as a jersey. Any pack with gear could do it. Restarting the game did not
+help: jerseys and logos leave New Items at a club's first sign-in after a server start only. So every card is sent with all 6
+stats and 4 strings, whatever is stored (`Hut::complete` / `HutHelper.Complete`, for new cards and read ones); a club
+that was stuck is freed as its list is read again. Check: `rinkside-blaze-harness hutcards`, section "whole cards".
+
 Arena cards
 (6200000-6200005) draw `cards/cards_stadium/cards_stadium_<n>` and `stadium_backgrounds/common_<level>`. Their
 "Capacity" read "undefined" until the client's kind tests (`sub_82F99A40` and the jersey and logo ones, which read
