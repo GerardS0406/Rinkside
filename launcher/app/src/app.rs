@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -166,8 +166,7 @@ pub struct App {
     /// A roster or picture choice waiting for the downloads or the game to finish.
     packs_changed: bool,
     art: Job<Result<(), String>>,
-    art_done: Arc<AtomicI32>,
-    art_total: Arc<AtomicI32>,
+    art_progress: Arc<packs::ArtProgress>,
     /// Adding or removing a mod in the library: what to tell the player, or what went wrong.
     mods_job: Job<Result<String, String>>,
     /// The Music page's work: reading the songs, converting, playing, writing.
@@ -336,8 +335,7 @@ impl App {
             roster: Job::default(),
             packs_changed: false,
             art: Job::default(),
-            art_done: Arc::default(),
-            art_total: Arc::default(),
+            art_progress: Arc::default(),
             mods_job: Job::default(),
             music_job: Job::default(),
             music_targets: Vec::new(),
@@ -765,19 +763,18 @@ impl App {
             return;
         }
         let (server, install, options) = (self.cfg.server.clone(), self.install_path(), self.cfg.art_options());
-        let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
-        done.store(0, Ordering::Relaxed);
-        total.store(0, Ordering::Relaxed);
+        let progress = Arc::clone(&self.art_progress);
+        progress.reset();
         self.art.run(move || {
             mods::remove_mods(&install);
-            packs::sync_art_packs(&server, &install, &options, &done, &total)
+            packs::sync_art_packs(&server, &install, &options, &progress)
         });
     }
 
     fn finish_art_sync(&mut self) {
         match self.art.take() {
             Some(Err(e)) => self.toast(format!("Photos and logos not updated: {e}")),
-            Some(Ok(())) if self.art_total.load(Ordering::Relaxed) > 0 => self.toast("Player photos and team logos are up to date"),
+            Some(Ok(())) if self.art_progress.chunks().1 > 0 => self.toast("Player photos and team logos are up to date"),
             _ => {}
         }
     }
@@ -854,7 +851,7 @@ impl App {
     /// The picture packs' files (thousands) are removed on the art job's
     /// thread: on this one the window froze until they were gone.
     fn remove_art_packs(&mut self, install: PathBuf) {
-        self.art_total.store(0, Ordering::Relaxed);
+        self.art_progress.reset();
         self.art.run(move || {
             mods::remove_mods(&install);
             packs::remove_art_packs(&install);
@@ -1542,9 +1539,8 @@ impl App {
         // Online is only for the newest release (everyone in a game runs the same build).
         let version = updater::release_version(&self.exe_dir);
         let platform = rinkside_core::PLATFORM;
-        let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
-        done.store(0, Ordering::Relaxed);
-        total.store(0, Ordering::Relaxed);
+        let progress = Arc::clone(&self.art_progress);
+        progress.reset();
         self.launch.run(move || {
             let mut prep = LaunchPrep::new();
             prep.runtime = updater::ensure_vc_runtime(&server, &install, &update_token);
@@ -1553,7 +1549,7 @@ impl App {
             // Every game starts with the server's rosters, and its pictures
             // unless turned off (only what changed is downloaded).
             if art {
-                if let Err(e) = packs::sync_art_packs(&server, &install, &options, &done, &total) {
+                if let Err(e) = packs::sync_art_packs(&server, &install, &options, &progress) {
                     prep.art_error = e;
                 }
             }
@@ -2786,11 +2782,15 @@ impl App {
             } else {
                 "Moving the game...".into()
             }
-        } else if (self.art.busy() || self.launch.busy()) && self.art_total.load(Ordering::Relaxed) > 0 {
+        } else if (self.art.busy() || self.launch.busy()) && self.art_progress.chunks().1 > 0 {
+            let (chunks, of_chunks) = self.art_progress.chunks();
+            let (got, of) = self.art_progress.received();
             format!(
-                "Downloading player photos and team logos... {} of {}",
-                self.art_done.load(Ordering::Relaxed),
-                self.art_total.load(Ordering::Relaxed)
+                "Downloading player photos and team logos... {} of {} ({} of {} chunks)",
+                bytes_text(got),
+                bytes_text(of),
+                chunks,
+                of_chunks
             )
         } else {
             String::new()
@@ -3264,6 +3264,15 @@ fn read_tail(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
 /// the main server: {"token", "username"} of the dev's staging account. On a job thread.
 fn main_sign_in(staging: &str, main_token: &str) -> HttpResult {
     http::request("POST", staging, "/api/auth/main", Body::Json(&json!({"token": main_token})), "")
+}
+
+/// Bytes for the status line: "512 MB" or "1.2 GB".
+fn bytes_text(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1e9)
+    } else {
+        format!("{} MB", bytes / 1_000_000)
+    }
 }
 
 /// The Discord browser flow, on a job thread: start it, open the Discord page,
