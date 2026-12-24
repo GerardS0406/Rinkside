@@ -251,6 +251,7 @@ pub fn packs_only(exe: &Path, out: &Path) -> serde_json::Value {
         pg.reset().and_then(|_| dbchecks::seed_hut(&pg))?;
         let srv = dbchecks::start(exe, &out.join("main"), &pg, &fake, &[format!("HutStartingCredits: {}", STARTING_CREDITS - DAY_1).as_str()])?;
         packs(&report, &srv, &pg)?;
+        report.section("HUT: jerseys with no picture", || undrawable_jerseys(&report, &srv, &pg, exe, &out.join("jerseys"), &fake));
         odds(&report, &srv, &pg)
     });
     crate::conformance::finish(report, started, serde_json::json!({}))
@@ -312,6 +313,7 @@ pub fn run(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
         report.section("HUT: before sign-in", || unauthenticated(report, &srv));
         report.section("HUT: pack opening", || packs(report, &srv, pg));
         report.section("HUT: pack odds", || odds(report, &srv, pg));
+        report.section("HUT: jerseys with no picture", || undrawable_jerseys(report, &srv, pg, exe, &dir.join("jerseys"), fake));
         report.section("HUT: credit grants", || credits(report, &srv, pg));
         report.section("HUT: daily reward", || daily(report, &srv, pg));
         report.section("HUT: coins earned in other modes", || outside(report, &srv, pg));
@@ -1199,6 +1201,91 @@ fn bare_card(pg: &Pg, user: i64, db: i64, sub: i64, attributes: &str, stats: &st
         list_stats, sub_type, date_issued, team_id, list_training_cards, uses_remaining, deck_type) VALUES ({user}, '{attributes}', 1, {db}, \
         0, 0, 0, 0, 0, 0, 1, {sub}, 0, 0, 0, 0, '{stats}', {sub}, 0, 0, '{{}}', 0, 7) RETURNING card_id) SELECT card_id FROM i"))?
         .trim().parse().map_err(e)
+}
+
+/// Jersey cards the game has no picture for since the 2026-12-19 roster (team 65's home and away). One in New Items
+/// keeps that list, the first screen of Hockey Ultimate Team, blank and without input for good (issue 541).
+const UNDRAWABLE: [i64; 2] = [6_300_065, 6_400_065];
+
+// 1b. No pack holds a jersey with no picture, and a club that owns one gets another in its place when a server
+// starts: the same card (id, owner, state, listing) as another jersey of its side that the club lacks. Nothing
+// else changes, and a second start changes nothing. A club's first getDeckInfo of a server run also puts its free
+// jerseys in the collection (keep_kits_and_badges_in_collection), only the first: signing in again on the same
+// server leaves a club stuck.
+fn undrawable_jerseys(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg, exe: &Path, dir: &Path, fake: &FakeMatch) -> Result<(), String> {
+    let bad = UNDRAWABLE.map(|d| d.to_string()).join(",");
+    let pool = n(pg, &format!("SELECT count(*) FROM fcc_kitcards WHERE carddbid IN ({bad})"));
+    report.check("HUT: jerseys: no pack can hold team 65's home or away jersey (the game has no picture of them)", pool == 0, format!("{pool} in fcc_kitcards"));
+
+    let (mut c, _) = sign(srv.core, ("hut_uj", 4218))?;
+    let id = c.id;
+    club(&mut c, "HUT No Picture")?;
+    starter(&mut c)?;
+    // As a pack left them: a card of the set (its team, and formation_id 1 for an away one).
+    let give = |db: i64, away: i64, team: i64, deck: i64, state: i64| -> Result<i64, String> {
+        let card = bare_card(pg, id, db, 11, "{}", "{}")?;
+        pg.sql(&format!("UPDATE hut_cards SET formation_id = {away}, team_id = {team}, deck_type = {deck}, state_id = {state} WHERE card_id = {card}"))?;
+        Ok(card)
+    };
+    let new = [give(UNDRAWABLE[0], 0, 65, 6, 1)?, give(UNDRAWABLE[1], 1, 65, 6, 1)?];
+    let active = give(UNDRAWABLE[0], 0, 65, 7, 101)?;
+    let listed = give(UNDRAWABLE[1], 1, 65, 5, 1)?;
+    let tid = list_card(&mut c, listed, 100, 1000, 3600)?;
+    let other_jersey = n(pg, "SELECT min(carddbid) FROM fcc_kitcards WHERE alternative");
+    let good = [give(6_300_005, 0, 5, 6, 1)?, give(other_jersey, 0, other_jersey % 1000, 7, 1)?];
+    let broken = [new[0], new[1], active, listed];
+    let ids = broken.map(|x| x.to_string()).join(",");
+
+    let deck = |c: &mut Client| -> Result<(Vec<Struct>, Vec<i128>), String> {
+        let name = c.name.clone();
+        let r = must(c, "getDeckInfo", Struct::new().with("PERS", name).with("VER", Struct::new()))?;
+        let list = r.body.list("UCDL").unwrap_or(&[]).iter().filter_map(|x| x.as_struct()).cloned().collect();
+        let v = r.body.strukt("VER").map(|v| ["VESC", "VGEN", "VUNA"].iter().map(|t| v.int(t).unwrap_or(-1)).collect()).unwrap_or_default();
+        Ok((list, v))
+    };
+    let undrawable = |l: &[Struct]| l.iter().filter(|x| x.int("DBID").is_some_and(|d| UNDRAWABLE.contains(&(d as i64)))).count();
+    let place = |pg: &Pg| pg.sql(&format!("SELECT string_agg(card_id || '|' || user_id || '|' || CASE WHEN sub_type = 11 AND state_id <> 4 THEN 7 ELSE deck_type END || '|' || state_id || '|' || formation_id || '|' || sub_type, ' ' \
+        ORDER BY card_id) FROM hut_cards WHERE user_id = {id}")).unwrap_or_else(|x| x);
+    let rest = |pg: &Pg| pg.sql(&format!("SELECT md5(string_agg((to_jsonb(h) - 'deck_type')::text, '|' ORDER BY card_id)) FROM hut_cards h WHERE user_id = {id} AND card_id NOT IN ({ids})"))
+        .unwrap_or_else(|x| x);
+    let dbs = |pg: &Pg| pg.sql(&format!("SELECT string_agg(db_id || ' team ' || team_id, ', ' ORDER BY card_id) FROM hut_cards WHERE card_id IN ({ids})"))
+        .unwrap_or_else(|x| x);
+    let versions = |pg: &Pg| pg.sql(&format!("SELECT escrow_version || '|' || general_version || '|' || unassigned_version FROM hut_version_info WHERE user_id = {id}"))
+        .unwrap_or_else(|x| x);
+    let (first, _) = deck(&mut c)?;
+    drop(c);
+    let (mut c, _) = sign(srv.core, ("hut_uj", 4218))?;
+    let (before, _) = deck(&mut c)?;
+    let (place0, rest0, v0) = (place(pg), rest(pg), versions(pg));
+    report.check("HUT: jerseys: (set up) New Items holds two jerseys with no picture, as after such a pack, and signing in again leaves them there",
+        undrawable(&first) == 2 && undrawable(&before) == 2, format!("{} of {} new items: {}", undrawable(&before), before.len(), dbs(pg)));
+    drop(c);
+
+    let owned_before = pg.sql(&format!("SELECT string_agg(DISTINCT db_id::text, ',') FROM hut_cards WHERE user_id = {id} AND sub_type = 11 AND card_id NOT IN ({ids})"))?;
+    {
+        let other = dbchecks::start(exe, &dir.join("first"), pg, fake, &[])?;
+        let (mut c, _) = sign(other.core, ("hut_uj", 4218))?;
+        let (after, _) = deck(&mut c)?;
+        let shown = view(&mut c, &broken)?;
+        report.check("HUT: jerseys: after a server start every one has its picture, wherever it is (New Items, collection, active, listed)",
+            undrawable(&after) == 0 && shown.len() == 4 && undrawable(&shown) == 0, format!("{} of {} without one: {}", undrawable(&shown), shown.len(), dbs(pg)));
+        report.check("HUT: jerseys: New Items lost its three jerseys to the collection and nothing else", after.len() + 3 == before.len(), format!("{} -> {}", before.len(), after.len()));
+        report.check("HUT: jerseys: no card is gone or new; each kept its owner, pile, state (active, listed) and side", place(pg) == place0 && place0.len() > 100, format!("{place0} -> {}", place(pg)));
+        let fits = n(pg, &format!("SELECT count(*) FROM hut_cards h JOIN fcc_kitcards k ON k.carddbid = h.db_id WHERE h.card_id IN ({ids}) \
+            AND k.isaway = (h.formation_id = 1) AND k.teamid = h.team_id AND h.db_id NOT IN ({owned_before})"));
+        report.check("HUT: jerseys: each became a jersey of the card set, of its own side, with that jersey's team, that the club lacked", fits == 4, format!("{fits} of 4: {}", dbs(pg)));
+        report.check("HUT: jerseys: the club's other cards, jerseys included, are as they were", rest(pg) == rest0 && !good.is_empty(), String::new());
+        report.check("HUT: jerseys: the club's versions rose, so a game that kept its lists reads them again",
+            versions(pg).split('|').zip(v0.split('|')).all(|(a, b)| a.parse::<i64>().unwrap_or(0) > b.parse::<i64>().unwrap_or(0)), format!("{v0} -> {}", versions(pg)));
+        let shown = search(&mut c, true)?;
+        let on_sale = trade(&shown, tid).and_then(|t| t.strukt("CDAT")).and_then(|x| x.int("DBID"));
+        report.check("HUT: jerseys: the listed one is still for sale, with a picture", on_sale.is_some_and(|d| !UNDRAWABLE.contains(&(d as i64))), format!("{on_sale:?}"));
+    }
+    let settled = (dbs(pg), versions(pg));
+    let again = dbchecks::start(exe, &dir.join("second"), pg, fake, &[])?;
+    report.check("HUT: jerseys: another start changes nothing", (dbs(pg), versions(pg)) == settled, format!("{} -> {}", settled.0, dbs(pg)));
+    drop(again);
+    Ok(())
 }
 
 fn strings_of(s: &Struct, tag: &str) -> Vec<String> {
