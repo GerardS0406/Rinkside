@@ -9,18 +9,26 @@ leagues by the roster, plus the offline-only parts of the Puck Peak Legacy Updat
 
 ## Live Start (new Be a GM careers)
 
-On the team selection screen, press R3 (right stick click, M on the Mac keyboard) to turn Live Start on. It starts off
-each time. The game compares the active roster version with the one it read from the installed
-32-team `db/nhlng.db` at boot, before profile roster saves load. A mod replacing that file or
-a different active roster disables the option. No separate roster download or account is required.
+Open **Career → Be a GM → New → Quick Settings**. Use left or right to switch **Live Start**
+from **Off** to **On**, then advance to team selection. It starts off for every new career.
+The game compares the active roster version with the one it read from the installed 32-team
+`db/nhlng.db` at boot, before profile roster saves load. A mod replacing that file or a different
+active roster disables the option. Keep Starting Rosters on Current, Season Starting Date on
+Regular Season and Fantasy Draft off. Live Start locks these three settings while enabled.
+No separate roster download or account is required.
 
 The first download takes several minutes. B cancels the download. Wait for **Live Start On**,
 choose the team, then answer the normal salary cap prompt and save. If a feed is unavailable,
-Live Start stays off and R3 retries. The importer works only on a new regular season with the
-installed calendar (84 NHL and 72 AHL games per team). It rejects stale, missing or inconsistent
+go back to Quick Settings and enable Live Start again to retry. The importer works only on a new regular
+season with the installed calendar (84 NHL and 72 AHL games per team). It rejects stale, missing or inconsistent
 schedules. Use the player's local date shifted back 11 years, so December 23, 2026 becomes
 December 23, 2015. A game in progress remains unplayed until the feed marks it final.
 
+- `offline/franchise/live_settings.inc` adds the row to the Quick Settings list in `gamesettings.big`
+  for the new dynasty flow. The generated cache holds two equal-size variants because the Mac
+  loader checks replacement lengths. The mounted default disables the toggle. With the online
+  roster active, the loader serves the enabled version. APT traces carry the selection to the
+  host, which checks the roster again before the download. The profile never stores the flag.
 - `offline/franchise/live_start.cpp` owns the setup screen, input and download job. Both native overlays
   use the same status. Only new league setup arms the import. The shared league reader does nothing
   to an existing save. Download threads never access the guest.
@@ -50,7 +58,7 @@ December 23, 2015. A game in progress remains unplayed until the feed marks it f
 ### Verifying a Live Start
 
 On a disposable profile, check that a new career with the option off starts in September.
-Repeat with a custom roster and check that R3 is disabled. With the installed roster, start
+Repeat with a custom roster and check that Live Start stays off when pressing right. With the installed roster, start
 a live career, save, reload and check the date, team record and ability to advance. Check
 the initial save from the repo root (supply the actual date of creation if checking later).
 Add `--advanced "/path/to/later save"` to verify the new games and GM state after an advance.

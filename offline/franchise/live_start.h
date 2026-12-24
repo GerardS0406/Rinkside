@@ -10,6 +10,7 @@ struct Card {
   int progress = -1;  // percentage when covering the screen
 };
 Card Current();
+bool OnlineRosterActive();
 bool FilterPad(unsigned user, uint16_t buttons);
 void RememberRoster(PPCContext&, uint8_t*);
 void Screen(PPCContext&, uint8_t*, std::string_view);

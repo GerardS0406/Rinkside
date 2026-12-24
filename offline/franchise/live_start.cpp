@@ -32,7 +32,7 @@ struct Setup {
   std::mutex mutex;
   std::atomic<bool> visible{false};
   std::string builtin;
-  bool available = false, held = false, creating = false;
+  bool available = false, selected = false, creating = false;
   std::shared_ptr<Job> job;
   std::string notice;
   Clock::time_point until{};
@@ -102,21 +102,35 @@ void RememberRoster(PPCContext& ctx, uint8_t* base) {
     setup.builtin = rosters::RosterVersion(ctx, base);
 }
 
+bool OnlineRosterActive() {
+  std::lock_guard lock(setup.mutex);
+  return setup.available;
+}
+
 void Screen(PPCContext& ctx, uint8_t* base, std::string_view trace) {
   constexpr std::string_view marker = "changeMainScreen() [sScreenId, objContextData] ";
-  auto pos = trace.find(marker);
-  if (pos == trace.npos) return;
-  const auto screen = trace.substr(pos + marker.size());
+  const auto pos = trace.find(marker);
+  if (pos == trace.npos && !trace.starts_with("LiveStart:")) return;
   std::lock_guard lock(setup.mutex);
-  if (screen.starts_with("game/screens/dynasty/SelectTeamScreen,")) {
+  if (trace.starts_with("LiveStart:")) {
+    setup.selected = setup.available && trace == "LiveStart:value=1";
+    return;
+  }
+  const auto screen = trace.substr(pos + marker.size());
+  const bool team = screen.starts_with("game/screens/dynasty/SelectTeamScreen,");
+  const bool start = team && setup.selected;
+  setup.selected = false;
+  if (setup.notice.empty()) Reset();
+  if (screen.starts_with("game/screens/dynasty/modeEntry,") ||
+      screen.starts_with("external/ion_sports07/screens/misc/gameSettings,") || team) {
+    setup.available = !setup.builtin.empty() && setup.builtin == rosters::RosterVersion(ctx, base);
+  }
+  if (start && setup.available && nhl_gmc32_offline) {
     Reset();
-    setup.available =
-        nhl_gmc32_offline && !setup.builtin.empty() && setup.builtin == rosters::RosterVersion(ctx, base);
-    setup.held = false;
     setup.visible = true;
-    REXLOG_INFO("[live-start] new GM, online roster {}", setup.available);
-  } else if (setup.visible && setup.notice.empty()) {
-    Reset();
+    setup.job = std::make_shared<Job>();
+    setup.worker = std::jthread(Fetch, setup.job);
+    REXLOG_INFO("[live-start] downloading for new GM");
   }
 }
 
@@ -131,39 +145,27 @@ Card Current() {
     }
     return {"Live Start", setup.notice};
   }
-  if (!setup.available) return {"Live Start   Off", "Requires the online roster"};
   const auto& job = setup.job;
-  if (!job) return {"Live Start   Off", "Press R3 to enable   /   Internet required"};
+  if (!job) return {};
   if (!job->finished) {
     int progress = job->progress;
     std::string label =
         progress < 20 ? "Downloading rosters, contracts and stats" : "Importing NHL and AHL game reports";
     return {"Live Start   " + std::to_string(progress) + "%", label + "   /   B to cancel", progress};
   }
-  if (!job->error.empty()) return {"Live Start   Off", job->error + "   /   R3 to retry"};
+  if (!job->error.empty()) return {"Live Start   Off", job->error + "   /   Back to Quick Settings"};
   if (setup.creating) return {"Live Start", "Updating the calendar, standings and team rosters", 98};
-  return {"Live Start   On", "Live season ready   /   Press R3 to disable"};
+  return {"Live Start   On", "Season ready   /   Choose your team"};
 }
 
 bool FilterPad(unsigned user, uint16_t buttons) {
   if (!setup.visible) return false;
   std::lock_guard lock(setup.mutex);
-  if (!setup.visible || !setup.notice.empty() || !setup.available) return false;
-  const bool busy = setup.job && !setup.job->finished;
-  if (setup.creating || user) return busy || setup.creating;
-  if (busy && (buttons & 0x2000)) setup.job->cancelled = true;
-  const bool down = buttons & 0x0080;  // right stick
-  const bool press = down && !setup.held;
-  setup.held = down;
-  if (!busy && press) {
-    if (setup.job && setup.job->error.empty())
-      setup.job.reset();
-    else {
-      setup.job = std::make_shared<Job>();
-      setup.worker = std::jthread(Fetch, setup.job);
-    }
-  }
-  return down || busy;
+  if (!setup.visible || !setup.job) return false;
+  if (setup.creating) return true;
+  if (setup.job->finished) return false;
+  if (!user && (buttons & 0x2000)) setup.job->cancelled = true;
+  return true;
 }
 
 // Only the new offline league path reaches the prospects setup. A normal save

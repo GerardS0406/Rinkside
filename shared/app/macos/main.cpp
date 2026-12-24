@@ -59,6 +59,7 @@ namespace {
 // Like LooseTreeDevice on Windows, redraw only the arena files the title actually opens.
 std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesystem::path& path) {
   if (path.extension() == ".big") {
+    if (auto settings = nhl::branding::QuickSettings(path.string(), path)) return settings;
     nhl::online::OnAssetOpen(path.string());
     nhl::chat::OnAssetOpen(path.string());
   }
