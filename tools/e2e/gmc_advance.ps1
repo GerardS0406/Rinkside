@@ -271,7 +271,10 @@ function Play-HeadToHead {
     Say "game $($game.game) of $($game.date) is Pittsburgh against Seattle"
     Go "Player1 in the league" 1 "A" "changeMainScreen\(\).*MudHubScreen" 30 2
     Quiet 1 2.5
-    Go "Player1's lobby" 1 "$("RY -32000 150;wait 900;" * $game.row."$commissioner")A;wait 3000;A" "changeMainScreen\(\).*NHLTeamSelectScreen" 25
+    Go "the question who plays" 1 "$("RY -32000 150;wait 900;" * $game.row."$commissioner")A" "\[stdPopup\] showByObj" 25
+    Pause-Rig 3
+    # Again when the question missed the press (a busy PC).
+    Go "Player1's lobby" 1 "A" "changeMainScreen\(\).*NHLTeamSelectScreen" 12 3
     Pause-Rig 6
     & py $league relines $db $commissioner $gm | ForEach-Object { Say $_ }
     $now = Lines $commissioner
