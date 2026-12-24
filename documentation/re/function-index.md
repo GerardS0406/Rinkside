@@ -270,7 +270,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `829B3D70` | Whether to hide the scorebug (replays, intermissions...): asked at the start of each scorebug update by `829BCC18`, with the scorebug object in r31. Hooked to read its texts for the live score (documentation/game/frontend-and-assets.md section 10). | hooked | online/client/lobby/lobby_pictures.cpp | front end (HUD) |
 | `829B6178` | The scorebug's power-play banner. sub_829B6178 picks it (the HUD's penalty object: +252 the team on the power play or -1, +248 the banner: | named in comments only | overtime.cpp | sim (lockstep-sensitive) |
 | `829B7060` | Refreshes the scorebug object's texts: clock +68, period +76, scores +118 (home) / +182 (away), teams +452 / +484. | patched (pwhl) | offline/pwhl/pwhl_patched.gen.cpp | front end (HUD) |
-| `829BCC18` | HUD state serializer (TRANSPARENCY, ...): the PWHL expansion adds its CENTER field (documentation/game/pwhl.md). | patched (pwhl) | offline/pwhl/pwhl_patched.gen.cpp | front end (HUD) |
+| `829BCC18` | Scorebug update and HUD state serializer. Jailbreak requests a hidden scorebug at 0x829BCC40 during the cutscene. The PWHL expansion adds the CENTER field (documentation/game/pwhl.md). | patched (pwhl) | offline/pwhl/pwhl_patched.gen.cpp | front end (HUD) |
 | `829CCE78` | Makes the fantasy draft object for a league session (stored at session +9252). | hooked (log team count; rig canary) | online/fantasy_draft_check.cpp | front end / league |
 | `829D2918` | FeLeague (vtable 0x8204A738 +0x1CC, made by FeLeagueManager sub_829EA000): shows a player's type name: this vfn 464 = type, vfn 256 = goalie, name from the goalie table 0x8204395C (12-byte rows, 3 types) or skater table 0x82043880 (20-byte rows, 11 types) +4, to sub_82941880's vfn 28. No range check: a roster type of 53 read the float 10.0 as a name (0.31.0 AV in sub_827B6708 reading guest 41200000, Season GM screens via sub_82A8F938). Done natively with the check; a type past its table shows as type 0. | hooked | offline/rosters/player_type_guard.cpp | front end |
 | `829D8E90` | ..., but the native lineup never takes it: a joining human gets the first free entry of their team's lineup (sub_829D8E90), so the humans of a team fill C, RW, LW, RD, LD, G in join order (a sixth is the goalie ... | named in comments only | online/lobby_positions.cpp | session setup |
@@ -655,7 +655,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `833145B8` | Loads a skater's ratings from his created-player fields (r3 team, r4 roster index) into object `+0x4D8`. | named in comments only | online/client/spectating/midjoin_leave.cpp | sim |
 | `83315EB8` | STORYTELLER exit (SITCOM table 0x83AA5B20 entry 0xA, +8). | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `8331A180` | ...ox), on a skater it has on the ice and not in the box, at most one every 1200 ticks of the penalty clock (sub_8331A180;... | hooked | overtime.cpp | sim (lockstep-sensitive) |
-| `8331AB60` | A power-play goal (sub_8331AB60) clears the penalty after this: the box would still count it. | named in comments only | overtime.cpp | sim (lockstep-sensitive) |
+| `8331AB60` | The power-play goal handler clears the minor. For Jailbreak, preserve the scorer in r24 from the call at 0x83409638 and publish both indices when r28 rejoins play. | patched | offline/pwhl/pwhl_patched.gen.cpp, overtime.cpp | sim (lockstep-sensitive) |
 | `8331B1B0` | sub_8331B1B0(offender, victim, flags, type, info): hold a goalie interference (type 13) as a potential penalty (posts GameEvent::PotentialPenalty, answers 1) or call it now (0). Generated copy holds every type 13 call. | hooked; body = generated copy with one change (game/simulation-and-netplay.md 6.1a) | goalie_interference.gen.cpp | sim (lockstep-sensitive) |
 | `8331B508` | ... fewer, never below 3 (a further one waits) sub_8330BEA0(team) a penalty over: one skater more, at most 5 sub_8331B508() the overtime strength, at its start and at stoppages in overtime:... | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `8331E470` | ...nly the 4 on 4 tie breaks call it ("5 Min then Shootout", the NHL's, and single OT 4 on 4) sub_83311BA8 / sub_8331E470 back to 5 on 5 (reset, a new game) sub_8331B508 sets the 3 on 3 strength instead, and from ... | hooked | overtime.cpp | sim (lockstep-sensitive) |
@@ -817,6 +817,24 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `836A3088` | ...en a match or a menu with player models loads, it builds each texture once (the "composite" state machine sub_836A3088, target texture cache sub_836A2F28, string "CompositeOp:TargetTexture"): step 2 draw the ... | named in comments only | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
 | `836B09C8` | A skater's model, each frame (r3 model, +108 his object index; r4 renderer). | hooked | online/client/spectating/midjoin_pro.cpp | render thread |
 | `83739050` | (unknown) D3D9 resource/allocator function observed by the resource-graph tap (shared/gpu/hooks/d3d9_resources.cpp) | hooked | gpu/d3d9_resources.cpp | render/video path |
+
+## Jailbreak celebration
+
+The [offline goal sequence](../game/pwhl.md) uses these presentation functions.
+The main table covers the existing penalty and scorebug hooks at `8331AB60` and `829BCC18`.
+
+| Address | What it is | Use | Files | Context |
+|---|---|---|---|---|
+| `83315808` | Stoppage duration. The calls from `sub_83326AC8` at 0x83326DF8 and `sub_83326950` at 0x83326974 control the handoff from goal reactions to STORYTELLER and the transition lead. Jailbreak extends that slot for its celebration. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `8335CB90` | Playback service vf+72 returns the render record for global player r4. The record holds visibility at +12 and the 174 world-space bone matrices at +128. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
+| `8335CC38` | Playback service vf+104 returns the prop angles. Entries 0 and 1 control the away and home penalty box doors. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
+| `83434860` | Camera field of view in f1. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
+| `834551C8` | Camera eye position in the caller’s output vector. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
+| `834553D8` | Camera pitch, yaw and roll in the caller’s output vector. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
+| `834D21C8` | Maps script names to presentation IDs. Entries 53 and 54 select the home and away bench celebrations (13 and 18). | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `834D3260` | Presentation script request. At 0x834D4534 and 0x834D45AC, Jailbreak selects the bench script in r3, team in r4 and credited scorer in r5. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `834D4188` | Builds the goal presentation event. A deflection can select a defender for the reaction instead of the scorer. | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `8361CAE8` | Scene update after playback, before culling and the skinning jobs. Jailbreak temporarily supplies its cast’s poses and a render-thread camera here. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 
 ## ISO/Ghidra companion study
 

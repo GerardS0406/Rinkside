@@ -6,6 +6,8 @@ cmake_minimum_required(VERSION 3.25)
 # C is enabled for the plume shader-embed (.c blobs from plume_file_to_c); CXX is the project.
 project(nhllegacy LANGUAGES C CXX)
 
+list(APPEND RINKSIDE_GAME_SOURCES offline/pwhl/jailbreak.cpp)
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -154,6 +156,7 @@ rexglue_setup_target(nhllegacy)
 # NHL_VK_BACKEND env gate (shared/app/nhllegacy_app.h) and link the Vulkan graphics system.
 option(NHLLEGACY_VULKAN_BACKEND "Link the SDK's Vulkan ROV backend (needs an SDK built with REXGLUE_USE_VULKAN=ON)" OFF)
 if(NHLLEGACY_VULKAN_BACKEND)
+    target_sources(nhllegacy PRIVATE ${RINKSIDE_GAME_SOURCES})
     target_compile_definitions(nhllegacy PRIVATE NHL_HAVE_VULKAN_BACKEND=1)
     # Compiled ONLY in the Vulkan build dir — links the SDK's Vulkan backend symbols
     # that the default (D3D12-only) SDK does not export.
