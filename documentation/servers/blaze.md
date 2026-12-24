@@ -771,6 +771,15 @@ copies only add rows (`WhoReportedTuple`). `GetNextGameId` can overflow at 2^63 
 The Rust port makes the same tables with the same statements (`online/rust/crates/blazeserver/src/db/`); either
 server opens a database the other made (`rinkside-blaze-harness dbcompat`, [blaze-rust-port.md](blaze-rust-port.md)).
 
+PostgreSQL's memory (Rust server): each of a slot's connections (16 shared, up to 24 for transactions) keeps every
+different query text it ran, parsed and planned, for as long as it lives. A long text therefore costs its size times the
+connections, times two while a deploy runs both slots. The EASHL stats query (`eashl_stats::count_sql`) once repeated its
+conditions in each stat and had one text for each position: 1.3 MB a text, and production's PostgreSQL (2 GB of memory)
+was killed for it on 2026-12-23 (56 minutes without online matches). It now reads the player's counted games once (`mine`) and
+takes the position as a parameter. `rinkside-blaze-harness eashlstats` fails when a connection holds over 8 MB. On the
+server, `SELECT pg_log_backend_memory_contexts(pid) FROM pg_stat_activity` writes what each connection holds to
+PostgreSQL's log (`CachedPlanSource` and `CachedPlanQuery` are these texts).
+
 ## Production and staging layout
 
 Production (Linux VM, `/opt/nhl`, systemd; `tools/deploy/setup.sh`): services `nhl-redirector` (TCP 42124),
@@ -808,9 +817,7 @@ online/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 - Earlier C# versions left HUT off on an empty database because reset/migration queries ran before
   the HUT tables existed. `UltimateTeamHost.Start` now creates the tables first (retained in the
   PR #251 merge with master); the older findings in blaze-rust-port.md describe that earlier baseline.
-- The `ClubsGeneration` reset keeps `hut_credit_grants`, so a player who had the starting credits before a reset makes
-  the new club with 0 credits, though the comment on `ClubsGeneration` says every club starts on `HutStartingCredits`
-  (harness note, 2026-11-28; both servers behave so; decide which is meant).
+- The `ClubsGeneration` reset empties `hut_credit_grants` too (since generation 2), so every new club gets `HutStartingCredits`.
 - A bid with under 30 s left adds 30 s to the listing (`UpdateTradeAfterBid`), so a 1-2 s listing with a bid does not
   settle when its period ends.
 - `GameManager` and several components are `internal` with static state: one core server per process.

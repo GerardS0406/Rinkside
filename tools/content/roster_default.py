@@ -256,6 +256,32 @@ def server_error_texts(text):
     return changed
 
 
+# Hockey Ultimate Team's refused bids, Buy Nows and trade offers: the auction screens show the text of the
+# server's error code (guest sub_82F95520), and all but two of them read "An error has occurred. Please try
+# again.". These are the reasons RinkSide's servers give (online/rust/crates/blazeserver/src/hut/trade.rs
+# insert_offer, HutTradeManager.InsertOffer), in English for every language.
+HUT_TRADE_ERRORS = {
+    "CARDS_CB_ERR_PERMISSON_DENIED": "You have bought 3 items from this team in the last 24 hours. Please wait, or buy from another team.",
+    "CARDS_CB_ERR_CARD_MISMATCH": "Your offer is more than this item can be sold for. Please offer fewer Coins.",
+    "CARDS_CB_ERR_TRADE_YOUR_CARD": "This is your own auction. You cannot bid on it.",
+    "CARDS_CB_ERR_TRADE_CARD_ALREADY_OFFERED": "An item in your offer is already up for trade. Please remove it and try again.",
+    "CARDS_CB_ERR_TRADE_MISMATCH": "Another team has already bid this much or more. Please make a higher bid.",
+}
+
+
+def hut_trade_texts(text):
+    """HUT_TRADE_ERRORS over the generic texts. Texts needing a byte the file cannot encode stay.
+    The number of texts changed."""
+    codes = text._codes(text.tree)
+    changed = 0
+    for e in text.entries:
+        new = HUT_TRADE_ERRORS.get(e[1])
+        if new and e[2] != new and all(c in codes for c in new.encode("utf-8")):
+            e[2] = new
+            changed += 1
+    return changed
+
+
 # Hockey Ultimate Team and GM Connected are still in beta on RinkSide: every text that is
 # only the mode's name (the main menu and Play items, hub and screen titles, the help
 # topics, the offline notes) gets " (Beta)" after it, in every language. The texts are
@@ -365,7 +391,7 @@ def rinkside_texts(text, keys):
 
 def write_names(game, names):
     """The text databases with the roster's team names, the overtime texts, the menu
-    patches' texts, blank queue player counts, the invite footer and RinkSide for EA in the server texts, into _mods (as Puck Peak's install_names, but written in place:
+    patches' texts, blank queue player counts, the invite footer, RinkSide for EA in the server texts and Hockey Ultimate Team's trade errors, into _mods (as Puck Peak's install_names, but written in place:
     build_in_place)."""
     from legacy_roster.art import loc
     written = 0
@@ -379,7 +405,7 @@ def write_names(game, names):
         limits = text.limits()
         named = loc.apply_names(text, names)
         if not (overtime_texts(text) + menu_texts(text) + spectate_texts(text) + queue_counts(text) + invite_footer_texts(text)
-                + rinkside_texts(text, servers) + server_error_texts(text)
+                + rinkside_texts(text, servers) + server_error_texts(text) + hut_trade_texts(text)
                 + beta_texts(text, betas) + renamed_texts(text)) and not named:
             continue
         over = text.over_limit(limits)

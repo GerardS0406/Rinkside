@@ -46,7 +46,9 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/match/goal_camera.h"
 #include "online/client/match/scorer_banner.h"
+#include "online/client/netplay/sim_pass.h"
 
 REX_EXTERN(__imp__sub_83468230);
 REX_EXTERN(__imp__sub_83468D50);
@@ -162,7 +164,11 @@ static void CheckedRefresh(PPCContext& ctx, uint8_t* base) {
 }
 
 extern "C" REX_FUNC(sub_834665C0) {
+  const uint32_t state = ctx.r3.u32;
   Locked<CheckedRefresh>(ctx, base);
+  // State +832: "the gameplay camera is on screen" (vf+0x23C, the render thread's +501). While a goal's hold keeps
+  // that camera up (online/client/match/goal_camera.h) the sim thread's cut-ins are told what they are without it.
+  if (InSimPass() && nhl::goal_camera::Holding()) REX_STORE_U8(state + 832, 0);
   CamProbeRefreshed(base);
 }
 
@@ -213,6 +219,7 @@ extern "C" REX_FUNC(sub_83468D50) {
 extern "C" REX_FUNC(sub_834677A0) {
   CamProbeCutIn(ctx, base);
   nhl::scorer_banner::OnCutIn(base, ctx.r4.s32, ctx.r5.u32);  // goal celebration shots move or hide the scorer card
+  nhl::goal_camera::OnCutIn(ctx.r4.s32, ctx.r5.u32);          // and wait for the goal camera's hold
   Locked<CamGateCutIn>(ctx, base);
 }
 

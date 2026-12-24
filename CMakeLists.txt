@@ -51,6 +51,7 @@ set(NHLLEGACY_SOURCES
     online/client/social/discord_presence.cpp
     online/client/social/chat.cpp
     online/client/match/scorer_banner.cpp
+    online/client/match/goal_camera.cpp
     online/client/profile/level_card.cpp
     shared/diagnostics/test_events.cpp
     online/client/social/chat_filter.cpp
@@ -165,13 +166,14 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_chat_overlay.cpp online/client/ui/nhl_join_chooser.cpp
                                     online/client/ui/nhl_spectator_menu.cpp)
     # Post-game rating summary card (rank icons, rating change, progress).
-    target_sources(nhllegacy PRIVATE online/client/ui/nhl_rating_card.cpp)
+    target_sources(nhllegacy PRIVATE online/client/ui/nhl_rating_card.cpp online/client/ui/nhl_rank_card.cpp)
     # EASHL scorer card (online/client/match/scorer_banner.h): a card over the scorer when a player scores; its backgrounds.
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_scorer_banner.cpp online/client/ui/nhl_scorer_card.cpp
                                     online/client/ui/nhl_scorer_backgrounds.cpp
                                     online/client/ui/nhl_card_art.cpp
                                     online/client/ui/nhl_card_pictures.cpp
-                                    online/client/ui/nhl_level_badge.cpp online/client/ui/nhl_level_card.cpp)
+                                    online/client/ui/nhl_level_badge.cpp online/client/ui/nhl_level_card.cpp
+                                    online/client/ui/nhl_progress_kit.cpp)
     # Players' pictures beside their gamertags on the menus (online/client/lobby/lobby_pictures.h).
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_lobby_pictures.cpp)
     # Guest controller-input block while the overlay is open (overrides the guest
