@@ -237,6 +237,7 @@ namespace nhl::observer {
 bool JoinSettled() { return !g_on || (g_step == Step::kLive && !g_join_restore); }
 
 void JoinReset() {
+  g_match_runs = false;
   if (!g_on) return;
   g_step = Step::kPreGame;
   g_n_first = g_hold_logged = 0;
@@ -315,6 +316,7 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
 // intermission (a match that ended).
 void SpectatorATick(uint8_t* base) {
   if (!On()) return;
+  g_match_runs = true;
   const bool intermission = REX_LOAD_U32(kSitcom) == 10 && REX_LOAD_U32(kSitcom + 0x3C) >= 2;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::steady_clock::now().time_since_epoch()).count();

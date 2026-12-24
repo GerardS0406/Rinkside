@@ -20,6 +20,9 @@ Spectate / Cancel. Drop In opens the position chooser as soon as the match is up
 Spectate. `GET /api/lobbies` marks a game that takes watchers with `join.watch`, from Blaze's
 `observers::spectatable_for`.
 
+The F1 menu closes by itself once the join or the watching has begun (`was_spectating_`, `nhl_overlay.cpp`), and stays closed
+while the position chooser is up: the chooser is drawn over the menu, which held the controller, so no button did anything.
+
 ## While spectating
 
 START (M on the keyboard) opens the spectator's menu, `online/client/ui/nhl_spectator_menu.cpp`: Resume, Camera, Followed
@@ -28,7 +31,8 @@ follow puck, follow player, classic (the game's own Classic, id 3). BACK opens t
 
 A strip at the bottom of the screen says so and shows the buttons (`DrawStrip`), as the game's own icons for the controller in
 use, Xbox or PlayStation (`DrawButtonIcon`, `nhl_join_chooser.cpp`; `NHL_BUTTON_ICONS` forces a set). It offers Drop In only
-while a position is open, so never in Versus.
+while a position is open, so never in Versus. It stays away until the match runs (`MatchRuns`): over the loading screens it
+told a player who had pressed Join that they were spectating.
 
 When the match ends, or its game closes, the spectator's copy has no end screens: it stood in the arena with "Please Wait".
 It leaves by itself 8 s later (`LeaveEnded`, `observer_session.cpp`), as Stop Spectating does.

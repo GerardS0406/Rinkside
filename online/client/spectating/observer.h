@@ -16,6 +16,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -152,6 +153,9 @@ bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object);
 // A copy that joined the match live has loaded its checkpoint and plays on from it (or never
 // joined late): its later faceoffs are the players'. False up to and during that load's restore.
 bool JoinSettled();
+// This copy's match has begun to run: past the loading screens, there is something to watch.
+inline std::atomic<bool> g_match_runs{false};
+inline bool MatchRuns() { return g_match_runs.load(std::memory_order_relaxed); }
 // AI0's update, each A tick before it runs (online/client/netplay/sim_sync_jobs.cpp): a spectator's intermission
 // screens get A taps.
 void SpectatorATick(uint8_t* base);

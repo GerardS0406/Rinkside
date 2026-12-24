@@ -136,7 +136,8 @@ static float DrawKeys(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const std::ve
 
 static void DrawStrip(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO& io) {
   const SeatView seats = nhl::midjoin::Seats();
-  if (seats.pick >= 0 || nhl::observer::CatchingUp()) return;  // the chooser or the loading cover is up
+  // The chooser or the loading cover is up, or the match still loads (its player may have asked to play).
+  if (seats.pick >= 0 || nhl::observer::CatchingUp() || !nhl::observer::MatchRuns()) return;
   const bool room = std::find(seats.open.begin(), seats.open.end(), true) != seats.open.end();
   const bool asked = seats.state == SeatView::kAsked || seats.state == SeatView::kHeld;
   std::vector<Key> keys{{{"lb", "rb"}, "Camera"}};

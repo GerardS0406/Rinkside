@@ -215,6 +215,7 @@ namespace nhl::observer {
 
 // A new game for the role (observer_session.cpp, at its start): nothing of the last one stays.
 void ResetRole() {
+  g_match_runs = false;
   g_setup_start.store(0);
   g_lobby_ready_sent.store(false);
   g_past_first_sync = false;
