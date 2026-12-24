@@ -485,7 +485,24 @@ packs' `KitAlternative`): `6500000 + 50000 if light (away) + number * 1000 + tea
 home or away from that DBID (`online/client/hut/uniforms.cpp`), and the servers send the number as the card's jersey
 (`other_jersey` / `UltimateTeam.OtherJersey`, used by `UniformOf`), so the club plays in that jersey. NHL 12's own
 alternative kit rows (6500000-6500248, which the game never drew) are dropped. A jersey's picture is
-`jersey_<style>_<art>_<picture>` from its `stockteamjerseys` row (`RLVc`, `TccF`), not its number. Arena cards
+`jersey_<style>_<art>_<picture>` from its `stockteamjerseys` row (`RLVc`, `TccF`), not its number.
+
+A card whose picture is missing hangs the list it is in. A card counts as loaded when all its pictures are
+(`cardsmain.big` `BaseCard.onAssetLoaded`), it asks for its own ones with the image loader's 20-frame timeout off
+(`stdcontrols.big` `Cafe2_ImageLoader.setImage(file, callback, useTimeout = false)`), and a list shows its cards and
+takes input only when every card has loaded. In New Items (a pack's cards until they are moved, the first screen while
+there are any) that is all of Hockey Ultimate Team, at every entry: the right count, an empty list, no way out.
+Signing in again does not help: a club's free jerseys leave New Items for the collection only at its first getDeckInfo
+of a server run (`keep_kits_and_badges_in_collection`), and after a server restart the card hangs My Collection instead.
+SHL team 65's jerseys (6300065, 6400065) did it until 2026-12-23 (issue 541): the 2026-12-19 roster names
+`jersey_0_81_4` and `_5` for them, the game has only `jersey_1_81_0` and `_1`. So `team_cards` keeps a jersey card
+only with the picture of the very jersey it is, and prints those it leaves out: **run it again with every roster
+update that changes jerseys**. At start both servers turn an owned jersey card the set no longer has into another of
+its side that the club lacks, of its team, else its league (`UltimateTeamHost.ReplaceUndrawableJerseys`, Rust
+`schema::replace_undrawable_jerseys`); the card keeps its id, pile and state, and the club's versions rise. Check:
+`rinkside-blaze-harness hutpacks`, section "jerseys with no picture".
+
+Arena cards
 (6200000-6200005) draw `cards/cards_stadium/cards_stadium_<n>` and `stadium_backgrounds/common_<level>`. Their
 "Capacity" read "undefined" until the client's kind tests (`sub_82F99A40` and the jersey and logo ones, which read
 the card's +672 kind byte the server does not send) answered by the DBID range too (`online/client/hut/uniforms.cpp`):

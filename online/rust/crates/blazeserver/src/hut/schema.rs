@@ -367,6 +367,32 @@ pub async fn fix_up(db: &Db) -> Result<(), Error> {
           AND NOT EXISTS (SELECT 1 FROM hut_offer_info o WHERE c.card_id = ANY(o.card_ids) AND o.offer_state IN (1, 7))", &[]).await
 }
 
+/// A jersey card the card set no longer has (tools/content/hut_cards.py leaves out one whose picture the game lacks)
+/// keeps the list it is in blank and without input for good; in New Items, the first screen, that is all of Hockey
+/// Ultimate Team (issue 541). It becomes another jersey of its side, one the club lacks, if there is one of its team, else of
+/// its league; the card stays the same one (id, pile, active or listed). The clubs' versions rise, so the game
+/// reads its lists again. Same SQL as C# UltimateTeamHost.ReplaceUndrawableJerseys.
+const UNDRAWABLE_JERSEYS: &str = "WITH bad AS (SELECT card_id, user_id, db_id, team_id, formation_id FROM hut_cards h WHERE sub_type = 11 \
+      AND NOT EXISTS (SELECT 1 FROM fcc_kitcards k WHERE k.carddbid = h.db_id)), \
+    pick AS (SELECT b.card_id, b.db_id AS old_id, k.carddbid, k.teamid FROM bad b CROSS JOIN LATERAL ( \
+      SELECT f.carddbid, f.teamid FROM fcc_kitcards f WHERE f.isaway = (b.formation_id = 1) AND (NOT f.alternative OR f.teamid = b.team_id) \
+      ORDER BY EXISTS (SELECT 1 FROM hut_cards o WHERE o.user_id = b.user_id AND o.db_id = f.carddbid), f.teamid <> b.team_id, \
+        (SELECT l.leagueid FROM fcc_leagues l WHERE l.teamid = f.teamid LIMIT 1) IS DISTINCT FROM \
+        (SELECT l.leagueid FROM fcc_leagues l WHERE l.teamid = b.team_id LIMIT 1), random() LIMIT 1) k), \
+    moved AS (UPDATE hut_cards h SET db_id = p.carddbid, team_id = p.teamid FROM pick p \
+      WHERE h.card_id = p.card_id AND h.db_id = p.old_id RETURNING h.user_id), \
+    raised AS (UPDATE hut_version_info SET escrow_version = escrow_version + 1, general_version = general_version + 1, \
+      unassigned_version = unassigned_version + 1 WHERE user_id IN (SELECT user_id FROM moved)) \
+    SELECT COUNT(*) FROM moved";
+
+pub async fn replace_undrawable_jerseys(db: &Db) -> Result<(), Error> {
+    let n: i64 = db.rows(UNDRAWABLE_JERSEYS, &[]).await?[0].get(0);
+    if n > 0 {
+        log_info!("UltimateTeamHost", "HUT: {n} jersey cards with no picture became another jersey");
+    }
+    Ok(())
+}
+
 /// fcc_playercards.jerseynum (none from a card set made before the column).
 pub async fn jersey_numbers(db: &Db) -> Result<HashMap<u32, u8>, Error> {
     let has = db.rows("SELECT 1 FROM information_schema.columns WHERE table_name = 'fcc_playercards' AND column_name = 'jerseynum'", &[]).await?;
