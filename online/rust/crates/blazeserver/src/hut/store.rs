@@ -48,6 +48,13 @@ pub struct Training {
 const OWN_TEAM: &str = "(CASE WHEN h.sub_type = 7 THEN 0 WHEN h.changed_team IS NULL THEN h.team_id ELSE \
     COALESCE((SELECT f.teamid FROM fcc_playercards f WHERE f.carddbid = h.db_id LIMIT 1), h.team_id) END)";
 
+/// A squad `s` of hut_squad_info that can take the ice. Its first 20 places are the game's lineup (18 skaters, then
+/// the 2 goalies; the rest are scratches), and a card sold, quick sold or put on the Trade Pile stays there by its id:
+/// the game gives such a place no player (guest sub_82F82DE0), so a club that sold its goalie played with six skaters.
+const FULL_LINEUP: &str = "(SELECT COUNT(DISTINCT c.card_id) FROM unnest(s.players[1:20]) WITH ORDINALITY AS p (card_id, place) \
+    JOIN hut_cards c ON c.card_id = p.card_id AND c.user_id = s.user_id AND c.deck_type = 7 \
+    AND c.sub_type BETWEEN 0 AND 5 AND (c.sub_type = 5) = (p.place > 18)) = 20";
+
 const DECK_STICKERBOOK: DeckType = DeckType::CARDHOUSE_DECK_STICKERBOOK;
 
 fn deck(d: DeckType) -> i32 {
@@ -767,11 +774,12 @@ impl Hut {
         }))
     }
 
-    /// Up to ten other clubs' active squads, at random (single player's opponents).
     /// Single Player's opponents: ten other clubs at random, each with its active squad (or its first, if
-    /// none is active). With none, the game offers only its own teams.
+    /// none is active) of those that can take the ice (FULL_LINEUP). With none, the game offers only its own teams.
+    /// The clubs are shuffled first, so only the first few lineups are looked at.
     pub async fn offline_opponents(&self, excluded: i64) -> R<Vec<OfflineOpponentTeam>> {
-        let rows = self.db.rows("SELECT * FROM (SELECT DISTINCT ON (user_id) * FROM hut_squad_info WHERE user_id <> $1::bigint ORDER BY user_id, active DESC, squad_id) s ORDER BY RANDOM() LIMIT 10", args![excluded]).await?;
+        let rows = self.db.rows(&format!("SELECT s.* FROM (SELECT user_id FROM (SELECT DISTINCT user_id FROM hut_squad_info WHERE user_id <> $1::bigint) d ORDER BY RANDOM()) u \
+            CROSS JOIN LATERAL (SELECT s.* FROM hut_squad_info s WHERE s.user_id = u.user_id AND {FULL_LINEUP} ORDER BY s.active DESC, s.squad_id LIMIT 1) s LIMIT 10"), args![excluded]).await?;
         let mut out = Vec::new();
         for r in rows {
             let user: i64 = col(&r, "user_id");
@@ -792,6 +800,13 @@ impl Hut {
             });
         }
         Ok(out)
+    }
+
+    /// Whether a squad can take the ice (FULL_LINEUP).
+    pub async fn full_lineup(&self, user: i64, squad_id: i32) -> R<bool> {
+        let r = self.db.rows(&format!("SELECT 1 FROM hut_squad_info s WHERE s.user_id = $1::bigint AND s.squad_id = $2::int AND {FULL_LINEUP}"),
+            args![user, squad_id]).await?;
+        Ok(!r.is_empty())
     }
 
     pub async fn rename_squad(&self, name: &str, user: i64, squad_id: i32) -> R<i32> {
