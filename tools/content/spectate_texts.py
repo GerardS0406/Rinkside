@@ -39,6 +39,8 @@ TEXTS = {
     "RS_JOIN_MATCH": "Join Match",
     # Instead of YourOpponentHasLeftTheMatch when a side of a Team Play match is empty (version_refusal.cpp).
     "RS_OPPONENTS_LEFT": "All opponents have left the game. You win!",
+    # The same box on the copy of someone who was only watching.
+    "RS_WATCH_ENDED": "The match you were watching has ended, or your connection to it was lost.",
     "RS_JOIN_CANCEL": "Cancel Join",
     **{f"RS_SEAT_{t * 6 + i}": f"{side} {pos}"
        for t, side in enumerate(("Home", "Away"))

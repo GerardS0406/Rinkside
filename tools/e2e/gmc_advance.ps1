@@ -9,6 +9,8 @@
 #   -Advances <n>        advances after the crash (default 3; about 40 play a whole season, its playoffs and the summer)
 #   -Python              the Python league service in place of the Rust one
 #   -Play <s>            seconds of the head-to-head game (default 45)
+#   -Watch               only the league and its head-to-head game, which a third player who is in no league spectates: they
+#                        must have the GMs' two teams, stay in step and get out when the game ends
 #   -Budget <s>          abort after this many seconds (default 1200)
 # Writes to <Out>: summary.txt and result.json (rig\Rig.psm1), league-<step>.json (every roster and line at that step),
 # shots\*.png, gmconnected.db (the league as the run left it, to replay a failure from) and the logs.
@@ -40,6 +42,7 @@ param(
     [int]$Advances = 3,
     [switch]$Python,
     [int]$Play = 45,
+    [switch]$Watch,
     [int]$Budget = 1200
 )
 $ErrorActionPreference = "Stop"
@@ -124,7 +127,7 @@ function Start-Copy([int]$n) {
     $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -Body (@{ username = "Player$n"; password = "online-test" } | ConvertTo-Json)).token
     $ticket = (Invoke-RestMethod "$api/game-ticket" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body "{}").ticket
     $before = "x," * ($n - 1)
-    & (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Exe $exeArg -Count 2 -Only $n -DevPad -Tunnel 127.0.0.1:47801 `
+    & (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Exe $exeArg -Count ([math]::Max(2, $n)) -Only $n -DevPad -Tunnel 127.0.0.1:47801 `
         -Accounts "$before$token" -Tickets "$before$ticket" | Out-Null
     Watch $n
 }
@@ -283,18 +286,33 @@ function Play-HeadToHead {
     }
     $teams = foreach ($n in 1, 2) { [regex]::Match((LogMatch (LogOf $n) "\[match-teams\].*"), "team data [0-9a-f ]+").Value.Trim() }
     Verdict "both play with the same two teams" ($teams[0] -and $teams[0] -eq $teams[1]) ($teams -join " | ")
+    if ($Watch) {
+        $blaze = Join-Path $run "blaze\blaze.log"
+        $id = [regex]::Match((LogMatch $blaze "game \d+: play started" -Last), "game (\d+)").Groups[1].Value
+        $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
+        $answer = Invoke-RestMethod "$api/spectate" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body (@{ gameId = $id } | ConvertTo-Json)
+        Say "Player3 pressed Spectate on game $id ($($answer.status))"
+    }
     for ($t = 0; $t -lt $Play; $t += 5) {
         Keys 1 "RY -32000 150;LY 32000 2500;RY 32000 150"; Keys 2 "LX -32000 1500;LY 32000 1500;A"; Pause-Rig 5
     }
     $checked = [regex]::Match((LogMatch (LogOf 1) "\[sync-check\] \d+ records compared, 0 differed.*" -Last), "\d+ records compared, \d+ differed").Value
     Verdict "the copies stay in step" $checked $checked
     Shot 1 "match"; Shot 2 "match"
+    if ($Watch) {
+        foreach ($i in 1..4) { Shot 3 "match$i"; Pause-Rig 6 }
+        $theirs = [regex]::Match((LogMatch (LogOf 3) "\[match-teams\].*"), "team data [0-9a-f ]+").Value.Trim()
+        Verdict "the spectator has the GMs' two teams" ($theirs -and $theirs -eq $teams[0]) $theirs
+        Verdict "the spectator caught up with play" (LogMatch (LogOf 3) "\[observer\] caught up")
+        Verdict "the spectator is in step" (-not (LogMatch (LogOf 3) "\[observer\] sync mismatch")) "$(LogMatch (LogOf 3) '\[observer\] sync mismatch.*')"
+    }
     # Player2 leaves from the pause menu; Player1 must get out, too.
     Keys 2 "START;wait 2500;UP;A;wait 2500;shot quit;UP;A"
     Pause-Rig 15
     Keys 1 "A;wait 2500;shot alone;UP;A;wait 2500;shot leave;UP;A"
     Pause-Rig 12
     Shot 1 "left"
+    if ($Watch) { Pause-Rig 10; Shot 3 "left"; Pause-Rig 2; Verdict "the spectator is told that the match ended" (LogMatch (LogOf 3) "-> RS_WATCH_ENDED"); Verdict "the spectator is out of the ended game" (LogMatch (LogOf 3) "\[observer\] off") }
 }
 
 $env:NHL_TEST_LIGHT = "1"; $env:NHL_FAST_BOOT = "4"; $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1"
@@ -311,7 +329,7 @@ try {
     if (Get-NetTCPConnection -State Listen -LocalPort 80 -ErrorAction SilentlyContinue) { throw "port 80 is taken: the game would ask another league service" }
     foreach ($f in Get-ChildItem $run -Filter "gmconnected.db*" -ErrorAction SilentlyContinue) { Move-Item $f.FullName (Join-Path $Out "earlier-$($f.Name)") -Force }
     foreach ($n in 1, 2) { Remove-Item (LogOf $n), (Join-Path $copies "p$n\*.png") -ErrorAction SilentlyContinue }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Tunnel -Exe $exeArg -GameRoot $GameRoot -GmcTemplate $GmcTemplate | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Tunnel -Exe $exeArg -GameRoot $GameRoot -GmcTemplate $GmcTemplate -BlazeApi:$Watch -Otp:$Watch -VersusRelay:$Watch | Out-Null
     $owner = Get-Process -Id (Get-NetTCPConnection -State Listen -LocalPort 80)[0].OwningProcess
     if (-not $Python) { Set-RigInfo "server_sha256_16" (Get-FileHash $owner.Path).Hash.Substring(0, 16).ToLower() }
     Say "servers and two copies started (league service: $($owner.ProcessName))"
@@ -338,7 +356,7 @@ try {
 
     # Player2 finds it, asks for Seattle; Player1 lets them in.
     Open-Menu 2
-    Keys 2 "DOWN;A;wait 3000;DOWN*2"; Pause-Rig 5
+    Keys 2 "DOWN;A;wait 8000;DOWN;wait 700;DOWN"; Pause-Rig 5
     Go "leagues found" 2 "A" "changeMainScreen\(\).*MudSearchResultsScreen" 25
     Quiet 2 1.5
     Keys 2 "A;wait 1500"
@@ -362,6 +380,18 @@ try {
     Enter-League 2 "UP;A"
     $null = Check "first-advance"
 
+    if ($Watch) {
+        Invoke-RestMethod "$api/register" -Method Post -ContentType "application/json" -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json) | Out-Null
+        # A fresh game is the shortest way back to "My leagues", where Play-HeadToHead starts.
+        Remove-RigCopy "Player1"; Stop-Process -Id (Process-Of 1) -Force; Start-Sleep 1
+        Start-Copy 1; Wait-MainMenu 1; Start-Copy 3; Wait-MainMenu 3
+        Open-Menu 1
+        Go "Player1's leagues" 1 "A" "changeMainScreen\(\).*MudMyDynasties" 25
+        Quiet 1 1.5
+        $script:kept = @{}
+        Play-HeadToHead
+        throw "watched"
+    }
     Verdict "line change stored" (Change-Line)
     Trade
 
@@ -388,10 +418,11 @@ try {
     $log = @(Get-Content $serverLog)
     Verdict "the league service logged no error" (-not @($log -match "Traceback|panicked| ERROR ").Count)
     Verdict "one advance was undone, the crashed one" (@($log -match "advance undone").Count -eq 1)
-} catch { $failure = $_.Exception.Message; Shot 1 "end"; Shot 2 "end"; Start-Sleep 2 }
-foreach ($n in 1, 2) { Remove-RigCopy "Player$n" }
+} catch { if ($_.Exception.Message -ne "watched") { $failure = $_.Exception.Message; Shot 1 "end"; Shot 2 "end"; Start-Sleep 2 } }
+$all = @(1, 2) + $(if ($Watch) { 3 })
+foreach ($n in $all) { Remove-RigCopy "Player$n" }
 New-Item -ItemType Directory -Force (Join-Path $Out "shots") | Out-Null
-foreach ($n in 1, 2) {
+foreach ($n in $all) {
     foreach ($f in Get-ChildItem (Join-Path $copies "p$n") -Filter *.png -ErrorAction SilentlyContinue) { Copy-Item $f.FullName (Join-Path $Out "shots\p$n-$($f.Name)") }
     Copy-Item (Join-Path $copies "p$n\nhllegacy_p$n*.log") $Out -ErrorAction SilentlyContinue
 }
