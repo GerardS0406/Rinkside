@@ -73,6 +73,7 @@ symbols with a quick grep before relying on them.
 | [online/client-online.md](online/client-online.md) | Game-side online stack: Xbox Live emulation, DNS redirect, tunnel client, friends, rules, Team Play/EASHL/HUT hooks, probes |
 | [online/moderation.md](online/moderation.md) | Admin bans (account and hardware ID), chat and voice mutes: where each is enforced, the launcher's hardware ID and its failure modes, rollout, tables |
 | [online/spectating.md](online/spectating.md) | Spectating end to end: observer role, relay stream, join at faceoff, website Watch, rink feed |
+| [online/spectate-and-drop-in.md](online/spectate-and-drop-in.md) | What a player gets: Spectate and Drop In from the launcher, F1 and the game, the spectator's menu, what can't be watched |
 | [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
 | [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `shared/gpu/` hooks |
 | [servers/blaze.md](servers/blaze.md) | C# Blaze server: sign-in, matchmaking, games, reports, clubs, slots, redirector, observers |
@@ -242,8 +243,9 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Persisted settings (`nhl_enhancements.ini`) | renderer.md | `shared/renderer/core/nhl_settings.h` |
 | Chat box, voice pills, update notice | renderer.md | `online/client/ui/nhl_chat_overlay.cpp` |
 | Player card backgrounds ("banners"): art, random unlocks every 5 EASHL games | renderer.md, servers/matchserver.md, launcher-and-release.md | `online/client/ui/nhl_scorer_backgrounds.cpp`, `nhl_card_art.cpp`; the pictures `shared/assets/card-art/`; `card_bg.rs`; launcher `poll_banners` |
-| Post-game rating card | renderer.md | `online/client/ui/nhl_rating_card.cpp` |
+| Post-game rating card | renderer.md | `online/client/ui/nhl_rating_card.cpp`, its picture `nhl_rank_card.cpp` |
 | EASHL scorer banner ("SCORED BY") | renderer.md | `online/client/match/scorer_banner.cpp`, `online/client/ui/nhl_scorer_banner.cpp`, the card `nhl_scorer_card.cpp` |
+| Goal camera hold (time before the celebration close-up) | renderer.md, game/simulation-and-netplay.md 7.1a | `online/client/match/goal_camera.cpp` |
 | Hotkeys (F1, F2, F6, F7, F11) | renderer.md | "Hotkeys" section |
 | High-cut / plume experiments | renderer.md | `shared/gpu/hooks/plume_present.cpp`, `shared/gpu/spirv/` (env-gated, off by default) |
 | Which env var does X | game/env-vars.md | by section; names read via `std::getenv` |

@@ -420,8 +420,8 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
   still decides (always so in a 2-player match). The 32 newest faceoffs are kept, oldest out.
   `CheckpointCompare` compares all players' checkpoints per faceoff (`C1 record X: N copies agree|differ in ...`).
 - Observer's game as a connection: `Dedicated.ObserverPacket` / `ObserverReceive` treat an observer's address as
-  a hidden DirtySDK peer (accept, roster, readiness, acks only; a flood over 300 packets/s or 30 s of silence
-  drops it). On loopback a player reservation does not take an observer's address.
+  a hidden DirtySDK peer (accept, roster, readiness, acks only; a flood, over 300 packets/s
+  beyond its answers to ours, or 30 s of silence drops it). On loopback a player reservation does not take an observer's address.
 - Performance design: one shared log of pooled 64 KiB blocks (32 MiB in memory, older blocks spill to a temp
   file), one fan-out thread, non-blocking sends, drop an observer 30 s behind (5 min for a joiner's first
   catch-up). The fan-out is also woken to spill when nobody watches. A taken TCP port disables observers,

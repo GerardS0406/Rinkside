@@ -282,6 +282,16 @@ fn versus_lobby(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key: 
         report.check(&format!("lobby for {slots}, host {ping} ms away: {}", if peer { "peer hosted" } else { "on the game server" }),
             r.error == 0 && joined == 0 && (host, addresses, relay) == want,
             format!("{} host {host:?}, {addresses} addresses, relay {relay}", error_name(joined)));
+        if peer {
+            // Being played: a third takes no part, also in the place of a player who left.
+            let mut third = sign(blaze.core, &format!("vl_third{i}"), 6101 + i as u64)?;
+            h.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", crate::proto::GAME_STATE_IN_GAME)).map_err(e)?;
+            let full = join(&mut third, gid)?;
+            g.call("GameManager.removePlayer", &Struct::new().with("GID", gid).with("PID", g.id).with("REAS", crate::proto::REMOVED_PLAYER_LEFT)).map_err(e)?;
+            let left = join(&mut third, gid)?;
+            report.check("a player-hosted Versus match being played takes no third", full != 0 && left != 0,
+                format!("{}, once one left {}", error_name(full), error_name(left)));
+        }
     }
     Ok(())
 }
@@ -403,6 +413,10 @@ fn scenario(report: &Report, label: &str, blaze: &Blaze, key: &str, (lo, hi): (u
         format!("{} {} {} entries", error_name(e1), error_name(e2), entries.len()));
 
     // ---- vote kick: the host starts it against d2, d1 agrees ----
+    // A vote stays inside one team, by the side each copy reports.
+    for c in [&mut dh, &mut d1, &mut d2] {
+        vote_line(c, "side\t0")?;
+    }
     vote_line(&mut dh, &format!("start\t{}", d2.name))?;
     let vote = format!("vote\t{}\t{}\t1\t2\t", d2.name, dh.name);
     let (hv, tv) = (heard_vote(&mut dh, &vote, 5 * S), heard_vote(&mut d2, &vote, 5 * S));
@@ -418,7 +432,7 @@ fn scenario(report: &Report, label: &str, blaze: &Blaze, key: &str, (lo, hi): (u
     drop(d2);
 
     // ---- observers: mint, relay hello, '@' sign-in, joined mid-match ----
-    let r = dh.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+    let r = dh.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", crate::proto::GAME_STATE_IN_GAME)).map_err(e)?;
     if r.error != 0 {
         return Err(format!("advanceGameState: {}", error_name(r.error)));
     }
