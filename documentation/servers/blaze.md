@@ -817,9 +817,7 @@ online/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 - Earlier C# versions left HUT off on an empty database because reset/migration queries ran before
   the HUT tables existed. `UltimateTeamHost.Start` now creates the tables first (retained in the
   PR #251 merge with master); the older findings in blaze-rust-port.md describe that earlier baseline.
-- The `ClubsGeneration` reset keeps `hut_credit_grants`, so a player who had the starting credits before a reset makes
-  the new club with 0 credits, though the comment on `ClubsGeneration` says every club starts on `HutStartingCredits`
-  (harness note, 2026-11-28; both servers behave so; decide which is meant).
+- The `ClubsGeneration` reset empties `hut_credit_grants` too (since generation 2), so every new club gets `HutStartingCredits`.
 - A bid with under 30 s left adds 30 s to the listing (`UpdateTradeAfterBid`), so a 1-2 s listing with a bid does not
   settle when its period ends.
 - `GameManager` and several components are `internal` with static state: one core server per process.
