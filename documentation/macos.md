@@ -54,9 +54,10 @@ packages a matching local build of this app as a helper. It supplies
 input is empty for offline play or carries a JSON object containing the
 release, community URL, profile identifiers, game ticket and account
 token. Keep that pipe private. The token stays in the Swift helper. It opens
-an anonymous socket pair for the game's standard input. Chat, lobby summaries
-and live score reports use this connection. The helper decodes each request
-and fixes its route. The game cannot supply an HTTP endpoint.
+an anonymous socket pair for the game's standard input. This carries chat,
+lobby summaries and requests from the shared account client. The helper
+allows specific methods and routes on the configured community service.
+Profile, match, friend and spectator requests use the same connection.
 The game gets the short-lived game ticket. The helper validates the disc
 and release and uses the same profile roots as a standalone launch.
 
@@ -363,8 +364,10 @@ In a Club Rules lobby with `Skaters=3`, the [strength hooks](../shared/gameplay/
 select three skaters per side from the opening faceoff and apply the
 [3-on-3 penalty rules](online/eashl-3v3.md). Loading the outdoor rink alone
 does not establish that the on-ice lineups agree. The same code also handles
-NHL regular-season overtime. The Mac target calls the original game penalty
-routines where Windows uses its offline PWHL variants.
+NHL regular-season overtime. Mac now builds the shared offline PWHL rules
+and generates the patched guest functions against the Metal SDK. Jailbreak,
+No Escape and high-sticking settings come from the in-game rules menu.
+Online play still excludes these rules. No new cinematic is part of this change.
 
 For an offline check, launch the packaged game with `NHL_3V3=1` and
 `NHL_3V3_TRACE=1` and play a CPU vs CPU Play Now game. Check the first
@@ -457,6 +460,12 @@ new profiles on both computers. Keep the two first-run setup screens aligned.
    `%LOCALAPPDATA%\RinkSide\Direct Play`. A fresh direct profile should
    face another fresh profile so that the initial questions match.
 
+Direct Play advances its virtual clock on each swap. Mac paces the game thread
+to that interval (two 60 Hz refreshes by default, or 30 swaps per second).
+A faster presentation rate can otherwise advance time too quickly even when
+the two peers agree. This limit only applies to the Direct Play virtual clock.
+Offline and normal online play keep their selected frame rate.
+
 Direct Play uses RinkSide's UDP input transport. The two builds negotiate
 an extension to v3 for simulation input. Look for `simulation pad sync on`
 in both logs. The host repeats recent game controller records and both games
@@ -493,10 +502,14 @@ latency, a Windows peer, a complete match or persistent results. Servers
 that enforce a supported release or machine ID may decline this experimental
 build. Public matchmaking, cross-platform invites, voice, spectating, GM Connected, HUT
 and full club play are unverified or incomplete.
-The Mac F1 menu covers the Windows performance controls. The other Windows
-overlay pages, save migration and arbitrary mod writes to guest memory are
-unavailable. Local builds do not
-update executables. See [distribution builds](macos-release.md).
+The native F1 panel includes performance controls, goal cards and voice chat.
+Voice defaults to off. Select Hold V or Open mic to enable it. F7 toggles
+microphone mute. A live voice session can prompt for microphone permission.
+The game uses the shared Opus mixer with SDL audio devices. Native cards
+and the join chooser use AppKit, with different artwork and controls from
+the Vulkan overlay. The shared save migrations are built in. Test on copies
+of old saves first. Mac mod writes are limited to mapped title data pages.
+Local builds do not update executables. See [distribution builds](macos-release.md).
 Online options may still appear in the original menus. Leave existing saves
 in their original profile. Test franchise play with a new save.
 
@@ -518,6 +531,17 @@ Run `python3 tools/e2e/macos_smoke.py` from the checkout. It checks code signing
 and ARM64 slices, launches the packaged client, presses A through an SDL virtual
 controller, checks the saved language and distinct 720p Metal frames, then exits.
 It also checks the generated splash, title and intro files for stock artwork.
+The smoke and performance scripts set `NHL_TEST_SPECTATE_UI=1` for offline
+runs. Before the game starts, the client simulates one watcher and then zero.
+It opens `cache:\fe\ion\game\rinkside\rsstate.big` for each and compares the
+bytes with the expected menu movie. Look for `[macOS] Spectator state verified`
+on each launch, including after `generated files reused` on the second
+performance run. This check requires no match, account or relay.
+
+For a live late join, look for `RSGO true`, then `[spectate-ui] menus told: on true go true`
+and `[observer] feeder reset at StartMatch`. The lobby event is intentionally
+suppressed while the online menu starts the match. Test crossing an
+intermission and choosing a free position as separate steps.
 The script prints the directory under `out/` containing the log, PPM frames and
 isolated profile. To check another installation or app, pass `--game` or `--app`.
 The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.

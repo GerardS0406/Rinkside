@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 724 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 768 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -731,7 +731,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `834544B0` | ...sEnabled (sub_832EFF40, by the game setup service's sub_82AB7AE0) and called straight by sub_82A712C0 and sub_834544B0; and native code that reads the bytes itself.... | named in comments only | online/match_rules.cpp | session setup |
 | `83454748` | Director reset (construction and re-init). | hooked | camera_director_lock.cpp, sim_camera_gate.cpp | mixed render/sim threads |
 | `83454C70` | ...state, and sub_83468D50 sets +459 and +461 around the cut-in's setup; a shootout attempt or penalty shot (sub_83454C70) writes +458 through vf+84.... | hooked | camera_director_lock.cpp | mixed render/sim threads |
-| `834553D8` | Camera director vf+0xF8 (out, director, view): the view's pitch, yaw, roll; +507 chooses the cut-in's render copy (+352), else the situation or main camera (+32). | hooked | goal_camera.cpp | render thread |
+| `834553D8` | Camera director vf+0xF8 (out, director, view): the view's pitch, yaw, roll; +507 chooses the cut-in's render copy (+352), else the situation or main camera (+32). | hooked | goal_camera.cpp, offline/pwhl/jailbreak.cpp | render thread |
 | `8345F298` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `8345F800` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `83462E58` | UIN (sub_8351C178) skips all human input on A ticks where NHLCameras vfn 0x280 (sub_83462E58: cut-in id +0x1A0 != 0 and cut-in camera +0x14 != null) is true, and the B-tick ScriptsManager (0x834D2AB8) reads it too. | hooked | sim_camera_gate.cpp | mixed render/sim threads |
@@ -834,7 +834,6 @@ The main table covers the existing penalty and scorebug hooks at `8331AB60` and 
 | `8335CC38` | Playback service vf+104 returns the prop angles. Entries 0 and 1 control the away and home penalty box doors. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
 | `83434860` | Camera field of view in f1. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 | `834551C8` | Camera eye position in the caller’s output vector. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
-| `834553D8` | Camera pitch, yaw and roll in the caller’s output vector. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 | `834D21C8` | Maps script names to presentation IDs. Entries 53 and 54 select the home and away bench celebrations (13 and 18). | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `834D3260` | Presentation script request. At 0x834D4534 and 0x834D45AC, Jailbreak selects the bench script in r3, team in r4 and credited scorer in r5. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `834D4188` | Builds the goal presentation event. A deflection can select a defender for the reaction instead of the scorer. | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |

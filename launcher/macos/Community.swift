@@ -91,7 +91,9 @@ struct CommunityBridge {
         let after: UInt64?
         let text: String?
         let lobbies: Bool?
-        let live: LiveScore?
+        let route: String?
+        let method: String?
+        let body: String?
     }
     private struct Reply: Encodable {
         var error: String?
@@ -101,9 +103,9 @@ struct CommunityBridge {
     private func reply(_ data: Data) async throws -> Data {
         let request = try JSONDecoder().decode(Request.self, from: data)
         let encoder = JSONEncoder()
-        if let live = request.live {
-            try await service.postLiveScore(live, token: token)
-            return try encoder.encode(Reply())
+        if let route = request.route, let method = request.method {
+            return try await service.gameRequest(route: route, method: method,
+                                                 body: request.body ?? "", token: token)
         }
         if request.lobbies == true {
             let rooms: LobbySnapshot = try await service.get("api/lobbies")
@@ -126,7 +128,7 @@ struct CommunityBridge {
             var request = Data()
             for try await byte in local.bytes {
                 if byte != 10 {
-                    guard request.count < 2048 else { return }
+                    guard request.count < 4 * 1024 * 1024 else { return }
                     request.append(byte)
                     continue
                 }

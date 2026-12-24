@@ -14,6 +14,7 @@
 #include <rex/logging.h>
 #include "generated/default/nhllegacy_init.h"
 #include "shared/runtime/guest_memory.h"
+#include "online/client/match/goal_camera.h"
 #include "online/client/netplay/sim_pass.h"
 
 namespace nhl::pwhl {
@@ -574,12 +575,16 @@ extern "C" REX_FUNC(sub_834551C8) {
   __imp__sub_834551C8(ctx, base);
   if (shot) write(base, ctx.r3.u32, shot->eye);
 }
-REX_EXTERN(__imp__sub_834553D8);
-extern "C" REX_FUNC(sub_834553D8) {
-  using namespace nhl::pwhl;
-  __imp__sub_834553D8(ctx, base);
-  if (shot) write(base, ctx.r3.u32, shot->angles);
-}
+// The goal camera hooks the angles, sub_834553D8, and asks here first.
+[[maybe_unused]] static const bool angles_installed = [] {
+  nhl::goal_camera::scene_angles = [](uint8_t* base, uint32_t out) {
+    using namespace nhl::pwhl;
+    if (!shot) return false;
+    write(base, out, shot->angles);
+    return true;
+  };
+  return true;
+}();
 REX_EXTERN(__imp__sub_83434860);
 extern "C" REX_FUNC(sub_83434860) {
   __imp__sub_83434860(ctx, base);

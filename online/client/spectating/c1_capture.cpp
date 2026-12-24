@@ -26,12 +26,17 @@
 // after its archive swap, so r4 there is exactly the archive about to be read. An archive is
 // +4 the buffer and +8 the cursor, which a take or a read leaves at the end: used = +8 - +4.
 
+#ifdef __APPLE__
+#include "shared/app/macos/stream.h"
+#include "shared/app/macos/guest_pages.h"
+#else
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
 
 #include "online/client/spectating/c1.h"
 
@@ -159,12 +164,19 @@ void nhl::c1::SendJoinKnown(const std::string& join) {
 namespace {
 
 void SendToRelay(uint16_t port, std::string hello, std::vector<uint8_t> body, std::string what) {
+#ifdef __APPLE__
+  SOCKET s = StreamSocket();
+  if (s == INVALID_SOCKET) return;
+  StreamTimeout(s, SO_SNDTIMEO, 5000);
+  StreamTimeout(s, SO_RCVTIMEO, 5000);
+#else
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return;
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   const DWORD timeout_ms = 5000;
   setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
   setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+#endif
   sockaddr_in relay{}, local{};
   relay.sin_family = local.sin_family = AF_INET;
   relay.sin_port = htons(port);
@@ -186,7 +198,9 @@ void SendToRelay(uint16_t port, std::string hello, std::vector<uint8_t> body, st
     while (answer.size() < 64 && recv(s, &c, 1, 0) == 1 && c != '\n') answer += c;
   }
   closesocket(s);
+#ifndef __APPLE__
   WSACleanup();
+#endif
   if (answer == "OK")
     REXLOG_INFO("[c1] {} sent to the relay ({} bytes)", what, body.size());
   else
@@ -197,6 +211,12 @@ void SendToRelay(uint16_t port, std::string hello, std::vector<uint8_t> body, st
 // the address this copy plays from. INVALID_SOCKET when it cannot connect. Holds a WSAStartup
 // reference that CloseRelay gives back.
 SOCKET ConnectRelay(uint16_t port) {
+#ifdef __APPLE__
+  SOCKET s = StreamSocket();
+  if (s == INVALID_SOCKET) return INVALID_SOCKET;
+  StreamTimeout(s, SO_SNDTIMEO, kAgreeWaitMs);
+  StreamTimeout(s, SO_RCVTIMEO, kAgreeWaitMs);
+#else
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return INVALID_SOCKET;
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -204,7 +224,12 @@ SOCKET ConnectRelay(uint16_t port) {
   const DWORD timeout_ms = kAgreeWaitMs;
   setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
   setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+#endif
+#ifdef __APPLE__
+  const int nodelay = 1;
+#else
   const BOOL nodelay = TRUE;
+#endif
   setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof nodelay);
   sockaddr_in relay{}, local{};
   relay.sin_family = local.sin_family = AF_INET;
@@ -215,7 +240,9 @@ SOCKET ConnectRelay(uint16_t port) {
   if ((bind_local && bind(s, reinterpret_cast<sockaddr*>(&local), sizeof local) != 0) ||
       connect(s, reinterpret_cast<sockaddr*>(&relay), sizeof relay) != 0) {
     closesocket(s);
+#ifndef __APPLE__
     WSACleanup();
+#endif
     return INVALID_SOCKET;
   }
   return s;
@@ -224,7 +251,9 @@ SOCKET ConnectRelay(uint16_t port) {
 void CloseRelay(SOCKET s) {
   if (s == INVALID_SOCKET) return;
   closesocket(s);
+#ifndef __APPLE__
   WSACleanup();
+#endif
 }
 
 void AwaitPro(uint16_t port, std::string join) {
@@ -233,8 +262,12 @@ void AwaitPro(uint16_t port, std::string join) {
   while (mine == asks && nhl::midjoin::Announced(join)) {
     const SOCKET s = ConnectRelay(port);
     // The relay answers once the joiner is live, or gives up after 45 s (stream.rs PRO_WAIT).
+#ifdef __APPLE__
+    if (s != INVALID_SOCKET) StreamTimeout(s, SO_RCVTIMEO, 50000);
+#else
     const DWORD timeout_ms = 50000;
     if (s != INVALID_SOCKET) setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+#endif
     std::string message = "RSJR 2\n";
     for (int i = 0; i < 4; ++i) message += char(uint8_t(join.size() >> (8 * i)));
     message += join;
@@ -397,10 +430,15 @@ bool GuestReadable(uint8_t* base, uint32_t address, size_t size) {
   if (now - t_readable_at > std::chrono::milliseconds(50)) t_readable_count = 0;
   for (size_t i = 0; i < t_readable_count; ++i)
     if (from >= t_readable[i].first && to <= t_readable[i].second) return true;
+#ifdef __APPLE__
+  uintptr_t start, end;
+  if (!nhl::mac::ReadableRegion(from, start, end)) return false;
+#else
   MEMORY_BASIC_INFORMATION mbi{};
   if (!VirtualQuery(host, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
       (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
   const uintptr_t start = reinterpret_cast<uintptr_t>(mbi.BaseAddress), end = start + mbi.RegionSize;
+#endif
   if (!t_readable_count) t_readable_at = now;
   if (t_readable_count < t_readable.size()) t_readable[t_readable_count++] = {start, end};
   return to <= end;
@@ -977,7 +1015,11 @@ extern "C" REX_FUNC(sub_8331E8A8) {
           g_trail_x.back() = nhl::probe::RecordHash(REX_RAW_ADDR(REX_LOAD_U32(inner + 4) + read * 0xFC));
         }
         // The rig compares this with the joiner's own trail (tools/e2e/otp_match.ps1).
+#ifdef __APPLE__
+        REXLOG_INFO("{}", fmt::format("[c1] X {}, records up to it: {:08x}", g_x, fmt::join(g_trail_x, " ")));
+#else
         REXLOG_INFO("[c1] X {}, records up to it: {:08x}", g_x, fmt::join(g_trail_x, " "));
+#endif
       }
     }
     if (const uint16_t port = nhl::observer::RelayPort(); port && g_agree && !nhl::observer::On()) StartPreConnect(port);

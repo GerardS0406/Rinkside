@@ -10,12 +10,16 @@
 #include "online/client/social/voice.h"
 
 #define WIN32_LEAN_AND_MEAN
+#ifdef __APPLE__
+#include "shared/app/macos/community.h"
+#else
 #include <windows.h>
 #include <wincodec.h>
 #include <winhttp.h>
 #include <wrl/client.h>
 
 #include "online/client/network/http_session.h"
+#endif
 
 #include <algorithm>
 #include <iterator>
@@ -43,7 +47,9 @@ REX_EXTERN(__imp__sub_825AC9D0);
 namespace nhl::lobby_pictures {
 namespace {
 using Clock = std::chrono::steady_clock;
+#ifndef __APPLE__
 using Microsoft::WRL::ComPtr;
+#endif
 
 constexpr auto kPollEvery = std::chrono::seconds(10);
 constexpr auto kShownFor = std::chrono::milliseconds(120);  // a label not drawn for this long is gone
@@ -246,6 +252,15 @@ std::vector<uint8_t> Download(const std::string& url) {
   std::string path = url.substr(std::strlen(kHost) - 1);
   if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
   path += "?size=64";
+#ifdef __APPLE__
+  uint32_t status;
+  auto bytes = nhl::mac::PublicGet("https://cdn.discordapp.com" + path, 5000, 2 * 1024 * 1024, status);
+  return {bytes.begin(), bytes.end()};
+}
+std::vector<uint8_t> Decode(const std::vector<uint8_t>& file) {
+  return nhl::mac::DecodeImage(file, kPicturePixels);
+}
+#else
   const std::wstring wpath(path.begin(), path.end());
   const HINTERNET session = HttpSession();
   if (!session) return out;
@@ -300,7 +315,7 @@ std::vector<uint8_t> Decode(const std::vector<uint8_t>& file) {
   if (FAILED(rgba_converter->CopyPixels(nullptr, kPicturePixels * 4, UINT(rgba.size()), rgba.data()))) rgba.clear();
   return rgba;
 }
-
+#endif
 // Who is a player, from NHL_LOBBY_PICTURES_TEST ("[*]label[=url],...", * = verified).
 std::vector<account::OnlinePicture> TestPlayers() {
   std::vector<account::OnlinePicture> out;
@@ -357,7 +372,9 @@ void Fetch(const std::string& url) {
 // The worker: who is online (and their picture addresses), their pictures, and
 // pictures asked for by address (PictureFor, a drawn label).
 void Worker() {
+#ifndef __APPLE__
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
   const auto test = TestPlayers();
   g_test = !test.empty();
   auto wanted = [](const std::string& url) {
@@ -414,7 +431,9 @@ void Worker() {
     for (const std::string& url : asked)
       if (wanted(url)) Fetch(url);
   }
+#ifndef __APPLE__
   if (SUCCEEDED(com)) CoUninitialize();
+#endif
 }
 
 void StartWorker() {

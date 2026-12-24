@@ -1,10 +1,18 @@
 #include "online/client/profile/account.h"
 
+#ifdef __APPLE__
+#include "shared/app/macos/community.h"
+#include <strings.h>
+using DWORD = uint32_t;
+using INTERNET_PORT = uint16_t;
+constexpr INTERNET_PORT INTERNET_DEFAULT_HTTPS_PORT = 443, INTERNET_DEFAULT_HTTP_PORT = 80;
+#define _stricmp strcasecmp
+#else
 #include <windows.h>
 #include <winhttp.h>
 
 #include "online/client/network/http_session.h"
-
+#endif
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
@@ -34,6 +42,7 @@ struct Server {
   bool secure = true;
 };
 
+#ifndef __APPLE__
 struct Internet {
   HINTERNET handle;
   explicit Internet(HINTERNET h) : handle(h) {}
@@ -43,7 +52,7 @@ struct Internet {
   operator HINTERNET() const { return handle; }
   explicit operator bool() const { return handle != nullptr; }
 };
-
+#endif
 std::optional<Server> ParseServer(std::string url) {
   Server server;
   if (url.starts_with("https://")) {
@@ -86,6 +95,14 @@ struct Reply {
 Reply Request(const Server& server, const std::string& token, const wchar_t* method,
               const std::wstring& path, const std::string& body = "", DWORD timeout_ms = kTimeoutMs) {
   Reply reply;
+#ifdef __APPLE__
+  std::string text;
+  reply.status = nhl::mac::CommunityRequest(method, path, body, text);
+  reply.body = Json::parse(text, nullptr, false);
+  if (reply.body.is_discarded()) reply.body = Json();
+  return reply;
+}
+#else
   const HINTERNET session = HttpSession();
   if (!session) return reply;
   Internet connection(WinHttpConnect(session, server.host.c_str(), server.port, 0));
@@ -123,7 +140,7 @@ Reply Request(const Server& server, const std::string& token, const wchar_t* met
   if (reply.body.is_discarded()) reply.body = Json();
   return reply;
 }
-
+#endif
 int IntOr(const Json& j, const char* key, int fallback = 0) {
   auto it = j.find(key);
   return it != j.end() && it->is_number() ? it->get<int>() : fallback;
@@ -204,6 +221,12 @@ Friends ParseFriends(const Json& j) {
 class Client {
  public:
   Client() {
+#ifdef __APPLE__
+    const char* url = std::getenv("NHL_MATCH_SERVER");
+    const char* name = std::getenv("NHL_PROFILE_NAME");
+    if (url && *url && std::getenv("RINKSIDE_CHAT_SOCKET") && !std::getenv("NHL_VPAD_STDIN"))
+      server_ = ParseServer(url);
+#else
     const char* token = std::getenv("NHL_ACCOUNT_TOKEN");
     const char* url = std::getenv("NHL_MATCH_SERVER");
     const char* name = std::getenv("NHL_PROFILE_NAME");
@@ -211,6 +234,7 @@ class Client {
       server_ = ParseServer(url);
       token_ = token;
     }
+#endif
     if (name) username_ = name;
     // The account name can change while the game runs (a rename on the site or by an admin):
     // ask /api/me every minute and follow it.
@@ -302,7 +326,11 @@ class Client {
         }
         if (was != now) {
           // Readers that take the name from the environment (shared/profile/profile.cpp's online name) see it too.
+#ifdef __APPLE__
+          setenv("NHL_PROFILE_NAME", now.c_str(), 1);
+#else
           _putenv_s("NHL_PROFILE_NAME", now.c_str());
+#endif
           if (!was.empty()) REXLOG_INFO("[account] renamed: {} is now {}", was, now);
         }
       }

@@ -12,6 +12,7 @@ def run(app, game, profile, name, commands, initial, expected):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("NHL_", "RINKSIDE_", "REX_", "XE_METAL_"))}
     env.update(RINKSIDE_GAME=str(game), RINKSIDE_PROFILE=str(profile), NHL_VPAD_STDIN="1",
+               NHL_TEST_SPECTATE_UI="1",
                RINKSIDE_DISPLAY_MODE="0", RINKSIDE_FPS_CAP="-1", XE_METAL_DISPLAY_SYNC="0",
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="1")
     log = profile / (name + ".log")
@@ -58,6 +59,8 @@ def run(app, game, profile, name, commands, initial, expected):
                 client.kill()
                 client.wait()
     report = log.read_text(errors="replace")
+    if "[macOS] Spectator state verified" not in report:
+        raise RuntimeError(f"Missing live spectator state after {name}, see {log}")
     if initial not in report or "[social] panel=5" not in report or "Metal GPU FAULT" in report:
         raise RuntimeError(f"Unexpected initial settings or panel, see {log}")
     saved = settings.read_text()
@@ -83,6 +86,6 @@ if __name__ == "__main__":
         "[perf-mode] perf_hide=0x80 crowd=0", dict(crowd="2", perf_hide="127", four_officials="1"))
     run(*paths, "restore", ["performance", "up", "a", "f1"],
         "[perf-mode] perf_hide=0x7F crowd=2", dict(crowd="0", perf_hide="0", four_officials="1"))
-    run(*paths, "single", ["f1", "up", "up", "left", "down", "a", "b"],
+    run(*paths, "single", ["f1"] + ["up"] * 4 + ["left"] + ["down"] * 3 + ["a", "b"],
         "[perf-mode] perf_hide=0x0 crowd=0", dict(crowd="0", perf_hide="0", four_officials="0"))
     print("PASS: F1, View + RB, all effects, four officials, persistence and full quality reset")

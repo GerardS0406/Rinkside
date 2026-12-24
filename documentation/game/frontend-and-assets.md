@@ -406,6 +406,7 @@ The SDK writes a save in place and never flushes it, so a PC that goes down (gre
 - Every save starts with a 0x2C header whose word at 0x10 is the CRC-32 (zlib, big-endian) of everything from 0x1C on; a save that fails it is damaged.
 - As the game closes a save (`sub_830685D0`, XamContentClose) the changed saves and their headers are flushed to the disk and read on that thread (6-17 ms), and a worker keeps the intact ones as `<user data>/last-good-saves/<xuid>/<save>.save` and `.header`. Only that thread may open a save: the game deletes and rewrites the folder between closes, and another thread's open file makes it report the profile as damaged.
 - `Initialize` (boot, before the guest) puts back a damaged save from its copy (the damaged one is kept as `.damaged`), and a header that is gone, cut short or all zeros. A profile is also put back when none intact is left: the game gives it a new name at each save, so the newest copy is used and damaged ones without a copy are moved aside. Any other missing save is taken as deleted by the player, and its copy goes too. The copies of the last 3 replaced profiles stay.
+- On Mac, the launcher-selected profile supplies the user directory. The game runs save recovery before roster migration and uses `F_FULLFSYNC` for writes, falling back to `fsync` on volumes without drive flush support.
 - Log lines: `[save-guard] ...`. Test: `tools/e2e/save_guard_test.ps1`.
 
 ### 6.1 Roster saves from before the 32-team roster: `offline/rosters/roster_upgrade.h/.cpp` (`nhl::roster_upgrade`)

@@ -49,6 +49,9 @@
 #include "online/client/profile/account.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/netplay/netplay.h"
+#ifdef __APPLE__
+#include "shared/app/macos/netplay.h"
+#endif
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/spectating/midjoin.h"
 
@@ -316,6 +319,10 @@ extern "C" REX_FUNC(sub_83438728) {
   if (vtable == kAiModule0 && nhl::netplay::Active()) {
     __imp__sub_83438728(ctx, base);
     nhl::netplay::BeginSimulationTick(base, ReadPlayState(base).live());
+#ifdef __APPLE__
+    static const bool digest = std::getenv("NHL_NETPLAY_DIGEST") != nullptr;
+    if (digest) nhl::probe::Digest(base, nhl::dev::BenchATicks(), nhl::netplay::swaps.load(), 0, ReadPlayState(base).live());
+#endif
     return;
   }
   if (!g_on) return __imp__sub_83438728(ctx, base);
