@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -67,6 +68,7 @@ constexpr uint32_t kCameras = 0x83B6DD00;  // u32: NHLCameras
 constexpr uint32_t kRequested = 0x1BC;     // NHLCameras: requested main camera id
 constexpr uint32_t kCurrent = 0x1C0;       // NHLCameras: current main camera id
 constexpr uint32_t kLastGameplay = 0x17;   // ids 1-0x17 are gameplay cameras (0x8222ED68)
+constexpr uint32_t kTeamCameras = 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 6 | 1 << 8 | 1 << 9 | 1 << 18;  // by id
 constexpr uint32_t kSetMain = 0x1FD;       // NHLCameras byte: vfn 0x28 sets the main camera
 constexpr uint32_t kTvOverride = 0x430;    // camera state byte
 constexpr uint32_t kTarget = 0x490;        // camera state: the followed player
@@ -172,7 +174,7 @@ void InputThread() {
 // A spectator's side is 4 and stayed 4 for a home joiner. His player number hid that, but the refresh
 // there takes one only above 0 and the home LW is player 0: his camera stood behind the other team
 // (run w1, seen by a player: he attacked down the screen). In the box nobody has a number either.
-void OwnEnd(uint8_t* base) {
+void OwnEnd(PPCContext& ctx, uint8_t* base) {
   static int wrong = 0;  // rigs: refreshes in play with the end wrong
   const int team = nhl::midjoin::OwnTeam();
   const uint32_t cams = REX_LOAD_U32(kCameras);
@@ -185,9 +187,33 @@ void OwnEnd(uint8_t* base) {
     REX_STORE_U32(cams + 440, side);
     REX_STORE_U8(cams + 458, end);
   }
-  const bool play = ReadPlayState(base).live() && !REX_LOAD_U8(cams + 461);  // +461: a cut-in's own end
-  wrong = play && REX_LOAD_U8(cams + 458) != end ? wrong + 1 : 0;
-  if (wrong == 300) REXLOG_WARN("[observer] camera: the wrong end in play (team {}, ends swapped {})", team, swapped);
+  // The cameras whose end follows the team (the table at 0x8222ED08), in play: the others face an end of their own,
+  // as does a cut-in (+461).
+  const uint32_t id = REX_LOAD_U32(cams + kCurrent);
+  const bool play = ReadPlayState(base).live() && !REX_LOAD_U8(cams + 461) && id < 32 && (kTeamCameras >> id & 1);
+  const uint8_t had = REX_LOAD_U8(cams + 458);
+  static bool was_play = false;
+  if (play && !was_play) {
+    const uint32_t camera = REX_LOAD_U32(cams + 584);
+    const uint32_t yaw = camera ? REX_LOAD_U32(camera + 36) : 0;
+    PPCContext c = ctx;
+    c.r1.u64 = (ctx.r1.u32 - 0x100) & ~0xFu;
+    REX_STORE_U32(c.r1.u32, ctx.r1.u32);
+    c.r3.u64 = cams;
+    c.r4.u64 = 0;
+    sub_83434920(c, base);  // vfn 0xF4: the angle sent with his stick, which the sim steers by
+    REXLOG_INFO("[observer] camera: play: id {}, team {}, ends swapped {}, end {} (his {}), yaw {:.2f}, sent {:.2f}, player {}", id, team,
+                swapped, had, end, std::bit_cast<float>(yaw), c.f1.f64, int32_t(REX_LOAD_U32(cams + 8)));
+  }
+  was_play = play;
+  wrong = play && had != end ? wrong + 1 : 0;
+  // The game chooses the end only as it changes cameras, and the stick steers by the camera: a wrong one would last
+  // until the next change. Never seen in a rig; a player reported steering backwards until a whistle (2026-12-24).
+  if (wrong < 10) return;
+  wrong = 0;
+  REX_STORE_U8(cams + 458, end);
+  REX_STORE_U8(cams + kSetMain, 1);
+  REXLOG_WARN("[observer] camera: the wrong end in play (team {}, ends swapped {}, id {}): put right", team, swapped, id);
 }
 
 // A mid-match joiner's own skater. The director keeps it (+8), read when a main camera is made
@@ -265,7 +291,7 @@ void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
   // A spectator who took a position (midjoin) gets the profile's camera back, as a player has.
   if (!nhl::observer::On() || nhl::midjoin::Playing()) {
     if (nhl::midjoin::Playing()) {
-      OwnEnd(base);
+      OwnEnd(ctx, base);
       OwnSkater(ctx, base);
     }
     if (const int64_t saved = g_saved.exchange(-1); saved >= 0)

@@ -290,6 +290,9 @@ chooser, the rewritten row labels).
 - **Camera end.** The camera director keeps the side this copy looks from (`+440`: 3 home, 4 away). A
   spectator's is 4, and only a player number above 0 hid that, so a home LW (player 0) attacked down the
   screen. The hand-over sets it (`observer_camera.cpp` `OwnEnd`).
+  The game works the end out only as it changes cameras, and the pad's byte 9 is the camera's yaw, which the sim
+  steers by. `OwnEnd` logs both as play starts and turns a team camera that faces the wrong end. Run cam1 (3 on 3,
+  joined between periods): right in both periods, before and after the teams change ends.
 - **Coach Feedback.** An intermission screen left open while spectating is closed after the hand-over
   (`CloseLeftoverScreen`): it covered half the picture and kept the joiner's pad from the game. It has its
   own state, since Blaze can clear `RSJOIN` in the same instant as the hand-over (run w2: never closed).
