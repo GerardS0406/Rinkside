@@ -56,7 +56,7 @@ pub fn takes_joins(srv: &Server, g: &Game) -> bool {
 
 pub fn takes_joins_cfg(cfg: &crate::config::Config, g: &Game) -> bool {
     let test = test_seat().is_some();
-    let team_play = matches!(g.attr("OSDK_gameMode"), Some("3" | "5"));
+    let team_play = observers::takes_players(g);
     !cfg.observer_key.is_empty() && (cfg.mid_match_joins || test) && ((team_play && g.attr("ClubRules") == Some("1")) || test)
         && observers::relay(g).is_some() && host_allows(g)
 }
@@ -351,9 +351,12 @@ pub fn spectator_left(srv: &Arc<Server>, gm: &mut Gm, id: u64, player: i64) {
 pub fn join_info(srv: &Server, g: &Game) -> serde_json::Value {
     let access = super::join_access::access(g).name();
     let playing = g.data.game_state == GameState::IN_GAME;
-    let team_play = matches!(g.attr("OSDK_gameMode"), Some("3" | "5"));
-    let why = if !team_play {
-        Some("not a Team Play game")
+    let why = if playing && observers::relay(g).is_none() {
+        Some("the players are connected directly to each other")
+    } else if g.attr("MudCompetitionId").is_some_and(|l| !l.is_empty() && l != "0") {
+        Some("only its GM Connected league plays in it")
+    } else if !observers::takes_players(g) {
+        Some("it's a one-on-one game")
     } else if !playing {
         // A lobby is joined as always (the in-game list and the launcher send the player there).
         if g.has_space() { None } else { Some("the lobby is full") }

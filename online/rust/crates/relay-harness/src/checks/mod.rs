@@ -37,6 +37,7 @@ pub const ALL: &[Check] = &[
     Check { name: "observer-stream", run: observers::stream, slow: false },
     Check { name: "observer-limits", run: observers::limits, slow: false },
     Check { name: "observer-in-match", run: observers::in_match, slow: false },
+    Check { name: "observer-teams", run: observers::teams, slow: false },
     Check { name: "checkpoints", run: observers::checkpoints, slow: false },
     Check { name: "ticklog", run: ticklog::ticklog, slow: false },
     Check { name: "telemetry", run: telemetry::telemetry, slow: false },

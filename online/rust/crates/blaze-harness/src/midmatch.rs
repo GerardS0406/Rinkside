@@ -353,6 +353,18 @@ fn watching(report: &Report, blaze: &Blaze, node: &Node) -> Result<(), String> {
     let last = setup.as_ref().map(roster).unwrap_or_default().last().cloned().unwrap_or_default();
     report.check("a Versus match is watched, past its two slots", joined == 0 && has(&mode, "RSMODE", "versus") && last.int("SID") == Some(12),
         format!("{} {:?} slot {:?}", error_name(joined), setup.as_ref().err().map(|c| error_name(*c)), last.int("SID")));
+    // The match's chat: a spectator reads it, and is heard in it under its own label.
+    let line = |text: &str| Struct::new()
+        .with("ATTR", Value::Map(Map { key: T_INT, val: T_STRING, items: vec![(Value::Int(0xFF02), Value::from(text))] }))
+        .with("FLAG", 0u32).with("TYPE", 0x67636874u32).with("TIDS", client::ints(&[gid]))
+        .with("TTYP", Value::ObjectType(ObjectType { component: 4, ty: 1 }));
+    let heard = |c: &mut Client, text: &str, name: &str| c.wait_note("MessagingComponent.NotifyMessage", 5 * S, |n| n.str("NAME") == Some(name)
+        && n.strukt("PYLD").map(|p| map_strings(p, "ATTR")).unwrap_or_default().iter().any(|(_, v)| v == text)).is_some();
+    w.call("MessagingComponent.sendMessage", &line("from the stands")).map_err(e)?;
+    let both = heard(&mut h, "from the stands", "(Spectator) user_vw") && heard(&mut g, "from the stands", "(Spectator) user_vw");
+    h.call("MessagingComponent.sendMessage", &line("from the ice")).map_err(e)?;
+    let reads = heard(&mut g, "from the ice", "user_vh") && heard(&mut w, "from the ice", "user_vh");
+    report.check("a spectator reads the match's chat and writes in it as (Spectator)", both && reads, format!("heard {both}, reads {reads}"));
     // Nobody plays in it but its two players: not from the stands, not by asking for a position.
     let _ = leave(&mut w, gid);
     let mut asks = Vec::new();
@@ -365,11 +377,15 @@ fn watching(report: &Report, blaze: &Blaze, node: &Node) -> Result<(), String> {
         let _ = leave(c, gid);
     }
 
-    // HUT and GM Connected: their teams are not ones a spectator's game has.
+    // HUT and GM Connected are watched too, and give nobody from outside a position.
     for (what, more, id) in [("HUT", ("OSDK_gameMode", "6"), 7800), ("GM Connected", ("MudCompetitionId", "12"), 7820)] {
         let (m, mut p) = start_with(blaze, node, &format!("user_x{id}"), 2, id, &[more])?;
         let r = watch(&mut w, m.gid)?;
-        report.check(&format!("a {what} match can't be watched"), r.is_err(), format!("{:?}", r.err().map(error_name)));
+        report.check(&format!("a {what} match is watched"), r.is_ok(), format!("{:?}", r.err().map(error_name)));
+        let _ = leave(&mut w, m.gid);
+        let r = w.call("GameManager.joinGame", &Struct::new().with("GID", m.gid).with("GVER", PROTOCOL).with("JMET", 1u8)
+            .with("ATTR", client::str_map(&[("RSSEAT", "H:LD")]))).map_err(e)?.error;
+        report.check(&format!("a {what} match gives nobody a position"), r != 0, error_name(r));
         for c in p.iter_mut().chain([&mut w]) {
             let _ = leave(c, m.gid);
         }
