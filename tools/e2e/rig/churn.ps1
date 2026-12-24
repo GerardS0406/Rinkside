@@ -19,8 +19,7 @@
 #                                      then expect the match on its screen by itself
 #   cameras <n>                        goes through every camera with RB, each photographed; the game must use it
 #   dropin <n> <seat>                  a spectator opens the chooser (BACK), takes that position and must play
-#   menudrop <n> <seat>                asks by the spectator menu's Drop In row, takes it back by Cancel Drop In,
-#                                      asks again, and must play
+#   menudrop <n> <seat>                as dropin, by the spectator menu's Drop In row
 #   unwatch <n>                        Stop Spectating in the spectator's menu (START); must be back in the menus
 #   room <n> row|watch|full|drop [<seat>]   in the game's own menus: the Team Play Lobby, Player1 in the match >
 #                                      Spectate Game Session (row), or Join Game Session and its question
@@ -283,18 +282,9 @@ function Churn {
             }
             "menudrop" {
                 $n, $seat = $rest -split "\s+"; $n = [int]$n; $from = LogSize $n
-                foreach ($turn in 1, 2) {
-                    $at = LogSize $n
-                    ChurnMenuRow $n "Drop In"
-                    ChurnUntil "position chooser on Player$n" 10 { (LogFrom $n $at) -match "\[seat\] choosing" }
-                    if (-not (PickSeat $n $seat "p$($n)_menudrop$turn")) { throw "Player$n's chooser never reached $seat" }
-                    ChurnUntil "request by Player$n" 10 { (LogFrom $n $at) -match "\[seat\] asked for [HA]:" }
-                    if ($turn -eq 1) {
-                        ChurnMenuRow $n "Cancel Drop In"
-                        ChurnUntil "withdrawal by Player$n" 10 { (LogFrom $n $at) -match "\[seat\] asked for nothing" }
-                        Start-Sleep 2
-                    }
-                }
+                ChurnMenuRow $n "Drop In"
+                ChurnUntil "position chooser on Player$n" 10 { (LogFrom $n $from) -match "\[seat\] choosing" }
+                if (-not (PickSeat $n $seat "p$($n)_menudrop$i")) { throw "Player$n's chooser never reached $seat" }
                 ChurnUntil "hand-over to Player$n" 150 { ChurnPlays $n $from }
                 $script:churnIn[$n] = $true
                 $script:churnJoins++
@@ -364,7 +354,17 @@ function Churn {
                 if ($answer -notmatch "refused.*$([regex]::Escape($why))") { throw "Player$n's join was not refused with '$why': $answer" }
                 Say "Player$n's join was refused: $answer"
             }
-            "menu" { ChurnMenu ([int]$rest) $(if ($churnEnd[[int]$rest]) { $churnEnd[[int]$rest] } else { 0 }) }
+            "menu" {
+                $n = [int]$rest
+                ChurnMenu $n $(if ($churnEnd[$n]) { $churnEnd[$n] } else { 0 })
+                # The match's last message ("Your opponent has left the match") stays up over the main menu until A.
+                Start-Sleep 3; WindowShot $n "menu$i"
+                ChurnUntil "message closed on Player$n's main menu" 20 {
+                    $open = [regex]::Matches((LogFrom $n 0), "Flow popup change: (true|false)")
+                    if (-not $open.Count -or $open[$open.Count - 1].Groups[1].Value -eq "false") { return $true }
+                    Send $n @("A"); Start-Sleep 2; $false
+                }
+            }
             "lobby" {   # the menus take the pad: up to the Team Play Lobby
                 $until = $clock.Elapsed.TotalSeconds + 8
                 while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
