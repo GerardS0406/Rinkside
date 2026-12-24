@@ -875,7 +875,7 @@ game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds th
   While the goal camera (next bullet) keeps a cut-in off the screen the card stays over the scorer in the gameplay camera, and
   follows the cut when the shot is really shown (`scorer_banner::OnShotShown`, log `shot on screen T s after the goal: ...`).
 * Goal camera hold (`online/client/match/goal_camera.{h,cpp}`): the game cuts to a close-up 0.7 s after the goal, too soon to read the
-  card. In Team Play / EASHL the gameplay camera stays on for `NHL_GOAL_CAM_HOLD` seconds (2.8; 0 = off) after a goal in play while it
+  card. In EASHL (club games, Drop-In, lobby sessions; not matchmade Online Team Play) the gameplay camera stays on for `NHL_GOAL_CAM_HOLD` seconds (2.8; 0 = off) after a goal in play while it
   slowly turns and zooms towards the scorer (not one over 80 degrees round; `NHL_GOAL_CAM_PUSH=0`: never), then cuts to the first celebration shot that starts
   after that (about 3.3 s), or to the one running at 3.6 s. It ends at once when the cut-in is killed or ended (a skip), a replay starts or the
   play state leaves play / after-whistle, and does not run for shootouts, penalty shots or a goal given after a review. It only changes what

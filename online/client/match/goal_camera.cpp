@@ -16,6 +16,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/match/match_rules.h"
 #include "online/client/match/scorer_banner.h"
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/network/online.h"
@@ -64,6 +65,9 @@ bool EnvOn(const char* name, bool fallback) {
   const char* v = std::getenv(name);
   return v && *v ? *v != '0' : fallback;
 }
+
+// EASHL: club games, Drop-In and lobby sessions; not matchmade Online Team Play.
+bool Eashl() { return nhl::online::EashlRules() || nhl::online::EashlFights(); }
 
 struct Hold {
   bool armed = false;      // a goal's celebration may start
@@ -222,7 +226,7 @@ void Note(float turned, float zoom) {
 
 void OnGoal(uint8_t* base, int scorer) {
   static const bool any_mode = EnvOn("NHL_GOAL_CAM_HOLD_ANYMODE", false);
-  if (HoldSeconds() <= 0.0f || (!any_mode && !nhl::online::TeamPlayGame())) return;
+  if (HoldSeconds() <= 0.0f || (!any_mode && !Eashl())) return;
   const auto now = Clock::now();
   const uint32_t director = REX_LOAD_U32(kDirector);
   const uint32_t main_id = director ? REX_LOAD_U32(director + kMainId) : 0;
