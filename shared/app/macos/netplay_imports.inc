@@ -2,6 +2,7 @@
 // kernel module, never through the executable's own interposed symbol.
 #include "shared/app/macos/netplay.h"
 #include "shared/app/macos/social.h"
+#include "offline/franchise/live_start.h"
 #include "shared/input/pad_tuning.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/netplay/sim_pass.h"
@@ -49,6 +50,7 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
     if (!ctx.r3.u32 && ptr) {
       auto* state = reinterpret_cast<rex::input::X_INPUT_STATE*>(REX_RAW_ADDR(ptr));
       nhl::pad_tuning::Apply(user, state);
+      if (nhl::live::FilterPad(user, state->gamepad.buttons)) state->gamepad = {};
       if (nhl::social::Capturing()) state->gamepad = {};
     }
     return;

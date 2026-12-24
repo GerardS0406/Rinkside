@@ -9,6 +9,7 @@
 #include <map>
 #include <vector>
 #include "shared/app/macos/social.h"
+#include "offline/franchise/live_start.h"
 #include "shared/performance/perf_mode.h"
 #include "shared/renderer/core/nhl_settings.h"
 #include "online/client/network/online.h"
@@ -123,6 +124,7 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
   std::string sender, invitation, draft;
   int selected, first, letter, scroll, frameRate;
   bool socialEnabled;
+  nhl::live::Card liveStart;
   Uint64 nextPerformanceRefresh;
   Uint64 nextRefresh, nextLobby, lastRevision, nextToast;
   std::vector<Hit> hits;
@@ -359,6 +361,9 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
   }
 }
 - (void)tick {
+  const bool hadLiveStart = !liveStart.title.empty();
+  liveStart = nhl::live::Current();
+  if (hadLiveStart || !liveStart.title.empty()) self.needsDisplay = YES;
   const auto now = SDL_GetTicks();
   const bool playing = socialEnabled && chat::InMatch();
   const auto current = socialEnabled ? chat::CurrentRoom() : Room::kNone;
@@ -473,6 +478,20 @@ bool Down(uint32_t bits, int b) { return (bits & (1u << b)) != 0; }
     Label(title,box,15,primary ? dark : white,NSFontWeightBold,NSTextAlignmentCenter);
     hits.push_back({box,action,-1});
   };
+  if (panel == Panel::None && !liveStart.title.empty()) {
+    const bool busy = liveStart.progress >= 0;
+    const CGFloat width = std::min<CGFloat>(w-24, busy ? 540 : 454);
+    const CGFloat x = busy ? (w-width)/2 : w-width-12, y = busy ? (h-144)/2 : 6;
+    if (busy) Fill(NSMakeRect(0,0,w,h),dark,.94,0);
+    card(NSMakeRect(x,y,width,busy ? 144 : 60),Text(liveStart.title));
+    Label(Text(liveStart.detail),NSMakeRect(x+18,y+(busy ? 36 : 30),width-36,26),14,ice,NSFontWeightMedium);
+    if (busy) {
+      Fill(NSMakeRect(x+18,y+86,width-36,6),0x213b55);
+      Fill(NSMakeRect(x+18,y+86,(width-36)*liveStart.progress/100,6),ice);
+      Label(@"Official AHL statistics provided by the American Hockey League / HockeyTech",
+            NSMakeRect(x+18,y+103,width-36,24),11,white);
+    }
+  }
   if (panel == Panel::Performance) {
     const CGFloat x = 22, y = (h - 458) / 2, width = 396;
     card(NSMakeRect(x,y,width,458), @"PERFORMANCE");

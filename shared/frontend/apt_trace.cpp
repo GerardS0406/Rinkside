@@ -1,6 +1,7 @@
 // Dispatch guest menu events even when optional trace logging is off.
 #include "online/client/network/online.h"
 #include "generated/default/nhllegacy_init.h"
+#include "offline/franchise/live_start.h"
 #ifndef __APPLE__
 #include "online/client/profile/level_card.h"
 #include "online/client/spectating/midjoin.h"
@@ -25,6 +26,9 @@ REX_HOOK_RAW(sub_833FBEA0) {
   // Every build hands the lines to online/client/lobby/lobby_positions.cpp (the players' picks).
   if (ctx.r3.u32 == 0x8232FA64 && ctx.r4.u32) {
     const char* t = reinterpret_cast<const char*>(base + ctx.r4.u32 + REX_PHYS_HOST_OFFSET(ctx.r4.u32));
+#if defined(__APPLE__) || defined(NHL_HAVE_VULKAN_BACKEND)
+    nhl::live::Screen(ctx, base, std::string_view(t, strnlen(t, 400)));
+#endif
     nhl::online::OnAptTrace(std::string_view(t, strnlen(t, 400)));
 #ifndef __APPLE__
     nhl::midjoin::OnAptTrace(std::string_view(t, strnlen(t, 400)));  // the screen a joiner has up

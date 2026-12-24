@@ -1,4 +1,5 @@
 #include <atomic>
+#include "offline/franchise/live_start.h"
 #include <fstream>
 #include <filesystem>
 #include <vector>
@@ -138,15 +139,16 @@ REX_EXTERN(__imp__sub_82A14F40);
 extern "C" REX_FUNC(sub_82A14F40) {
   const uint32_t from = uint32_t(ctx.lr);
   __imp__sub_82A14F40(ctx, base);
-#ifndef __APPLE__
   static bool upgraded = false;
   if (!upgraded && from == 0x829CD73C) {
     upgraded = true;
+    nhl::live::RememberRoster(ctx, base);
+#ifndef __APPLE__
     nhl::saves::UpgradeOldRosterSaves(ctx, base);
     nhl::saves::ConvertSavesForPwhl(ctx, base);
     nhl::saves::RefitRosterSaves(ctx, base);
-  }
 #endif
+  }
   static bool saved = false;
   if (saved || from != 0x829CD73C || !nhl::online::Enabled()) return;
   saved = true;

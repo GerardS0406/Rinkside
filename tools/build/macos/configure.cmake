@@ -104,6 +104,9 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     offline/rosters/player_type_guard.cpp
     offline/franchise/career_init_guard.cpp
     offline/franchise/bagm32.cpp
+    offline/franchise/live_start.cpp
+    offline/franchise/live_data.cpp
+    offline/franchise/live_league.cpp
     online/client/gm-connected/gmc32.cpp
     shared/app/macos/league.cpp)
 set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
@@ -114,7 +117,9 @@ set_source_files_properties(shared/gameplay/overtime.cpp PROPERTIES COMPILE_DEFI
 rexglue_setup_target(nhllegacy)
 target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_DIR}/thirdparty/xxHash")
 target_compile_definitions(nhllegacy PRIVATE NHL_OFFLINE_ONLY)
-target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos
+set_source_files_properties(offline/franchise/live_data.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${REXSDK_DIR}/thirdparty/tomlplusplus/vendor")
+target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos curl
     "-framework AppKit" "-framework CoreGraphics" "-framework CoreFoundation")
 set_source_files_properties(online/client/social/friends_invites.cpp online/client/social/local_guests.cpp online/client/network/xnet.cpp online/client/network/datagrams.cpp
     PROPERTIES INCLUDE_DIRECTORIES "${REXSDK_DIR}/src")
