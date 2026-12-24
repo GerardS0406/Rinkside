@@ -1,5 +1,7 @@
 # Spectating, end to end
 
+What a player sees and presses (Spectate, Drop In, the spectator's menu): [spectate-and-drop-in.md](spectate-and-drop-in.md).
+
 Spectating lets a player watch a live relay-hosted match from inside their own running game, or from the website's Watch button, with no second game copy for players. The spectator is a normal game process that runs a hidden "observer role": it joins the Blaze game as an '@' member, receives every player's confirmed input from the relay over a TCP stream, and replays the match locally in lockstep without sending anything. Code lives in `online/client/observer*.cpp/h`, `online/client/spectating/rink_feed.cpp`, `online/client/spectating/spectate_remote.cpp`, `online/client/spectating/spectate_ui.*` (game); `online/blazeserver` (mint, tickets, fences); `online/zamboni/ZamboniDedicated` (relay stream); `online/matchserver/spectate.py` (website side). Design docs: `documentation/online/spectating-design.md`, `documentation/online/spectating-live-join.md`, `documentation/online/spectate-ui.md`, `documentation/online/spectating-test-plan.md`, `documentation/archive/netcode-research/observer-spec.md` (the spec and the contract list C1-C11). Related: [simulation-and-netplay.md](../game/simulation-and-netplay.md), [client-online.md](client-online.md), [blaze.md](../servers/blaze.md), [zamboni.md](../servers/zamboni.md), [matchserver.md](../servers/matchserver.md), [hooking-guide.md](../re/hooking-guide.md).
 
 Status words used by the code and docs: CONFIRMED / HYPOTHESIS. The in-repo docs say much of this was built and run in rig runs (live-j2, relay-1, relay-4, watch-N, pd-N, native-1), but some UI paths and the rink feed are explicitly "not verified". This doc marks the same limits.
@@ -17,7 +19,7 @@ Status words used by the code and docs: CONFIRMED / HYPOTHESIS. The in-repo docs
 | Catch-up x8 clock | `observer_feed.cpp` `SetFast`, `kFastScale`; `observer.h` `kFastFrom`, `kFastUntil`; throttle hook `sub_83367988` |
 | Mid-match join at latest faceoff (SNAP / C1) | `online/client/spectating/observer_join.cpp` `JoinGate`, `ForceSynching`, `Load`; checkpoint format `online/client/spectating/c1.h`; capture `online/client/spectating/c1_capture.cpp` |
 | Menu walk for `NHL_OBSERVER=1` copies | `online/client/spectating/observer_walk.cpp` `Walk`, `OnAssetOpen`, `kAnchors` |
-| Spectator camera (3 presets, keys) | `online/client/spectating/observer_camera.cpp` `ObserverCameraRefresh`, `InputThread`; hooked from `shared/gameplay/camera_director_lock.cpp` |
+| Spectator camera (4 presets, keys) | `online/client/spectating/observer_camera.cpp` `ObserverCameraRefresh`, `InputThread`; hooked from `shared/gameplay/camera_director_lock.cpp` |
 | Versus/HUT observers (2-player comm) | `online/client/spectating/observer_versus.cpp` `PairComm`, `ApplyPair`; rules `PairRules` in `online/client/spectating/observer_modes.h` |
 | Full 12-player lobbies (alias index) | `online/client/spectating/observer_alias.cpp`; `observer.cpp` `sub_83214580` |
 | Intermission A taps / own-flag 0x4 answer | `observer_join.cpp` `SpectatorATick`, `AutoConfirm`; `observer_alias.cpp` `sub_8360C910`; `shared/input/input_block.cpp` |
@@ -128,6 +130,9 @@ Frames (relay to observer): `u32 len` (bytes after it) | `u8 type` | body, littl
 
 Lobby messages forwarded before the match's first TICK round go over the observer's DirtySDK connection; later ones only as LOBBY frames (C3b).
 
+A HUT or GM Connected match's team records come the same way (`RSTD 1\n` + `u32 length` + body, answered `OK`; to spectators as
+frame 7, TEAMS: [spectate-and-drop-in.md](spectate-and-drop-in.md)).
+
 Player checkpoint hellos on the same TCP port: `RSC1 1\n` + `u32 length` + body (answered `OK`), and `RSC1 2\n` (agreement; answered `C1 <length>\n` + the checkpoint more than half the match's players sent for that faceoff, same take tick and archive, or `SAME\n` when the sender's own take tick, archive and scales are that checkpoint; with no majority once every player sent one or 1 s after the faceoff's first upload, the first checkpoint taken for it, so a split is still healed). A faceoff is its ordinal and take tick with X within 1800 records of its first upload's (the ordinal starts over every period and repeats within seconds in overtime and shootouts; copies' X can differ). The answer is kept: every copy gets the same one. Only from a connected player's address, one vote per player at that address; up to 64 KB. The faceoff's SNAP is that decided checkpoint.
 
 Rink batch (C6): see section 7.
@@ -222,7 +227,7 @@ Disabled by `NHL_LIVE_JOIN=0`. Full design in `documentation/online/spectating-l
 
 1. **kPreGame**: pushes the first record again and again (one at a time) until this copy's game-start milestone is taken (`mgr+0x15`, `mgr = *(*0x83C1E89C + 0x174)`).
 2. **kHold -> X**: `NewestC1(from)` takes the newest SNAP (`NewestSnap()`) else a file in `NHL_C1_DIR` (`c1_<X>_s<slot>.bin`, lowest slot first). Records before X's window (`kXWindow = 48`) are dropped (`kDrop`); X is the record whose byte 2 equals the checkpoint's `seq_x` and whose 12 flag entries are all-valid 0x10; no X within the window logs the window and waits for the next checkpoint. The index of a record is `n - g_n_first`.
-3. **kAtX**: `JoinApplyXEntry` (called from `c1_capture.cpp`'s skip-check hook, see `online/client/netplay/det_clock.cpp` `c1::OnSkipCheck`) sets the frame-skip counter and staged flags; hooks below force SYNCHING and restore.
+3. **kAtX**: `JoinApplyXEntry` (called from `c1_capture.cpp`'s skip-check hook, see `online/client/netplay/det_clock.cpp` `c1::OnSkipCheck`) sets the frame-skip counter and staged flags on every frame until X's A tick (the players' counter is read at that tick's own check; set on X's first frame only, the copy ran one frame ahead while everybody's 0x200 stayed up); hooks below force SYNCHING and restore.
 4. **kLive**: pushes everything; the x8 catch-up runs to live. Later whistles need nothing: the copy takes its own milestones.
 
 Hooks in this file:
@@ -234,6 +239,11 @@ Hooks in this file:
 | `sub_83426430` | The milestone restore (r3 manager) | At R's entry, `Load`: writes archive, take tick, SitcomData (0x48 bytes), line bytes, FightMachine, sync counter, controllers over this copy's state; forces GameModeFlags (`0x83AC5F60`+0x10) online byte to 1 if 0 (run watch-8 reseed bug); sets probe stream index to R |
 
 All of the above run in the simulation (lockstep-sensitive). `SpectatorATick` (called from `online/client/netplay/sim_sync_jobs.cpp` each A tick) detects the intermission (SITCOM state 10 and S+0x3C >= 2) and arms `AutoConfirm` (2 s window) which `shared/input/input_block.cpp` uses to tap A on pad 0 (FE intermission screens). Checkpoint format and capture: `online/client/spectating/c1.h` (`Checkpoint`, `Serialize`, `Parse`), `online/client/spectating/c1_capture.cpp` (players; TCP sender, agreement `RSC1 2`, `NHL_C1_TEST_SKEW` rig switch).
+
+**What every copy forgets at R** (relay matches only). Two things carried over a faceoff are in no checkpoint, so a copy that started late decided differently for its skaters, and was apart from the players until the next faceoff:
+
+- `ai_agents.cpp` `RenewAiAgents`: the "RealAI" agents, one per computer skater and kind of decision, each with its own countdown (managers at `*(*0x83C1E89C + 408)`, agents at manager `+516`..`+520`, 1408 bytes, skater `+1280`, countdown `+1288`). Every copy makes the agents it has like new ones, which is what a late copy gets when a skater first needs one. The game's own reset leaves some fields; deleting them crashes, since other objects point at them.
+- `event_memory.cpp` `ForgetEvents`: the match's event list (`*(*0x83C1E89C + 360)`: `+0` count, `+8` newest; an event: `+4` newer, `+8` older, `+12` type, `+20` tick, `+32` flag). A skater's "did I hit him just now?" looks back from the newest event and can reach over the faceoff. For callers in the skaters' code, `sub_833BC660` and `sub_833BC888` find nothing from before it: each older event is marked in its three spare bytes at `+33` (the game removes old events, so a count or a pointer kept from the faceoff goes wrong). Statistics, commentary and rules see the whole list. A late copy has one event more, a `ZonePossessionTime` (105) at its first puck drop, from the statistics' own uninitialised state; it has the drop's tick, so no search changes.
 
 ### 3.6 `observer_walk.cpp` (menu walk, `NHL_OBSERVER=1` only)
 

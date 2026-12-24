@@ -132,9 +132,12 @@ list(APPEND RINKSIDE_GAME_SOURCES
     online/client/social/local_guests.cpp
     online/client/social/voice.cpp
 
+    online/client/spectating/ai_agents.cpp
     online/client/spectating/c1_capture.cpp
+    online/client/spectating/event_memory.cpp
     online/client/spectating/late_start.cpp
     online/client/spectating/midjoin.cpp
+    online/client/spectating/midjoin_controls.cpp
     online/client/spectating/midjoin_leave.cpp
     online/client/spectating/midjoin_pro.cpp
     online/client/spectating/midjoin_probe.cpp
@@ -153,6 +156,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     online/client/spectating/seat_request.cpp
     online/client/spectating/spectate_remote.cpp
     online/client/spectating/spectate_ui.cpp
+    online/client/spectating/team_records.cpp
 
     online/client/ui/seasons_menu.cpp
 
