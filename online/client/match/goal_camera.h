@@ -41,4 +41,8 @@ bool Holding();
 // told to the scorer card (scorer_banner::OnShotShown).
 bool Armed();
 
+// Jailbreak's own camera (offline/pwhl/jailbreak.cpp): writes the angles and returns true while its shot
+// is on. Null in builds without it. The angles' guest function can only be hooked once, here.
+extern bool (*scene_angles)(uint8_t* base, uint32_t out);
+
 }  // namespace nhl::goal_camera

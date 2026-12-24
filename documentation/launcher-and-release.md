@@ -669,7 +669,7 @@ Code: `launcher/core/src/packs.rs`. Pack makers: `tools/content/roster_pack.py`,
   in a dot or space, and Windows device names (`CON`, `NUL`, `COM1`, ... with any extension),
   on every system. A pack may make 1 GiB at most, and no file more than its `target_size`.
 - Output is written under `<install>/game/_mods/<path>`.
-- Roster pack: `sync_roster_pack(server, install)` GETs `/rosters/latest.json` (404 = none),
+- Roster pack: `sync_roster_pack(server, install, progress)` GETs `/rosters/latest.json` (404 = none),
   compares its `sha256` with `_mods/rosterpack.json`, then downloads
   `/rosters/latest.nhlpack` and `apply_roster_pack`: nothing is written unless every file
   rebuilds and verifies; every new file is written as `<path>.new` first (a failure removes
@@ -677,13 +677,15 @@ Code: `launcher/core/src/packs.rs`. Pack makers: `tools/content/roster_pack.py`,
   new files without `sha256`, the `.new` files are renamed into place, and `sha256` is added.
   An interrupted apply is therefore redone by the next sync and cleaned by
   `remove_roster_pack`, which undoes a pack. Picture chunks are written the same `.new` way.
-- Picture packs: `sync_art_packs(server, install, options, done, total)` reads
+- Picture packs: `sync_art_packs(server, install, options, progress)` reads
   `/updates/art/index.json` `{chunks: [{name, file, sha256, size}]}`; options listed in
   `ART_OPTIONS` (only `jerseys2627`) add `/updates/art/option-<name>.json {chunks, replaces}`
   whose chunks replace the named chunks. Applied chunks are tracked in `_mods/artpacks.json`
   `{name: {sha256, files}}`. Only new or changed chunks download (to `/updates/art/<file>`,
   `file` must not contain `/` or `..`), stale chunks' files are deleted, state saved every 10
   chunks and on errors. `remove_art_packs` deletes them all.
+- Both count the bytes of the packs they download in a `packs::Progress` (sizes from the listings);
+  the launcher's status line shows the percentage (`pack_downloads` in `app.rs`).
 - Server-side install of pictures: `tools/deploy/art_install.sh` deletes unlisted chunks,
   moves new chunks in, then swaps the index JSON last, so a launcher mid-sync never gets a 404.
 
@@ -749,6 +751,10 @@ other version folder (names starting with a digit). `-Zip` is installed as
 `rinkside-setup-linux`. Linux files go to `<root>/linux/`.
 
 ### `tools/deploy/publish_rosters.ps1`
+The publisher calls `art_pack.py --require-commentary` to rebuild the
+[English commentary bank](game/pwhl.md#preparing-a-content-release) in the staging
+game and include it in `audio-speech`. A generation failure stops the release before upload.
+
 Params `-Game <game folder>`, `-Name` (pack name shown in the launcher, default "Puck Peak 2026-27"),
 `-Ssh` (default `$env:NHL_PROD_SSH`; throws when neither is set), `-Key` (default
 `$env:NHL_PROD_KEY`), `-NoJerseys2627`. Runs `tools/content/roster_pack.py` to make `out\rosters\latest.nhlpack`,

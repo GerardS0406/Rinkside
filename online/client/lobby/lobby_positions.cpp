@@ -292,14 +292,7 @@ int64_t BoardTime() {
       std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// Mac uses the stock Xbox prompts and does not have the VP6 broadcast overlay.
-bool SonyPrompts() {
-#ifdef __APPLE__
-  return false;
-#else
-  return nhl::ps_buttons::PlayStationPad();
-#endif
-}
+bool SonyPrompts() { return nhl::ps_buttons::PlayStationPad(); }
 
 void RoomTrace(std::string_view line) {
 #ifdef __APPLE__

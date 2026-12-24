@@ -32,22 +32,31 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef __APPLE__
+#include "shared/app/macos/netplay.h"
+#include <SDL3/SDL.h>
+#else
 #include <windows.h>
+#endif
 
 #include <rex/hook.h>
 #include <rex/input/input.h>
+#ifndef __APPLE__
 #include <rex/input/input_system.h>
+#endif
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#ifndef __APPLE__
+#include "online/client/ui/nhl_spectator_menu.h"
 #include "shared/diagnostics/dev_pad.h"
+#endif
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/profile/level_card.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
-#include "online/client/ui/nhl_spectator_menu.h"
 #include "shared/renderer/core/nhl_input_gate.h"
 
 void CameraRefreshBody(PPCContext& ctx, uint8_t* base);  // shared/runtime/guard_patches.cpp
@@ -74,6 +83,14 @@ std::atomic<int> g_target{-1};  // -1: take the game's own target when "follow p
 // stops so the next match as a player keeps the profile camera.
 std::atomic<int64_t> g_saved{-1};
 
+#ifdef __APPLE__
+bool Focused() { return SDL_GetKeyboardFocus() != nullptr; }
+constexpr auto VK_TAB = SDL_SCANCODE_TAB, VK_LEFT = SDL_SCANCODE_LEFT, VK_RIGHT = SDL_SCANCODE_RIGHT,
+               VK_UP = SDL_SCANCODE_UP, VK_DOWN = SDL_SCANCODE_DOWN, VK_RETURN = SDL_SCANCODE_RETURN,
+               VK_BACK = SDL_SCANCODE_BACKSPACE;
+bool Key(SDL_Scancode code) { return SDL_GetKeyboardState(nullptr)[code]; }
+bool Key(char key) { return Key(SDL_Scancode(SDL_SCANCODE_A + (key - 'A'))); }
+#else
 bool Focused() {
   DWORD pid = 0;
   GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -81,19 +98,38 @@ bool Focused() {
 }
 
 bool Key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+#endif
+
+// The spectator's menu is one of the Windows overlays, which the Mac app does not have.
+#ifdef __APPLE__
+void ToggleMenu() {}
+bool MenuTakes(nhl::midjoin::PickInput) { return false; }
+#else
+void ToggleMenu() { nhl::spectator_menu::Toggle(); }
+bool MenuTakes(nhl::midjoin::PickInput input) { return nhl::spectator_menu::Press(input); }
+#endif
 
 // Polls the real pad 0 and the keyboard (this window in front) and acts on presses.
 void InputThread() {
+#ifdef __APPLE__
+  auto* is = nhl::netplay::input;
+#else
   auto* is = static_cast<rex::input::InputSystem*>(REX_KERNEL_STATE()->emulator()->input_system());
+#endif
   bool was_prev = true, was_next = true, was_player = true, was_menu = true;  // what is held at the start is no press
   bool was_pick[7] = {true, true, true, true, true, true, true};
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
+#ifdef __APPLE__
+    const auto reading = is ? is->GetState(0) : decltype(is->GetState(0)){};
+    const uint16_t b = reading ? reading->state.buttons : 0;
+#else
     rex::input::X_INPUT_STATE s{};
     // A scripted pad (rigs: NHL_DEV_PAD) stands in for pad 0 here too, as in the game's own read.
     uint32_t scripted = 0;
     const bool pad = nhl::dev_pad::GetState(0, &s, &scripted) || (is && is->GetState(0, &s) == 0);
     const uint16_t b = pad ? static_cast<uint16_t>(s.gamepad.buttons) : uint16_t(0);
+#endif
     const bool focused = Focused();
     const bool prev = (b & rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER) || (focused && Key('Q'));
     const bool next = (b & rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER) || (focused && Key('E'));
@@ -103,7 +139,7 @@ void InputThread() {
                     !nhl::g_block_guest_input.load(std::memory_order_relaxed) && !nhl::level_card::HoldsInput();
     // START (or M): the spectator's menu, which takes the D-pad, A and B while it is open.
     const bool menu = (b & rex::input::X_INPUT_GAMEPAD_START) || (focused && Key('M'));
-    if (on && menu && !was_menu) nhl::spectator_menu::Toggle();
+    if (on && menu && !was_menu) ToggleMenu();
     was_menu = menu;
     if (on && ((prev && !was_prev) || (next && !was_next)))
       nhl::observer::SetCameraPreset((g_preset.load() + (next && !was_next ? 1 : kPresets - 1)) % kPresets);
@@ -124,7 +160,7 @@ void InputThread() {
         {(b & rex::input::X_INPUT_GAMEPAD_DPAD_UP) || (focused && Key(VK_UP)), PickInput::kUp},
         {(b & rex::input::X_INPUT_GAMEPAD_DPAD_DOWN) || (focused && Key(VK_DOWN)), PickInput::kDown}};
     for (size_t i = 0; i < std::size(keys); ++i) {
-      if (on && keys[i].first && !was_pick[i] && !nhl::spectator_menu::Press(keys[i].second)) nhl::midjoin::PickButton(keys[i].second);
+      if (on && keys[i].first && !was_pick[i] && !MenuTakes(keys[i].second)) nhl::midjoin::PickButton(keys[i].second);
       was_pick[i] = keys[i].first;
     }
   }

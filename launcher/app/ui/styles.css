@@ -158,6 +158,7 @@ body.booting .app { opacity: 0; }
 
 .activity { display: flex; align-items: center; gap: 10px; padding-right: 14px; font-size: 12px; color: var(--ink-2); max-width: 320px; animation: fade-in .3s var(--ease); }
 .activity span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#activityPct:empty { display: none; }
 .spinbar { position: relative; width: 44px; height: 4px; border-radius: 999px; background: var(--ground-3); overflow: hidden; flex: none; }
 .spinbar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 40%; background: var(--red); animation: slide 1.3s var(--ease-io) infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
