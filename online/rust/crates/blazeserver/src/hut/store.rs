@@ -43,6 +43,11 @@ pub struct Training {
     pub attribute_slot: i32,
 }
 
+/// The team a card `h` of hut_cards came with: its player's own, whatever team a Change Team card gave it
+/// (a coach has none: his TMID is his picture).
+const OWN_TEAM: &str = "(CASE WHEN h.sub_type = 7 THEN 0 WHEN h.changed_team IS NULL THEN h.team_id ELSE \
+    COALESCE((SELECT f.teamid FROM fcc_playercards f WHERE f.carddbid = h.db_id LIMIT 1), h.team_id) END)";
+
 const DECK_STICKERBOOK: DeckType = DeckType::CARDHOUSE_DECK_STICKERBOOK;
 
 fn deck(d: DeckType) -> i32 {
@@ -502,23 +507,41 @@ impl Hut {
     pub fn build_non_player_card(&self, s: &Statics, db_id: u32, t: CardSubType, formation: u8) -> R<CardData> {
         let attributes = s.consumable_attributes(db_id, t)?;
         // An attribute training card (51-62) and a health card show "+N" from STAT[3], not from
-        // their attributes.
-        let face = (matches!(t.0, 51..=62) || super::HEALING_TYPES.contains(&t)) && !attributes.is_empty();
-        Ok(CardData {
+        // their attributes; a Change Team card shows the team of that number.
+        let face = (matches!(t.0, 51..=62) || t == super::CHANGE_TEAM || super::HEALING_TYPES.contains(&t)) && !attributes.is_empty();
+        let rare = (t == super::CHANGE_TEAM) as u8;
+        let mut card = CardData {
             list_stats: Some(if face { vec![0, 0, 0, attributes[0] as i32, 0, 0] } else { vec![] }),
             attributes: Some(attributes),
             card_state_id: CardState::CARDHOUSE_CARDSTATE_FREE,
             card_db_id: db_id,
             formation_id: formation,
             preferred_position_id: t.0 as u8,
-            grade: 1,
+            rare_flag: rare,
+            grade: super::grade(0, rare),
             card_sub_type_id: t,
             date_issued: super::now(),
             team_id: s.team_id(db_id) as u32,
             list_training_cards: Some(vec![]),
             uses_remaining: if super::TROPHY_TYPES.contains(&t) { 1 } else { 0 },
             ..Default::default()
-        })
+        };
+        self.fill_coach(&mut card);
+        Ok(card)
+    }
+
+    /// A Change Team card used on a player card, both the user's and neither up for trade: the player
+    /// card is on `team` (and stays on it when a new card set loads: schema.rs ORPHANS) and the consumable
+    /// is gone, or nothing happens (false): the player is on that team already, or it is no player card.
+    pub async fn change_team(&self, user: i64, card_id: i64, consumable: i64, team: i32) -> R<bool> {
+        let r = self.db.rows("WITH target AS (SELECT card_id FROM hut_cards WHERE card_id = $2::bigint AND user_id = $1::bigint \
+                AND state_id <> 4 AND sub_type <= 5 AND team_id <> $4::int FOR UPDATE), \
+            used AS (DELETE FROM hut_cards WHERE card_id = $3::bigint AND user_id = $1::bigint AND state_id <> 4 \
+                AND EXISTS (SELECT 1 FROM target) RETURNING 1) \
+            UPDATE hut_cards h SET team_id = $4::int, changed_team = $4::int FROM target \
+            WHERE h.card_id = target.card_id AND EXISTS (SELECT 1 FROM used) RETURNING 1",
+            args![user, card_id, consumable, team]).await?;
+        Ok(r.len() == 1)
     }
 
     pub async fn create_non_player_card(&self, owner: i64, db_id: u32, t: CardSubType) -> R<CardData> {
@@ -585,6 +608,9 @@ impl Hut {
     }
 
     // ---- counts (the collection screens) ----
+    //
+    // A player card on a Change Team card's team stays in his own team's folder, as the game's
+    // help says: OWN_TEAM, not `team_id`, wherever My Collection sorts cards by team.
 
     pub async fn card_count(&self, user: i64, d: DeckType, formation: Option<u8>, legends: bool, types: &[CardSubType]) -> R<i32> {
         let mut sql = String::from("SELECT COUNT(*) FROM hut_cards WHERE user_id = $1::bigint AND deck_type = $2::int");
@@ -606,18 +632,18 @@ impl Hut {
 
     /// Each team's cards of these sub types in one league, in the order PostgreSQL groups them.
     pub async fn team_card_counts(&self, user: i64, league: i32, d: DeckType, types: &[CardSubType]) -> R<Vec<(i32, i32)>> {
-        let rows = self.db.rows("SELECT h.team_id, COUNT(*) FROM hut_cards h INNER JOIN fcc_leagues l ON h.team_id = l.teamid \
+        let rows = self.db.rows(&format!("SELECT l.teamid::int AS team_id, COUNT(*) FROM hut_cards h INNER JOIN fcc_leagues l ON {OWN_TEAM} = l.teamid \
             WHERE h.user_id = $1::bigint AND l.leagueid = $2::int AND h.deck_type = $3::int AND h.sub_type = ANY($4::smallint[]) \
-            GROUP BY h.team_id", args![user, league, deck(d), sub_types(types)]).await?;
+            GROUP BY l.teamid"), args![user, league, deck(d), sub_types(types)]).await?;
         Ok(rows.iter().map(|r| (col::<i32>(r, "team_id"), r.get::<_, i64>(1) as i32)).collect())
     }
 
     /// Each league's (players, kits, badges) at once; a league with none is missing.
     pub async fn league_card_counts(&self, user: i64, d: DeckType) -> R<HashMap<i32, (i32, i32, i32)>> {
-        let rows = self.db.rows("SELECT l.leagueid::int, COUNT(*) FILTER (WHERE h.sub_type = ANY($3::smallint[])), \
+        let rows = self.db.rows(&format!("SELECT l.leagueid::int, COUNT(*) FILTER (WHERE h.sub_type = ANY($3::smallint[])), \
             COUNT(*) FILTER (WHERE h.sub_type = 11), COUNT(*) FILTER (WHERE h.sub_type = 13) \
-            FROM hut_cards h INNER JOIN fcc_leagues l ON h.team_id = l.teamid \
-            WHERE h.user_id = $1::bigint AND h.deck_type = $2::int GROUP BY l.leagueid",
+            FROM hut_cards h INNER JOIN fcc_leagues l ON {OWN_TEAM} = l.teamid \
+            WHERE h.user_id = $1::bigint AND h.deck_type = $2::int GROUP BY l.leagueid"),
             args![user, deck(d), sub_types(&super::PLAYER_TYPES)]).await?;
         Ok(rows.iter().map(|r| (r.get::<_, Option<i32>>(0).unwrap_or(0),
             (r.get::<_, i64>(1) as i32, r.get::<_, i64>(2) as i32, r.get::<_, i64>(3) as i32))).collect())
@@ -625,7 +651,7 @@ impl Hut {
 
     /// stickerBookSearch: the caller's collection, filtered as the game asks.
     pub async fn sticker_search(&self, user: i64, q: &StickerBookSearchRequest) -> R<Vec<CardData>> {
-        let mut sql = String::from("SELECT h.* FROM hut_cards h INNER JOIN fcc_leagues l ON h.team_id = l.teamid \
+        let mut sql = format!("SELECT h.* FROM hut_cards h INNER JOIN fcc_leagues l ON {OWN_TEAM} = l.teamid \
             WHERE h.user_id = $1::bigint AND h.deck_type = $2::int");
         let mut a = vec![user.to_string(), deck(DECK_STICKERBOOK).to_string()];
         let mut add = |sql: &mut String, frag: &str, v: String| {
@@ -667,7 +693,7 @@ impl Hut {
             add(&mut sql, " AND l.leagueid = #::int", q.league_id.to_string());
         }
         if q.team_id >= 0 {
-            add(&mut sql, " AND h.team_id = #::int", q.team_id.to_string());
+            add(&mut sql, " AND l.teamid = #::int", q.team_id.to_string());
         }
         sql += " ORDER BY rating DESC";
         if q.num_retrieve > 0 {
@@ -786,7 +812,7 @@ impl Hut {
     /// statement leaves alone (its subqueries see the squads as they were before it).
     pub async fn save_squad(&self, q: &SquadSaveRequest, user: i64) -> R<i32> {
         let with_coach = |save: &str| format!("WITH saved AS ({save} RETURNING squad_id, manager, active) \
-            SELECT s.squad_id, (SELECT c.amount::int FROM hut_cards h JOIN fcc_headcoachcards c ON c.carddbid = h.db_id \
+            SELECT s.squad_id, (SELECT ARRAY[c.attribute, c.amount]::int[] FROM hut_cards h JOIN fcc_headcoachcards c ON c.carddbid = h.db_id \
                 WHERE h.user_id = $1::bigint AND h.card_id = CASE WHEN s.active THEN s.manager \
                 ELSE (SELECT a.manager FROM hut_squad_info a WHERE a.user_id = $1::bigint AND a.active LIMIT 1) END LIMIT 1) \
             FROM saved s");
@@ -819,8 +845,9 @@ impl Hut {
             }
         };
         let r = rows.first().ok_or(HutError::Code(ERR_UNKNOWN))?;
-        let amount: Option<i32> = r.get(1);
-        self.coaches.lock().unwrap().insert(user, super::coach::decode(amount.unwrap_or(0)));
+        let coach: Vec<i32> = r.get::<_, Option<Vec<i32>>>(1).unwrap_or_default();
+        let v = |i: usize| coach.get(i).copied().unwrap_or(0);
+        self.coaches.lock().unwrap().insert(user, super::coach::decode(v(0), v(1)));
         Ok(r.get(0))
     }
 

@@ -26,6 +26,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 ## Lobby / session / game setup
 
 - `online/hut_goalie.cpp` (10): 8297CAE8, 8297CAF8, 82F82668, 82F82DE0, 82F82FA8, 82FCAC08, 82FCB168, 82FCB220, 82FCC0E8, 82FCF050
+- `online/client/hut/hut_legacy.cpp` (5): 82B387A8, 82F7B0E0, 82F7EA00, 82F82DE0, 82F98DC8
 - `online/hut_store.cpp` (3): 82F74128, 82FAE690, 82FB5B30
 - `online/lobby_positions.cpp` (3): 829D8E90, 8313D6F0, 83147D20
 - `online/match_rules.cpp` (10): 82A712C0, 82AB7AE0, 82E78C30, 8313A320, 8313A340, 831408C0, 832EFF40, 834544B0, 83481650, 83485BD0
@@ -60,6 +61,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 ## UI / APT natives / front end
 
 - `favorite_team_probe.cpp` (13): 82478EB8, 826EAEE0, 826EB0E8, 826EB1D8, 826EBA18, 826F1948, 829F9E18, 82A7E588, 82ACF1A8, 82BAC198, 82BD0FE0, 82BDB1B0, 832EFDD0
+- `save_guard.cpp` (1): 830685D0
 - `language.cpp` (6): 8247AE78, 826F2EC8, 826F53D0, 8299F578, 82AAD2C8, 82E54558
 - `lobby_pictures.cpp` (3): 825AC9D0, 825AF500, 825AF628
 - `lobby_pictures.h` (2): 825AF500, 825AF628

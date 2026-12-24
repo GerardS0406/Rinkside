@@ -35,6 +35,12 @@ entries through the actual array setter `sub_826EBA18`, then appends the two
 virtual IDs. Other list filters and unexpected roster counts are unchanged.
 The two choices are added only when both sets of art were prepared.
 
+With the 32-team roster Seattle and Vegas are native teams 30 and 31. The
+native list is in city order and stops at 30 entries, so it holds both and
+leaves out Washington (29) and Winnipeg (1); adding the virtual IDs then showed
+Seattle and Vegas twice and no Jets (issue 529). When the list holds team 30
+the hook appends the left-out clubs instead of the virtual IDs.
+
 `ION_Profile.GetFavouriteTeamID` is shared with Play Now, practice, roster
 editing and online team selection. Consequently a virtual value is returned
 only for the picker's one immediate getter following its unique list request.

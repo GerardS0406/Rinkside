@@ -57,11 +57,16 @@ public static class HutTradeManager
         {
             switch (request.mCategory)
             {
+                case CardSubTypeSearchParameter.SEARCH_HEAD_COACH: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_STAFF_HEADCOACH); break;
                 case CardSubTypeSearchParameter.SEARCH_TEAM_INFORMATION_LOGOS: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_BADGE); break;
                 case CardSubTypeSearchParameter.SEARCH_TEAM_INFORMATION_JERSEYS: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT); break;
                 case CardSubTypeSearchParameter.SEARCH_TRAINING_PLAYER: sql.Append(" AND sub_type = ANY(@trainingPlayerTypes)"); break;
                 case CardSubTypeSearchParameter.SEARCH_TRAINING_GOALIE: sql.Append(" AND sub_type = ANY(@trainingGoalieTypes)"); break;
                 case CardSubTypeSearchParameter.SEARCH_TRAINING_POSITION: sql.Append(" AND sub_type = ANY(@trainingPositionTypes)"); break;
+                // The game's search offers captaincy and duration items too; there are none here.
+                case CardSubTypeSearchParameter.SEARCH_TRAINING_CAPTAINCY: sql.Append(" AND sub_type IN (79, 80)"); break;
+                case CardSubTypeSearchParameter.SEARCH_TRAINING_CHANGE_TEAM: sql.Append(" AND sub_type = " + (int)CardHouseComponent.ChangeTeam); break;
+                case CardSubTypeSearchParameter.SEARCH_TRAINING_DURATION: sql.Append(" AND sub_type = 82"); break;
                 case CardSubTypeSearchParameter.SEARCH_HEALING_ANY_INJURY: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_HEALING_HEALTH_ALL); break;
                 case CardSubTypeSearchParameter.SEARCH_HEALING_TORSO: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_HEALING_HEALTH_TORSO); break;
                 case CardSubTypeSearchParameter.SEARCH_HEALING_ARMS: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_HEALING_HEALTH_ARMS); break;
@@ -331,7 +336,8 @@ public static class HutTradeManager
     public static int PriceCeiling(CardData card)
     {
         var player = (short)card.mCardSubTypeId <= (short)CardSubType.CARDHOUSE_CARD_TYPE_PLAYER_GK;
-        var high = !player ? 5_000 : card.mRating switch
+        // A Change Team card is the rarest item, and a club wants one team's.
+        var high = card.mCardSubTypeId == CardHouseComponent.ChangeTeam ? 25_000 : !player ? 5_000 : card.mRating switch
         {
             <= 69 => 1_500, <= 74 => 3_000, <= 79 => 7_500, <= 84 => 25_000, <= 89 => 60_000, _ => 150_000
         };

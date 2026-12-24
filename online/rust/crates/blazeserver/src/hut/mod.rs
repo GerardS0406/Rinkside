@@ -75,12 +75,15 @@ pub const TROPHY_TYPES: [CardSubType; 4] = [s(145), s(146), s(147), s(148)];
 pub const TRAINING_PLAYER_TYPES: [CardSubType; 6] = [s(57), s(58), s(59), s(60), s(61), s(62)];
 pub const TRAINING_GOALIE_TYPES: [CardSubType; 6] = [s(51), s(52), s(53), s(54), s(55), s(56)];
 pub const TRAINING_POSITION_TYPES: [CardSubType; 8] = [s(71), s(72), s(73), s(74), s(75), s(76), s(77), s(78)];
+/// A Change Team training card (the game's CARDHOUSE_CARD_SUBTYPE_TRAINING_CHANGE_TEAM): its amount is the
+/// NHL team (0-31) its player card then plays for.
+pub const CHANGE_TEAM: CardSubType = CardSubType::CARDHOUSE_CARD_TYPE_TRAINING_CHANGE_TEAM;
 pub const HEALING_TYPES: [CardSubType; 4] = [s(211), s(212), s(213), s(214)];
 pub const TEAM_INFORMATION_TYPES: [CardSubType; 2] = [CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_KIT, CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_BADGE];
 pub const ACTIVE_STATES: [CardState; 4] = [CardState(102), CardState(101), CardState(100), CardState(104)];
 
 pub fn training_types() -> Vec<CardSubType> {
-    [&TRAINING_PLAYER_TYPES[..], &TRAINING_GOALIE_TYPES, &TRAINING_POSITION_TYPES].concat()
+    [&TRAINING_PLAYER_TYPES[..], &TRAINING_GOALIE_TYPES, &TRAINING_POSITION_TYPES, &[CHANGE_TEAM]].concat()
 }
 
 pub fn consumable_types() -> Vec<CardSubType> {
@@ -138,6 +141,8 @@ pub struct Hut {
     pub uniforms: HashMap<u32, (u32, u32)>,
     /// fcc_badges: logo card db id -> team.
     pub badge_teams: HashMap<u32, u32>,
+    /// fcc_headcoachcards by card db id (coach.rs).
+    pub coach_cards: HashMap<u32, coach::Coach>,
     /// The leagues My Collection counts (stickerBookStats2's year context): fcc_leagues' up to 15. The game keeps
     /// those counts for leagues 0-15 only: one of the PWHL's league (16) zeroes every league's count.
     pub league_ids: Vec<i32>,
@@ -232,6 +237,7 @@ async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
     let uniforms = schema::kit_uniforms(db).await.map_err(e)?;
     log_info!("UltimateTeamHost", "HUT: uniforms for {} teams' jerseys", uniforms.len());
     let badge_teams = schema::badge_teams(db).await.map_err(e)?;
+    let coach_cards = schema::coach_cards(db).await.map_err(e)?;
     let league_ids = db.rows("SELECT DISTINCT leagueid FROM fcc_leagues WHERE leagueid < 16 ORDER BY leagueid ASC", &[]).await.map_err(e)?
         .iter().map(|r| r.get::<_, i32>(0)).collect();
     let files = config::load()?;
@@ -250,6 +256,7 @@ async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
         jerseys,
         uniforms,
         badge_teams,
+        coach_cards,
         league_ids,
         clubs: Mutex::default(),
         coaches: Mutex::default(),
@@ -317,6 +324,7 @@ impl Hut {
             ..Default::default()
         };
         c.grade = grade(c.rating, c.rare_flag);
+        self.fill_coach(&mut c);
         // A jersey card's number is the jersey it is (team * 100 + it, online/client/hut/uniforms.cpp).
         c.jersey_number = if c.card_sub_type_id == CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_KIT {
             self.uniform_of(&c, c.formation_id == 1) as u8

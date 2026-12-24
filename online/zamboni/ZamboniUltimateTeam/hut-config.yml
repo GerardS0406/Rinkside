@@ -4,7 +4,7 @@ Values:
   # slot = its offset / 8) and the Consumables pile size 103 (HutConfig.ClientConfig);
   # every other slot is the server's own or unused, and reaches the client as 0.
   - 999 # Custom: Friend List Limit
-  - 150 # Online games (matchRegisterStart online) pay their Game Awards total x this % (ZamboniUltimateTeam's: 200; NHL 13-15 paid online as offline)
+  - 250 # Online games (matchRegisterStart online) pay their Game Awards total x this % (see Awards below; ZamboniUltimateTeam's: 200; NHL 13-15 paid online as offline)
   - 22
   - 33
   - 44
@@ -31,7 +31,7 @@ Values:
   - 25
   - 26
   - 27 # 27-50: the Game Awards slots of the client list, filled from Awards below (not from here)
-  - 2500
+  - 1000
   - 29
   - 50
   - 31
@@ -378,9 +378,12 @@ Values:
 # Each award: coins per count (Rate; a deduction is negative) and the most counts paid (Cap).
 # FanAppreciation is the base of the Fan Appreciation Bonus (the client's own formula).
 Awards:
-  # ZamboniUltimateTeam's rates (its hut-config.yml slots 28-49; they never reached the client there, sent
+  # Completion and the online percent are RinkSide's (2026-12-23). With them an offline game pays about 1,290 for a
+  # win and 1,070 for a loss, an online one 3,280 and 2,540: a loss online is worth two wins offline. A Jumbo Pack is
+  # 2-3 games online, 6 offline. py tools/analysis/hut_economy.py --check: the games a better team takes.
+  # The rates are ZamboniUltimateTeam's (its hut-config.yml slots 28-49; they never reached the client there, sent
   # as GCFL). Caps are RinkSide's: the most counts paid. Online games pay the total x Values[1] %.
-  Completion: 2500
+  Completion: 1000
   Goals: { Rate: 50, Cap: 10 }
   Shots: { Rate: 2, Cap: 40 }
   Hits: { Rate: 2, Cap: 30 }

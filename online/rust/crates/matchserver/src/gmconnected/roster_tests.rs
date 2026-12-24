@@ -193,6 +193,32 @@ fn released_players_become_free_agents_and_others_stay() {
 }
 
 #[test]
+fn the_rosters_free_agents_have_its_ratings() {
+    // one released by the roster, one already without a team in the league
+    let (gone, unsigned) = (world_id(4, 5), 90001);
+    let mut tpl = league();
+    let mut p = (*by_world(&tpl)[&gone]).clone();
+    let b = bio_mut(&mut p).ok().expect("bio");
+    for (k, v) in [("playerId", unsigned), ("worldPlayerID", unsigned), ("teamID", -1), ("proTeamID", -1), ("contStatus", -1)] {
+        b.set(k, J::Int(v));
+    }
+    b.set("lastname", J::s(&format!("R{unsigned}")));
+    let mut all = players(&tpl).clone();
+    all.push(p);
+    tpl.set("players", J::arr(all));
+    let mut rows = roster_rows(&[], &[(unsigned, 0, DEFENCE, 47)], &[gone, unsigned]);
+    set(row_of(&mut rows, "exhibitionskaterai", "game_id", gone), "c_overall", i(45));
+    let (out, summary) = ok(&tpl, &tables(&rows));
+    assert_eq!((summary.released, summary.added), (1, 0));
+    let p = by_world(&out);
+    for (w, overall) in [(gone, 45), (unsigned, 47)] {
+        assert_eq!(n(p[&w].g("attributesSkater").g("p_overall")), overall);
+        let b = p[&w].g("bio");
+        assert_eq!((n(b.g("teamID")), n(b.g("contStatus")), n(b.g("playerId"))), (-1, -1, w));
+    }
+}
+
+#[test]
 fn an_nhl_team_keeps_23_and_sends_the_rest_down() {
     let movers: Vec<(i64, i64)> = (10..12).map(|k| (world_id(40, k), 3)).collect();
     let (out, _) = ok(&league(), &roster(&movers, &[], &[]));

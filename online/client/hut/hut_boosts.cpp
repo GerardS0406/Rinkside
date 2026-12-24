@@ -31,6 +31,8 @@
 #include <rex/logging.h>
 #include <rex/types.h>
 
+#include "online/client/hut/hut_legacy.h"
+
 namespace {
 constexpr uint32_t kEntries = 20, kEntrySize = 120, kPosition = 16, kCategories = 52, kBoosts = 72;
 constexpr uint32_t kGoalie = 5;
@@ -78,6 +80,7 @@ void ApplyCategoryBoosts(uint8_t* base, uint32_t entries) {
 REX_EXTERN(__imp__sub_82F82668);
 
 extern "C" REX_FUNC(sub_82F82668) {
+  const nhl::hut::LegacyBuild legacy(base, ctx.r5.u32);  // takes its marks off the entries first
   if (ctx.r5.u32) ApplyCategoryBoosts(base, ctx.r5.u32);
   __imp__sub_82F82668(ctx, base);
 }

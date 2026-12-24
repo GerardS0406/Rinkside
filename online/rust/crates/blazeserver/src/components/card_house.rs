@@ -264,7 +264,7 @@ impl Ctx<'_> {
                 }
             }
         };
-        let (_, _, general, squads) = tokio::try_join!(h.refresh_coach(self.user), kits, general, h.squad_list(self.user))?;
+        let (_, _, general, squads) = tokio::try_join!(h.refresh_coach(self.user, 0), kits, general, h.squad_list(self.user))?;
         let free = CardState::CARDHOUSE_CARDSTATE_FREE;
         let (version, escrow, unassigned) = tokio::try_join!(h.version_info(self.user),
             h.card_list(self.user, DeckType::CARDHOUSE_DECK_ESCROW, free), h.card_list(self.user, DeckType::CARDHOUSE_DECK_UNASSIGNED, free))?;
@@ -554,6 +554,14 @@ impl Ctx<'_> {
             card.preferred_position_id = to as u8;
             card.formation_id = to as u8;
             card.card_sub_type_id = CardSubType(to as i16);
+        } else if t == hut::CHANGE_TEAM {
+            let team = h.statics().await?.training(consumable.card_db_id)?.amount;
+            // The game itself allows it on any card: one it does nothing for is kept.
+            if !h.change_team(self.user, card.card_id, consumable.card_id, team).await? {
+                return code(hut::ERR_UNKNOWN);
+            }
+            card.team_id = team as u32;
+            return Ok(ApplyCardResponse { card_id: q.card_id, card_data_list: Some(vec![card]), user_id: 0 }.to_struct());
         } else {
             return other(format!("applyCard of sub type {}", t.0));
         }
@@ -738,7 +746,7 @@ impl Ctx<'_> {
 
     async fn squad_load_active(&self, q: SquadLoadActiveRequest) -> A {
         let h = self.hut;
-        h.refresh_coach(self.user).await?;
+        h.refresh_coach(self.user, 0).await?;
         let squads = h.squad_list(self.user).await?;
         let Some(first) = squads.first() else { return code(hut::ERR_UNKNOWN) };
         let Some(squad) = h.squad(self.user, first.squad_id, false).await? else { return code(hut::ERR_UNKNOWN) };
@@ -765,6 +773,7 @@ impl Ctx<'_> {
                 None => return code(hut::ERR_UNKNOWN),
             }
         }
+        h.refresh_coach(user, if make_active { squad_id } else { 0 }).await?;
         // The game shows the club's name: the club's own, not its squad's.
         let (s, gamer) = tokio::try_join!(h.squad(user, squad_id, make_active), h.gamer_info(user))?;
         let Some(s) = s else { return code(hut::ERR_UNKNOWN) };

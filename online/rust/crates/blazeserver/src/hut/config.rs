@@ -122,8 +122,8 @@ const fn award(rate: i32, cap: i32) -> Award {
 impl Default for Awards {
     fn default() -> Self {
         Awards {
-            // ZamboniUltimateTeam's rates (hut-config.yml); the caps are RinkSide's.
-            completion: 2500, goals: award(50, 10), shots: award(2, 40), hits: award(2, 30), faceoffs_won: award(2, 30),
+            // ZamboniUltimateTeam's rates (hut-config.yml); Completion and the caps are RinkSide's.
+            completion: 1000, goals: award(50, 10), shots: award(2, 40), hits: award(2, 30), faceoffs_won: award(2, 30),
             time_on_attack: award(5, 20), power_play: award(1, 100), passes: award(1, 100), goals_against: award(-50, 10),
             penalties: award(-2, 10), icings: award(-2, 5), offsides: award(-2, 5), fan_appreciation: 100,
         }
@@ -145,7 +145,7 @@ pub const CLIENT_VALUE_SLOTS: [usize; 26] = [
 /// getConfig's CFGL (144 entries): the Game Awards slots from `awards`, the slots in
 /// CLIENT_VALUE_SLOTS from `values` (a slot past its end stays 0); every other slot stays 0.
 /// Online games (matchRegisterStart's online flag) pay their Game Awards total x Values[1] %
-/// (ZamboniUltimateTeam's online multiplier is 200; the shipped file's 150); 100 without it.
+/// (ZamboniUltimateTeam's online multiplier is 200; the shipped file's 250); 100 without it.
 pub fn online_percent(values: &[i32]) -> i32 {
     values.get(1).copied().filter(|v| *v > 0).unwrap_or(100)
 }

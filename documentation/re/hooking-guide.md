@@ -724,6 +724,7 @@ and the headers listed in section 12 were read in full.
 | `shared/gpu/hooks/d3d9_resources.cpp` | `sub_827E2140 sub_827E3140 sub_827E5938 sub_827E5DB8 sub_827E6480 sub_827EB7D0 sub_827EB928 sub_827EF8E0 sub_827F1C88 sub_827FFEC8 sub_82800798 sub_83739050` (D3D9 resource graph, `NHL_HIGHCUT`, reference-only) |
 | `online/client/social/chat_hooks.cpp` | `sub_82520218 sub_82E972E8` |
 | `shared/frontend/favorite_team_probe.cpp` | `sub_826EB0E8 sub_826EB1D8 sub_826EBA18 sub_826F1948 sub_829F9E18 sub_82A7E588 sub_82ACF1A8 sub_82BAC198 sub_82BD0FE0 sub_82BDB1B0` |
+| `shared/profile/save_guard.cpp` | `sub_830685D0` (XamContentClose) |
 | `online/client/lobby/lobby_pictures.cpp` | `sub_825AC9D0 sub_825AF500 sub_825AF628` |
 | `shared/diagnostics/menu_probe.cpp` | `sub_826FBD68 sub_8299B4A8` (FE update) |
 | `online/client/profile/name_tag_hooks.cpp` | `sub_82E2CE90 sub_82E302D0 sub_83610A68 sub_83614068 sub_836589C8 sub_83665BC0` |
@@ -742,6 +743,7 @@ and the headers listed in section 12 were read in full.
 | `online/client/gm-connected/gmc_team_select.cpp` | `sub_82BEA798 sub_82BEB4C0 sub_831AAEA8` |
 | `online/client/gm-connected/gmc_trace.cpp` | 17 league-reply functions `sub_82983458 ... sub_831AF0F0` (`NHL_GMC_TRACE`) |
 | `online/client/hut/hut_goalie.cpp`, `hut_store.cpp` | `sub_82FCF050`; `sub_82F74128` |
+| `online/client/hut/hut_legacy.cpp` | `sub_82B387A8`, `sub_82F7B0E0`, `sub_82F7EA00`, `sub_82F82DE0`, `sub_82F98DC8` |
 | `online/client/lobby/lobby_positions.cpp` | `sub_8313D6F0 sub_83147D20` |
 | `online/client/match/match_rules.cpp` | `sub_8313A320 sub_8313A340 sub_831408C0 sub_83481650` |
 | `online/client/spectating/observer.cpp` | 31 functions in `0x8313xxxx`-`0x8331xxxx` (netcode, queue manager, StartMatch `sub_8313E798`, multi comm `sub_83210B60`, ...) |

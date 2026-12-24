@@ -112,6 +112,24 @@ fn free_agent(p: &mut J) -> R<()> {
     Ok(())
 }
 
+/// `dress`: gives league player `p` the looks and ratings of his roster record `rec`.
+fn dress(p: &mut J, rec: &J) -> R<()> {
+    let looks: Vec<(&str, J)> = LOOKS.iter().map(|k| Ok((*k, rec.at("bio")?.at(k)?.clone()))).collect::<R<_>>()?;
+    let pb = bio_mut(p)?;
+    for (k, v) in looks {
+        pb.set(k, v);
+    }
+    for k in RATINGS {
+        p.remove(k);
+    }
+    for k in RATINGS {
+        if let Some(v) = rec.get(k) {
+            p.set(k, v.clone());
+        }
+    }
+    Ok(())
+}
+
 fn bio_mut(p: &mut J) -> R<&mut J> {
     p.get_mut("bio").filter(|b| b.as_obj().is_some()).ok_or_else(|| Fail("TypeError: bio is not a dict".into()))
 }
@@ -359,20 +377,7 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
                     players.len() - 1
                 }
                 Some(i) => {
-                    let p = &mut players[i];
-                    let looks: Vec<(&str, J)> = LOOKS.iter().map(|k| Ok((*k, rec.at("bio")?.at(k)?.clone()))).collect::<R<_>>()?;
-                    let pb = bio_mut(p)?;
-                    for (k, v) in looks {
-                        pb.set(k, v);
-                    }
-                    for k in RATINGS {
-                        p.remove(k);
-                    }
-                    for k in RATINGS {
-                        if let Some(v) = rec.get(k) {
-                            p.set(k, v.clone());
-                        }
-                    }
+                    dress(&mut players[i], &rec)?;
                     i
                 }
             };
@@ -401,8 +406,17 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
     let mut free = HashSet::new();
     if let Some(t) = e.get("exhibitionfreeagents") {
         for f in t.recs() {
-            if let Some(p) = x.players.get(&num(&f, "playerindex")?) {
-                free.insert(num(p, "playerid")?);
+            let Some(w) = x.world(&f)? else { continue };
+            free.insert(w);
+            // the roster's looks and ratings for them too
+            if placed.contains(&w) || !x.bio.contains_key(&w) {
+                continue;
+            }
+            let Some(i) = m.league(&players, w)? else { continue };
+            if let Some(rec) = player_record(&x, &f, 0)? {
+                let official = players[i].clone();
+                dress(&mut players[i], &rec)?;
+                fits.fix_stale(&mut players[i], Some(&official));
             }
         }
     }

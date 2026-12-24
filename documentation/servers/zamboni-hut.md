@@ -96,7 +96,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 108 | resetUser | `ResetUserRequestAsync` | `HutManager.HardDelete(userId)`; refuses with `CARDHOUSE_ERR_DELETE_LAST_SQUAD` while the user has active trades or offers |
 | 301 | getDeckInfo | `GetDeckInfoAsync` | main load: creates general info (credits) and version info if missing, grants kits/badges in sandbox once per user per process (`_kitsGranted`), returns escrow and unassigned card lists, duplicate pairs, team rating |
 | 304 | moveCard | `MoveCardAsync` | move a card between escrow / unassigned / sticker book decks and bump version counters (swap not implemented) |
-| 305 | playGame | `PlayGameAsync` | at every ENDING the training of the cards that played (the request's and STARTING's game cards) is cleared; at ENDING of a game whose STARTING was seen (once per game): stats (win/loss/OTL), game credits (non-sandbox, game >= 240 s): the request `CRED`, which is the Game Awards screen's Total Coins, clamped to 0..`HutConfig.MaxGameCredits()`, and for an online game (`matchRegisterStart` `ONL` 1; offline games send 0) up to that times `Values[1]` % (150): the client (`online/client/hut/hut_coins.cpp`) scales the award rates by CFGL slot 1 in an online game, so its Game Awards screen and CRED are already the online amount; an older client sends the offline amount and is paid that, season result (once per season game id, not for a tournament game), tournament bracket result and trophy (see Key flows: Tournaments) |
+| 305 | playGame | `PlayGameAsync` | at every ENDING the training of the cards that played (the request's and STARTING's game cards) is cleared; at ENDING of a game whose STARTING was seen (once per game): stats (win/loss/OTL), game credits (non-sandbox, game >= 240 s): the request `CRED`, which is the Game Awards screen's Total Coins, clamped to 0..`HutConfig.MaxGameCredits()`, and for an online game (`matchRegisterStart` `ONL` 1; offline games send 0) up to that times `Values[1]` % (250): the client (`online/client/hut/hut_coins.cpp`) scales the award rates by CFGL slot 1 in an online game, so its Game Awards screen and CRED are already the online amount; an older client sends the offline amount and is paid that, season result (once per season game id, not for a tournament game), tournament bracket result and trophy (see Key flows: Tournaments) |
 | 306 | playedGameReward | `PlayedGameRewardAsync` | empty answer (no extra reward: the game's coins are paid at `playGame` ENDING). Sent after a single player game's ENDING; unanswered it was `ERR_COMMAND_NOT_FOUND` |
 | 307 | assignCards | `AssignCardsAsync` | set state and deck for several cards, one at a time (all must be the caller's and not up for trade; the state may not be `ONLINESWAP`) |
 | 308 | storePlayAFriendGame | `StorePlayAFriendGameAsync` | no-op |
@@ -106,7 +106,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 401 | createPack | `CreatePackAsync` | finds the pack by `PackStoreId` (state != 0) else by `PackId`; a hidden pack (state 0, the starter pack) only for a club with no player cards (`HutManager.HasPlayerCards`); a free pack's cards quick-sell for 1 coin; `HutPackFactory.OpenPackAsync`; `CARDHOUSE_ERR_NOT_ENOUGH_CREDITS` if it cannot be paid |
 | 402 | viewCards | `ViewCardsAsync` | cards by id, any club's, in one query; a missing `CARD` list gets no cards, an unknown id a zeroed card and a WARN |
 | 403 | discardCard | `DiscardCardAsync` | quick sell: deletes the caller's card (not one up for trade) and only then pays its own `mDiscardPrice` |
-| 405 | applyCard | `ApplyCardAsync` | apply a consumable: training, contract (uses capped at 255), healing, position change; consumes it (one target only; neither may be up for trade) |
+| 405 | applyCard | `ApplyCardAsync` | apply a consumable: training, contract (uses capped at 255), healing, position change, team change; consumes it (one target only; neither may be up for trade) |
 | 406 | changePlayers | `ChangePlayersAsync` | after a game, one card at a time: injuries, stats, contract decrement (not in sandbox; never below 0); skips cards up for trade |
 | 407 | stickerBookCard | `StickerBookCardAsync` | move a card into the collection (sticker book) deck |
 | 408 | getStaffBonus | `GetStaffBonusAsync` | all zero |
@@ -155,7 +155,7 @@ touch when adding an RPC; then add Request/Response structs and the handler over
 | `hut_general_info` | `user_id` | `pucks` (credits), `stats INTEGER[]` (index 8 wins, 9 losses, 10 OTL; see `HutHelper.IncrementGeneralInfo`) |
 | `hut_version_info` | `user_id` | `escrow_version`, `general_version`, `unassigned_version`: counters the client uses to know when to reload a deck. Bump with `HutManager.IncrementVersionInfo(userId, VersionType)` |
 | `hut_squad_info` | `squad_id` (serial) | `user_id`, formation, `lines`, `players BIGINT[]` (card ids), manager, ratings, `active`; index `(user_id)` |
-| `hut_cards` | `card_id` (bigserial) | one row per owned card (`user_id`, `db_id`, `deck_type`, `state_id`, `sub_type`, rating, attributes, stats, `list_training_cards`, `uses_remaining`, `team_id`, ...); index `(user_id, deck_type, sub_type)` |
+| `hut_cards` | `card_id` (bigserial) | one row per owned card (`user_id`, `db_id`, `deck_type`, `state_id`, `sub_type`, rating, attributes, stats, `list_training_cards`, `uses_remaining`, `team_id`, `changed_team` (the team a Change Team card gave, else NULL), ...); index `(user_id, deck_type, sub_type)` |
 | `hut_trade_info` | `trade_id` | auction listing: `card_id`, `starting_price`, `highest_bid`, `buy_out_price`, `trade_state`, `duration_seconds`, `created_at_seconds`; index `(trade_state)` |
 | `hut_offer_info` | `offer_id` | bids and card offers: `trade_id`, `offer_state`, `credits`, `card_ids`; index `(trade_id)` |
 | `hut_credit_grants` | `user_id` | accounts that had the starting credits (kept by `resetUser`) |
@@ -170,7 +170,7 @@ Enums (in `Structs/`; several ids are marked unconfirmed in code): `DeckType` (`
 `UNASSIGNED` 6, `STICKERBOOK` 7 = the collection, `INBOX` 8, `GENERAL` 9), `CardState` (`FREE` 1, `ONLINESWAP` 4
 = listed or offered, `ACTIVE_BADGE` 100, `ACTIVE_HOME_KIT` 101, `ACTIVE_AWAY_KIT` 102, `ACTIVE_STADIUM` 104),
 `CardSubType` (0-5 player positions C/LW/RW/LD/RD/GK, 7 head coach, 11 kit, 12 stadium, 13 badge, 51-62 training,
-71-78 position training, 145-148 trophies, 201 and 86 contracts, 211-214 healing, ...), `TradeState` (1 active,
+71-78 position training, 81 Change Team, 145-148 trophies, 201 and 86 contracts, 211-214 healing, ...), `TradeState` (1 active,
 2 canceled, 3 expired, 4 closed), `OfferState` (1 active, 2 accepted, 3 rejected, 4 canceled, 5 outbid,
 6 trade closed, 7 winning bid), `PackType` (config `PackId`), `StorePackId` (store ids), `MatchResult`,
 `PlayGameState`, `TournamentType`, plus search enums (`CardSearchTypeParameter`, `CardSubTypeSearchParameter`,
@@ -204,10 +204,26 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   `CreateOrUpdateCard` never writes `list_training_cards`. Before 2026-11-28 the list held the applied cards'
   `indexedconsumableid`s (the game read an id 22 as +22 skating); `UltimateTeamHost.MigrateTraining` converts them once
   (`hut_migrations` 'training-boosts'). The head coach (`HutCoach`): the active squad's manager card's
-  `fcc_headcoachcards.amount` packs ten 3-bit boosts (the 5 skater categories, then the 5 goalie ones); every player
+  `fcc_headcoachcards` row gives ten boosts (the 5 skater categories, then the 5 goalie ones): for each bit i of the mask
+  `attribute`, `((amount >> 3i) & 7) - 2`, else 0, as the game decodes it (`sub_82F72A38`). Before 2026-12-23 the server
+  used the bare 3-bit value of every category: Igor Skuin gave 4,5,0,5,0 instead of 2,3,0,3,-2. Every player
   card the server reads (`HutHelper.ReadCardData`) is sent with them added to its TRNG (the stored list stays its own).
-  The coach is read again on `getDeckInfo`, `squadLoadActive` and `squadSave`. The game never applied coaches itself;
+  The coach is read again on `getDeckInfo`, `squadLoadActive`, `squadSave` and `squadLoad` (the loaded club's, so
+  another squad's or an opponent's own coach counts). The game never applied coaches itself;
   `getStaffBonus` still answers zeros.
+- **The head coach card's face** (`HutCoach.Fill` / `Hut::fill_coach`): the game draws it from the card itself
+  (`sub_82F991C8`), so each read fills it from the card's `fcc_headcoachcards` row: `TMID` the picture (`assetid`,
+  `heads_staff_<n>`, 0-25), `STRD` the first and last name (at most 10 and 20 letters), `STAT` = `[attribute, amount,
+  0,...]` the boosts, `RARE` and `GRAD`. Before 2026-12-23 none was sent: every coach was nameless, common, with the first
+  picture and "0" for each boost. Cards owned from before need no migration.
+- **Change Team cards** (2026-12-23): the game's own training card, subtype 81
+  (`CARDHOUSE_CARD_SUBTYPE_TRAINING_CHANGE_TEAM`), one per NHL team: `fcc_trainingcards` 5003065-5003096, `amount` = team
+  id 0-31, sent in `STAT[3]`, from which the game draws the logo and abbreviation and shows the player on his new team.
+  `applyCard` (`ChangeTeam` / `change_team`, one statement) uses the card up and sets `team_id` and `changed_team`. Any
+  player card takes one, Legacy ones too; refused, the card kept: the team the player is on (the game says so itself
+  before it asks), a card that is no player, is listed, or is another club's. Chemistry follows the new team (the game
+  works it out from `TMID`), and so does the auction's team filter; My Collection keeps the player with his first team. The
+  change lasts through trades and a new card set (`changed_team`).
 - **Another club's squad by club alone**: `squadLoad` with another club's `UID` and no squad id (`SQID` < 1; Stats >
   Leaderboards' Challenge Team on a row) loads that club's active squad (`GetSquadList`'s first). Until 2026-12-19 it
   looked for squad 0 and the game said "This team does not have a valid roster".
@@ -355,30 +371,91 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   Category, Filters}]}], Limits{cardType: max} }`. `Filters`: `Rating`, `ZRating`, `Zcat` (ranges
   `RangeStart`/`RangeEnd`), `Rare` 0/1, `ZVictory`, `ZLegendary`, `IsAway`, `Alternative`, `PreferredPosition`,
   `Legacy`. Shipped packs (since 2026-12-20 upstream Zamboni's, github.com/ZamboniDevelopment/ZamboniUltimateTeam
-  `packs.yml`: their prices, card counts and odds, without contract cards): Starter (id 1, hidden; upstream's arena
-  card, and its jerseys and logo are the favourite team's, see Favourite team gear), Peewee (2, store 60, 350),
-  Standard (5, 61, 1000), Premium (8, 62, 2500), Jumbo (9, 63, 5000), Consumables (13, 64, 250), Team Items (25, 65,
-  400: jerseys, logos, coaches, arenas), Legacy (38, 66, 1500, ours). Upstream's rare arena (`Zcat` 4, arena 7, which
+  `packs.yml`: their card counts and training, healing and gear odds, without contract cards; prices and player odds are RinkSide's, below): Starter (id 1, hidden; upstream's arena
+  card, and its jerseys and logo are the favourite team's, see Favourite team gear), Peewee (2, store 60, 750),
+  Standard (5, 61, 2000), Premium (8, 62, 3500), Jumbo (9, 63, 7000), Consumables (13, 64, 300), Team Items (25, 65,
+  500: jerseys, logos, coaches, arenas), Legacy (38, 66, 12000, ours). Upstream's rare arena (`Zcat` 4, arena 7, which
   has no picture: its row is taken out of `fcc12_stadium.sql`) is `Zcat` 3's. Arena cards and the other jerseys
   (`KitAlternative`) need the client's card kinds (`online/client/hut/uniforms.cpp`, 2026-12-20): an older client draws
   them as blank jersey cards and its pack reveal can stop on an arena, so release the client before the servers.
   Rig record: `out/hut-cards/<date>/report.md`. The file keeps the house YAML style
   (a list's dashes at its key's indent): the Rust reader refuses upstream's indented lists. `Pack.StorePackTypeData` converts a pack to the client struct
   (`mJumboPackId = -1` so no jumbo row appears).
+- **Pack odds** (2026-12-23): players are picked by `Rating`, the overall the card shows, in bands with a weight each
+  (`Player80` 80-84, `Player85` 85-86, `Player87` 87-89, `Player90` 90+), every other player slot stops at 79. Percent
+  of packs with at least one:
+
+  | Pack | 80+ | 85+ | 87+ | 90+ | 85+ / 87+ before |
+  |---|---|---|---|---|---|
+  | Peewee | 13 | 0.6 | 0.15 | 0.02 | 9 / - |
+  | Standard | 35 | 3 | 1 | 0.1 | 57 / 32 |
+  | Premium | 60 | 7 | 2.5 | 0.3 | 76 / 49 |
+  | Jumbo | 90 | 18 | 7 | 1 | 90 / 75 |
+  | Legacy | 100 | 35 | 14 | 2.5 | 23 / 12 |
+
+  The dearer the pack, the fewer coins an 85+ takes: Peewee 125,000, Standard 67,000, Premium 50,000, Jumbo 39,000,
+  Legacy 34,000. Peewee is the cheap long shot; four of Legacy's five players stop at 84, the fifth is its hit.
+
+  Before, they were picked by `ZRating` and `Rare`, hidden grades from the NHL 12 set. The 2026-12-22 card set (v0.34.3)
+  raised the overalls and kept the grades, so "ZRating up to 84" let in cards showing 97. EA published no odds for
+  NHL 13-16; the targets are RinkSide's estimates of them. Check after a change to packs.yml or the cards:
+  `py tools/analysis/hut_pack_odds.py --check` (exact, no server), and `rinkside-blaze-harness hutpacks`
+  (300 packs of each kind opened on a real server; also part of `conformance --db`). Average quick-sell value against the price:
+  Peewee 34%, Standard 21%, Premium 18%, Jumbo 15%, Consumables 30%, Legacy 5%; no pack in 40,000 of each sold for more
+  than it cost.
+- **Change Team odds** (2026-12-23), of packs with one, and with a given team's:
+
+  | Pack | any | one team |
+  |---|---|---|
+  | Peewee | 1.0% | 0.03% |
+  | Standard | 3.0% | 0.09% |
+  | Premium | 5.0% | 0.16% |
+  | Jumbo | 10.0% | 0.31% |
+  | Consumables | 2.0% | 0.06% |
+  | Starter, Team Items, Legacy | 0 | 0 |
+
+  Their weight (`TeamChange` in packs.yml) is taken from `Training`, so no other odds moved. `hut_pack_odds.py --check`
+  covers them.
+- **Coin income** (2026-12-23): `Completion` 1000 and online 250%. Per game, projected from 138 production games of
+  2026-12-22/23 (only Completion and the percent moved, so the rest of each total carries over; both kinds take about
+  18 minutes, so this is also the pay per hour):
+
+  | | Offline win | Offline loss | Online win | Online loss |
+  |---|---|---|---|---|
+  | Before (2500, 150%) | 2,790 | 2,570 | 4,220 | 3,770 |
+  | Now | 1,290 | 1,070 | 3,280 | 2,540 |
+
+  The aims: an online loss beats an offline win by far, so nobody avoids playing better players; a win is worth 20-30%
+  more than a loss (it was 8-12%, Completion was over 90% of the total); offline is about what NHL 13-15 paid and stays
+  a way to a good team. Games to a goal for an even record, counting the daily reward and Online Seasons, buying Jumbo
+  Packs only and never using the auction house (it makes all of these shorter):
+
+  | Goal | Online | Offline |
+  |---|---|---|
+  | A Standard / Jumbo Pack | 0.7 / 2.4 | 1.7 / 5.9 |
+  | 80+ at every position | 30 | 70 |
+  | Five 85+ | 47 | 110 |
+  | A 90+ | 143 | 334 |
+  | 85+ at every position | 383 | 893 |
+
+  Check after a change to the awards, prices, odds or cards: `py tools/analysis/hut_economy.py --check` (its goals are
+  in the file; pairs such as `800,300` print another Completion and percent beside the shipped ones), and
+  `rinkside-blaze-harness hutawards` for what the server pays. The daily reward, Online Seasons, tournament and
+  other-mode coins did not change.
 - `tournaments.yml` (`TournamentConfig`): 12 single-player tournaments (`TournamentId` 1-12, trophy card db ids
   8200000-8200011), fields `BlazeTournamentId`, `TournamentId`, `TrophyCardDbId`, `Type`, `StartTime`, `EndTime`,
   `AiGroup`, `Difficulty`, `Elg1/2Type/Data`, `MatchLenght` (sic), `Prize`, `Reward1-4`, `SalaryCap`,
   `TrophiesRequiredToEnter`. `Tournament.TournamentInfo` converts to the client struct.
 - `hut-config.yml`: `Values` (server-side, by index: 0 friend-list limit used as the `QueryTeamStats` limit; 1 the
-  the online multiplier in % (150 from 2026-12-21: an online game pays 1.5x its Game Awards total; ZamboniUltimateTeam's is 200, NHL 13-15 paid online as offline); the auction house's limits 52-79 and the Consumables pile size 103, which the client
+  the online multiplier in % (250 from 2026-12-23, 150 before: an online game pays 2.5x its Game Awards total; ZamboniUltimateTeam's is 200, NHL 13-15 paid online as offline); the auction house's limits 52-79 and the Consumables pile size 103, which the client
   reads; the rest placeholders) and `Awards`, the Game
   Awards screen: the client works out Completion Award (`Completion`), Skill Bonus (rate x counts up to a cap: goals,
   shots, hits, faceoffs won, time on attack, power play, passes; deductions for goals against, penalties, icings,
   offsides) and Fan Appreciation Bonus (base `FanAppreciation`, the client's own formula, guest `sub_82FE9808`) and
   sends the total as `playGame` `CRED`; the club is paid exactly that. Online the client scales each rate by `Values[1]` % (sent as CFGL slot 1), so every line and the total show the online amount (an older client: the offline one). The rates are
-  ZamboniUltimateTeam's (its hut-config.yml slots 28-49: Completion 2500, goal 50, shot / hit / faceoff 2, 5 a minute on
+  ZamboniUltimateTeam's (its hut-config.yml slots 28-49; its Completion is 2500, RinkSide's 1000 since 2026-12-23, Coin income below: goal 50, shot / hit / faceoff 2, 5 a minute on
   attack, power play and pass 1, goal against -50, penalty / icing / offside -2), which never reached its client (it sent
-  `GCFL`); the caps are RinkSide's. Award rates and 1,000 starting coins (`HutStartingCredits`) are ZamboniUltimateTeam's (checked 2026-12-21 against its e0acdf3; its prices were Peewee 350, Standard 1,000, Premium 2,500, Jumbo 5,000, Consumables 250, Team Items 400). Pack economy (RinkSide, 2026-12-21): Peewee 750, Standard 2,000, Premium 3,500, Jumbo 7,000 (rare 80+ weight 8, upstream 28.5), Consumables 300, Team Items 500, Legacy 12,000, online 150%: about 5 offline games (~2,600 each) per 80+ player, a full 80+ team in about 135 offline games. Rule for a price: the pack's quick-sell value is at most about half of it on average and under 1% of packs quick-sell for more (simulated over the card list, out/hut-cards/2026-12-20/pack_economy.py: Peewee 48% / 0.4%, Standard 34% / 0, Premium 27% / 0, Jumbo 15% / 0, Consumables 60% / 0, Team Items 5% / 0, Legacy 8% / 0; at 350 the Peewee quick-sold for 102% of its price, 37% of packs at a profit). A free pack's cards (`CoinCost` 0: the Starter Pack) are stored with `discard_price` 1 and quick-sell for 1 coin (2026-12-21; they were about 1,050 a pack): the Starter Pack comes again for a club that quick-sold every player (createPack's no-player-cards rule) and for a deleted team (resetUser), so it must make no coins; its cards still go on the auction house. Starting coins are once per player (`hut_credit_grants` survives resetUser). Quick-sell stays server-priced (30/60/120 by grade, x2 rare, 15 other; upstream pays the CRED the client sends). Rig 2026-12-20: offline 2,503 paid 2,503; online (server doubling) 2,530 paid 5,060; online (client scaling) CRED 5,004 paid 5,004. Client slots (guest `sub_82FEB640`): rate at
+  `GCFL`); the caps are RinkSide's. Award rates and 1,000 starting coins (`HutStartingCredits`) are ZamboniUltimateTeam's (checked 2026-12-21 against its e0acdf3; its prices were Peewee 350, Standard 1,000, Premium 2,500, Jumbo 5,000, Consumables 250, Team Items 400). Pack economy (RinkSide, 2026-12-21): Peewee 750, Standard 2,000, Premium 3,500, Jumbo 7,000, Consumables 300, Team Items 500, Legacy 12,000, online 150%, Completion 2500: about 5 offline games (~2,600 each) per 80+ player with that day's odds (the odds since 2026-12-23: Pack odds, above). Rule for a price: the pack's quick-sell value is at most about half of it on average and under 1% of packs quick-sell for more (simulated over the card list, out/hut-cards/2026-12-20/pack_economy.py: Peewee 48% / 0.4%, Standard 34% / 0, Premium 27% / 0, Jumbo 15% / 0, Consumables 60% / 0, Team Items 5% / 0, Legacy 8% / 0; at 350 the Peewee quick-sold for 102% of its price, 37% of packs at a profit). A free pack's cards (`CoinCost` 0: the Starter Pack) are stored with `discard_price` 1 and quick-sell for 1 coin (2026-12-21; they were about 1,050 a pack): the Starter Pack comes again for a club that quick-sold every player (createPack's no-player-cards rule) and for a deleted team (resetUser), so it must make no coins; its cards still go on the auction house. Starting coins are once per player (`hut_credit_grants` survives resetUser). Quick-sell stays server-priced (30/60/120 by grade, x2 rare, 15 other; upstream pays the CRED the client sends). Rig 2026-12-20: offline 2,503 paid 2,503; online (server doubling) 2,530 paid 5,060; online (client scaling) CRED 5,004 paid 5,004. Client slots (guest `sub_82FEB640`): rate at
   odd index 27..49, cap at the next one, Fan base at 138. The auction slots are named by the client itself: guest
   `sub_82F8C9D8` copies `CFGL` into its trading data under its own keys, each at offset slot x 8: 52-55 Starting
   Price step, default, minimum, maximum (`MINIMUMPRICE_*`), 56-59 Buy Now Price minimum, maximum, step, default
@@ -667,7 +744,7 @@ Enums (numeric values are what the client sends; several files carry an "ids not
 | `CardSearchTypeParameter` | auction card type: -1 any, 1 players, 2 head coach, 3 team info, 4 training, 5 contracts, 6 arenas, 8 healing |
 | `CardState` (byte) | 1 free, 2 in game, 3 in card sell, 4 online swap, 5 improved sale, 6 part of offer, 100 active badge, 101 home kit, 102 away kit, 104 stadium, 255 search active |
 | `CardSubType` (short) | 0-5 player positions (C, LW, RW, LD, RD, GK), 7-10 staff, 11-14 custom kit/stadium/badge/arena, 51-78 training; healing 95-98 and 211-214 and contract 86/201 appear in `UltimateTeamHost` SQL; read the enum for the rest |
-| `CardSubTypeSearchParameter` | auction sub-filters: logos 12, jerseys 13, training player/goalie/position 15-17, healing 23-26 |
+| `CardSubTypeSearchParameter` | auction sub-filters: logos 12, jerseys 13, head coach 8, training player/goalie/position 15-17, captaincy 18, Change Team 19, duration 22, healing 23-26 |
 | `CollectionSearchType` | sticker book tabs (all, player, staff, kit, badge, stadium, trophy kinds, healing, contract, training, per-position 130-136, star of the week 137, legend 138) |
 | `DeckType` (uint) | 1 squad, 2 training, 3 gameplay, 4 active, 5 escrow, 6 unassigned, 7 sticker book, 8 inbox, 9 general |
 | `ElgType` | tournament eligibility rule kind (min/max/exact star rating, leagues, teams, players per league/team, offense/defense/goalie/toughness/chemistry rating, age), paired with `Elg1Data`/`Elg2Data` |
@@ -691,8 +768,14 @@ Enums (numeric values are what the client sends; several files carry an "ids not
 - **Current players**: the card's overall is the roster's own (`c_overall`, what the game shows him with), its five
   attributes the plain means of the roster's ratings they stand for. Until 2026-12-22 both came from a formula fitted
   on the NHL 12 card set, which put NHL stars about 10 too low (McDavid 89, in the game 99) and most others too high.
-- **Packs**: `zrating` and `rare` are what packs.yml filters on, not what the card shows. `hut_cards.py` `pack_odds`
-  keeps their spread and hands it out by the card's overall, so the odds and the pack economy did not move; a rare
+- **Legacy cards**: the overall and the five attributes are the shipped game's own (its roster,
+  `game/_compiled/db/nhlng.db`), worked out as for current players: Crosby 96, Weber 94, Gretzky and Lemieux 99, Roy
+  97. Until 2026-12-23 they came from the NHL 12 formula and were far lower (Crosby 86, Weber 82, Gretzky 88). In a
+  match the game takes a player's ratings from the current roster by his id, whatever his card says; the client gives a
+  Legacy card's player the shipped game's instead (`online/client/hut/hut_legacy.cpp`, table `hut_legacy_ratings.inc`
+  written by `hut_cards.py`). Both consoles of an online game build both clubs, so both need a client that does it.
+- **Packs**: packs.yml picks players by the overall the card shows (Pack odds, above), so a new card set does not move
+  the odds. `zrating` and `rare` are hidden grades that `hut_cards.py` `pack_odds` hands out by overall; a rare
   (gold, double quick sell) card is now about 84 and up.
 - **Design**: bits 28-30 of a player card's DBID, read by the game (`sub_82F83690`): 0 normal, 1 Team of the Week
   (`THREE_STAR_CARD`), 2 legend, 3 all-star, 4 Winter Classic, 5 Stanley Cup, 6 Movember, 7 Hockey Fights Cancer. The

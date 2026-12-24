@@ -22,7 +22,8 @@ public static class HutCardFactory
     {
         CardState cardState = CardState.CARDHOUSE_CARDSTATE_FREE;
         var attributes = await ConsumableAttributes(dbId, cardSubType);
-        return new CardData()
+        var rare = (byte)(cardSubType == CardHouseComponent.ChangeTeam ? 1 : 0);
+        var card = new CardData()
         {
             mAttributes = attributes,
             mCardStateId = cardState,
@@ -37,9 +38,9 @@ public static class HutCardFactory
             mNumberOfOwners = 0,
             mPreferredPositionId = (byte)cardSubType,
             mDiscardPrice = 0,
-            mRareFlag = 0,
+            mRareFlag = rare,
             mRating = 0,
-            mGrade = 1,
+            mGrade = HutHelper.Grade(0, rare),
             mSalaryCap = 0,
             mListStats = TrainingFaceStats(cardSubType, attributes),
             mCardSubTypeId = cardSubType,
@@ -48,6 +49,8 @@ public static class HutCardFactory
             mListTrainingCards = new List<int>(),
             mUsesRemaining = (byte)(CardHouseComponent.TrophyTypes.Contains(cardSubType) ? 1 : 0)
         };
+        HutCoach.Fill(ref card);
+        return card;
     }
 
     // A club's jerseys and logos stay in its collection: one sent to the trade pile comes back,
@@ -98,12 +101,13 @@ public static class HutCardFactory
     // An attribute training card (sub types 51-62) and a health card (211-214) show "+N"
     // from STAT[3], not from their attributes: the game copies STAT[3] into the card's amount
     // (sub_82F98F10) and formats "+%d %s" from it (sub_82FE5670). Empty, every one read "+0".
-    // UltimateTeamHost.FillConsumableAttributes fills the cards made before.
+    // UltimateTeamHost.FillConsumableAttributes fills the cards made before. A Change Team card
+    // shows the team of that number.
     public const int TrainingFaceStat = 3;
 
     private static List<int> TrainingFaceStats(CardSubType subType, List<byte> attributes)
     {
-        if (!((int)subType is >= 51 and <= 62 || CardHouseComponent.HealingTypes.Contains(subType)) ||
+        if (!((int)subType is >= 51 and <= 62 || subType == CardHouseComponent.ChangeTeam || CardHouseComponent.HealingTypes.Contains(subType)) ||
             attributes.Count == 0)
             return new List<int>();
         var stats = new List<int>(new int[HutHelper.StatSlots]);

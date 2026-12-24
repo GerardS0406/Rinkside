@@ -210,6 +210,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE shared/diagnostics/menu_probe.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
     target_sources(nhllegacy PRIVATE shared/profile/profile.cpp)
+    # Saves flushed and backed up as the game closes them, put back at boot when damaged.
+    target_sources(nhllegacy PRIVATE shared/profile/save_guard.cpp)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
     # Blaze online mode, played peer to peer against a private Blaze server.
     target_sources(nhllegacy PRIVATE
@@ -323,6 +325,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/hut/hut_store.cpp)
     # HUT: the club's starting goalie starts, never the backup (online/client/hut/hut_goalie.cpp).
     target_sources(nhllegacy PRIVATE online/client/hut/hut_goalie.cpp)
+    # HUT: a Legacy card's player has the shipped game's ratings in a game.
+    target_sources(nhllegacy PRIVATE online/client/hut/hut_legacy.cpp)
     # HUT: training (and the head coach) boost the ratings in a game (online/client/hut/hut_boosts.cpp).
     target_sources(nhllegacy PRIVATE online/client/hut/hut_boosts.cpp)
     # HUT: a new club's logo and jerseys are the favourite team's (online/client/hut/hut_favorite.cpp).
