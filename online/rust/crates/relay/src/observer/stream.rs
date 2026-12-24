@@ -126,6 +126,8 @@ pub struct Game {
     pub ignored: i32,
     pub packet_second: i64,
     pub packets_this_second: i32,
+    /// Its packets over the limit so far, each allowed as an answer to one of ours.
+    pub answers: i32,
     lobby_sent: usize,
 }
 
