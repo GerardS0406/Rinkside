@@ -11,10 +11,62 @@
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::http::{self, HttpResult};
 use crate::{join_rel, sha256_hex};
+
+/// How far a sync's downloads are, in bytes of packs; total 0 while there is nothing to download.
+#[derive(Default)]
+pub struct Progress {
+    done: AtomicU64,
+    total: AtomicU64,
+}
+
+impl Progress {
+    pub fn start(&self, total: u64) {
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+    }
+
+    pub fn done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    pub fn total(&self) -> u64 {
+        self.total.load(Ordering::Relaxed)
+    }
+}
+
+/// A pack being downloaded into memory, after `before` bytes of earlier ones.
+struct Counted<'a> {
+    pack: &'a mut Vec<u8>,
+    before: u64,
+    progress: &'a Progress,
+}
+
+impl std::io::Write for Counted<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.pack.extend_from_slice(bytes);
+        self.progress.done.store(self.before + self.pack.len() as u64, Ordering::Relaxed);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Downloads a pack of about `size` bytes (as its listing says: the body arrives gzipped, without a length).
+fn download_pack(server: &str, path: &str, size: u64, progress: &Progress) -> (HttpResult, Vec<u8>) {
+    let before = progress.done();
+    let mut pack = Vec::with_capacity(size.min(1 << 30) as usize);
+    let got = http::retrying(|| {
+        pack.clear();
+        http::get_to(server, path, "", &mut Counted { pack: &mut pack, before, progress })
+    });
+    (got, pack)
+}
 
 /// Where the installed game keeps its data: `<install>/game/_compiled` and `_mods`.
 pub fn game_data_dir(install: &Path) -> PathBuf {
@@ -203,7 +255,8 @@ pub fn apply_roster_pack(pack: &[u8], install: &Path) -> Result<(), String> {
 /// Brings the install up to the server's current pack: a small check
 /// (/rosters/latest.json), and a download only when the pack changed. Ok(true)
 /// when it was updated, Ok(false) when it was current or the server offers none.
-pub fn sync_roster_pack(server: &str, install: &Path) -> Result<bool, String> {
+pub fn sync_roster_pack(server: &str, install: &Path, progress: &Progress) -> Result<bool, String> {
+    progress.start(0);
     let info = http::get(server, "/rosters/latest.json");
     if info.status == 404 {
         return Ok(false);
@@ -214,11 +267,13 @@ pub fn sync_roster_pack(server: &str, install: &Path) -> Result<bool, String> {
     if s(&info.body, "sha256") == s(&installed_pack_info(install), "sha256") {
         return Ok(false);
     }
-    let pack = http::retrying(|| http::get(server, "/rosters/latest.nhlpack"));
-    if !pack.ok() {
-        return Err(pack.error);
+    let size = info.body["size"].as_u64().unwrap_or(0);
+    progress.start(size);
+    let (got, pack) = download_pack(server, "/rosters/latest.nhlpack", size, progress);
+    if !got.ok() {
+        return Err(got.error);
     }
-    apply_roster_pack(&pack.raw, install)?;
+    apply_roster_pack(&pack, install)?;
     Ok(true)
 }
 
@@ -278,17 +333,16 @@ pub fn remove_art_packs(install: &Path) {
 /// at /updates/art/, listed in index.json {"chunks": [{"name", "file",
 /// "sha256"}]}. The chunks applied are kept in _mods/artpacks.json {name:
 /// {"sha256", "files"}}; only new or changed ones are downloaded, and the
-/// files of a chunk the server no longer lists are removed. `done` / `total`
-/// count chunks. `options`: picture options the player picked (ART_OPTIONS),
+/// files of a chunk the server no longer lists are removed. `options`: picture options the player picked (ART_OPTIONS),
 /// each listed in option-<name>.json {"chunks", "replaces"}: its chunks take
 /// the place of the chunks it names (an option the server has not is skipped).
 pub fn sync_art_packs(
     server: &str,
     install: &Path,
     options: &[&str],
-    done: &AtomicI32,
-    total: &AtomicI32,
+    progress: &Progress,
 ) -> Result<(), String> {
+    progress.start(0);
     let index = http::get(server, "/updates/art/index.json");
     if index.status == 404 {
         return Ok(());
@@ -344,20 +398,15 @@ pub fn sync_art_packs(
     for name in stale {
         remove_chunk(&mut state, &name);
     }
-    total.store(wanted.len() as i32, Ordering::Relaxed);
+    progress.start(wanted.iter().filter_map(|c| c["size"].as_u64()).sum());
     let mut n = 0;
     for c in wanted {
         let (name, file) = (s(c, "name"), s(c, "file"));
         if file.is_empty() || file.contains('/') || file.contains("..") {
             continue;
         }
-        // Sized from the index up front (the body arrives gzipped, without a length).
-        let size = c["size"].as_u64().unwrap_or(0).min(1 << 30) as usize;
-        let mut pack = Vec::with_capacity(size);
-        let got = http::retrying(|| {
-            pack.clear();
-            http::get_to(server, &format!("/updates/art/{file}"), "", &mut pack)
-        });
+        let size = c["size"].as_u64().unwrap_or(0);
+        let (got, pack) = download_pack(server, &format!("/updates/art/{file}"), size, progress);
         if !got.ok() {
             save(&state);
             return Err(format!("downloading pictures: {}", got.error));
@@ -382,7 +431,6 @@ pub fn sync_art_packs(
         }
         state.insert(name.to_string(), json!({"sha256": s(c, "sha256"), "files": file_list(&header)}));
         n += 1;
-        done.store(n, Ordering::Relaxed);
         if n % 10 == 0 {
             save(&state);
         }
@@ -460,12 +508,50 @@ mod tests {
         let index = json!({"chunks": [{"name": "3d-jersey-010", "file": "3d-jersey-010-0123.nhlpack",
                                        "sha256": sha256_hex(&pack), "size": pack.len()}]});
         let (base, server) = crate::http::serve(vec![(200, index.to_string().into_bytes()), (200, pack)]);
-        sync_art_packs(&base, &dir, &[], &AtomicI32::new(0), &AtomicI32::new(0)).unwrap();
+        sync_art_packs(&base, &dir, &[], &Progress::default()).unwrap();
         server.join().unwrap();
         assert!(!dir.join("game/_mods/db/old.bin").exists());
         assert_eq!(std::fs::read(dir.join("game/_mods/db/a.bin")).unwrap(), b"ABCDXY");
         let state = read_json(&dir.join("game/_mods/artpacks.json"));
         assert_eq!(state.as_object().unwrap().keys().collect::<Vec<_>>(), ["3d-jersey-010"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_counts_the_bytes_of_every_download() {
+        let dir = std::env::temp_dir().join(format!("rinkside-progress-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("game/_compiled/db")).unwrap();
+        std::fs::write(dir.join("game/_compiled/db/a.bin"), b"ABCDEFGH").unwrap();
+        let pack = make_pack(b"ABCDEFGH", "rosters");
+        let size = pack.len() as u64;
+        let info = json!({"name": "rosters", "sha256": sha256_hex(&pack), "size": size}).to_string().into_bytes();
+
+        // A dropped connection: the second try counts from the start again.
+        let (base, server) = crate::http::serve(vec![(200, info.clone()), (0, Vec::new()), (200, pack.clone())]);
+        let progress = Progress::default();
+        assert_eq!(sync_roster_pack(&base, &dir, &progress), Ok(true));
+        server.join().unwrap();
+        assert_eq!((progress.done(), progress.total()), (size, size));
+
+        // Rosters already installed: nothing to show, whatever the last download left.
+        let (base, server) = crate::http::serve(vec![(200, info)]);
+        assert_eq!(sync_roster_pack(&base, &dir, &progress), Ok(false));
+        server.join().unwrap();
+        assert_eq!(progress.total(), 0);
+
+        let chunk = |name: &str| json!({"name": name, "file": format!("{name}.nhlpack"), "sha256": sha256_hex(&pack), "size": size});
+        let index = json!({"chunks": [chunk("a"), chunk("b")]}).to_string().into_bytes();
+        let (base, server) = crate::http::serve(vec![(200, index.clone()), (200, pack.clone()), (404, Vec::new())]);
+        assert!(sync_art_packs(&base, &dir, &[], &progress).is_err());
+        server.join().unwrap();
+        assert_eq!((progress.done(), progress.total()), (size, 2 * size));
+
+        // Only the chunk still missing counts.
+        let (base, server) = crate::http::serve(vec![(200, index), (200, pack.clone())]);
+        assert_eq!(sync_art_packs(&base, &dir, &[], &progress), Ok(()));
+        server.join().unwrap();
+        assert_eq!((progress.done(), progress.total()), (size, size));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

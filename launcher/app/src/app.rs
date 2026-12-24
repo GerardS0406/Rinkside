@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -110,6 +110,18 @@ fn install_roster_saves(saves: &Path, info: &mods::ModInfo) -> Result<String, St
     Ok(roster_save_note(&names.join("\", \"")))
 }
 
+/// The status line for the roster and picture downloads running (they can run side by side).
+fn pack_downloads(rosters: Option<&packs::Progress>, pictures: Option<&packs::Progress>) -> String {
+    let left = |p: &&packs::Progress| p.done() < p.total();
+    let (what, done, total) = match (rosters.filter(left), pictures.filter(left)) {
+        (Some(r), Some(p)) => ("rosters and photos", r.done() + p.done(), r.total() + p.total()),
+        (Some(r), None) => ("rosters", r.done(), r.total()),
+        (None, Some(p)) => ("photos and logos", p.done(), p.total()),
+        (None, None) => return String::new(),
+    };
+    format!("Downloading {what}... {}%", done * 100 / total)
+}
+
 fn roster_save_note(name: &str) -> String {
     format!("Roster \"{name}\" is in your saves - load it in the game from your saved rosters")
 }
@@ -166,8 +178,8 @@ pub struct App {
     /// A roster or picture choice waiting for the downloads or the game to finish.
     packs_changed: bool,
     art: Job<Result<(), String>>,
-    art_done: Arc<AtomicI32>,
-    art_total: Arc<AtomicI32>,
+    art_progress: Arc<packs::Progress>,
+    roster_progress: Arc<packs::Progress>,
     /// Adding or removing a mod in the library: what to tell the player, or what went wrong.
     mods_job: Job<Result<String, String>>,
     /// The Music page's work: reading the songs, converting, playing, writing.
@@ -336,8 +348,8 @@ impl App {
             roster: Job::default(),
             packs_changed: false,
             art: Job::default(),
-            art_done: Arc::default(),
-            art_total: Arc::default(),
+            art_progress: Arc::default(),
+            roster_progress: Arc::default(),
             mods_job: Job::default(),
             music_job: Job::default(),
             music_targets: Vec::new(),
@@ -765,19 +777,18 @@ impl App {
             return;
         }
         let (server, install, options) = (self.cfg.server.clone(), self.install_path(), self.cfg.art_options());
-        let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
-        done.store(0, Ordering::Relaxed);
-        total.store(0, Ordering::Relaxed);
+        let progress = Arc::clone(&self.art_progress);
+        progress.start(0);
         self.art.run(move || {
             mods::remove_mods(&install);
-            packs::sync_art_packs(&server, &install, &options, &done, &total)
+            packs::sync_art_packs(&server, &install, &options, &progress)
         });
     }
 
     fn finish_art_sync(&mut self) {
         match self.art.take() {
             Some(Err(e)) => self.toast(format!("Photos and logos not updated: {e}")),
-            Some(Ok(())) if self.art_total.load(Ordering::Relaxed) > 0 => self.toast("Player photos and team logos are up to date"),
+            Some(Ok(())) if self.art_progress.total() > 0 => self.toast("Player photos and team logos are up to date"),
             _ => {}
         }
     }
@@ -789,9 +800,11 @@ impl App {
             return;
         }
         let (server, install) = (self.cfg.server.clone(), self.install_path());
+        let progress = Arc::clone(&self.roster_progress);
+        progress.start(0);
         self.roster.run(move || {
             mods::remove_mods(&install);
-            packs::sync_roster_pack(&server, &install)
+            packs::sync_roster_pack(&server, &install, &progress)
         });
     }
 
@@ -854,7 +867,7 @@ impl App {
     /// The picture packs' files (thousands) are removed on the art job's
     /// thread: on this one the window froze until they were gone.
     fn remove_art_packs(&mut self, install: PathBuf) {
-        self.art_total.store(0, Ordering::Relaxed);
+        self.art_progress.start(0);
         self.art.run(move || {
             mods::remove_mods(&install);
             packs::remove_art_packs(&install);
@@ -1542,9 +1555,9 @@ impl App {
         // Online is only for the newest release (everyone in a game runs the same build).
         let version = updater::release_version(&self.exe_dir);
         let platform = rinkside_core::PLATFORM;
-        let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
-        done.store(0, Ordering::Relaxed);
-        total.store(0, Ordering::Relaxed);
+        let (pictures, rosters) = (Arc::clone(&self.art_progress), Arc::clone(&self.roster_progress));
+        pictures.start(0);
+        rosters.start(0);
         self.launch.run(move || {
             let mut prep = LaunchPrep::new();
             prep.runtime = updater::ensure_vc_runtime(&server, &install, &update_token);
@@ -1553,11 +1566,11 @@ impl App {
             // Every game starts with the server's rosters, and its pictures
             // unless turned off (only what changed is downloaded).
             if art {
-                if let Err(e) = packs::sync_art_packs(&server, &install, &options, &done, &total) {
+                if let Err(e) = packs::sync_art_packs(&server, &install, &options, &pictures) {
                     prep.art_error = e;
                 }
             }
-            match packs::sync_roster_pack(&server, &install) {
+            match packs::sync_roster_pack(&server, &install, &rosters) {
                 Ok(updated) => prep.updated = updated,
                 Err(e) => prep.result.error = e,
             }
@@ -2786,14 +2799,12 @@ impl App {
             } else {
                 "Moving the game...".into()
             }
-        } else if (self.art.busy() || self.launch.busy()) && self.art_total.load(Ordering::Relaxed) > 0 {
-            format!(
-                "Downloading player photos and team logos... {} of {}",
-                self.art_done.load(Ordering::Relaxed),
-                self.art_total.load(Ordering::Relaxed)
-            )
         } else {
-            String::new()
+            let launching = self.launch.busy();
+            pack_downloads(
+                (self.roster.busy() || launching).then_some(&*self.roster_progress),
+                (self.art.busy() || launching).then_some(&*self.art_progress),
+            )
         };
         self.view.toast = if self.toast_at.elapsed() < TOAST_FOR { self.toast.clone() } else { String::new() };
         if std::env::var_os("NHLLAUNCHER_DEMO").is_some() {
