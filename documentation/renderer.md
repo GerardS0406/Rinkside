@@ -50,7 +50,7 @@ The renderer applies changes between frames. Turning the crew off clears the cac
 | FPS / ping corner readout | `NhlEnhancementsDialog::DrawFpsCounter`, `UpdatePresentStats`, `DrawCounterSettings` |
 | Game invite prompt / invite picker / in-match card | `DrawInvitePrompt`, `DrawInvitePicker`, `DrawGamePopupList`, `DrawInviteCard` in `nhl_overlay.cpp` |
 | Chat box, pop-ups, voice pills, update notice | `shared/renderer/core/nhl_chat_overlay.{h,cpp}`: `NhlChatDialog`, `DrawUpdateNotice` |
-| Post-game rating card | `shared/renderer/core/nhl_rating_card.{h,cpp}`: `NhlRatingCard`, `DrawRankIcon`, `DecodePngResource` |
+| Post-game rating card | `online/client/ui/nhl_rating_card.{h,cpp}`: `NhlRatingCard`, `DrawRankIcon`, `DecodePngResource`; `nhl_rank_card.{h,cpp}`: `DrawRankCard` |
 | EASHL scorer banner | `online/client/ui/nhl_scorer_banner.{h,cpp}`: `NhlScorerBanner`; the card `nhl_scorer_card.{h,cpp}`: `DrawScorerCard`; backgrounds `nhl_scorer_backgrounds.{h,cpp}`; state, goal detection and scorer position `online/client/match/scorer_banner.{h,cpp}` |
 | Discord pictures beside gamertags, verified badge | `shared/renderer/core/nhl_lobby_pictures.{h,cpp}`: `NhlLobbyPictures`, `DrawPicture`, `DrawPerson`, `DrawVerifiedBadge` |
 | Block the game's pad while a menu or chat is open | `shared/renderer/core/nhl_input_gate.h` (`g_block_guest_input`, `g_chat_typing`), consumed in `shared/input/input_block.cpp` (`NhlXamInputGetState`) |
@@ -807,7 +807,9 @@ menu's preview alike:
 
 The lettering is Barlow Condensed (`rinkside::GetFonts().display`). In its first second the card opens from the picture outwards, the
 plate flashes with the goal light's glow, a sheen crosses it and the goal count jumps; a camera cut doesn't replay that.
-470x96 at 1080p (`kScorerCardWidth/Height`, scaled by height/1080). Timings: pop 0.25 s, hold 5.5 s, fade 0.6 s; foreground
+470x96 at 1080p (`kScorerCardWidth/Height`, scaled by height/1080). Timings: pop 0.25 s, 6 s on screen (time hidden
+in a shot without the scorer does not count), at most 10 s after the goal, fade 0.6 s; it goes at the end of those 6 s, or 6 s after
+the goal once the celebration is over (replay, faceoff). `[scorer-banner] card gone A s after it came, on screen for B s`. Foreground
 draw list, no input. `python3 tools/content/card_previews/card_previews.py goal` draws every state and the opening without the
 game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds the card by the plate's gold (F5C518): keep it.
 
@@ -823,20 +825,37 @@ game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds th
   the badge, "Level N", the tier, a bar and "x / y XP to level N+1" (logs `[player-level] profile shows level ...`).
   `NHL_LEVEL_BADGE_SHEET=1` draws every tier's badge in a grid over the screen (logs `[level-badge] sheet`);
   `NHL_SCORER_BANNER_LEVEL=<n>|cycle` gives preview cards that level (cycle: 1, 20, 40, 60, 80, 100).
-* Post-match XP card (`shared/renderer/core/nhl_level_card.{h,cpp}` `DrawLevelCard`, state `src/level_card.{h,cpp}`): replaces
-  the game's own EASHL progress screen. After an online Team Play / EASHL match, when the APT trace's `changeMainScreen`
-  goes to `game/screens/online/ProProgressReportScreen` (after Coach Feedback + A), the overlay draws an opaque full-screen
-  card over it: "MATCH XP", the badge (pops on a level up), "LEVEL N" + tier, a bar animating from the start-of-match XP to
-  the new XP, "+N XP" and the rows Game played / Win / Performance grade / Stats / TOTAL (the server's `last_xp_*`). The
-  native screen still runs underneath and takes the A press: its next screen hides the card. That is the post-game menu
-  (`PauseMenuScreen`): `WithoutSeasonProgress` (`shared/frontend/branding_assets.cpp`) points the progress screen's close callback at
-  its own `_AdvanceToPauseMenu` instead of `_AdvanceToSeasonProgress`, so the seasons screen and its "failed to load
-  season data" pop-up (`POPUP_SEASONS_DATA_FAILED`, no server keeps season data) never come. The line comes from `FetchOtpLine(tag, 4000, fresh=true)` (`?fresh=1`: the match server skips its OTP cache),
-  polled every 2 s for up to 45 s until `last_game` differs from the line fetched at the match start. Logs
-  `[level-card] shown over ...`, `... counted after K asks ...`, `[level-card] drawn`, `closed (screen ...)`.
-  When every opponent has left, the card shows over the box that says so, headed "YOU WIN!", with only the Game played and
-  Win rows; it goes when the box closes. The pad is held for its first 3.5 s, since the match ends in the middle of play.
-  `NHL_LEVEL_CARD=0` turns it off; `NHL_LEVEL_CARD_TEST=<s>` (+ `NHL_LEVEL_CARD_TEST_LINE`) shows a preview card.
+* Post-match XP card (`online/client/ui/nhl_level_card.{h,cpp}` `DrawLevelCard`, state `online/client/profile/level_card.{h,cpp}`):
+  replaces the game's own EASHL progress screen. After an online Team Play / EASHL match, when the APT trace's `changeMainScreen`
+  goes to `game/screens/online/ProProgressReportScreen` (after Coach Feedback + A), the overlay covers the whole screen: the level
+  badge and its tier on the left; on the right "LEVEL N", the match's total, the level bar and the parts Game played / Win / Grade /
+  Stats (the server's `last_xp_*`). The tier's metal is the one accent. The native screen still runs underneath and takes the A
+  press: its next screen closes the card. That is the post-game menu (`PauseMenuScreen`): `WithoutSeasonProgress`
+  (`shared/frontend/branding_assets.cpp`) points the progress screen's close callback at its own `_AdvanceToPauseMenu` instead of
+  `_AdvanceToSeasonProgress`, so the seasons screen and its "failed to load season data" pop-up (`POPUP_SEASONS_DATA_FAILED`, no
+  server keeps season data) never come. The line comes from `FetchOtpLine(tag, 4000, fresh=true)` (`?fresh=1`: the match server
+  skips its OTP cache), polled every 2 s for up to 45 s until `last_game` differs from the line fetched at the match start.
+  - Timeline (`StoryOf`; everything follows from the card's `shown_at`, `counted_at` and `closed_at`, nothing is kept between frames):
+    the backdrop covers the screen in 0.22 s, before the native screen has loaded, and the content eases in by 0.6 s. Once the XP is
+    in, each part lands (0.38 s apart) and sends a light to the total, which counts up while the bar shows what is coming; then the
+    fill runs. A level gained: the badge moves to the middle and draws in, the new level is stamped with a flash and a burst, "LEVEL
+    UP" (1.75 s), and the card settles back with the bar filling the new level. A new tier holds 2.9 s, its name revealed in its
+    own metal. Several levels run through the bar quickly and share one stamp (`1 > 5`). About 3.6 s without a level, 7 s with one,
+    8 s with a tier.
+  - Waiting for the server: empty parts, light along the bar, "COUNTING YOUR MATCH"; without a start line a dimmed badge with a dash;
+    given up: "YOUR XP IS ON ITS WAY". Level 100: a full bar, "TOP LEVEL REACHED".
+  - Closing (`kFadeOut`, 0.75 s): the content stops where it is and goes in 0.22 s, the backdrop stays solid until 0.35 s, while the
+    game's next screen comes up, then fades. `level_card::Showing()` is true until that is over: the rank card waits for it.
+  - Logs `[level-card] shown over ...`, `... counted after K asks ...`, `drawn`, `level up: A -> B`, `bar done`, `closed (screen ...)`,
+    `faded out`.
+  - When every opponent has left, the card shows over the box that says so, headed "YOU WIN!", with only the Game played and
+    Win parts; it goes when the box closes. The pad is held for its first 3.5 s, since the match ends in the middle of play.
+  - `NHL_LEVEL_CARD=0` turns it off; `NHL_LEVEL_CARD_TEST=<s>` (+ `NHL_LEVEL_CARD_TEST_LINE`) shows a preview card (10 s or more to
+    see a level up through). `DrawLevelCardAt` draws any moment of any card without the game.
+* Progress kit (`online/client/ui/nhl_progress_kit.{h,cpp}`): what the level card and the rank card are built from, so both look
+  like the scorer card's package: easing, gradient lettering with a halo, glow, light shafts, the leaning plate, sheen, the burst, the
+  progress bar. Pure functions of the time passed in. Lettering over 46 pixels uses the 88 pixel bake of Barlow Condensed
+  (`rinkside::Fonts::display_large`). Animate `TextStyle::scale` or `Transform`, not a font size: letters land on whole pixels.
 
 * Placement: right above the scorer's head, projected each frame the way the game places its on-ice labels. The indicator
   update (`sub_83665BC0`, r3 = indicator renderer, r4 = view; hooked in `online/client/profile/name_tag_hooks.cpp` -> `NoteIndicators`)
@@ -853,6 +872,15 @@ game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds th
   `scorer_banner::OnCutIn` counts those within 8 s of the goal (`Banner::cuts`); on each one the card jumps to the scorer's
   place in the new shot and pops in again (0.18 s) instead of gliding across the screen, so it seems to hang over him
   throughout. `[scorer-banner] cut-in N T s after the goal on TARGET (player P, scorer S): ...` logs each.
+  While the goal camera (next bullet) keeps a cut-in off the screen the card stays over the scorer in the gameplay camera, and
+  follows the cut when the shot is really shown (`scorer_banner::OnShotShown`, log `shot on screen T s after the goal: ...`).
+* Goal camera hold (`online/client/match/goal_camera.{h,cpp}`): the game cuts to a close-up 0.7 s after the goal, too soon to read the
+  card. In Team Play / EASHL the gameplay camera stays on for `NHL_GOAL_CAM_HOLD` seconds (2.8; 0 = off) after a goal in play while it
+  slowly turns and zooms towards the scorer (not one over 80 degrees round; `NHL_GOAL_CAM_PUSH=0`: never), then cuts to the first celebration shot that starts
+  after that (about 3.3 s), or to the one running at 3.6 s. It ends at once when the cut-in is killed or ended (a skip), a replay starts or the
+  play state leaves play / after-whistle, and does not run for shootouts, penalty shots or a goal given after a review. It only changes what
+  this copy draws, and the scorer's own celebrations play on under it (game/simulation-and-netplay.md 7.1a). `NHL_GOAL_CAM_HOLD_ANYMODE=1` runs it in every mode (offline rigs). Logs:
+  `[goal-camera] goal by player ...`, `hold start ...`, `hold end: <why> T s after the goal, held H s (...), view turned D degrees, zoom Zx`, `no hold: ...`.
 * Shots on someone else: a cut-in whose target (r5: a global player, or a player object whose +57 is one) is not the
   scorer, such as the shot of the beaten goalie, sets `Banner::off_scorer` and the card fades out for that shot even when
   the scorer's head projects into it; the next cut-in on the scorer, or the end of the cut-in (id 0, back to the main camera), brings it back with the same
@@ -964,17 +992,40 @@ game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds th
   `NHL_SCORER_BANNER_BG=<id>|cycle` (every card in that background, or the next one each time), `NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points[,level,level_xp,level_next]`
   (the picker's progress, for tests).
 
-### Rating card: `shared/renderer/core/nhl_rating_card.{h,cpp}` (`NhlRatingCard`)
+### Rating card: `online/client/ui/nhl_rating_card.{h,cpp}` (`NhlRatingCard`), its picture `online/client/ui/nhl_rank_card.{h,cpp}`
 
-After a ranked game is counted, a card slides in at the top (rank icon, new rating and change, progress to next rank, promotion glow)
-and hides itself. Timings: `kSlideIn` 0.35 s, `kHold` 10 s, `kFadeOut` 0.8 s. It never takes input; drawn on the foreground draw list.
+After a ranked game is counted, a leaning metal plate in the rank's colour opens from the rank's icon at the top of the screen, and
+leaves by itself. It never takes input; foreground draw list. `DrawRankCard(draw, result, t, display)` is pure draw code (a function of the
+time, no state) on the kit it shares with the level card (`nhl_progress_kit.{h,cpp}`); `NhlRatingCard` gets the result and says when.
+
+| State (`RankCardKind`) | When | What happens (seconds) | Up |
+| --- | --- | --- | --- |
+| `result` | same rank | opens 0-0.45; rating counts and the bar moves (a loss drains it in red) 0.55-1.65; `NO CHANGE` for 0; a full bar and `TOP RANK` for Hall of Fame | 5.5 s |
+| `placement` | still unranked | an empty shield, a light per placement game, this one's comes on at 0.55 | 5.5 s |
+| `demoted` | rank below `rank_before` | the bar drains 0.6-1.6, a quiet change to the lower rank and `RANK DOWN` 1.9-2.3 | 6.5 s |
+| `promoted` | rank above `rank_before` | in the old rank the bar fills 0.6-1.7, the icon trembles, at 2.0 a flash: the plate grows, the new icon is stamped on with sparks, `PROMOTED` and the rank's name | 8 s |
+| `revealed` | `rank_before` is Unranked | the last placement light 0.6, then the same moment at 1.7 with `RANK REVEALED` | 8 s |
+
+The last `kRankCardExit` (0.45 s) is the way out. The tab on top says `RANKED RESULT`, or `WON BY FORFEIT` / `LOST BY FORFEIT` from the change's sign.
+700x100 at 1080p, 940x196 for a new rank, scaled by height/1080 (at least 0.42).
+
+A result waits (`[rating-card] held until ...`) while `nhl::level_card::Showing()` and until play (`nhl::chat::Connected()` and
+`nhl::frame_pacing::InGameplay()`) has been over for 1.5 s; a card the level card comes up over steps back and starts again after it;
+one that play starts under goes straight to its way out. Logs for the rigs: `[rating-card] drawn: <state>, ...`, `[rating-card] done: ...`.
+
+`python3 tools/content/card_previews/card_previews.py progress` draws this card and the level card without the game, every state at
+its key moments and on five screen sizes (640x360 to 4K and ultrawide), as contact sheets in `out/card-previews/`. It exits 1 when a state
+draws nothing, passes 24000 vertices, has lettering or pictures past the screen's edge, or the rank card reaches the middle of the screen.
+Run it after touching either card or the kit.
+
 A detached poller thread (`NhlRatingCard::Poll`, `shared_` is a `shared_ptr` so it can outlive the card) calls
 `nhl::name_tags::LastRanked(user, 3000)` (`online/client/profile/name_tags.h`) every 4 s for 3 minutes after an online match's play stops
-(`nhl::chat::Connected()` and `nhl::frame_pacing::InGameplay()` mark play; no result can come while it's on), otherwise every 60 s.
+(no result can come while it's on), otherwise every 60 s.
 The moment play stops it polls at once (the 60 s wait scheduled during the match is dropped): before that, the first poll after
 the final whistle could come up to a minute late, and a player who left the post-game screens sooner never saw the card. Only a result whose `match_id` differs from the one seen at start is shown.
-Env: `NHL_PROFILE_NAME` (the username to look up; without it the poller exits), `NHL_RATING_CARD_TEST` (show the latest game immediately).
-Ranks table `kRanks` (Rookie 0, Prospect 900, Starter 1100, All-Star 1300, Hall of Fame 1500; icon resources 10206..10210).
+Env: `NHL_PROFILE_NAME` (the username to look up; without it the poller exits), `NHL_RATING_CARD_TEST` (show the latest game immediately),
+`NHL_RATING_CARD_TEST_LINE` (made-up results without a server: every state, see [env-vars.md](game/env-vars.md)).
+Ranks: names, lower bounds and colours in `nhl_rank_card.cpp` `kRanks` (Rookie 0, Prospect 900, Starter 1100, All-Star 1300, Hall of Fame 1500), icon resources 10206..10210 in `nhl_rating_card.cpp`.
 `AddIcons(atlas)` decodes PNG resources into the atlas (192 px) and builds the atlas; `DecodePngResource(resource, size)` uses WIC (COM must be initialized);
 `DrawRankIcon` is also used by the F1 menu.
 
@@ -1254,5 +1305,5 @@ Sections 6, 7 and 8 describe behaviour from the `.cpp` files; this section recor
   `OnDraw` override, private `struct Shared { atomic<bool> stop; mutex; optional<RankedResult> pending; }` held by `shared_ptr` because the poller (`static Poll(shared_ptr<Shared>)`)
   is not waited for (it may sit in a request of up to 6 s per the comment) and finishes after the card is gone. `shown_` and `shown_at_` hold the displayed result and its start time.
 * Header comment behaviour: result from the match server via `online/client/profile/name_tags.h` `LastRanked`, polled every few seconds in an online game and for a while after; only a game counted
-  after the game started shows a card. `NHL_RATING_CARD_TEST=1` shows the latest counted game at once. (Section 7 has the exact timings from the `.cpp`; the header says "up to 6 s" for a request
+  after the game started shows a card. `NHL_RATING_CARD_TEST_LINE` shows made-up ones. `NHL_RATING_CARD_TEST=1` shows the latest counted game at once. (Section 7 has the exact timings from the `.cpp`; the header says "up to 6 s" for a request
   where section 7 passes a 3000 ms argument, so the 6 s figure is the comment's, not verified against the call.)

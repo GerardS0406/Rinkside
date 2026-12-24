@@ -1187,7 +1187,7 @@ void NhlEnhancementsDialog::AddFonts(ImFontAtlas* atlas) {
   if (!g_front_display) g_front_display = g_menu_bold;
   if (!g_front_caption) g_front_caption = g_front_display;
   if (!g_front_matchup) g_front_matchup = g_front_display;
-  rinkside::GetFonts() = {g_menu_font, g_menu_semibold, g_menu_bold, g_front_display};
+  rinkside::GetFonts() = {g_menu_font, g_menu_semibold, g_menu_bold, g_front_display, g_front_matchup};
 }
 
 // The Graphics tab's On-screen counter section: what the corner readout shows
