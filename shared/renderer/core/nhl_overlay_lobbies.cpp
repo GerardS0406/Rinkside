@@ -133,9 +133,9 @@ void NhlEnhancementsDialog::DrawLobbiesTab() {
     nhl::account::RefreshLiveGames();
     lobbies_polled_at_ = ImGui::GetTime();
   }
-  rinkside::Note("Join a lobby being set up, or take a free position in a Club Rules match in progress "
-                 "from its next faceoff. Spectate any match being played: where a position is free, you can "
-                 "drop in while you watch. A private game needs its lobby's password; a friends' game "
+  rinkside::Note("Join a lobby being set up, or take a free position in a Team Play match being played: you "
+                 "play from its next faceoff. Or spectate a match: where a position is free, you can drop in "
+                 "while you watch. A private game needs its lobby's password; a friends' game "
                  "needs a friend in it.");
   if (const std::string status = nhl::account::JoinStatus(); !status.empty()) {
     ImGui::Dummy(ImVec2(0, rinkside::Px(4)));
