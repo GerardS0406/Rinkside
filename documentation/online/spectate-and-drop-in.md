@@ -23,6 +23,11 @@ Spectate. `GET /api/lobbies` marks a game that takes watchers with `join.watch`,
 The F1 menu closes by itself once the join or the watching has begun (`was_spectating_`, `nhl_overlay.cpp`), and stays closed
 while the position chooser is up: the chooser is drawn over the menu, which held the controller, so no button did anything.
 
+Every way in from outside the game ends in the game's own accepted invite, which waits while a menu screen animates in. A
+match left during such an animation left that wait on for good, and no later Spectate, Join or friend's invite did anything.
+The online zone's timer (`WithWatchRequests`, `spectate_ui_assets.inc`) ends a wait older than three seconds. Rigs leave one
+on purpose with `NHL_TEST_STUCK_MENU=1`.
+
 ## While spectating
 
 START (M on the keyboard) opens the spectator's menu, `online/client/ui/nhl_spectator_menu.cpp`: Resume, Camera, Followed

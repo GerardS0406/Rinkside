@@ -1174,6 +1174,7 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
 //   (function (t) {
 //     _global.rsZoneClip = t;
 //     if (_global.rsZoneTimer != undefined) return;
+//     _global.rsStuck = 0;
 //     _global.rsZoneTimer = setInterval(function () {
 //       _level0.createEmptyMovieClip("rsLoad", 16002).loadMovie(kStateUrl);
 //       var st = _global.rsSpec, pop = _global.EA_ZONE.gStdPopup;
@@ -1197,10 +1198,19 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
 //         pop.showByObj({strID: "RS_SPECTATE_FAILED", message: "The game session could not be joined. It may have ended.",
 //                        isMessageLocalize: false, nButtons: 1, defaultBtn: 0,
 //                        btnLabel0: "OSDK_OK", callbackFunction0: undefined});
+//       var m = _global.gEaso.gInviteModule;
+//       if (m.criticalSectionExists("ScreenTransitionManager")) {
+//         if (++_global.rsStuck < 3) return;
+//         m.removeCriticalSection("ScreenTransitionManager");   // goes on with the waiting invite
+//       }
+//       _global.rsStuck = 0;
 //     }, 1000);
 //   })(this);
 // The two messages are plain text, not keys: a game folder without the current text pack showed
 // the key itself (RS_JOINING_SPECTATE) to a joiner.
+// The last part: a screen that animates in holds accepted invites back (an InviteModule critical section) until the
+// animation ends, half a second. A match left meanwhile takes the screen away, the animation never ends, and every later
+// Spectate, Join and friend's invite waited for it for good (run ha6 2026-12-24). NHL_TEST_STUCK_MENU=1 (rigs) leaves one so after each match.
 Bytes WithWatchRequests(const Bytes &original) {
   AptFile file(original);
   Require(file, {"EA_ZONE", "gStdPopup", "showByObj", "deletePopup"}, "online zone");
@@ -1212,6 +1222,7 @@ Bytes WithWatchRequests(const Bytes &original) {
     a.Reg(2).S("rsZoneClip").Reg(3).Op({K::kSetMember});
     a.Reg(2).Mem("rsZoneTimer").Op({K::kUndefined, K::kEquals, K::kNot});
     a.Branch(K::kIf, done);
+    a.Reg(2).S("rsStuck").Int(0).Op({K::kSetMember});
     a.Reg(2).S("rsZoneTimer").Int(1000);
     {
       const size_t f = a.Begin({}, 6);
@@ -1233,6 +1244,13 @@ Bytes WithWatchRequests(const Bytes &original) {
       a.CallPop("StartGame");
       a.Branch(K::kJump, go_done);
       a.Bind(not_go);
+      if (const char* v = std::getenv("NHL_TEST_STUCK_MENU"); v && *v == '1') {
+        const unsigned never = a.Label();
+        a.Reg(2).Mem("rsGoDone").Op({K::kNot});
+        a.Branch(K::kIf, never);
+        a.S("rig").S("ScreenTransitionManager").Int(2).Reg(2).Mem("gEaso").Mem("gInviteModule").CallPop("addCriticalSection");
+        a.Bind(never);
+      }
       a.Reg(2).S("rsGoDone").Op({K::kFalse, K::kSetMember});
       a.Bind(go_done);
       a.Reg(3).Mem("pending").Op({K::kNot});
@@ -1257,6 +1275,17 @@ Bytes WithWatchRequests(const Bytes &original) {
       a.S("btnLabel0").S("OSDK_OK").S("callbackFunction0").Op({K::kUndefined});
       a.Int(7).Op({K::kInitObject}).Int(1).Reg(4).CallPop("showByObj");
       a.Bind(out);
+      const unsigned clear = a.Label(), settled = a.Label();
+      a.Reg(2).Mem("gEaso").Mem("gInviteModule").Set(5);
+      a.S("ScreenTransitionManager").Int(1).Reg(5).S("criticalSectionExists").Op({K::kCallMethod, K::kNot});
+      a.Branch(K::kIf, clear);
+      a.Reg(2).S("rsStuck").Reg(2).Mem("rsStuck").Op({K::kIncrement, K::kSetMember});
+      a.Reg(2).Mem("rsStuck").Int(3).Op({K::kLess});
+      a.Branch(K::kIf, settled);
+      a.S("ScreenTransitionManager").Int(1).Reg(5).CallPop("removeCriticalSection");
+      a.Bind(clear);
+      a.Reg(2).S("rsStuck").Int(0).Op({K::kSetMember});
+      a.Bind(settled);
       a.End(f);
     }
     a.Int(2).CallFn("setInterval").Op({K::kSetMember});
