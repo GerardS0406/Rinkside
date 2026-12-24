@@ -20,6 +20,8 @@
 #include "online/client/network/online.h"
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "online/client/social/voice.h"
+#include "online/client/spectating/midjoin.h"
+#include "online/client/spectating/observer.h"
 #endif
 #include "online/client/match/forfeit.h"
 #include "online/client/match/vote_kick.h"
@@ -65,6 +67,9 @@ bool Echo() {
   static const bool on = Flag("NHL_CHAT_ECHO", false);
   return on;
 }
+
+// Before the name of one who writes in a match's chat from the stands (the server's, messaging.rs).
+const std::string kSpectator = "(Spectator) ";
 
 // The account name, followed live (online/client/profile/account.h: a rename shows without a restart).
 std::string LocalName() {
@@ -327,7 +332,12 @@ void Post(std::string_view typed, Room destination) {
     return;
   }
   if (room != Room::kGame) return;
-  Add(g_messages, LocalName(), text, true);
+#ifdef NHL_HAVE_VULKAN_BACKEND
+  const bool watching = nhl::observer::On() && !nhl::midjoin::Playing();
+#else
+  const bool watching = false;
+#endif
+  Add(g_messages, (watching ? kSpectator : "") + LocalName(), text, true);
   if (Echo()) {
     std::thread([text] {
       std::this_thread::sleep_for(std::chrono::milliseconds(700));
@@ -344,7 +354,8 @@ void Post(std::string_view typed, Room destination) {
 // A line from a player muted in the F1 menu's Match page (online/client/social/voice.h), never one's own.
 static bool Hidden(const Message& m) {
 #ifdef NHL_HAVE_VULKAN_BACKEND
-  return !m.mine && nhl::voice::IsMuted(m.from);
+  const bool spectator = m.from.starts_with(kSpectator);
+  return !m.mine && nhl::voice::IsMuted(spectator ? m.from.substr(kSpectator.size()) : m.from);
 #else
   (void)m;
   return false;

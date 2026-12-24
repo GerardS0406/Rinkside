@@ -41,6 +41,7 @@
 #include "shared/performance/frame_pacing.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
+#include "online/client/spectating/team_records.h"
 #include "online/client/network/online.h"
 
 namespace {
@@ -102,6 +103,7 @@ std::atomic<uint16_t> g_relay_port{0};  // the current game's RSREL port
 // end screens of its own. It leaves by itself once they have seen the end (LeaveEnded).
 constexpr int64_t kSeeEndMs = 8000;
 std::atomic<int64_t> g_ended_at{0};
+std::atomic<int64_t> g_watched_end{0};  // the same moment, kept for the box that follows (WatchEnded)
 
 // The game turns a spectator's local pad off (sub_8314DAE0: NhlLocal + 432 = 0) and never on again: without this the
 // menus after the match take no button.
@@ -131,6 +133,11 @@ namespace nhl::observer {
 
 bool On() { return g_active.load(std::memory_order_relaxed); }
 
+bool WatchEnded() {
+  const int64_t at = g_watched_end.load();
+  return at && NowMs() - at < 60000;
+}
+
 void Abort(const char* why) {
   std::lock_guard lock(g_mutex);
   TurnOff(why);
@@ -138,6 +145,10 @@ void Abort(const char* why) {
 
 void OnGame(uint32_t game, const std::function<std::string(const char*)>& attribute) {
   g_watchers.store(game ? Number(attribute("RSWCH"), 0) : 0, std::memory_order_relaxed);
+  if (game) {
+    const std::string league = attribute("MudCompetitionId");
+    NoteOwnTeams(attribute("OSDK_gameMode") == "6" || (!league.empty() && league != "0"));
+  }
   const bool go = game && attribute("RSGO") == "1";
   if (g_go.exchange(go, std::memory_order_relaxed) != go) {
     if (go) nhl::midjoin::GoComes();
@@ -190,7 +201,10 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
       break;
     }
     case SpectateSession::kStop:
-      if (On() && !nhl::midjoin::Playing() && !g_leave_at.load() && NowMs() - g_match_ms.load() < 2000) g_ended_at.store(NowMs());
+      if (On() && !nhl::midjoin::Playing() && !g_leave_at.load() && NowMs() - g_match_ms.load() < 2000) {
+        g_ended_at.store(NowMs());
+        g_watched_end.store(NowMs());
+      }
       TurnOff("left the game");
       g_leave_at.store(0);
       g_delay.store(-1);

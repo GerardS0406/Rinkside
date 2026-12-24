@@ -27,6 +27,7 @@
 #include "online/client/spectating/c1.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
+#include "online/client/spectating/team_records.h"
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/spectating/observer_modes.h"  // G2
 #include "online/client/diagnostics/probe.h"
@@ -248,6 +249,7 @@ extern "C" REX_FUNC(sub_83214580) {
   if (!On()) return __imp__sub_83214580(ctx, base);
   const uint32_t gd = REX_LOAD_U32(kGameData);
   if (gd && REX_LOAD_U32(gd + kLocalIndex) == 0 && !InSetupWindow()) g_setup_start.store(SteadyMs());
+  nhl::observer::TakeGameMode(base);
   g_filtered.store(-1);
   __imp__sub_83214580(ctx, base);
   if (!gd || REX_LOAD_U32(gd + kLocalIndex) != 0) return;
@@ -340,6 +342,8 @@ extern "C" REX_FUNC(sub_83217878) {
   const uint32_t local = REX_LOAD_U32(kNhlLocal);
   const uint32_t slot = REX_LOAD_U8(kLocalSlot);
   if (local && slot < 12) REX_STORE_U8(local + 0x1C4 + 8 * slot, 0);
+  // Before the match loads its players' names and faces; what comes later than this counts at StartMatch.
+  nhl::observer::TakeTeamRecords(base, "match setup");
 }
 
 // PlayerSetup builder; each setup comes from sub_83213168 (r7: guest).
@@ -352,8 +356,9 @@ extern "C" REX_FUNC(sub_83213168) {
 extern "C" REX_FUNC(sub_83216400) {
   const uint32_t setup = ctx.r3.u32;
   if (!On()) {
-    // A Versus match is watched, too. Not HUT: its teams are the players' own cards, not the league's.
-    if (nhl::online::TeamPlayGame() || nhl::online::OnlineGameMode() == 1) nhl::midjoin::NoteMatchTeams();
+    // Versus and HUT matches are watched, too (HUT's and GM Connected's players: team_records.cpp).
+    const uint32_t mode = nhl::online::OnlineGameMode();
+    if (nhl::online::TeamPlayGame() || mode == 1 || mode == 6) nhl::midjoin::NoteMatchTeams();
   } else if (const auto first = nhl::c1::Parse(nhl::observer::NewestSnap())) {
     nhl::midjoin::TakeMatchTeams(ctx, base, first->teams);
   } else {
@@ -650,7 +655,10 @@ extern "C" REX_FUNC(sub_8313E798) {
   if (On()) {
     nhl::observer::ResetFeed();
     nhl::observer::OnStartMatch();
+    // Another match than the players' would run here: better none.
+    if (!nhl::observer::TakeTeamRecords(base, "match start")) nhl::observer::RequestLeave();
   }
+  nhl::observer::SendTeamRecords(base);
   __imp__sub_8313E798(ctx, base);
 }
 

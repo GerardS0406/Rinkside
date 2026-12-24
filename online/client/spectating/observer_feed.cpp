@@ -59,6 +59,7 @@
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/observer.h"
+#include "online/client/spectating/team_records.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/social/chat.h"
 #include "online/client/spectating/observer_modes.h"  // G2
@@ -254,6 +255,9 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
         g_owners.emplace_back(buf[1], std::string(buf.begin() + 2, buf.end()));
       } else if (buf[0] == 6 && len > 2 && len >= 2u + buf[1]) {
         nhl::midjoin::KeepPro(std::string(buf.begin() + 2, buf.begin() + 2 + buf[1]), {buf.begin() + 2 + buf[1], buf.end()});
+      } else if (buf[0] == 7) {
+        REXLOG_INFO("[observer] stream team records ({} bytes)", len - 1);
+        nhl::observer::KeepTeamRecords({buf.begin() + 1, buf.end()});
       } else if (buf[0] <= 6) {
         REXLOG_WARN("[observer] malformed frame type {} ({} bytes)", buf[0], len);
       }
@@ -520,6 +524,7 @@ void StartStream(const std::string& token, const std::string& relay, bool wait) 
     g_snap.clear();
     g_snaps.clear();
     g_live.store(0);
+    KeepTeamRecords({});
   }
   g_started = g_over = g_leave_sent = false;  // HYPOTHESIS: called on the thread that runs the feeder (the net pump's)
   std::thread(StreamThread, g_gen.load(), relay, token, wait).detach();

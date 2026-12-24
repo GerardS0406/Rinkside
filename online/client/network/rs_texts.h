@@ -31,6 +31,7 @@ inline constexpr RsText kRsTexts[] = {
     {"RS_MID_JOINS", "Allow Mid-Game Joining"},
     {"RS_MID_JOINS_HELP", "On: players can join open positions while the game is being played. Off: nobody can join once it has started."},
     {"RS_OPPONENTS_LEFT", "All opponents have left the game. You win!"},
+    {"RS_WATCH_ENDED", "The match you were watching has ended, or your connection to it was lost."},
     {"RS_JOIN_MATCH", "Join Match"},
     {"RS_JOIN_CANCEL", "Cancel Join"},
     {"RS_SEAT_0", "Home Goalie"},

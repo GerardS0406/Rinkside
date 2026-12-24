@@ -150,6 +150,10 @@ void nhl::c1::SendLineup(uint8_t* base, const char* why) {
       .detach();
 }
 
+void nhl::c1::SendTeams(std::vector<uint8_t> packed) {
+  std::thread(SendToRelay, nhl::observer::RelayPort(), std::string("RSTD 1"), std::move(packed), std::string("team records")).detach();
+}
+
 void nhl::c1::SendJoinKnown(const std::string& join) {
   const uint16_t port = nhl::observer::RelayPort();
   if (!port) return;
@@ -522,6 +526,8 @@ constexpr uint32_t kGauss = 0x83C87110;  // u8: one is kept; +4 float: it
 constexpr char kStoppageTag[4] = {'S', 'T', 'P', '1'};
 constexpr char kTeamsTag[4] = {'T', 'M', 'S', '1'};
 constexpr char kControlsTag[4] = {'C', 'T', 'L', '1'};
+constexpr char kChemistryTag[4] = {'C', 'H', 'M', '1'};
+constexpr uint32_t kChemistryAt = 0x54C;  // in a player object: what sub_83502318 adds to each of his 29 ratings
 // The injured skaters' handling at a stoppage (sub_833D9578: +0 its state, 3 = done; +4, +8 its timers), asked before
 // play goes on: done on the players' copies, a newcomer's would start it. And where the last stoppage was (x, y, z).
 constexpr std::array<uint32_t, 6> kStoppage{0x83C7292C, 0x83C72930, 0x83C72934, 0x83C1FC70, 0x83C1FC74, 0x83C1FC78};
@@ -549,6 +555,19 @@ void AgreeRatings(uint8_t* base, const nhl::c1::Checkpoint& first) {
     }
     if (words) differ += fmt::format(" {}:{}", object, words);
   }
+  std::string chemistry;
+  for (const auto& [object, values] : first.chemistry) {
+    uint32_t player = 0;
+    if (object >= 40 || !ReadU32(base, kObjects + 4 * object, player) || !GuestReadable(base, player, 0x7A8)) continue;
+    bool same = true;
+    for (size_t i = 0; i < values.size(); ++i) {
+      const uint32_t at = player + kChemistryAt + 4 * uint32_t(i), value = uint32_t(int32_t(values[i]));
+      same = same && REX_LOAD_U32(at) == value;
+      REX_STORE_U32(at, value);
+    }
+    if (!same) chemistry += fmt::format(" {}", object);
+  }
+  if (!chemistry.empty()) REXLOG_INFO("[c1] checkpoint X {}: line chemistry taken for skater(s){}", first.x, chemistry);
   if (first.has_gauss) {
     REX_STORE_U8(kGauss, uint8_t(first.gauss[0]));
     REX_STORE_U32(kGauss + 4, first.gauss[1]);
@@ -742,6 +761,14 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     out.push_back(h.controls ? 1 : 0);
     out.insert(out.end(), controls.begin(), controls.end());
   }
+  if (!c.chemistry.empty()) {
+    out.insert(out.end(), kChemistryTag, kChemistryTag + 4);
+    Put32(out, uint32_t(c.chemistry.size()));
+    for (const auto& [object, values] : c.chemistry) {
+      Put32(out, object);
+      for (const int8_t v : values) out.push_back(uint8_t(v));
+    }
+  }
   return out;
 }
 
@@ -868,6 +895,18 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
       r.Bytes(known);
       r.Bytes(controls);
       if (known[0]) h.controls = controls;
+    }
+  }
+  if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kChemistryTag, 4) == 0) {
+    r.at += 4;
+    const uint32_t count = r.U32();
+    for (uint32_t i = 0; r.ok && i < count && i < 40; ++i) {
+      const uint32_t object = r.U32();
+      std::array<uint8_t, 29> raw{};
+      r.Bytes(raw);
+      std::array<int8_t, 29> values{};
+      for (size_t w = 0; w < raw.size(); ++w) values[w] = int8_t(raw[w]);
+      if (r.ok) c.chemistry.emplace_back(object, values);
     }
   }
   return c;
@@ -1073,7 +1112,13 @@ nhl::c1::Checkpoint Take(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t 
     std::array<uint32_t, 16> penalty{};
     for (size_t w = 0; w < penalty.size(); ++w) penalty[w] = REX_LOAD_U32(PenaltyAt(player, w));
     c.penalties.emplace_back(i, penalty);
+    std::array<int8_t, 29> chemistry{};
+    for (size_t w = 0; w < chemistry.size(); ++w)
+      chemistry[w] = int8_t(REX_LOAD_U32(player + kChemistryAt + 4 * uint32_t(w)));
+    c.chemistry.emplace_back(i, chemistry);
   }
+  // Ultimate Team only: no other match has any.
+  if (nhl::online::OnlineGameMode() != 6) c.chemistry.clear();
   c.rng = nhl::det::SimRngNow(base);
   c.has_gauss = true;
   // A used one is of no matter, and differs.

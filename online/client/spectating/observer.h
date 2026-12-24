@@ -90,6 +90,8 @@ bool FromWebsiteWatch();
 
 // The role is on: every hook tests this, never the startup environment.
 bool On();
+// A match ended under a spectator within the last minute (or their connection to it did).
+bool WatchEnded();
 // Stops the role for the current game (logged); every hook then calls through. A later game
 // whose setup carries RSOBS turns it on again.
 void Abort(const char* why);
