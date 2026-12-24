@@ -472,7 +472,9 @@ and face, as if they had been in the lobby (`midjoin_pro.cpp`). Until 2026-12-21
    on the stream (frame type 6, `PRO`, right before the slot's `OWNER`).
 3. At the hand-over, on the same record everywhere, `SeatPro` writes it over the position's first-line player as
    `sub_832170E0` does, in both of the match's team tables, and loads the skater's ratings again. It draws no
-   random number.
+   random number. It also sets the hand he shoots with (`+0x130` of the skater's object, from the player's record
+   `+398`, a goalie's `+438`): the game does so only as it resets skaters for a faceoff, before the hand-over, so a
+   joiner of the other hand than the CPU skater held his stick upside down until the next whistle (2026-12-24).
 4. The renderer rebuilds that skater's model: his name and number are drawn again on the texture all forty
    jerseys share (`sub_8362E3C0`, done for everyone only while the match loads), his old model goes, the new assets load, and he is not drawn until
    they are in (`UpdateModel`, log `[pro] skater N's model rebuilt in M ms`). Another copy taking longer changes
