@@ -366,7 +366,11 @@
     show(badge, S.incoming_requests > 0);
     setText(badge, S.incoming_requests);
     show($("#activity"), S.activity !== "");
-    setText($("#activityText"), S.activity);
+    // The header cuts the text short in a small window: the percentage at its end stands on its own.
+    const pct = (S.activity.match(/\d+%$/) || [""])[0];
+    setText($("#activityPct"), pct);
+    setText($("#activityText"), S.activity.slice(0, S.activity.length - pct.length));
+    $("#activity").title = S.activity;
 
     const toast = $("#toast");
     if (S.toast) setText($("#toastText"), S.toast);
