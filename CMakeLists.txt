@@ -312,6 +312,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_trace.cpp)
     # GM Connected: a new league's first advance (online/client/gm-connected/gmc_fixes.cpp).
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_fixes.cpp)
+    # GM Connected: schedule periods of 4 weeks, half a season and to the season's end.
+    target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_period.cpp)
     # GM Connected League Members: a commissioner's actions on another member (online/client/gm-connected/gmc_members.cpp).
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_members.cpp)
     # GM Connected Team Select when joining: a team's panel loads 500 ms after the last LT/RT, or on A.
