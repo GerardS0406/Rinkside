@@ -1,9 +1,10 @@
-// Chat HTTP calls stay in the Swift helper. The game has no account token.
+// Community HTTP calls stay in the Swift helper. The game has no account token.
 #import <Foundation/Foundation.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <mutex>
 #include "online/client/profile/account.h"
+#include "online/client/social/chat.h"
 
 namespace nhl::account {
 bool Available() {
@@ -68,6 +69,18 @@ std::string SendGlobalChat(const std::string& text, uint64_t game) {
     NSDictionary* response = Request(@{@"text": @(text.c_str()), @"game": @(game)});
     if (!response) return "Chat connection lost";
     return response[@"error"] ? [response[@"error"] UTF8String] : "";
+  }
+}
+
+bool PostLiveScore(const std::string& json) {
+  // A signed-in user can still play offline. Only report a joined match.
+  if (!nhl::chat::GameId()) return false;
+  @autoreleasepool {
+    NSData* data = [NSData dataWithBytes:json.data() length:json.size()];
+    id board = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![board isKindOfClass:NSDictionary.class]) return false;
+    NSDictionary* response = Request(@{@"live": board, @"game": @0});
+    return response && !response[@"error"];
   }
 }
 

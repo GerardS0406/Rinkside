@@ -54,9 +54,9 @@ packages a matching local build of this app as a helper. It supplies
 input is empty for offline play or carries a JSON object containing the
 release, community URL, profile identifiers, game ticket and account
 token. Keep that pipe private. The token stays in the Swift helper. It opens
-an anonymous socket pair for the game's standard input. Only typed chat
-requests, chat pages and the lobby summary cross this connection. The
-helper fixes the request routes and uses the existing account service.
+an anonymous socket pair for the game's standard input. Chat, lobby summaries
+and live score reports use this connection. The helper decodes each request
+and fixes its route. The game cannot supply an HTTP endpoint.
 The game gets the short-lived game ticket. The helper validates the disc
 and release and uses the same profile roots as a standalone launch.
 
@@ -295,6 +295,20 @@ For development, launch the executable directly with `NHL_ONLINE=1`,
 server-issued `NHL_ONLINE_TICKET`. Use an isolated `RINKSIDE_PROFILE`.
 Leave `NHL_NETPLAY` unset. `NHL_ONLINE_TRACE=1` logs UDP counts and
 roster checks. Keep accounts, tickets and logs private.
+
+### Live scores and player positions
+
+The Mac client builds the [shared score reader](game/frontend-and-assets.md#10-onlineclientmatchlive_scorehcpp-nhllive_score)
+and the same lineup lookup as Windows. The Mac hooks in `shared/app/macos/match.cpp`
+record the local side when the guest builds a new player list and check the lineup at
+faceoffs until the position is known. Club Rules can put a player in a different lineup
+slot from their actual position. The reporting code uses the player they control.
+A new match or leaving the game clears the position. Versus, HUT and Ranked omit it.
+
+For a signed-in player in a joined game, the Swift helper sends the board, side and
+known position to `POST /api/live`. The Mac client doesn't need spectator capture or
+Discord for this. Set `NHL_LIVE_SCORE_LOG=1` to see side and scoreboard updates in
+the log. Play Now can exercise the score reader offline without submitting a report.
 
 ### Diagnosing an online match
 
@@ -618,21 +632,26 @@ existing exit at `0x8361D514`. The first four skips log the cause. Normal
 updates still use the original target and frame delta. The match flag,
 simulation, replay recording and global invalid-call handler are unchanged.
 
-### Command reader on Apple Silicon
+### Command readers on Apple Silicon
 
 A separate offline crash occurred in `sub_83235158` at the 32-bit command
 read at `0x832351E8`. The cursor was `0x6FFFFFFF`, one byte before a protected
 page. A later test reached the same instruction at the start of a
-protected page (`0x7FC80000`). The generator uses `mach_vm_read_overwrite`
+protected page (`0x7FC80000`). A second visitor, `sub_8323E188`, faulted
+on the same kind of read at `0x8323E1E0` when its cursor reached the first
+protected byte at `0x2FFA4000`.
+
+Both visitors use `mach_vm_read_overwrite`
 for the first word when entering a 4 KiB guest page and for any word
 straddling a page boundary. All four bytes must be readable before decoding
 in guest byte order. Other words on that page still use the original load.
 Each visitor tracks only its own most recently checked page.
 
 If the read fails, the visitor returns through its own epilogue so the
-caller still runs cleanup. The first four failures log
-`Stopped unreadable command stream` and the cursor. This prevents a fault
-at the observed read. The cause of the invalid cursors is still unknown.
+caller still runs cleanup. In the second visitor this exits at `0x8323E214`
+before dispatch to `sub_8323ABD8`. Each visitor logs its first four failures
+with the instruction address and cursor. Look for
+`Stopped unreadable command stream`. The cause of the invalid cursors is still unknown.
 
 ### Metal frame preparation and presentation
 

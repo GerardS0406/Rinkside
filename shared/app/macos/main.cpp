@@ -30,6 +30,7 @@
 #include "online/client/social/chat.h"
 #include "shared/app/language.h"
 #include "shared/frontend/branding.h"
+#include "shared/media/womens_commentary.h"
 #include "shared/frontend/ice_partners.h"
 #include <fstream>
 #include "online/client/gm-connected/gmc32.h"
@@ -165,6 +166,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     // Each cache: resource directory is a read-only union. Mods win individual
     // files without hiding unmodified siblings in the installed pack or disc.
     const auto generated = cache_directory.parent_path() / "generated";
+    nhl::commentary::Initialize(game);
     nhl::branding::PrepareAssets(game / "_compiled", generated);
     auto roots = nhl::mods::FileRoots();
     roots.insert(roots.begin(), generated);

@@ -53,6 +53,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/social/friends_invites.cpp
     online/client/social/local_guests.cpp
     shared/app/language.cpp
+    shared/media/womens_commentary.cpp
     shared/input/pad_tuning.cpp
     shared/diagnostics/dev_bench_seed.cpp
     online/client/diagnostics/probe_digest.cpp
@@ -62,6 +63,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     online/client/match/tuner_check.cpp
     shared/rosters/guest_roster.cpp
     shared/app/macos/match.cpp
+    online/client/match/live_score.cpp
     online/client/match/match_rules.cpp
     online/client/match/waiting_players.cpp
     online/client/netplay/input_queue_room.cpp

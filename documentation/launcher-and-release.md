@@ -749,6 +749,10 @@ other version folder (names starting with a digit). `-Zip` is installed as
 `rinkside-setup-linux`. Linux files go to `<root>/linux/`.
 
 ### `tools/deploy/publish_rosters.ps1`
+The publisher calls `art_pack.py --require-commentary` to rebuild the
+[English commentary bank](game/pwhl.md#preparing-a-content-release) in the staging
+game and include it in `audio-speech`. A generation failure stops the release before upload.
+
 Params `-Game <game folder>`, `-Name` (pack name shown in the launcher, default "Puck Peak 2026-27"),
 `-Ssh` (default `$env:NHL_PROD_SSH`; throws when neither is set), `-Key` (default
 `$env:NHL_PROD_KEY`), `-NoJerseys2627`. Runs `tools/content/roster_pack.py` to make `out\rosters\latest.nhlpack`,

@@ -21,6 +21,91 @@ HUT or GM Connected**. 2026-12-20: HUT gets the PWHL's logo and jersey cards, st
 | Team ids over 255 keep their uniforms; 12-bit arena ids; team / arena caches of 1104 | same |
 | Saves from before it converted (roster, Season, Be a GM, Be a Pro) | `offline/pwhl/save_convert.cpp` |
 
+## English commentary for women
+
+Windows and Mac use the same English audio bank. Once the content release includes
+`audio-speech`, the launcher downloads it with the community roster's media packs.
+Players do not need Python or a decoder. Classic Rosters skips these packs.
+The client checks the bank directory and clip boundaries at startup and keeps
+the original audio if the bank is missing or invalid.
+
+### Preparing a content release
+
+Ship the client and the [normal community content release](../launcher-and-release.md#roster-and-picture-packs).
+The client identifies the player and switches the recording. The content pack
+supplies the edited audio. The existing launcher handles delivery on both platforms.
+
+`tools/deploy/publish_rosters.ps1` runs `tools/content/art_pack.py --require-commentary`.
+The packer builds `_mods/audio/speech/pbp_women.sbs` from the staging game's
+`_compiled/audio` and the current cut sheet before it lists files or clears old chunks.
+This also refreshes a bank from a previous release. The publisher stops before upload
+if the inputs are missing or decoding fails. A separate bank build is unnecessary.
+
+The packer looks for [vgmstream-cli](https://github.com/vgmstream/vgmstream)
+with MPEG support. Set `RINKSIDE_VGMSTREAM` to the executable or put it on PATH.
+Windows can also fetch the pinned Win64 archive on first use. Its SHA-256 is
+checked before extraction, including when reusing the copy in `out/tools`.
+For a local pack build without publishing, run from the source root with a staging copy.
+
+    python3 tools/content/art_pack.py --game "/path/to/game" --out out/art --require-commentary
+
+Verify the complete release index includes `audio-speech` alongside the existing chunks.
+The launcher checks the player's English sample index before installing the bank.
+Test fresh and updated installs with `tools/e2e/content_release_check.ps1`.
+Publishing a speech-only index would remove other media packs.
+
+For audio editing alone, use `tools/content/womens_commentary.py --game <game> --out <folder>`
+to write a separate `audio/speech` tree. Both packers accept `--decoder <executable>`
+and `--recordings <folder>`. The generator splices sounds from the original speaker
+into each line, preserving the other fragments and player names. No speech is synthesized.
+
+The packer writes streamed PCM16BE SPS clips using the
+[EA audio header](https://github.com/vgmstream/vgmstream/blob/master/src/meta/ea_eaac.c)
+and [sample blocks](https://github.com/vgmstream/vgmstream/blob/master/src/layout/blocked_ea_sns.c).
+
+### How the game selects pronouns
+
+The roster has no separate gender column in the player bio. The game exposes the selected `headid`
+for each live player. `kFemaleHeads` in `shared/media/womens_commentary.cpp` lists both female
+Create Player heads (30100 and 30102) and the 59 additional women's models in the current roster.
+Those custom models cover all 294 PWHL players. Keep the list sorted when adding models.
+Team, league, jersey and player database numbers play no part in the decision. If a roster reuses
+a model for people with different pronouns, the model alone cannot distinguish them.
+
+The host scopes the trigger arguments to the current speech event. On a sample lookup by the
+sentence builder it matches both the trigger and the original English stream offset. The subject
+field identifies the individual being discussed, such as the goalie making a save. The guest
+accessor reads that player's active head. Only a match redirects the file and offset for this
+fragment. All other audio uses the original bank. The English index has no transcripts, so this
+covers selected play-by-play and save replay recordings. Other calls may still use masculine
+pronouns. For example, the board scrum trigger supplies no player ID. Leave those calls alone
+unless the subject can be identified. A single cut sheet row assumes every edit in that clip
+refers to the same player.
+
+### Editing and checking a call
+
+In `tools/content/womens_commentary.csv`, each row has an original sample ID, context trigger,
+subject argument and ordered edits. Each edit has the form `sound:start_ms:end_ms` on the original
+timeline. For play-by-play, `sh` replaces the onset of “he” or a contraction. Choose `her`,
+`her_quick`, `her_mid` or `her_high` to match the pace and pitch of “his” or “him”. Use `her_end`
+for a sentence ending. For “her own”, the `her_own`, `her_own_fast`, `her_own_low` and
+`her_own_soft` variants use a softer “h” and an unstressed vowel from the same speaker. Cut just
+after the preceding consonant and at the start of “own”. The packer blends 18 ms into the first
+join and 32–36 ms into the second. Pickup 2273 uses `her_own_end` instead. It keeps the recorded
+transition from the “r” into “own” from sample 1048 and fades back during the vowel. The edited
+clip has the same frame count as the original.
+
+The save replay analyst has separate `replay_sh`, `replay_her` and
+`replay_her_end` sounds. Listen to the joins in context. For a studio take,
+pass `--recordings <folder>` with the full corrected fragment as `<sample ID>.wav` in mono 16-bit
+44100 Hz PCM. The packer uses that recording in place of the splice. Rebuild after changes.
+
+Use `NHL_WOMENS_COMMENTARY_TRACE=1` and a disposable Play Now roster. Give teammates 30100,
+30102, a custom head such as 11343 and a regular men's head. Trade passes, take shots and test
+saves. Save the log and filter for `[commentary]`. Matched samples log the slot and head. Only a
+matching female head should log a replacement offset. Compare the same player after a trade.
+Check the original call returns when the pack is absent and that player names still play.
+
 ## Engine changes
 
 `tools/codegen/pwhl_sites.py` lists every changed instruction (with the reason); `tools/codegen/pwhl_gen.py` copies
