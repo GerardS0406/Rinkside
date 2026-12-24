@@ -365,6 +365,11 @@ collections with their own identity in `doc_key`: `arenas`(arenaid), `teams`/`st
 `COMPACT` = {`rookies`, `scoutvisit`, `draftPick`, `freeagent`}: zero-valued fields are dropped in lists (the game's
 records start at 0; its reply buffer is 200 KB).
 
+`leaguetransaction/list` gives each record its place in the log as `leaguetransactionId`. The game posts them all with
+the id 1000, and sorts what it reads by that id, the highest first (`sub_8312BD00`, compare `sub_83121B38`), with a
+sort that scrambles equal ids: the hub's Transactions tab showed blocks of dates out of order. Harness
+`gmc.transactions_in_order`.
+
 `FILTERS` (`filter_keys` in Rust) names the query keys a list is filtered by; **a key it does not name is ignored**, so a
 new one must be added there. Two matter to the advance:
 
