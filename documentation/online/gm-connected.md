@@ -351,6 +351,8 @@ the old lines and the other GM's the new ones, but in the match both 38,520-byte
 words of heap addresses (+72, +38508), and no sync record differed. So a GM's own latest reading is what their
 team plays with, and the Starting Lineups screen may show the opponent's older lines. `[match-teams]` in the log has a
 digest of both records for every online match, without the words that always differ (`TEAM_PER_COPY`): it must be the same in both players' logs.
+A spectator's copy reads no team from the league: it gets both finished records from the first player's game
+([spectate-and-drop-in.md](spectate-and-drop-in.md)).
 
 ### 1.6 Collections and the generic route
 
