@@ -795,7 +795,7 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
 - `hutpacks` (under a minute, needs PostgreSQL): only the HUT pack checks: buying, and the odds of 300 Peewee, Standard,
   Premium, Jumbo and Legacy packs each, Change Team cards among them.
 - `hutcards` (15 s, needs PostgreSQL; part of `conformance --db`): head coach cards (name, picture, boosts, rarity, a squad's own coach,
-  the auction search) and Change Team cards (applied, refused, sold, a new card set).
+  the auction search), Change Team cards (applied, refused, sold, a new card set) and that every card is sent with all its stats and strings.
 - `hutmarket` (20 s, needs PostgreSQL; part of `conformance --db`): the auction house (bids, Buy Now, card offers, each
   refusal's error, a card re-rated while listed) and that every Single Player opponent has 18 skaters and 2 goalies,
   with clubs whose lineup is broken in six ways.

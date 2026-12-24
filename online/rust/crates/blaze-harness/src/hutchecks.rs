@@ -269,6 +269,7 @@ pub fn cards_only(exe: &Path, out: &Path) -> serde_json::Value {
         report.section("HUT: training", || training(&report, &srv, &pg));
         report.section("HUT: the head coach", || coach(&report, &srv, &pg));
         report.section("HUT: coach cards", || coach_cards(&report, &srv, &pg, exe, &out.join("coach"), &fake));
+        report.section("HUT: whole cards", || whole_cards(&report, &srv, &pg));
         report.section("HUT: Change Team cards", || change_team(&report, &srv, &pg, exe, &out.join("team"), &fake));
         Ok(())
     });
@@ -342,6 +343,7 @@ pub fn run(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
         report.section("HUT: training", || training(report, &srv, pg));
         report.section("HUT: the head coach", || coach(report, &srv, pg));
         report.section("HUT: coach cards", || coach_cards(report, &srv, pg, exe, &dir.join("coach"), fake));
+        report.section("HUT: whole cards", || whole_cards(report, &srv, pg));
         report.section("HUT: Change Team cards", || change_team(report, &srv, pg, exe, &dir.join("team"), fake));
         report.section("HUT: no contracts", || contracts(report, &srv, pg));
         report.section("HUT: the favourite team's logo and jerseys", || favourite(report, &srv, pg));
@@ -1300,6 +1302,11 @@ fn undrawable_jerseys(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg, exe: 
     Ok(())
 }
 
+/// A coach's first and last name (his card is sent with two empty strings after them, `whole`).
+fn names_of(s: &Struct) -> Vec<String> {
+    strings_of(s, "STRD").into_iter().take(2).collect()
+}
+
 fn strings_of(s: &Struct, tag: &str) -> Vec<String> {
     s.list(tag).unwrap_or(&[]).iter().filter_map(Value::as_str).map(String::from).collect()
 }
@@ -1313,6 +1320,52 @@ fn search_by(c: &mut Client, kind: i32, category: i32, team: i32) -> Result<Repl
 fn found(r: &Reply, tid: i64) -> Option<Struct> {
     r.body.list("SRES").unwrap_or(&[]).iter().filter_map(|t| t.as_struct()).find(|t| t.int("TID") == Some(tid as i128))
         .and_then(|t| t.strukt("CDAT").cloned())
+}
+
+/// What a card must bring for the game to draw it by itself: 6 stats and 4 strings, whatever its kind.
+fn whole(x: &Struct) -> bool {
+    ints_of(x, "STAT").len() == 6 && strings_of(x, "STRD").len() == 4
+}
+
+// 14c. The game reads the cards of New Items one after another into one record and only writes the stats and strings
+// it is sent (guest sub_82FB01B0, sub_82FAAC00), so a card sent without its own has those of the card before it: a
+// jersey after a coach asked for a jersey his team has not, and New Items hung for good (issues 541, 549). Every card is
+// sent with all of them, from a pack and read again, and cards made before too.
+fn whole_cards(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
+    let (mut c, _) = sign(srv.core, ("hut_wc", 4323))?;
+    let id = c.id;
+    club(&mut c, "HUT Whole Cards")?;
+    // A coach, then gear as it is stored with no stats (issue 541's pack held these jerseys).
+    let old = [(2_000_005, 7), (6_551_013, 11), (6_513_004, 11), (6_000_015, 13), (6_200_001, 12), (5_003_060, 74)];
+    for (db, sub) in old {
+        let card = bare_card(pg, id, db, sub, "{}", "{}")?;
+        pg.sql(&format!("UPDATE hut_cards SET deck_type = 6 WHERE card_id = {card}"))?;
+    }
+    let name = c.name.clone();
+    let r = must(&mut c, "getDeckInfo", Struct::new().with("PERS", name).with("VER", Struct::new()))?;
+    let new: Vec<Struct> = r.body.list("UCDL").unwrap_or(&[]).iter().filter_map(|x| x.as_struct()).cloned().collect();
+    let stats = |db: i128| new.iter().find(|x| x.int("DBID") == Some(db)).map(|x| ints_of(x, "STAT"));
+    let bad: Vec<_> = new.iter().filter(|x| !whole(x)).map(|x| (x.int("DBID"), ints_of(x, "STAT"))).collect();
+    report.check("HUT: whole cards: every card of New Items is sent with its own 6 stats and 4 strings", new.len() == old.len() && bad.is_empty(),
+        format!("{} cards, {} not whole: {bad:?}", new.len(), bad.len()));
+    report.check("HUT: whole cards: a jersey, logo or arena has only zeros there (the game takes them as its asset and kind)",
+        [6_551_013, 6_513_004, 6_000_015, 6_200_001].iter().all(|d| stats(*d) == Some(vec![0; 6])), format!("{:?}", stats(6_551_013)));
+    // Packs of every kind that holds gear: Peewee to Jumbo and Team Items.
+    let (mut seen, mut bad, mut number) = (0, Vec::new(), Vec::new());
+    for pack in [60u32, 61, 62, 63, 65, 65, 65] {
+        pg.sql(&format!("UPDATE hut_general_info SET pucks = 100000 WHERE user_id = {id}"))?;
+        let r = must(&mut c, "createPack", Struct::new().with("PTYP", pack))?;
+        let cards: Vec<Struct> = r.body.list("CDAT").unwrap_or(&[]).iter().filter_map(|x| x.as_struct()).cloned().collect();
+        let again = view(&mut c, &cards.iter().map(cid).collect::<Vec<_>>())?;
+        seen += cards.len();
+        bad.extend(cards.iter().chain(&again).filter(|x| !whole(x)).map(|x| (pack, x.int("DBID"))));
+        number.extend(cards.iter().zip(&again).filter(|(a, b)| a.int("JERS") != b.int("JERS")).map(|(a, b)| (a.int("DBID"), a.int("JERS"), b.int("JERS"))));
+    }
+    report.check("HUT: whole cards: and every card of a pack, in the pack's reply and read again", seen > 40 && bad.is_empty(),
+        format!("{seen} cards, {} not whole, the first {:?}", bad.len(), bad.first()));
+    report.check("HUT: whole cards: a card in the pack's reply has the jersey number it has afterwards", number.is_empty(),
+        format!("{} differ, the first {:?}", number.len(), number.first()));
+    Ok(())
 }
 
 // 14b. A head coach's card, as the game draws one (guest sub_82F991C8): picture heads_staff_<TMID>, first and
@@ -1329,7 +1382,7 @@ fn coach_cards(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg, exe: &Path, 
     // A new pack's cards carry no price yet (0): the game asks again before it sells one.
     let wrong_but_price = |row: &[String], x: &Struct| -> bool {
         let rare = int(&row[6]);
-        !(x.int("SUB") == Some(7) && x.int("TMID") == Some(int(&row[2])) && strings_of(x, "STRD") == row[3..5]
+        !(x.int("SUB") == Some(7) && x.int("TMID") == Some(int(&row[2])) && names_of(x) == row[3..5]
             && ints_of(x, "STAT").get(..2) == Some(&[int(&row[1]), int(&row[5])][..]) && x.int("RARE") == Some(rare)
             && x.int("GRAD") == Some(if rare == 1 { 3 } else { 1 }))
     };
@@ -1399,7 +1452,7 @@ fn coach_cards(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg, exe: &Path, 
         let r = must(&mut o, "squadLoad", Struct::new().with("SQID", two).with("UID", id))?;
         let line: Vec<Struct> = r.body.list("PLRS").unwrap_or(&[]).iter().filter_map(|x| x.as_struct()).cloned().collect();
         let g = line.iter().find(|x| cid(x) == goalie).map(|x| ints_of(x, "TRNG")).unwrap_or_default();
-        let m = r.body.strukt("MNGR").map(|m| strings_of(m, "STRD")).unwrap_or_default();
+        let m = r.body.strukt("MNGR").map(|m| names_of(m)).unwrap_or_default();
         report.check("HUT: coach cards: an opponent's squad has its coach's boosts though its club has not signed in since the server started",
             g == want && m == set[19][3..5], format!("goalie {g:?} want {want:?}, coach {m:?}"));
     }
