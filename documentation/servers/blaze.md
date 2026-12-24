@@ -174,7 +174,8 @@ name. Keys not in the file keep the defaults below.
 | `EnforceGameManagerRoles` | false | Also refuse a member's GameManager call that `BlazePolicy` keeps for the host or admins (else only log `gm-auth ... action=logged`). A caller outside the game (`not-member`) is always refused, and one that never signed in gets `ERR_AUTHENTICATION_REQUIRED`, whatever this says. |
 | `RefuseInGameJoins` | false | Refuse `joinGame` into an `IN_GAME` game (always logs `ingame-join ... outcome=`). |
 | `RollBackFailedJoins` | true | A failed join takes the player out again (`GameJoin`). |
-| `NewsTitle`, `NewsText`, `HutNewsText` | "RinkSide", welcome text, HUT text | News panel. Empty `NewsText` = none. |
+| `NewsTitle`, `NewsText`, `HutNewsText` | "RinkSide", welcome text, HUT text | The loading screen's What's New page. Empty `NewsText` = none. |
+| `PatchNotesUrl` | GitHub's latest release of rinkside15/Rinkside | Rust server only: the release whose notes go under `NewsText` (see `NewsComponent`). Empty = none. |
 | `HutSandboxCredits` | 0 (9,999,999 before 2026-11-27) | > 0: HUT sandbox, every club always has this many credits (Online Seasons still count; their coin rewards are moot). 0 = the real economy. A slot's `zamboni-config.yml` that names the key keeps its value. |
 | `HutMinimumCredits` | 0 | Floor of credits (0 = off). |
 | `HutStartingCredits` | 1000 (ZamboniUltimateTeam's, from 2026-12-21; 0 from 2026-11-28; 20000 before) | A new club's credits (a player's first club only). `HutWinCredits` / `HutDrawCredits` / `HutLossCredits` are unused since 2026-11-28 (kept so old ymls load): a game pays its Game Awards total (`hut-config.yml` `Awards`, [zamboni-hut.md](zamboni-hut.md)), an online one 1.5x that (`Values[1]` 150; the client shows and sends the online amount). |
@@ -717,7 +718,12 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   `the players voted X out`, `vote to kick X failed: <why>`.
 - `NewsComponent` (OSDK dynamic messaging: one message from `NewsTitle`/`NewsText`; `HUT_*` modes get `HutNewsText` with a
   store link; the game numbers `DynamicMessageType` from `MARKETPLACE = 1`, one above the shared enum, so the plain
-  message sends `NONE` as 5: the shared value 4 is FEATURE to the game and drew an invisible link button), `TickerComponent` (`TickerMessages`), `SurveyComponent` (empty list), `LeagueComponent` (empty),
+  message sends `NONE` as 5: the shared value 4 is FEATURE to the game and drew an invisible link button). The Rust server
+  adds the newest release's patch notes under `NewsText` (`state/patch_notes.rs`): the bullet points of the GitHub
+  release's text, read at start and every 10 minutes, so publishing or editing a release is enough. The game takes 650
+  bytes and the page shows 12 lines: longer notes are cut to each point's first sentence, then `+ N more`. A release
+  without bullet points, or GitHub not answering at start, leaves `NewsText` alone. Check:
+  `python tools/e2e/patch_notes_check.py`. `TickerComponent` (`TickerMessages`), `SurveyComponent` (empty list), `LeagueComponent` (empty),
   `AssociationListsComponent` (empty), `CensusDataComponent` (no-ops), `SeasonalPlayComponent` (commands 6 and 9 answered
   empty so EASHL screens do not error), `OsdkTournamentsComponent` (2271; no tournament), `SportsCupsComponent` (2069; no
   cup).
