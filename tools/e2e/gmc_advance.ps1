@@ -319,7 +319,8 @@ function Play-HeadToHead {
         $theirs = [regex]::Match((LogMatch (LogOf 3) "\[match-teams\].*"), "team data [0-9a-f ]+").Value.Trim()
         Verdict "the spectator has the GMs' two teams" ($theirs -and $theirs -eq $teams[0]) $theirs
         Verdict "the spectator caught up with play" (LogMatch (LogOf 3) "\[observer\] caught up")
-        Verdict "the spectator is in step" (-not (LogMatch (LogOf 3) "\[observer\] sync mismatch")) "$(LogMatch (LogOf 3) '\[observer\] sync mismatch.*')"
+        $own = LogMatch (LogOf 3) "\[observer\] self-check: \d+ records compared, 0 differed" -Last
+        Verdict "the spectator is in step" ($own -and -not (LogMatch (LogOf 3) "\[observer\] sync mismatch")) "$own$(LogMatch (LogOf 3) '\[observer\] sync mismatch.*')"
     }
     # Player2 leaves from the pause menu; Player1 must get out, too.
     # In live play START opens a smaller menu, without Quit: play on until a whistle.

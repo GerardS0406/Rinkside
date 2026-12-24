@@ -395,6 +395,16 @@ fn watching(report: &Report, blaze: &Blaze, node: &Node) -> Result<(), String> {
         let _ = leave(c, gid);
     }
 
+    // Players connected directly to each other: no game server has the match, so nobody can watch it.
+    let mut h = sign(blaze.core, "user_ph", 7780)?;
+    let r = h.call("GameManager.createGame", &client::create_game("1", 2)).map_err(e)?;
+    let gid = r.body.int("GID").unwrap_or(-1);
+    h.wait_note("GameManager.NotifyGameSetup", 10 * S, |n| game_id(n) == gid).ok_or("peer-hosted: no NotifyGameSetup")?;
+    h.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+    let r = watch(&mut w, gid)?;
+    report.check("a match its players host is not watched", r.is_err(), format!("game {gid}, {:?}", r.err().map(error_name)));
+    let _ = leave(&mut h, gid);
+
     // HUT and GM Connected are watched too, and give nobody from outside a position.
     for (what, more, id) in [("HUT", vec![("OSDK_gameMode", "6")], 7800),
         // As the game makes a league's: invite only.
