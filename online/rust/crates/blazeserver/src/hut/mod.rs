@@ -232,6 +232,7 @@ async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
     schema::remove_contracts(db).await.map_err(e)?;
     schema::migrate_training(db).await.map_err(e)?;
     schema::fix_up(db).await.map_err(e)?;
+    schema::replace_undrawable_jerseys(db).await.map_err(e)?;
     let jerseys = schema::jersey_numbers(db).await.map_err(e)?;
     log_info!("UltimateTeamHost", "HUT: jersey numbers for {} player cards", jerseys.len());
     let uniforms = schema::kit_uniforms(db).await.map_err(e)?;
