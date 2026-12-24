@@ -307,7 +307,15 @@ function Play-HeadToHead {
         Verdict "the spectator is in step" (-not (LogMatch (LogOf 3) "\[observer\] sync mismatch")) "$(LogMatch (LogOf 3) '\[observer\] sync mismatch.*')"
     }
     # Player2 leaves from the pause menu; Player1 must get out, too.
-    Keys 2 "START;wait 2500;UP;A;wait 2500;shot quit;UP;A"
+    # In live play START opens a smaller menu, without Quit: play on until a whistle.
+    for ($try = 1; ; $try++) {
+        $from = LogSize 2
+        Keys 2 "START"; Pause-Rig 3
+        if ((LogFrom 2 $from) -match "screens/pause/PauseMenuScreen") { break }
+        if ($try -ge 20) { throw "no full pause menu in $try tries" }
+        Keys 2 "B;LX -32000 1500;LY 32000 1500;A"; Keys 1 "RY -32000 150;LY 32000 2500;RY 32000 150"; Pause-Rig 5
+    }
+    Keys 2 "UP;A;wait 2500;shot quit;UP;A"
     Pause-Rig 15
     Keys 1 "A;wait 2500;shot alone;UP;A;wait 2500;shot leave;UP;A"
     Pause-Rig 12

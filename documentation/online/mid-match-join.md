@@ -416,7 +416,7 @@ A player may leave (or crash) and join the same match again, any number of times
 - **Every opponent left.** The game ends a match once a side has no human left (`sub_8313ABE8`), on every copy. It then
   waited 30 s for a report it never sends for such a match, and said the connection to the opponent was lost.
   `midjoin_report.cpp` ends the wait, the box reads "All opponents have left the game. You win!"
-  (`RS_OPPONENTS_LEFT`, `version_refusal.cpp`), and the MATCH XP card lies over it (renderer.md). XP: servers/blaze.md.
+  (`RS_OPPONENTS_LEFT`, `version_refusal.cpp`; `RS_WATCH_ENDED` for someone who was only watching), and the MATCH XP card lies over it (renderer.md). XP: servers/blaze.md.
   The taps that close a joiner's leftover screen in his first 15 s stop then: they closed that box and went on into
   the menu (`CloseLeftoverScreen`, runs wo4 and wo5).
 - **Chat.** Whoever plays, joiners too, sends to and hears everyone else who plays. Until a joiner is handed a

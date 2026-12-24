@@ -120,7 +120,7 @@ try {
 
     Start-Rig -Keep
     # New Items' arena made active (Y: the tip a new profile gets), the hub; Play Game, Online Seasons, Play Game, the lines (Y: their tip), Advance.
-    Step "4_hub" "A;wait 3500;Y;wait 2500;A;wait 9000"
+    Step "4_hub" "A;wait 6000;Y;wait 4000;A;wait 13000"
     Step "5_lines" "A;wait 3500;A;wait 9000;A;wait 7000;Y;wait 2500;START;wait 3000"
     Step "6_matched" "A;wait 15000"
     Step "7_sides" "RIGHT;wait 3000" "LEFT;wait 3000"
@@ -136,7 +136,14 @@ try {
         Third "w0_menu" "START;wait 9000"
         Press-Spectate
     }
-    Step "9_play" "A;wait $($PlaySeconds * 1000)"
+    # Watched: real play (draws, skating, checks, passes, shots), as a still match stays in step whatever differs.
+    $one = "A;wait $($PlaySeconds * 1000)"; $two = $one
+    if ($Watch) {
+        $rounds = 1..[int]($PlaySeconds / 5)
+        $one = "A;" + (($rounds | ForEach-Object { "RY -32000 150;LY 32000 2500;RY 32000 150;A;wait 2000" }) -join ";")
+        $two = "A;" + (($rounds | ForEach-Object { "RY -32000 150;LX -32000 1500;LY 32000 1500;RT 300;A;wait 1500" }) -join ";")
+    }
+    Step "9_play" $one $two
     if ($Watch) {
         Third "w1_match" "wait 500"
         $t = LogText 3
@@ -144,7 +151,9 @@ try {
         Check "the spectator has the players' two teams ($($teams -join ' | '))" ($teams[0] -and $teams[0] -eq $teams[1] -and $teams[0] -eq $teams[2])
         Check "the spectator caught up with play" ($t -match "\[observer\] caught up")
         $split = [regex]::Matches($t, "\[observer\] sync mismatch.*")
-        Check "the spectator is in step ($($split.Count) mismatches)" ($split.Count -eq 0)
+        $own = [regex]::Matches($t, "\[observer\] self-check: (\d+) records compared")
+        $own = if ($own.Count) { [int]$own[$own.Count - 1].Groups[1].Value } else { 0 }
+        Check "the spectator is in step ($($split.Count) mismatches, over $own compared)" ($split.Count -eq 0 -and $own -gt 0)
         # The match's chat, both ways; the players see that the line comes from a spectator.
         Set-Content -Encoding ascii (Join-Path $ol "p1\pad.tmp") "say hello there"
         Move-Item -Force (Join-Path $ol "p1\pad.tmp") (Join-Path $ol "p1\pad.txt")

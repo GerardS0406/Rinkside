@@ -77,15 +77,47 @@ Rig: `watch 3; unwatch 3; kill 3; ask 3; boot 3; seen 3`.
 
 ## Who can play
 
-Only Team Play (`takes_joins`): RSOPEN, RSNOPEN and the seat claims all go through it. Versus and Ultimate Team have two players
-and nobody else, on a game server or hosted by a player (`join_game` in `game_manager.rs`; harness `midmatch` and
-`gameservers` try both).
+Only Team Play and EASHL outside a GM Connected league (`observers::takes_players`, `takes_joins`): RSOPEN, RSNOPEN and the
+seat claims all go through it. Versus and Ultimate Team have two players and nobody else, and a league's match is its
+members', on a game server or hosted by a player (`join_game` in `game_manager.rs`; harness `midmatch` and `gameservers`
+try them).
 
 ## What can't be watched
 
-- **Versus hosted by a player.** No relay carries it, so there is nothing to watch from. `join.watch` is false.
-- **Ultimate Team and GM Connected.** Their teams are the owner's cards or the league's players, which a spectator's copy does
-  not have (`observers::known_teams`): it would show another match. Blaze refuses the join (GAME_IN_PROGRESS).
+**A match the players host themselves** (peer to peer, chosen when that is the faster way for them). No relay carries it, so
+there is nothing to watch from: `join.watch` is false and the lists say "the players are connected directly to each other".
+Left out on purpose (2026-12-24): one player's game would have to upload the match, from the very connections that
+are too far or too weak for the server.
+
+## Ultimate Team and GM Connected
+
+Their teams are the owners' cards or the league's players, which a spectator's copy cannot build. The first player's copy
+sends the two finished team records to the relay at StartMatch, behind the loading screen and once a match (`RSTD 1`,
+`SendTeamRecords` in `team_records.cpp`); the relay hands them to every spectator ahead of the checkpoint (frame `TEAMS`,
+7). The spectator's copy puts them in the match's store after its match setup, after each of the match load's two writes
+(it stores words of its own there) and at StartMatch (`TakeTeamRecords`).
+Without them by then it leaves, rather than show another match. Versus, Team Play and EASHL send none.
+
+`[match-teams]` in the log has a digest of both records: a spectator's must be the players'.
+
+The front end's mode number says whether a match is Ultimate Team's (1001 to 1006; `sub_833E5450`, `sub_833E53B8`). A
+spectator comes past those menus, so both answer yes on their copy while they watch one. Without that every line gets full
+chemistry there, so other ratings.
+
+**A league's match is open to everyone.** The game makes it invite only, but nobody outside the league can play in it
+anyway (`join_access::access`).
+
+## Who may watch
+
+- A public match: everyone.
+- A friends' match, Versus included: friends of a player in it. The match server knows who is a friend and lets them in
+  (`join-grant`); a Watch request alone opens nothing.
+- A match with a password: whoever gives it, and the members of its room.
+
+## Chat
+
+A spectator reads the match's chat and writes in it. Their lines reach everyone in the match as "(Spectator) name"
+(`spectator_line` in `messaging.rs`), and their own copy shows them the same way. They can't vote.
 
 ## Versus
 
