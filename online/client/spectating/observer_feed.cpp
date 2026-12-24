@@ -33,8 +33,12 @@
 // sub_8313E540 with the decoder's return value). They are compared with the records this
 // copy's sim makes (sub_8320EDB0) by game time.
 
+#ifdef __APPLE__
+#include "shared/app/macos/stream.h"
+#else
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -173,8 +177,10 @@ bool Own(uint32_t gen, SOCKET s) {
 // Connects and sends the hello until the relay answers OK; then reads frames until EOF.
 void StreamThread(uint32_t gen, std::string target, std::string token, bool wait) {
   if (wait) std::this_thread::sleep_for(std::chrono::seconds(5));  // started at static init: let logging start
+#ifndef __APPLE__
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
   sockaddr_in relay{}, local{};
   if (!ParseAddress(target.c_str(), relay) || token.empty()) {
     REXLOG_ERROR("[observer] a stream address (ip:port) and a token are needed: no input stream");
@@ -186,13 +192,21 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
   const std::string hello = "RSOBS 1 " + token + "\n";
 
   while (Current(gen)) {
+#ifdef __APPLE__
+    SOCKET s = StreamSocket();
+#else
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#endif
     if (!Own(gen, s)) {
       closesocket(s);
       return;
     }
+#ifdef __APPLE__
+    StreamTimeout(s, SO_RCVTIMEO, 5000);
+#else
     const DWORD hello_timeout_ms = 5000;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&hello_timeout_ms), sizeof hello_timeout_ms);
+#endif
     std::string answer;
     bool ok = false;
     if ((!bind_local || bind(s, reinterpret_cast<sockaddr*>(&local), sizeof local) == 0) &&
@@ -209,8 +223,12 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
       continue;
     }
     REXLOG_INFO("[observer] stream {} open", target);
+#ifdef __APPLE__
+    StreamTimeout(s, SO_RCVTIMEO, 0);
+#else
     const DWORD none = 0;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&none), sizeof none);
+#endif
     std::vector<uint8_t> buf;
     uint64_t frames = 0;
     {

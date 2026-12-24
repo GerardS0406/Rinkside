@@ -27,6 +27,8 @@ REX_EXTERN(__imp__sub_834553D8);
 REX_EXTERN(__imp__sub_83434790);
 
 namespace nhl::goal_camera {
+bool (*scene_angles)(uint8_t* base, uint32_t out) = nullptr;
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -290,6 +292,7 @@ extern "C" REX_FUNC(sub_836673D8) {
 extern "C" REX_FUNC(sub_834553D8) {
   __imp__sub_834553D8(ctx, base);
   using namespace nhl::goal_camera;
+  if (scene_angles && scene_angles(base, ctx.r3.u32)) return;
   if (!t_building) return;
   float d[3];
   if (!ToAim(base, d)) return;

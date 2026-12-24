@@ -11,6 +11,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 - `online/client/gm-connected/league_transport.cpp` (3): 825782B0, 825860E0, 82587210
 - `online/client/hut/online_lineup.cpp` (7): 82F76A38, 82F7A7E8, 82F7B0E0, 82F82470, 82FC9240, 82FDCB58, 83502318
 - `online/client/hut/uniforms.cpp` (11): 82478EB8, 8247AE78, 826EB708, 826EBA18, 826EF3E0, 826F0128, 826F2770, 82F720E0, 82F999C8, 82F999D0, 82FE5670
+- `online/client/match/live_score.cpp` (1): 829B3D70
 - `online/client/match/period_length.cpp` (2): 831ECC80, 831ED210
 - `online/client/match/roster_sync.cpp` (11): 827AE8F8, 828ADFD8, 82A08100, 82A08410, 82A14F40, 82A150B8, 82A15228, 82BB6F98, 82BB7F58, 8314E1A0, 831E74F8
 - `online/client/match/tuner_check.cpp` (3): 82BCB360, 82BCB3C0, 82BCB480
@@ -18,6 +19,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 - `online/client/profile/sign_in.cpp` (3): 82579728, 82E6D870, 82E6DF78
 - `online/client/social/friends_invites.cpp` (3): 830D7330, 830D74C0, 830D75F0
 - `online/client/ui/seasons_menu.cpp` (2): 82C43360, 83185758
+- `shared/app/macos/match.cpp` (live score hooks): 83213168, 83216400, 8331E8A8
 - `shared/rosters/guest_roster.cpp` (15): 8256F748, 827AE8F8, 827B5D48, 827B5DB0, 827B8AA8, 827B8CA8, 82A07D88, 82A08100, 82A08410, 82A14F40, 82A150B8, 82A171A8, 82BB6F98, 82BB7F58, 831E7410
 - `online/online.h` (1): 831ECC80
 - `online/tunnel_reuse.cpp` (3): 82503810, 82503C18, 825870B0
@@ -110,6 +112,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 
 ## Audio
 
+- `womens_commentary.cpp` (4): 82460570, 8275D938, 83613290, 83614B28
 - `audio_probe.cpp` (35): 825B7470, 825C1238, 825C3300, 825C3920, 825C5CC0*, 825C6818*, 825C95B0*, 825CA788, 825CAE60, 825CB220, 825CB958, 825CBAB0, 825CDE08, 825D1898*, 825D1AB0, 825D52A8*, 825DAD00, 825DC148*, 825DF410, 825DF710, 825DFF00, 825DFFA8, 825E8268*, 827F0F38, 8309A360, 830A7EE8, 830A93D8, 830AB9B0, 830ABBF8, 830AE7D0*, 830B0D70*, 830B88E0*, 830CA748, 830CA988, 830CC8B8
 
 ## Rendering / video / animation

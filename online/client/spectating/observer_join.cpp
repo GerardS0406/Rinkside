@@ -300,7 +300,11 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
   if (queued) return JoinAct::kHold;  // X must be the next record the sim takes
   g_window.clear();
   REXLOG_INFO("[join] X at relay tick {} (record {} here, the players' {}): sequence {}", n, at, g_c1->x, seq);
+#ifdef __APPLE__
+  REXLOG_INFO("{}", fmt::format("[join] X {}, records up to it: {:08x}", g_c1->x, fmt::join(g_trail, " ")));
+#else
   REXLOG_INFO("[join] X {}, records up to it: {:08x}", g_c1->x, fmt::join(g_trail, " "));
+#endif
   g_step = Step::kAtX;
   g_entry_pending = true;
   return JoinAct::kPush;
