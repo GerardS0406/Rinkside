@@ -401,7 +401,7 @@ The controlled forecasts exercise 91 cases. Check these failure modes when chang
 
 ### 7.1a `online/client/match/goal_camera.cpp` (NHL_GOAL_CAM_HOLD)
 
-- The gameplay camera lingers after a Team Play goal before the celebration close-up (renderer.md 7). Presentation only: the sim
+- The gameplay camera lingers after an EASHL goal (club games, Drop-In, lobby sessions; not matchmade Online Team Play) before the celebration close-up (renderer.md 7). Presentation only: the sim
   thread creates, updates and kills the cut-in on its own schedule, so skipping, the input gate (vf+0x280, director +416 / +20) and the
   replay's timing are untouched, and copies with and without the hold stay in sync (`tools/e2e/goal_camera_online.ps1`).
 - The scorer's own celebrations do not depend on that input gate: the game takes them up to the end of the hold, over a live cut-in

@@ -65,7 +65,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_SCORER_BANNER_TEST_SECONDS` | `<n>` (at least 3): seconds between `NHL_SCORER_BANNER_TEST` cards (default 20) | `online/client/match/scorer_banner.cpp` |
 | `NHL_SCORER_BANNER_BG` | `<id>`: every scorer card in that background; `cycle`: the next background each card | `online/client/ui/nhl_scorer_backgrounds.cpp` |
 | `NHL_SCORER_BANNER_DEBUG` | `1`: a red dot on the scorer's projected head and a green one on the card's anchor (placement checks) | `online/client/ui/nhl_scorer_banner.cpp` |
-| `NHL_GOAL_CAM_HOLD` | `<seconds>` (0-5, default 2.8): after a Team Play / EASHL goal the gameplay camera stays on this long before the celebration close-up; `0`: the game's own cut (about 0.7 s) | `online/client/match/goal_camera.cpp` |
+| `NHL_GOAL_CAM_HOLD` | `<seconds>` (0-5, default 2.8): after an EASHL goal (not Online Team Play) the gameplay camera stays on this long before the celebration close-up; `0`: the game's own cut (about 0.7 s) | `online/client/match/goal_camera.cpp` |
 | `NHL_GOAL_CAM_HOLD_ANYMODE` | `1`: that hold in every mode (offline rigs) | `online/client/match/goal_camera.cpp` |
 | `NHL_GOAL_CAM_PUSH` | `0`: during the hold the camera does not turn and zoom towards the scorer | `online/client/match/goal_camera.cpp` |
 | `NHL_SCORER_CARD_PROGRESS` | `games,wins,goals,assists,points[,level,level_xp,level_next]`: the F1 Profile tab's level row and scorer card picker's challenge progress shown instead of the server's line (tests; what is unlocked still comes from the match server once it answers) | `shared/renderer/core/nhl_overlay.cpp` |

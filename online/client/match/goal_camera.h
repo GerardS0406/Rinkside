@@ -1,4 +1,4 @@
-// Goal camera hold (EASHL / Team Play): after a goal the gameplay camera stays on the scorer for a
+// Goal camera hold (EASHL only, not matchmade Online Team Play): after a goal the gameplay camera stays on the scorer for a
 // beat, easing in on him, before the game's celebration close-ups take the screen.
 //
 // The game cuts to its first celebration shot 1.3 s after the puck goes in. That shot is a "cut-in"
@@ -19,7 +19,7 @@
 //
 //   NHL_GOAL_CAM_HOLD=<seconds>    the gameplay camera stays until the first celebration shot that starts at
 //                                  least this long after the goal, or 0.8 s longer (default 2.8; 0: off)
-//   NHL_GOAL_CAM_HOLD_ANYMODE=1    every mode, not only online team games (offline rigs)
+//   NHL_GOAL_CAM_HOLD_ANYMODE=1    every mode, not only EASHL (offline rigs)
 //   NHL_GOAL_CAM_PUSH=0            no slow turn and zoom towards the scorer during the hold
 #pragma once
 
