@@ -87,7 +87,7 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Blaze handlers over the real protocol: before sign-in, signed in, connection dropped mid-command; HUT viewCards list kinds; no handler exception in the server log | `tools/tests/test_blaze_protocol.ps1`, `tools/tests/test_blaze_protocol_client.cs` (throwaway database on the portable PostgreSQL, port 16867; artifacts in `out/blaze-protocol-<time>`) |
 | Hockey Ultimate Team's menus in the game: hub (no Team of the Week item), Stats > Leaderboards and Challenge Team on a row, Friends Records, Player Statistics, Team Overview; fails on a refused or unknown CardHouse/Stats request or a missing screen (on a running rig: `online_test.ps1 -Keep`, `online_local.ps1 -DevPad`, a club made) | `tools/e2e/hut_menus_e2e.ps1` (artifact `out/hut-menus/<date>/`: a screenshot a step, `sheet.png`, `report.md`) |
 | Legacy cards play with the shipped game's ratings (`-Watch`: a third copy spectates the HUT match, with the same teams and in step): two copies make HUT clubs, six Legacy cards go into the lineups, an online game is played; fails unless both copies give all six the same original ratings and the sync check finds no difference | `tools/e2e/hut_legacy_ratings.ps1 -Out <dir> -GameRoot <game> -PgBin <dir>` (about 5 minutes) | `<Out>/summary.txt`, screenshots, both logs |
-| An AFK Single Player HUT game pays no coins, a played one does: two copies play a game at once, two of the cases AFK, AFK locked to goalie and playing as goalie (`-Cases`); fails unless AFK shows and is paid 0 and playing its award (about 10 min a run) | `tools/e2e/hut_afk_coins.ps1` |
+| An AFK Single Player HUT game pays no coins, a played one does: two copies play a game at once, two of the cases AFK, AFK locked to goalie, a looped macro and playing as goalie (`-Cases`); fails unless all but the last show and are paid 0 and playing its award (about 10 min a run) | `tools/e2e/hut_afk_coins.ps1` |
 | Blue/green slots on this PC (processes, no Docker) | `tools/tests/test_slot_processes.ps1`, `tools/tests/test_slot_client.cs`, `tools/tests/test_slot_matchserver.py` |
 | CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Test-only environment switches | section "NHL_* test switches" below |
@@ -394,7 +394,7 @@ Needs Python 3 (`py`), the dev build, and the Blaze server built with the .NET 8
 | Param | Meaning |
 |---|---|
 | `-Role1/-Role2 dev|donator`, `-Rating1/-Rating2` | gamertag role and starting Elo (seeded straight into the SQLite db; a rated player gets `ranked_games = MAX(.., 5)`, i.e. placed) |
-| `-Count 2..4` | game copies Player1..PlayerN |
+| `-Count 1..12` | game copies Player1..PlayerN |
 | `-Database <conn>` | PostgreSQL connection for Blaze (EASHL clubs, HUT) |
 | `-Server <ipv4>` | address the games reach Blaze at (a test proxy); also sets `ListenIp` |
 | `-Tunnel` | tickets from `/api/game-ticket`; copies get `NHL_ONLINE_TUNNEL=127.0.0.1:47801` + `NHL_ONLINE_TICKET` |

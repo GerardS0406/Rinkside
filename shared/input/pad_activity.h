@@ -23,4 +23,10 @@ void Sample(uint32_t pad, const State& s) {
 // Actions of every pad since the process started; take a difference for a match.
 uint32_t Count();
 
+// How much of what the player did since `from` (a Count()) is a macro's: the share, 0..1, of its runs of
+// kRun actions that also come at another time with every gap between them the same to kSameMs. A looped
+// macro's nearly all do; a person repeats moves, but not their timing ten times over.
+inline constexpr uint32_t kRun = 10, kSameMs = 40;
+float Repeated(uint32_t from);
+
 }  // namespace nhl::pad_activity

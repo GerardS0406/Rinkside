@@ -16,12 +16,15 @@
 //   The Fan Appreciation base (CFGL 138) is not a rate here and stays as sent.
 //
 // AFK: an offline game (Single Player) nobody played pays nothing. Without this, starting games and
-// leaving the controller paid the Completion Award each time. Two signs, either is enough:
+// leaving the controller paid the Completion Award each time. Three signs, any is enough:
 // - The user's team tried fewer than kMinPlays passes and shots together. AI teammates give the puck
 //   to the user's skater and never pass or shoot for him, so an AFK team has 0 of both
 //   (measured; its hits are not 0: the AI checks). Goals don't matter: a scoreless game pays.
 // - Fewer than kMinActions controller actions. With a position locked (goalie above all) the AI does
 //   play for the team, so its stats look normal.
+// - Half of the controller's runs of ten actions come again with the same timing: a looped macro
+//   (pad_activity Repeated). One that moves at random is not caught: whether the stick follows the puck
+//   was tried (2026-12-25) and could not tell it from a careless player.
 // Then every rate and the Fan Appreciation base are 0 while the total is worked out (sub_82FEB190):
 // the Game Awards screen shows 0 coins and playGame's CRED is 0, which the servers pay as sent.
 #include <atomic>
@@ -50,6 +53,7 @@ constexpr uint32_t kStatShots = 15, kStatPassAttempts = 28;
 constexpr uint32_t kFanSlot = 138;
 constexpr int kMinPlays = 5;          // passes tried + shots, the user's team
 constexpr uint32_t kMinActions = 30;  // pad_activity: a press or push unlike the one before
+constexpr float kMaxRepeated = 0.5f;  // pad_activity Repeated: a loop's share is near 1
 std::atomic<bool> g_offline{false};
 std::atomic<uint32_t> g_actions_at_start{0};
 thread_local bool t_no_coins = false;  // while an AFK game's total is worked out: every rate is 0
@@ -124,7 +128,9 @@ extern "C" REX_FUNC(sub_82FEB190) {
   const int passes = static_cast<int16_t>(REX_LOAD_U16(team + 2 * kStatPassAttempts));
   const int shots = static_cast<int16_t>(REX_LOAD_U16(team + 2 * kStatShots));
   const uint32_t actions = nhl::pad_activity::Count() - g_actions_at_start.load();
-  const bool afk = passes + shots < kMinPlays || actions < kMinActions;
+  const float repeated = nhl::pad_activity::Repeated(g_actions_at_start);
+  const bool macro = repeated > kMaxRepeated;
+  const bool afk = passes + shots < kMinPlays || actions < kMinActions || macro;
   const uint32_t config = afk ? Config(ctx, base) : 0;
   const uint32_t fan = config + 8 * kFanSlot;
   const uint64_t fan_base = config ? REX_LOAD_U64(fan) : 0;
@@ -133,7 +139,7 @@ extern "C" REX_FUNC(sub_82FEB190) {
   __imp__sub_82FEB190(ctx, base);
   t_no_coins = false;
   if (config) REX_STORE_U64(fan, fan_base);
-  REXLOG_INFO("[hut-coins] offline game: {} passes tried, {} shots, {} controller actions: {}, {} coins", passes, shots,
-              actions, afk ? "AFK" : "played", ctx.r3.s32);
+  REXLOG_INFO("[hut-coins] offline game: {} passes tried, {} shots, {} controller actions, {:.0f}% of them repeated to "
+              "the moment: {}, {} coins", passes, shots, actions, 100 * repeated, macro ? "macro" : afk ? "AFK" : "played", ctx.r3.s32);
   if (afk) nhl::chat::PostMatchNotice("No coins for this match", "You were away from the controller. Play the match to earn coins.");
 }

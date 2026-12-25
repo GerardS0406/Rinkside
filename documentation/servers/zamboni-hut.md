@@ -445,8 +445,11 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
 
   An offline game nobody played pays 0 (2026-12-25; it paid the Completion Award, 1,003 coins a game measured, for
   tapping A through the menus). The client decides (`online/client/hut/hut_coins.cpp`) and sends `CRED` 0, which both
-  servers pay as sent; an older client is still paid. AFK is either of: under 5 passes tried + shots by the club's
-  team, or under 30 controller actions (`shared/input/pad_activity.h`: the same press again and again counts once).
+  servers pay as sent; an older client is still paid. AFK is any of: under 5 passes tried + shots by the club's
+  team; under 30 controller actions (`shared/input/pad_activity.h`: the same press again and again counts once); or a
+  looped macro, over half of its runs of ten actions coming again with every gap the same to 40 ms (`Repeated`). A macro
+  that moves at random is still paid: whether the stick follows the puck was tried on 2026-12-25, and over a short game
+  it could not tell a random stick from a clumsy player's, who would have lost his coins.
   Measured over games of three 100 s periods: an AFK team tried 0 passes and took 0 shots (its hits were 3, the AI
   checks by itself; the CPU's team tried 24 and took 4), but AFK with the position locked to goalie the AI tried 14
   and took 3, which is why the controller counts too. A game without goals still pays. Online games, tournaments among
