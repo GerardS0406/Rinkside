@@ -234,7 +234,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/player/<name>` | none | the website page with that player's link-preview meta tags (`_player_page`); 404 status if unknown |
 | GET | `/og/player/<name>.png` | none | 1200x630 share picture (`PlayerCards.png`); 404 without Pillow; at most 2 drawn at once, 503 when a draw waits over 10 s |
 | GET | `/rosters/latest.json` | none | `{"name","sha256","size"}` of the `--rosters` pack (name read from `NHLRPAK1` header); hashed once per pack (cached by mtime and size) |
-| GET | `/rosters/latest.nhlpack` | none | the roster pack bytes |
+| GET | `/rosters/latest.nhlpack` | none | the roster pack bytes (Rust: read from disk 64 KB at a time while sending, never held in memory) |
 | any | `/api/admin/...` | admin | only when admin dashboard exists; `AdminDashboard.route` (below); `GET ips/<name>` = `Accounts.ip_report` |
 | GET | `/admin` | none (page itself calls admin API) | `web/admin.html` |
 | GET | any non-`/api/` path | none | static file from `web/` (`index.html` for `/`) |
