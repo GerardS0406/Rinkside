@@ -607,6 +607,10 @@ the generated `mudlegacydraftorder.big`. This sets both the row count and the ri
 After launching the client, run `python tools/re/test_gmc_draft_order.py --game-root <game> --cache-root <cache>`
 to check the generated movie.
 
+![GM Connected Round 1 with picks 1 through 16 on the left and 17 through 32 on the right](../images/gmc-draft-order.png)
+
+In this simulated season Seattle held its own pick at 10 and Tampa Bay's at 23. The Rangers won the Cup and picked 32nd.
+
 The 30-to-32 league conversion shifts farm keys by two. A traded pick can already use NHL slot 30 (Seattle)
 or 31 (Vegas) in the source data. Applying the farm shift to the owner put Tampa Bay's traded first-rounder
 under 32 (Utica). Both league services correct unmade picks in memory when loading a 32-team template and
