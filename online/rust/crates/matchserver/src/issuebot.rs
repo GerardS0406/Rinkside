@@ -56,6 +56,9 @@ static IDEA: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NOT_WORDS: LazyLock<Regex> = LazyLock::new(|| re(r"https?://{S}+|<a?:{w}+:\p{Nd}+>|<[@#&!]+\p{Nd}+>"));
 static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[\p{L}\p{Nl}\p{No}][\p{L}\p{N}]+|\p{Nd}{2,}"));
+static ENTITY: LazyLock<Regex> = LazyLock::new(|| re(r"&(#|[A-Za-z][A-Za-z0-9]*;)"));
+static GH: LazyLock<Regex> = LazyLock::new(|| re(r"([Gg][Hh]\\*-)([0-9])"));
+static GITHUB: LazyLock<Regex> = LazyLock::new(|| re(r"([Gg][Ii][Tt][Hh][Uu][Bb])(\\*\.[Cc][Oo][Mm])"));
 static AT: LazyLock<Regex> = LazyLock::new(|| re(r"@({w})"));
 static REF: LazyLock<Regex> = LazyLock::new(|| re(r"#(\p{Nd})"));
 static MENTION: LazyLock<Regex> = LazyLock::new(|| re(r"<@!?(\p{Nd}+)>"));
@@ -146,9 +149,14 @@ fn similarity(a: &Features, b: &Features, df: &HashMap<&str, i64>, n: usize) -> 
     if na != 0.0 && nb != 0.0 { dot / (na * nb) } else { 0.0 }
 }
 
-/// Discord text as GitHub markdown that pings no one and links no issue (a zero-width space).
+/// Discord text as GitHub markdown that pings no one and links no issue: a zero-width space breaks
+/// HTML entities (&#64; is an @), GH-123, github.com addresses (an issue's, pull request's or
+/// commit's would show up there), @name and #123. A backslash before - or . doesn't help.
 fn gh_safe(text: &str) -> String {
-    let text = AT.replace_all(text, "@\u{200b}$1");
+    let text = ENTITY.replace_all(text, "&\u{200b}$1");
+    let text = GH.replace_all(&text, "$1\u{200b}$2");
+    let text = GITHUB.replace_all(&text, "$1\u{200b}$2");
+    let text = AT.replace_all(&text, "@\u{200b}$1");
     REF.replace_all(&text, "#\u{200b}$1").into_owned()
 }
 
