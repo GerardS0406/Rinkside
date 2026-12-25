@@ -20,9 +20,16 @@ const REQUEST_RESEND_MIN_INTERVAL_MS: i64 = 50;
 // A connection that needed a resend gets every packet twice for this long.
 const REDUNDANT_FOR_MS: i64 = 5000;
 
-fn always_redundant() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| std::env::var("NHL_DEDICATED_DUPLICATE").as_deref() == Ok("1"))
+/// NHL_DEDICATED_DUPLICATE: unset = every round goes out twice, 1 = every packet, 0 = neither
+/// (only the REDUNDANT_FOR_MS after a resend).
+fn always_redundant(out: &Out) -> bool {
+    static V: OnceLock<Option<bool>> = OnceLock::new();
+    match V.get_or_init(|| std::env::var("NHL_DEDICATED_DUPLICATE").ok().map(|v| v == "1")) {
+        Some(all) => *all,
+        // Rounds, and the syncs between them (one would leave the round before it without its
+        // copy). Not the lobby: its history is a thousand packets at once, each answered.
+        None => matches!(out, Out::Combined { .. } | Out::Sync(_)),
+    }
 }
 
 fn rtt_resend() -> bool {
@@ -155,9 +162,9 @@ impl Reliable {
     pub fn send(&mut self, out: &Out) {
         let bytes = packet::encode(self.next_out, self.ack_value(), out);
         let now = self.clock.ms();
-        // A lossy connection gets every packet twice, the second copy with the next one: a
-        // single lost packet then costs nothing instead of a round trip of stalled play.
-        if (always_redundant() || now < self.redundant_until_ms) && self.unacked.back().is_some_and(|s| s.seq == self.next_out.wrapping_sub(1)) {
+        // A round brings a copy of the packet before it (unless that one is acknowledged by now):
+        // a single lost packet then costs a tick instead of a round trip of stalled play.
+        if (always_redundant(out) || now < self.redundant_until_ms) && self.unacked.back().is_some_and(|s| s.seq == self.next_out.wrapping_sub(1)) {
             let last = self.unacked.back().unwrap().bytes.clone();
             self.transmit(&last);
             self.stats.redundant += 1;
