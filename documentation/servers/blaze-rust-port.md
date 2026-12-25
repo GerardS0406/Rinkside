@@ -1217,7 +1217,8 @@ pass's guards (9985d532 last), ported to the Rust server. This replaces section 
   and of those its STARTING named, its start seen or not.
 - **The head coach** (`hut/coach.rs`, C# HutCoach): the active squad's manager card's `fcc_headcoachcards.amount`
   (ten 3-bit boosts), read again at getDeckInfo, squadSave and squadLoadActive (`Hut::coaches`), added to every
-  player card as it is read (its owner's coach), never stored.
+  player card as it is read, never stored: its owner's coach, or in the auction house, offers and viewCards the coach
+  of the club that looks (`Hut::card_for`), so a card is the same before and after a trade.
 - **No contracts**: player cards hold 99 games (new cards, changePlayers); at start every player card is set to 99 and
   contract cards (201, 86) and their listings are deleted; no pack rolls a "Contract" item, even one a server's own packs.yml still
   lists (`NO_CARD_TYPES`). A team's other jersey card (6500000 range) sends its number from its DBID (`other_jersey`). changePlayers takes STAT only for players (a consumable's STAT is its face amount).

@@ -60,9 +60,9 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         312 => Ok(GetPersistenceInfoResponse { est: 0, vlue: 10 }.to_struct()),
         401 => c.create_pack(CreatePackRequest::from_struct(req)?).await,
         402 => {
-            // Any club's cards (to show them), in one query.
+            // Any club's cards (to show them, with the asker's own coach), in one query.
             let q = ViewCardsRequest::from_struct(req)?;
-            let cards = hut.cards(q.card_id_list.as_deref().unwrap_or_default(), None, None).await.map_err(|e| fail(402, e))?;
+            let cards = hut.any_cards(q.card_id_list.as_deref().unwrap_or_default(), c.user).await.map_err(|e| fail(402, e))?;
             let ids: Vec<i32> = cards.iter().map(|c| c.card_db_id as i32).collect();
             let history = if q.auction_history { hut.auction_history(&ids).await.map_err(|e| fail(402, e))? } else { vec![] };
             Ok(ViewCardsResponse { card_data_list: Some(cards), auction_history: Some(history) }.to_struct())
@@ -89,7 +89,7 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
             Ok(ISOfferTradeResponse { offer_id: id }.to_struct())
         }
         705 => {
-            let offers = hut.search_offers(&ISGetOffersRequest::from_struct(req)?).await.map_err(|e| fail(705, e))?;
+            let offers = hut.search_offers(&ISGetOffersRequest::from_struct(req)?, c.user).await.map_err(|e| fail(705, e))?;
             Ok(ISGetOffersResponse { total_count: offers.len() as i32, offer_list: Some(offers) }.to_struct())
         }
         706 => c.admin_offer(ISAdminOfferRequest::from_struct(req)?).await,

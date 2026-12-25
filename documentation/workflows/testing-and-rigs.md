@@ -802,7 +802,7 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
 - `hutcards` (15 s, needs PostgreSQL; part of `conformance --db`): head coach cards (name, picture, boosts, rarity, a squad's own coach,
   the auction search), Change Team cards (applied, refused, sold, a new card set) and that every card is sent with all its stats and strings.
 - `hutmarket` (20 s, needs PostgreSQL; part of `conformance --db`): the auction house (bids, Buy Now, card offers, each
-  refusal's error, a card re-rated while listed) and that every Single Player opponent has 18 skaters and 2 goalies,
+  refusal's error, a card re-rated while listed), that a traded card is the same to both clubs before and after, and that every Single Player opponent has 18 skaters and 2 goalies,
   with clubs whose lineup is broken in six ways.
 - `hutreset` (under a minute, needs PostgreSQL; part of `conformance --db`): a server start on an older `ClubsGeneration` deletes
   every club, and a new one gets its coins, starter pack, squad and market.
