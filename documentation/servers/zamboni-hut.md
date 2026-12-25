@@ -443,6 +443,15 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   | Before (2500, 150%) | 2,790 | 2,570 | 4,220 | 3,770 |
   | Now | 1,290 | 1,070 | 3,280 | 2,540 |
 
+  An offline game nobody played pays 0 (2026-12-25; it paid the Completion Award, 1,003 coins a game measured, for
+  tapping A through the menus). The client decides (`online/client/hut/hut_coins.cpp`) and sends `CRED` 0, which both
+  servers pay as sent; an older client is still paid. AFK is either of: under 5 passes tried + shots by the club's
+  team, or under 30 controller actions (`shared/input/pad_activity.h`: the same press again and again counts once).
+  Measured over games of three 100 s periods: an AFK team tried 0 passes and took 0 shots (its hits were 3, the AI
+  checks by itself; the CPU's team tried 24 and took 4), but AFK with the position locked to goalie the AI tried 14
+  and took 3, which is why the controller counts too. A game without goals still pays. Online games, tournaments among
+  them, are not checked. Test: `tools/e2e/hut_afk_coins.ps1`.
+
   The aims: an online loss beats an offline win by far, so nobody avoids playing better players; a win is worth 20-30%
   more than a loss (it was 8-12%, Completion was over 90% of the total); offline is about what NHL 13-15 paid and stays
   a way to a good team. Games to a goal for an even record, counting the daily reward and Online Seasons, buying Jumbo
