@@ -36,6 +36,8 @@ What a port can get wrong, and where it would show (--compare unless a check is 
   OpenAI answers: wrong types, made-up issue, no usage, day change, limit    judge
   reporter: no ticket, an older or missing database, more than 3 logs        reports, odd, judge, start
   dying at start only where Python does                                      start
+  a redirect to another address must not carry the token                     odd: check
+  Discord text or a ticket's fields must not ping, link or mark up           odd: checks
 
 Without a key the bot's OpenAI calls go to a stand-in; with one, only `reports` runs and the real
 model (OpenAIJudge) judges, ~15 small calls.
@@ -205,7 +207,7 @@ def handler(fake: Fake):
                     else:
                         out = msgs[-limit:]
                     return self._send(200, list(reversed(out)))
-                if u.path in (f"/github/repos/{REPO}/issues", "/github/repositories/1/issues"):
+                if u.path in (f"/github/repos/{REPO}/issues", "/github/repositories/1/issues", "/github/away/issues", "/github/back/issues"):
                     want = q.get("labels")
                     page, per = int(q.get("page", 1)), int(q.get("per_page", 30))
                     out = [i for i in fake.issues if i["state"] == q.get("state", "open")
@@ -292,6 +294,8 @@ class Scenario:
         self.api.handle_error = lambda *a: None  # the bot killed mid-request between phases
         threading.Thread(target=self.api.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.api.server_address[1]}"
+        self.elsewhere = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.fake))  # the same, at another address
+        threading.Thread(target=self.elsewhere.serve_forever, daemon=True).start()
         self.checks: list[tuple[str, bool, str]] = []
         self.exits: dict[str, object] = {}
         self.memory = None
@@ -362,6 +366,7 @@ class Scenario:
 
     def result(self) -> dict:
         self.api.shutdown()
+        self.elsewhere.shutdown()
         try:
             state = json.loads(self.state.read_text(encoding="utf-8"))
             (state.get("ai") or {}).pop("day", None)
@@ -492,6 +497,12 @@ def odd_db(sc: Scenario) -> pathlib.Path:
     db = sqlite3.connect(path)
     db.execute("INSERT INTO game_tickets VALUES (x'02', 1, 1760000059.75, NULL, 'linux')")
     db.execute("INSERT INTO users VALUES (3, 'Zoë Q', 1.7e9, ?)", (discord_id("Zoe"),))
+    # The launcher sends a ticket's version and platform, so a player can send anything.
+    for uid, (who, version, platform) in enumerate((("Eve", "1.0](https://evil.example) @octocat #12", "<img src=x>"),
+                                                    ("Mac", "0.34.0-rc.1+7", "macos"), ("Long", "1" * 33, "Windows"),
+                                                    ("Line", "0.34.0\n", "linux\n"), ("Max", "9" * 32, "windows")), 10):
+        db.execute("INSERT INTO users VALUES (?, ?, 1.7e9, ?)", (uid, who + "RS", discord_id(who)))
+        db.execute("INSERT INTO game_tickets VALUES (x'03', ?, 1760000000, ?, ?)", (uid, version, platform))
     db.commit()
     db.close()
     for n in ("20261216-120000-ALICERS", "20261217-120000-AliceRS", "20261218-1-alicers", "20261219-1-x-AliceRS",
@@ -592,7 +603,28 @@ def odd(sc: Scenario) -> None:
     fake.post(IDEAS, "Pics", "banner textures", t + 41_000_004, attachments=["https://cdn.example/1.png", None, "https://cdn.example/2.png"])
     fake.post(IDEAS, "Nobody", "anonymous wants mascots dancing between periods", t + 41_000_005, author=None)
     fake.post(IDEAS, "Bare", "bare author wants organ music between whistles", t + 41_000_006, author={"id": 12, "username": "ba#1@re"})
+    unsafe = ["&#64;octocat &#x40;octocat &commat;octocat &amp;commat; R&D stays readable today",
+              "&num;12 &#35;12 &#x23;12 #&#49;2 duplicates several older reports",
+              "GH-123 gh-7 Gh\\-8 GH-٣ GH-x rinkside15/Rinkside#5 regression returned yesterday",
+              "https://github.com/rinkside15/Rinkside/issues/1 https://GitHub.com/a/b/pull/2 www.github.com/a/b/commit/abc links",
+              "[look](https://github\\.com/a/b/issues/3) https://github&#46;com/a/b/issues/4 github.community mygithub.com/x links"]
+    for n, text in enumerate(unsafe):
+        fake.post(IDEAS, f"&commat;Un{n} GH-{n}", f"Unsafe{n} {text}", t + 42_000_000 + n * 1_000_000)
+    for n, who in enumerate(("Eve", "Mac", "Long", "Line", "Max")):
+        fake.post(IDEAS, who, f"Ticket{who} wants different arena organ melodies number {n}", t + 50_000_000 + n * 1_000_000)
     check("odd texts are read", sc.settle(60))
+    written = [x for i in fake.issues for x in ([i["body"]] if "<!-- discord-message" in (i["body"] or "") else []) + i["comments"]]
+    mine = [x for x in written if "Unsafe" in x]
+    bad = re.compile(r"&(#|[a-z]+;)|GH\\*-[0-9]|github\\*\.com|@\w|#[0-9]", re.I)
+    check("entities, GH-123 and github.com links are defused", len(mine) == len(unsafe) and not any(bad.search(x) for x in mine),
+          str([bad.search(x)[0] for x in mine if bad.search(x)]))
+
+    def last_game(who):
+        return next((re.search(r"- Last game: (.*?), ticket", x, re.S) or [None, None])[1] for x in written if f"Ticket{who} " in x)
+    games = {w: last_game(w) for w in ("Eve", "Mac", "Long", "Line", "Max")}
+    check("a ticket's version and platform are shown only when they are ones", games == {
+        "Eve": "release ? on ?", "Mac": "release 0.34.0-rc.1+7 on macos", "Long": "release ? on ?", "Line": "release ? on ?",
+        "Max": f"release {'9' * 32} on windows"}, str(games))
 
     # --- failures ---
     t += 60_000_000
@@ -611,12 +643,19 @@ def odd(sc: Scenario) -> None:
     fake.fault("page=1", 1, 301, b"", {"Location": "/github/repositories/1/issues?labels=discord&state=open&per_page=100&page=1"})
     fake.fault("page=1", 1, 302, b"", {"Location": sc.base + "/github/repositories/1/issues?labels=discord&state=open&per_page=100&page=1"})
     fake.post(MIXED, "Mov", "movedrepository report whose posting answers with another address", t + 3000)
+    away = f"http://127.0.0.1:{sc.elsewhere.server_address[1]}/github/away/issues"
+    query = "?labels=discord&state=open&per_page=100&page=1"
+    fake.fault("/issues?", 1, 302, b"", {"Location": away + query})
+    fake.fault("GET /github/away/", 1, 302, b"", {"Location": sc.base + "/github/back/issues" + query})
     fake.fault("movedrepository", 1, 307, b"moved", {"Location": "/github/repositories/1/issues"})
     fake.fault(f"GET /discord/channels/{IDEAS}/messages", 1, 200, b"")
     fake.fault(f"GET /discord/channels/{MIXED}/messages", 1, 500, b"oops")
     fake.fault(f"GET /discord/channels/{MIXED}/messages", 1, 429, b"[]", {"Retry-After": "0.3"})
     check("failures are ridden out", sc.settle(60))
     check("every failure was met", not fake.pending(), str(fake.pending()))
+    seen = {p: [h for h in fake.headers if f"/github/{p}" in h] for p in ("repositories", "away", "back")}
+    check("a redirect elsewhere gets no token, one at the same address does", all("Bearer" in h for h in seen["repositories"])
+          and all(seen.values()) and not any("Bearer" in h for h in seen["away"] + seen["back"]), str(seen))
     marks = marks_of(fake)
     check("refused three times: skipped, not filed", refused not in marks)
     check("rate limited or dropped: filed once", marks.count(limited) == 1 and marks.count(dropped) == 1)
