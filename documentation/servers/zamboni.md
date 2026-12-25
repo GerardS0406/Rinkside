@@ -222,7 +222,7 @@ Environment variables read by `Dedicated` (all test/ops knobs; none required):
 | `NHL_DEDICATED_TICKCLOCK` | `1` uses `TickClock` |
 | `NHL_DEDICATED_LOBBY_GROUP` | C# relay only: bytes of a full lobby fragment; enables `LobbyFragmentGrouper` and sizes `LobbyAssembler`. The Rust relay (`rinkside-relay`, prod) ignores it and always groups by each fragment's size header (below) |
 | `NHL_DEDICATED_LAG` | `LagSim` profiles (test only; also enables `INPUTDUMP` debug lines) |
-| `NHL_DEDICATED_DUPLICATE` | `1` every connection always gets every packet twice (`ReliableConnection`) |
+| `NHL_DEDICATED_DUPLICATE` | Rust relay: unset, every round and sync brings a copy of the packet before it unless that is acknowledged already (below); `1` every packet does; `0` only for 5 s after a resend, as the C# relay |
 | `NHL_DEDICATED_RTT_RESEND` | `1` resend timers follow the measured RTT |
 | `NHL_DEDICATED_TICKLOG`, `_TICKLOG_SAMPLE`, `_TICKLOG_DAYS` | tick log (below) |
 | `NHL_DEDICATED_OBSERVER_KEY`, `_OBSERVER_MAX` | observer stream (below) |
@@ -305,6 +305,17 @@ sends a Sync sub-packet carrying the echo and local timestamp; `OnSyncReceived` 
 (smoothed, RFC 6298 1/8 gain, `TimeoutMs = max(100, srtt + 67)`). Stats counters (`ResendRequests`,
 `Retransmits`, `Redundant`, `IncomingAccepted/Old/Ahead`, ...) feed NETSTATS and telemetry.
 Outgoing packets pass `LagSim` when enabled.
+
+Copies of rounds (Rust relay, 2026-12-24): the game takes packets in order, so one lost round froze the picture for a
+round trip and more. Each round now brings a copy of the one before it. Harness check `loss`, 40 s, 2% lost:
+freezes over 80 ms 6 before, 0 with it (60 ms round trip, 434 ms frozen before); 8 before, 0 with it (180 ms, 1,664 ms
+frozen before). A burst that takes the round and its copy still needs a resend: about 9 freezes, 265 ms at worst, no better
+than before. `NHL_DEDICATED_RTT_RESEND=1` made no difference in the same runs and stays off. Cost: about twice the
+packets to players away from the server (rounds are 20-70 bytes in small matches).
+
+Receive buffers: the relay asks for 1 MB and the tunnel for 4 MB (the default is 208 KB; production had dropped 59,058
+datagrams on full buffers by 2026-12-24, `nstat -az UdpRcvbufErrors`). Linux gives at most `net.core.rmem_max`, so the
+server needs `net.core.rmem_max=4194304` in `/etc/sysctl.d/` for the full sizes.
 
 `LobbyFragmentGrouper<T>` (`NHL_DEDICATED_LOBBY_GROUP=<bytes>`): the game reassembles lobby messages in
 arrival order with no sender field, so two senders' fragments must not interleave. While one sender's message
