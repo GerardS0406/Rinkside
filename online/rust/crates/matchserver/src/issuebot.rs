@@ -307,15 +307,20 @@ fn agent(timeout: u64) -> ureq::Agent {
     ureq::AgentBuilder::new().timeout_connect(t).timeout_read(t).timeout_write(t).redirects(0).max_idle_connections(0).build()
 }
 
-/// An answer of any status. As urllib follows redirects: a GET keeps its headers (a renamed
+/// An answer of any status. Redirects as in discordbot.py: a GET keeps its headers (a renamed
 /// repository needs the token at its new address too), a POST becomes a GET on 301-303 and is an
-/// answer of its own on 307/308.
+/// answer of its own on 307/308. The token is dropped once scheme, host or port differ, and a
+/// redirect from https to http is not followed.
 fn request(agent: &ureq::Agent, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Res<ureq::Response> {
-    let (mut url, mut body) = (url.to_string(), body);
+    let (mut url, mut body, mut trusted) = (url.to_string(), body, true);
     for hop in 0.. {
         let method = if hop == 0 { method } else { "GET" };
         let mut r = agent.request(method, &url).set("Connection", "close");
-        for (k, v) in headers.iter().filter(|(k, _)| hop == 0 || *k != "Content-Type") {
+        for (k, v) in headers.iter().filter(|(k, _)| match *k {
+            "Content-Type" => hop == 0,
+            "Authorization" => trusted,
+            _ => true,
+        }) {
             r = r.set(k, v);
         }
         let base = r.request_url().map_err(other)?;
@@ -328,10 +333,14 @@ fn request(agent: &ureq::Agent, method: &str, url: &str, headers: &[(&str, &str)
             Err(e) => return Err(other(e)),
         };
         let follow = matches!((method, answer.status()), (_, 301..=303) | ("GET", 307 | 308));
-        match answer.header("Location").filter(|_| follow && hop < 10).map(|l| base.as_url().join(l)) {
-            Some(to) => url = to.map_err(other)?.to_string(),
-            None => return Ok(answer),
+        let Some(to) = answer.header("Location").filter(|_| follow && hop < 10) else { return Ok(answer) };
+        let from = base.as_url();
+        let to = from.join(to).map_err(other)?;
+        if from.scheme() == "https" && to.scheme() != "https" {
+            return Ok(answer);
         }
+        trusted &= from.origin() == to.origin();
+        url = to.to_string();
     }
     unreachable!()
 }
