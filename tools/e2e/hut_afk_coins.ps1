@@ -5,7 +5,9 @@
 #   goalie  the same with the position locked to goalie: the AI passes and shoots for the team
 #   loop    a macro, locked to goalie: the same moves and presses over and over
 #   plays   a clumsy player, locked to goalie: the stick goes towards the puck, late, half the time
-# Fails unless plays is paid the Completion Award at least and the others show and are paid 0 coins.
+#   limit   as plays, by a club with 500 coins left of the day's offline limit (hut-config.yml
+#           OfflineCoinsPerDay): every club of the run has them, so not beside plays
+# Fails unless limit is told so and paid 500, plays is paid the Completion Award at least and the others show and are paid 0 coins.
 # One or two cases a run, a copy each (three ran a 16 GB PC out of memory; one if two do).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\hut_afk_coins.ps1 -Out <dir> -GameRoot <game> -PgBin <dir> [-Cases afk,plays]
@@ -33,9 +35,9 @@ $summary = Join-Path $Out "summary.txt"
 Set-Content $summary "hut_afk_coins.ps1 at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), exe $Exe"
 $failed = 0
 $case = @($Cases -split "," | ForEach-Object { $_.Trim() })
-if ($case.Count -notin 1, 2 -or @($case | Where-Object { $_ -notin "afk", "goalie", "plays", "loop" })) { throw "-Cases: one or two of afk, goalie, plays, loop" }
+if ($case.Count -notin 1, 2 -or @($case | Where-Object { $_ -notin "afk", "goalie", "plays", "loop", "limit" }) -or ($case -contains "limit" -and $case -contains "plays")) { throw "-Cases: one or two of afk, goalie, plays, loop, limit; not plays with limit" }
 $copies = @(1..$case.Count)
-$names = @{ afk = "AFK"; goalie = "AFK, locked to goalie"; plays = "playing, locked to goalie"; loop = "looped macro" }
+$names = @{ afk = "AFK"; goalie = "AFK, locked to goalie"; plays = "playing, locked to goalie"; loop = "looped macro"; limit = "playing, 500 coins under the day's limit" }
 $who = @{}; foreach ($n in $copies) { $who[$n] = $names[$case[$n - 1]] }
 function Say([string]$s) { Write-Host $s; Add-Content $summary $s }
 function Check([string]$what, $pass) { if (-not $pass) { $script:failed++ }; Say ("{0} {1}" -f $(if ($pass) { "PASS" } else { "FAIL" }), $what) }
@@ -108,6 +110,19 @@ try {
     & (Join-Path $PSScriptRoot "online_test.ps1") -Exe $Exe -GameRoot $GameRoot -Count $copies.Count `
         -Database "Host=127.0.0.1;Port=$PgPort;Username=postgres;Database=rinkside" *> (Join-Path $Out "start.log")
     Start-Sleep 30
+    if ($case -contains "limit") {
+        # Each new club starts the day with 14,500 of 15,000 paid.
+        Set-Content -Encoding ascii (Join-Path $Out "limit.sql") @'
+CREATE FUNCTION rig_paid() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  INSERT INTO hut_tournaments (user_id, tournament_type, tournament_data)
+    VALUES (NEW.user_id, 12, convert_to((extract(epoch FROM now())::bigint / 86400) || ':14500', 'UTF8')) ON CONFLICT DO NOTHING;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER rig_paid AFTER INSERT ON hut_general_info FOR EACH ROW EXECUTE FUNCTION rig_paid();
+'@
+        & (Join-Path $PgBin "psql.exe") -h 127.0.0.1 -p $PgPort -U postgres -d rinkside -v ON_ERROR_STOP=1 -f (Join-Path $Out "limit.sql") *> (Join-Path $Out "limit.log")
+        if ($LASTEXITCODE) { throw "limit.sql failed: see limit.log" }
+    }
 
     Step "1_hut" ("START;wait 14000;" + ((1..6 | ForEach-Object { "DOWN;wait 1000" }) -join ";") + ";A;wait 15000")
     Step "2_club" "A;wait 6000;A;wait 3000;UP;wait 500;A;wait 15000"   # name the club, Yes, the starter pack
@@ -118,7 +133,7 @@ try {
     Step "6_lineups" ($case | ForEach-Object { "A;wait 8000;A;wait 9000" + $(if ($_ -ne "afk") { ";X;wait 1500" }) })
     Step "7_match" "A;wait 9000;A;wait 20000"
 
-    foreach ($n in $copies) { if ($case[$n - 1] -eq "plays") { Send $n "stick chase" } }
+    foreach ($n in $copies) { if ($case[$n - 1] -in "plays", "limit") { Send $n "stick chase" } }
     # Half a minute of it in one file: a gap between two files is one break in the timing.
     $loop = @(1..10 | ForEach-Object { "LX -32000 700", "RT 150", "LY 32000 450", "RX 32000 250", "LX 32000 600", "A", "LY -32000 500", "wait 300" })
     $over = @{}
@@ -145,15 +160,19 @@ try {
         if (-not $m) { Check "copy $n ($($who[$n])): the game ended within $MatchMinutes minutes" $false; continue }
         Say "  copy $n ($($who[$n])): $($m.Value)"
         $coins = [int]$m.Groups[5].Value
-        if ($case[$n - 1] -eq "plays") { Check "copy $n ($($who[$n])) earns the Completion Award at least ($coins)" ($m.Groups[4].Value -eq "played" -and $coins -ge 1000) }
+        if ($case[$n - 1] -eq "limit") {
+            Check "copy $n ($($who[$n])) earns the Completion Award at least ($coins)" ($m.Groups[4].Value -eq "played" -and $coins -ge 1000)
+            Check "copy $n is told the limit is reached, and that 500 coins are paid" ((LogText $n) -match "\[match-notice\] Daily offline limit reached - This match paid 500 coins")
+        }
+        elseif ($case[$n - 1] -eq "plays") { Check "copy $n ($($who[$n])) earns the Completion Award at least ($coins)" ($m.Groups[4].Value -eq "played" -and $coins -ge 1000) }
         else {
             Check "copy $n ($($who[$n])) earns nothing ($coins)" ($m.Groups[4].Value -ne "played" -and $coins -eq 0)
             Check "copy $n is told why" ((LogText $n) -match "\[match-notice\] No coins for this match")
         }
     }
     $values = @($ids.Values | Sort-Object)
-    $shown = @($copies | Where-Object { $over[$_] } | ForEach-Object { [int]$over[$_].Groups[5].Value } | Sort-Object)
-    Check "the server paid what the screens show ($($values -join ', '))" ($values.Count -eq $copies.Count -and ($values -join ",") -eq ($shown -join ","))
+    $shown = @($copies | Where-Object { $over[$_] } | ForEach-Object { $c = [int]$over[$_].Groups[5].Value; if ($case[$_ - 1] -eq "limit") { [Math]::Min($c, 500) } else { $c } } | Sort-Object)
+    Check "the server paid what the screens show, up to the limit ($($values -join ', '))" ($values.Count -eq $copies.Count -and ($values -join ",") -eq ($shown -join ","))
 } catch { $failed++; Say "FAIL $($_.Exception.Message)" } finally {
     foreach ($n in $copies) { Copy-Item (Join-Path $ol "p$n\nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue }
     Copy-Item $blazeLog $Out -ErrorAction SilentlyContinue

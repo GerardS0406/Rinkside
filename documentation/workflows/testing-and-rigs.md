@@ -87,7 +87,7 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Blaze handlers over the real protocol: before sign-in, signed in, connection dropped mid-command; HUT viewCards list kinds; no handler exception in the server log | `tools/tests/test_blaze_protocol.ps1`, `tools/tests/test_blaze_protocol_client.cs` (throwaway database on the portable PostgreSQL, port 16867; artifacts in `out/blaze-protocol-<time>`) |
 | Hockey Ultimate Team's menus in the game: hub (no Team of the Week item), Stats > Leaderboards and Challenge Team on a row, Friends Records, Player Statistics, Team Overview; fails on a refused or unknown CardHouse/Stats request or a missing screen (on a running rig: `online_test.ps1 -Keep`, `online_local.ps1 -DevPad`, a club made) | `tools/e2e/hut_menus_e2e.ps1` (artifact `out/hut-menus/<date>/`: a screenshot a step, `sheet.png`, `report.md`) |
 | Legacy cards play with the shipped game's ratings (`-Watch`: a third copy spectates the HUT match, with the same teams and in step): two copies make HUT clubs, six Legacy cards go into the lineups, an online game is played; fails unless both copies give all six the same original ratings and the sync check finds no difference | `tools/e2e/hut_legacy_ratings.ps1 -Out <dir> -GameRoot <game> -PgBin <dir>` (about 5 minutes) | `<Out>/summary.txt`, screenshots, both logs |
-| An AFK Single Player HUT game pays no coins, a played one does: two copies play a game at once, two of the cases AFK, AFK locked to goalie, a looped macro and playing as goalie (`-Cases`); fails unless all but the last show and are paid 0 and playing its award (about 10 min a run) | `tools/e2e/hut_afk_coins.ps1` |
+| An AFK Single Player HUT game pays no coins, a played one does: two copies play a game at once, two of the cases AFK, AFK locked to goalie, a looped macro and playing as goalie (`-Cases`); fails unless all but the last show and are paid 0 and playing its award. `-Cases limit`: a club with 500 coins left of the day's offline limit is paid 500 and told so (about 10 min a run) | `tools/e2e/hut_afk_coins.ps1` |
 | Blue/green slots on this PC (processes, no Docker) | `tools/tests/test_slot_processes.ps1`, `tools/tests/test_slot_client.cs`, `tools/tests/test_slot_matchserver.py` |
 | CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Test-only environment switches | section "NHL_* test switches" below |
@@ -805,7 +805,7 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
 - `hutreset` (under a minute, needs PostgreSQL; part of `conformance --db`): a server start on an older `ClubsGeneration` deletes
   every club, and a new one gets its coins, starter pack, squad and market.
 - `hutawards` (about 4 minutes, the shortest game that pays; needs PostgreSQL): the award rates sent to the game and the coins
-  of finished HUT games, offline, online and over the cap.
+  of finished HUT games, offline, online, over the cap, and under, at and a day after the daily limit on offline coins.
 - `eashlstats [--blaze2 B] [--data dump.sql]` (about 25 s with two builds, needs PostgreSQL; `statsquery.rs`): every EASHL stat group
   at every position, every player's career and lobby card, and the player boards, over 60 players and 600 made-up games, then
   again with later columns and tables missing. Fails when a database connection holds over 8 MB afterwards. With `--blaze2`

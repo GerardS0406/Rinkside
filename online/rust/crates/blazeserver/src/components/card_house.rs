@@ -41,7 +41,11 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         104 => c.gamer_info().await,
         // The client's config list: its Game Awards (hut-config.yml Awards), auction and
         // Consumables pile slots (hut-config.yml Values, hut::config::CLIENT_VALUE_SLOTS).
-        106 => Ok(GetConfigResponse { config_list: Some(hut::config::client_config(&hut.files.values, &hut.files.awards)) }.to_struct()),
+        // And what offline games can still pay the club today (hut/offline.rs).
+        106 => {
+            let left = hut.offline_left(c.user).await.map_err(|e| fail(106, e))?;
+            Ok(GetConfigResponse { config_list: Some(hut::config::client_config(&hut.files.values, &hut.files.awards, left)) }.to_struct())
+        }
         108 => c.reset_user().await,
         301 => c.deck_info(DeckInfoRequest::from_struct(req)?).await,
         304 => c.move_card(MoveCardRequest::from_struct(req)?).await,
@@ -689,9 +693,15 @@ impl Ctx<'_> {
                 // "Tournament Bonus" line).
                 let max = trn.as_ref().map_or(max, |r| max * super::card_house_trnmnt::ROUND_BONUS[r.stage.min(3)] as i64 / 100);
                 let credits = (q.credits as i64).clamp(0, max) as i32;
-                log_info!("CardHouseComponent", "HUT: {} game awards {} coins, {credits} paid{}", self.user, q.credits,
-                    if online { " (online)" } else { "" });
-                h.deposit(self.user, credits).await?;
+                // An offline game counts against the day's limit (hut/offline.rs); an online one never.
+                let paid = if online {
+                    h.deposit(self.user, credits).await?;
+                    credits
+                } else {
+                    h.deposit_offline(self.user, credits).await?
+                };
+                log_info!("CardHouseComponent", "HUT: {} game awards {} coins, {paid} paid{}", self.user, q.credits,
+                    if online { " (online)" } else if paid < credits { " (the day's offline limit)" } else { "" });
             }
             let tournament = h.files.tournaments.iter().find(|t| t.info.tournament_id == trn_tid);
             // The cup: the client's WON_CUP, or the final of the club's run won. It pays the

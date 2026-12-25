@@ -1673,9 +1673,9 @@ fn awards(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Str
     let slots: [i128; 24] = [1000, 1, 50, 10, 2, 40, 2, 30, 2, 30, 5, 20, 1, 100, 1, 100, -50, 10, -2, 10, -2, 5, -2, 5];
     // The auction house's own values (HutConfig.ClientValueSlots) are at 52-59, 63-79 and 103.
     let auction = |i: usize| (52..=59).contains(&i) || (63..=79).contains(&i) || i == 103;
-    let rest = l.iter().enumerate().filter(|(i, v)| !(27..=50).contains(i) && *i != 138 && *i != 1 && !auction(*i) && **v != 0).count();
-    report.check("HUT: awards: getConfig's CFGL: 144 entries, the online percent at 1 (250), hut-config.yml's Awards at 27-50 (rate, cap) and 138, the auction house's values, every other 0",
-        l.len() == 144 && l[27..=50] == slots && l[138] == 100 && l[1] == 250 && rest == 0, format!("{} entries, 27-50 {:?}, 138 {:?}, {rest} others set",
+    let rest = l.iter().enumerate().filter(|(i, v)| !(27..=50).contains(i) && *i != 138 && *i != 1 && *i != 2 && !auction(*i) && **v != 0).count();
+    report.check("HUT: awards: getConfig's CFGL: 144 entries, the online percent at 1 (250), the day's offline coins left and 1 at 2 (15001), hut-config.yml's Awards at 27-50 (rate, cap) and 138, the auction house's values, every other 0",
+        l.len() == 144 && l[27..=50] == slots && l[138] == 100 && l[1] == 250 && l[2] == 15_001 && rest == 0, format!("{} entries, 27-50 {:?}, 138 {:?}, {rest} others set",
             l.len(), l.get(27..=50), l.get(138)));
     let before = pucks(pg, id);
     must(&mut c, "playGame", play(1, 0, 0, &[]))?;
@@ -1691,7 +1691,8 @@ fn awards(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Str
 
 /// Three games of 4 minutes (run beside the other sections): an offline one ends with the Game
 /// Awards total it sends, one with more than every award at its cap, and an online one with the
-/// online amount the client sends (its rates x hut-config.yml Values[1] %, 250), paid as sent.
+/// online amount the client sends (its rates x hut-config.yml Values[1] %, 250), paid as sent. And the day's
+/// offline limit (15,000): a club 200 under it, one at it, one at it yesterday, and the online one at it.
 fn long_game(core: std::net::SocketAddr, pg: &Pg) -> Result<Vec<(String, bool, String)>, String> {
     let (mut a, _) = sign(core, ("hut_lg", 4370))?;
     let (mut b, _) = sign(core, ("hut_lg2", 4371))?;
@@ -1699,16 +1700,31 @@ fn long_game(core: std::net::SocketAddr, pg: &Pg) -> Result<Vec<(String, bool, S
     club(&mut a, "HUT Long A")?;
     club(&mut b, "HUT Long B")?;
     club(&mut o, "HUT Long Online")?;
+    let mut limited = Vec::new();
+    let day = n(pg, "SELECT extract(epoch FROM now())::bigint / 86400");
+    let paid = |id: i64, day: i64, coins: i64| pg.sql(&format!("INSERT INTO hut_tournaments (user_id, tournament_type, tournament_data) \
+        VALUES ({id}, 12, convert_to('{day}:{coins}', 'UTF8'))")).map(drop);
+    for (i, (name, row, pays)) in [("200 coins under the day's offline limit is paid 200", (day, 14_800), 200), ("at the day's offline limit is paid 0", (day, 15_000), 0),
+        ("at the limit yesterday is paid whole", (day - 1, 15_000), 466)].into_iter().enumerate() {
+        let (mut c, _) = sign(core, (["hut_lm1", "hut_lm2", "hut_lm3"][i], 4373 + i as u64))?;
+        club(&mut c, &format!("HUT Limit {i}"))?;
+        paid(c.id, row.0, row.1)?;
+        limited.push((c, name, pays));
+    }
+    paid(o.id, day, 15_000)?;
     // As the game does before each game: offline (ONL 0) and online (ONL 1, a game id no season knows).
     must(&mut a, "matchRegisterStart", Struct::new().with("GMID", 0).with("ONL", 0))?;
     must(&mut o, "matchRegisterStart", Struct::new().with("GMID", 987_654).with("ONL", 1))?;
     must(&mut a, "playGame", play(1, 0, 0, &[]))?;
     must(&mut b, "playGame", play(1, 0, 0, &[]))?;
     must(&mut o, "playGame", play(1, 0, 0, &[]))?;
+    for (c, ..) in &mut limited {
+        must(c, "playGame", play(1, 0, 0, &[]))?;
+    }
     let started = std::time::Instant::now();
     while started.elapsed() < Duration::from_secs(245) {
         std::thread::sleep((Duration::from_secs(245).saturating_sub(started.elapsed())).min(20 * S));
-        for c in [&mut a, &mut b, &mut o] {
+        for c in [&mut a, &mut b, &mut o].into_iter().chain(limited.iter_mut().map(|l| &mut l.0)) {
             c.call("UtilComponent.ping", &Struct::new()).map_err(e)?;
         }
     }
@@ -1717,14 +1733,25 @@ fn long_game(core: std::net::SocketAddr, pg: &Pg) -> Result<Vec<(String, bool, S
     let rb = must(&mut b, "playGame", play(2, 2, 1_000_000, &[]))?;
     let ro = must(&mut o, "playGame", play(2, 1, 1165, &[]))?;
     let (after_a, after_b, after_o) = (pucks(pg, a.id), pucks(pg, b.id), pucks(pg, o.id));
-    Ok(vec![
+    let mut checks = Vec::new();
+    for (c, name, pays) in &mut limited {
+        let before = pucks(pg, c.id);
+        let left = |c: &mut Client| must(c, "getConfig", Struct::new()).map(|r| ints_of(&r.body, "CFGL").get(2).copied().unwrap_or(-1));
+        let had = left(c)?;
+        let r = must(c, "playGame", play(2, 1, 466, &[]))?;
+        let (after, has) = (pucks(pg, c.id), left(c)?);
+        checks.push((format!("HUT: awards: a club {name}, and getConfig says what is left"), after == before + *pays
+            && r.body.int("CRED") == Some(after as i128) && had - has == *pays as i128 && has >= 1, format!("coins {before} -> {after}, slot 2 {had} -> {has}")));
+    }
+    checks.extend([
         ("HUT: awards: a game of 4 minutes pays the Game Awards total the client sends (CRED 466)".into(),
             after_a == before_a + 466 && ra.body.int("CRED") == Some(after_a as i128), format!("coins {before_a} -> {after_a}")),
         (format!("HUT: awards: a total above every award at its cap pays the cap ({MAX_GAME_CREDITS})"),
             after_b == before_b + MAX_GAME_CREDITS && rb.body.int("CRED") == Some(after_b as i128), format!("coins {before_b} -> {after_b}")),
-        ("HUT: awards: an online game (matchRegisterStart ONL 1) pays its CRED as sent, the client's online amount (466 x 250% = 1165)".into(),
+        ("HUT: awards: an online game (matchRegisterStart ONL 1) pays its CRED as sent, the client's online amount (466 x 250% = 1165), over the day's offline limit too".into(),
             after_o == before_o + 1165 && ro.body.int("CRED") == Some(after_o as i128), format!("coins {before_o} -> {after_o}")),
-    ])
+    ]);
+    Ok(checks)
 }
 
 // 10. Online seasons and cups.
