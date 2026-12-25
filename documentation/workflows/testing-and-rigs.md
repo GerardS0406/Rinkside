@@ -75,6 +75,8 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Boot smoke test of an installed exe | `tools/tests/smoke_boot.ps1` (test: `tools/tests/test_smoke_boot.ps1`) |
 | Discord report channels -> GitHub issues (`IssueBot`): the real bot against stand-in Discord/GitHub/OpenAI APIs | `py online/matchserver/issuebot_rig.py` (`out/issuebot-rig/report.md`, `result.json`); `--bot <rinkside-bot exe> --compare <a Python run's --out>` needs the Rust port to do exactly the same ([../servers/matchserver.md](../servers/matchserver.md), "Report channels to GitHub issues"); `--openai-key-file <file> --out out/issuebot-rig-live` judges with the real OpenAI model (~9 calls) |
 | Match server unit/E2E tests | `online/matchserver/test_*.py`, run with `python -m unittest discover -s online/matchserver -v` |
+| Leaderboards by period and the leaders' glowing names in the game: both leaderboard screens through their period dropdowns, one copy on local Rust servers | `tools/e2e/leaderboards.ps1 -Out <dir> -GameRoot <game> -PgBin <dir>`: `summary.txt`, `result.json`, a screenshot per step |
+| The same on the website, in headless Chrome | `rinkside-blaze-harness leaders --match <rinkside-match> --out <dir> --hold 600`, then `node tools/e2e/leaderboards_page_test.mjs <run dir> <site>`: `result.json`, screenshots in both themes and at a phone's width |
 | Admin dashboard page (/admin) in real headless Chrome | `node tools/e2e/admin_page_test.mjs <run dir> [chrome exe]`: throwaway match server with one admin; checks no script error, dashboard and every tab for the admin, the gate for a non-admin and signed out; writes `shot-*.png`, `result.txt` |
 | Controller plugged in after start is player 1 | `powershell -File tools\e2e\late_controller.ps1 -GameRoot <game> -Dir <run dir>`: plugs a ViGEmBus virtual Xbox 360 pad once the language picker is up and drives the boot menus with it alone; checks it is player 1, reaches the main menu, a second pad pressed later does not take player 1, and the game never asks about user 1; writes `late.log`, `result.txt`. Needs ViGEmBus and a `Nefarius.ViGEm.Client.dll` (`-ViGEmClient`; default DualSenseX's copy) and a build with `tools/sdk/rexglue-sdl-player-one-slot.patch` |
 | Blaze / relay isolated C# tests | `tools/test_*.ps1` + `tools/test_*.cs` (compiled with `csc.exe`, no test framework) |
@@ -503,7 +505,7 @@ One command per line:
 |---|---|
 | `A B X Y START BACK GUIDE UP DOWN LEFT RIGHT LB RB LS RS [ms]` | tap the button (held 120 ms by default). `GUIDE` = 0x0400, the Xbox button that opens the F1 menu. Logs to `shared/diagnostics/menu_probe.cpp` (`press`/`release`) and `online/probe.cpp` `OnPress` |
 | `LT [ms]`, `RT [ms]` | trigger fully pulled (255) for ms (default 120) |
-| `LT on`, `LT off` (and `RT`) | pull and hold, let go: the menus' dropdown lists stay open only while their trigger is held |
+| `LT on`, `LT off` (and `RT`, and any button: `LB on`) | pull and hold, let go: the menus' dropdown lists stay open only while their trigger or bumper is held |
 | `LX|LY|RX|RY <v> [ms]` | stick axis held at v (-32768..32767) for ms (default 500) |
 | `wait <ms>` | sleep (blocks the command thread, later lines wait) |
 | `tick <n> [button [ticks]]` | wait until the match's A tick n has started (needs `NHL_DEV_BENCHSEED`; `nhl::dev::BenchATicks()`); with a button, hold it from A tick n for `ticks` A ticks (default 4), timed by the sim so the game sees the press on the same state in every run |
@@ -806,6 +808,9 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
   every club, and a new one gets its coins, starter pack, squad and market.
 - `hutawards` (about 4 minutes, the shortest game that pays; needs PostgreSQL): the award rates sent to the game and the coins
   of finished HUT games, offline, online, over the cap, and under, at and a day after the daily limit on offline coins.
+- `leaders --match <rinkside-match> [--hold s]` (about 10 s, needs PostgreSQL; `leaders.rs`): the leaderboards by period end to
+  end, this Blaze and a real match server asking each other. EASHL games a second or a minute on each side of the week's and
+  the month's start, read as the game does (by place in the tree) and as the website does, then the leaders' tags.
 - `eashlstats [--blaze2 B] [--data dump.sql]` (about 25 s with two builds, needs PostgreSQL; `statsquery.rs`): every EASHL stat group
   at every position, every player's career and lobby card, and the player boards, over 60 players and 600 made-up games, then
   again with later columns and tables missing. Fails when a database connection holds over 8 MB afterwards. With `--blaze2`

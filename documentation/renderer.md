@@ -802,7 +802,8 @@ Draws the text chat box, voice indicators and the update/restart notice. Message
 * Look: `g_theme` (dark glass, light glass, or the F1 theme), `g_size` (60..160 %), `g_opacity` (10..100 %), set with `SetChatLook`,
   `SetChatOpacity`; read from settings once at construction (`std::call_once`) and updated live by the F1 menu. Fonts: Bahnschrift 26 px
   (`AddFont`), fallback Segoe UI Semibold/Regular; the Archivo menu fonts are reused for the card text through `rinkside`.
-* Names are coloured by `nhl::name_tags::ForGamertag` (rank/role). Pictures use `DrawPerson` from `nhl_lobby_pictures`.
+* Names are coloured by `nhl::name_tags::ForGamertag` (rank/role); a leaderboard leader's (`lobby_pictures::LeaderColor`) also has a
+  halo (`NameText`, `DrawNameHalo` in `nhl_lobby_pictures`), as on the player cards. Pictures use `DrawPerson` from `nhl_lobby_pictures`.
 * Binds registered once (`std::call_once`): `bind_nhl_chat_hide` = `F6`, `bind_nhl_voice_mic` = `F7` (toggles `nhl::voice::SetMicMuted`).
 * `DrawVoice`: pills at the left for each talking player (picture, name, lit microphone, fade after the voice stops), "You" while
   transmitting, and a crossed-out microphone at the top-left while muted. Nothing when voice is off or not in a game.

@@ -49,7 +49,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_KONAMI_LOG` | `1` logs each D-pad / B / A press the Konami code watcher takes in (`[konami] pad <n> pressed <U/D/L/R/B/A>`) | `online/client/profile/konami.cpp` |
 | `NHL_SCORER_BG_SHEET` | `1` draws every player card background at once (scorer card + lobby card) and logs their vertex counts | `online/client/ui/nhl_scorer_banner.cpp` |
 | `NHL_CARD_BACKGROUNDS` | `0` turns the player card backgrounds on the online player cards off | `online/client/lobby/lobby_pictures.cpp` |
-| `NHL_LOBBY_PICTURES_TEST` | `[*]<label>[=<picture url>][,...]`: offline test, treat these menu labels as players (`*` = verified) | `online/client/lobby/lobby_pictures.cpp` |
+| `NHL_LOBBY_PICTURES_TEST` | `[*][#rrggbb ]<label>[=<picture url>][,...]`: offline test, treat these menu labels as players (`*` = verified, `#rrggbb` = a leaderboard leader's name in that colour) | `online/client/lobby/lobby_pictures.cpp` |
 | `NHL_NAME_TAG_TEST` | `<rrggbb>[,<rrggbb>]`: style every indicator label with this colour and optional glow (offline rendering check) | `online/client/profile/name_tags.cpp` |
 | `NHL_NAME_TAG_GLOW` | `0` turns the name-tag halo off | `online/client/profile/name_tag_hooks.cpp` |
 | `NHL_NAME_TAG_HOLD_MS` | Milliseconds name tags stay before fading (default 3000; 0 = the game's own fade) | `online/client/profile/name_tag_hooks.cpp` |
