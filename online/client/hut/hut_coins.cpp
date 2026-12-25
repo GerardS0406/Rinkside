@@ -27,8 +27,14 @@
 //   was tried (2026-12-25) and could not tell it from a careless player.
 // Then every rate and the Fan Appreciation base are 0 while the total is worked out (sub_82FEB190):
 // the Game Awards screen shows 0 coins and playGame's CRED is 0, which the servers pay as sent.
+//
+// Daily limit: the servers pay offline games at most hut-config.yml OfflineCoinsPerDay a UTC day, while
+// the screen shows the game's own total. CFGL slot 2 is what the day has left, plus 1 (0: no limit or an
+// older server); a game over it gets a notice. The servers alone decide what is paid.
 #include <atomic>
 #include <cstdint>
+#include <ctime>
+#include <string>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -41,10 +47,14 @@
 namespace {
 constexpr uint32_t kConfigOwner = 0x83BFDB70;
 constexpr uint32_t kPercentSlot = 1;
+constexpr uint32_t kLeftSlot = 2;
 constexpr int kHutMode = 6;
 
 std::atomic<int> g_percent{100};
 std::atomic<bool> g_online{false};
+std::atomic<int64_t> g_left{-1};  // coins offline games can still pay on day g_left_day; -1: not known
+std::atomic<int64_t> g_left_day{0};
+int64_t Day() { return static_cast<int64_t>(std::time(nullptr)) / 86400; }
 
 // Offline games only: see "AFK" above.
 constexpr uint32_t kTeamStats = 0x83C1D120;  // -> both teams' stats, home then away: int16 by stat number
@@ -91,6 +101,9 @@ extern "C" REX_FUNC(sub_82FEB640) {
     const int percent = sent > 0 && sent <= 1000 ? static_cast<int>(sent) : 100;
     if (g_percent.exchange(percent) != percent)
       REXLOG_INFO("[hut-coins] online games pay {}% of their Game Awards (CFGL slot {})", percent, kPercentSlot);
+    const int64_t left = static_cast<int64_t>(REX_LOAD_U64(config + 8 * kLeftSlot)) - 1;
+    g_left_day = Day();
+    if (g_left.exchange(left) != left) REXLOG_INFO("[hut-coins] offline games can still pay {} coins today", left);
   }
   __imp__sub_82FEB640(ctx, base);
 }
@@ -141,5 +154,14 @@ extern "C" REX_FUNC(sub_82FEB190) {
   if (config) REX_STORE_U64(fan, fan_base);
   REXLOG_INFO("[hut-coins] offline game: {} passes tried, {} shots, {} controller actions, {:.0f}% of them repeated to "
               "the moment: {}, {} coins", passes, shots, actions, 100 * repeated, macro ? "macro" : afk ? "AFK" : "played", ctx.r3.s32);
+  const int64_t coins = ctx.r3.s32, left = g_left;
+  if (left >= 0 && g_left_day == Day() && coins > 0) {
+    if (coins > left) {
+      REXLOG_INFO("[hut-coins] over the day's offline limit: {} of {} coins paid", left, coins);
+      nhl::chat::PostMatchNotice("Daily offline limit reached", "This match paid " + std::to_string(left) +
+                                 " coins. Online matches still pay in full.");
+    }
+    g_left = coins > left ? 0 : left - coins;
+  }
   if (afk) nhl::chat::PostMatchNotice("No coins for this match", "You were away from the controller. Play the match to earn coins.");
 }

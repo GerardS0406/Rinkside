@@ -455,6 +455,15 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   and took 3, which is why the controller counts too. A game without goals still pays. Online games, tournaments among
   them, are not checked. Test: `tools/e2e/hut_afk_coins.ps1`.
 
+  **Daily limit on offline coins** (2026-12-25, `OfflineCoinsPerDay` in `hut-config.yml`, 15,000; 0: none): offline games
+  pay a club at most this a UTC day, whatever the client says, so a macro the client misses, or an older client, stops
+  there. That is about 12 games, 3.5 hours, two Jumbo Packs; the players of 2026-12-22/23 averaged 3 games a day. The game that
+  crosses it is paid the rest. Online games, tournament prizes, the daily reward and other-mode coins do not count.
+  The coins paid are the club's `hut_tournaments` row `tournament_type` 12 (`"<day>:<coins>"`), locked and written in the
+  transaction that pays (`HutOfflineCoins`, Rust `hut/offline.rs`). getConfig sends what is left, plus 1, as `CFGL` slot 2
+  (0: no limit); the Game Awards screen still shows the game's own total, and the client shows a notice with the coins paid
+  (an older client shows nothing). Tests: `hutawards`, and `hut_afk_coins.ps1 -Cases limit`.
+
   The aims: an online loss beats an offline win by far, so nobody avoids playing better players; a win is worth 20-30%
   more than a loss (it was 8-12%, Completion was over 90% of the total); offline is about what NHL 13-15 paid and stays
   a way to a good team. Games to a goal for an even record, counting the daily reward and Online Seasons, buying Jumbo
