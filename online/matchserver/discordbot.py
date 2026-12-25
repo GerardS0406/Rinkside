@@ -648,6 +648,16 @@ def _quote(text: str) -> str:
     return "\n".join("> " + line for line in text.splitlines()) or "> (no text)"
 
 
+PLATFORMS = ("windows", "linux", "macos")  # what the launcher sends (rinkside_core::PLATFORM)
+
+
+def _release(version, platform) -> str:
+    """A game ticket's release and platform. The match server keeps whatever a client sent, so
+    anything that isn't a version or a known platform is a ?."""
+    version = version if isinstance(version, str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,32}", version) else "?"
+    return f"release {version} on {platform if platform in PLATFORMS else '?'}"
+
+
 class RateLimited(Exception):
     def __init__(self, wait: float):
         super().__init__(f"rate limited for {wait:.1f} s")
@@ -946,7 +956,7 @@ class IssueBot:
         if r.get("version") or r.get("platform"):
             seen = (f", ticket until {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(r['ticket_expires']))}"
                     if r.get("ticket_expires") else "")
-            lines.append(f"- Last game: release {r.get('version') or '?'} on {r.get('platform') or '?'}{seen}")
+            lines.append(f"- Last game: {_release(r.get('version'), r.get('platform'))}{seen}")
         if r.get("logs"):
             lines.append("- Their uploaded logs (match server `reports/`): " + ", ".join(f"`{x}`" for x in r["logs"]))
         else:
