@@ -7,6 +7,8 @@
 //! - a clean, far player is resent packets that were only on their way: copies per round, .4
 //! - a far player's resend is asked again and answered twice before it could arrive: .5's copies
 //! - someone else's loss reaches the others: .6's frozen time
+//! - what a dropout took waits for a resend after the link is back: .7's frozen time past the
+//!   dropouts themselves (run with NHL_DEDICATED_LOSSY_COPIES=1 to see it)
 
 use crate::harness::{R, T};
 use crate::lobby::Lobby;
@@ -33,9 +35,9 @@ pub fn loss(t: &mut T, exe: &Exe) -> R {
     // Down only, except the delay. .2: 2% lost at a 60 ms round trip. .3: bursts of 2 on average.
     // .4: 180 ms with jitter, nothing lost. .5: 180 ms and 2% lost. .6: no profile.
     let spec = "127.0.0.2,delay=30,loss=0.02,dir=down,seed=11;127.0.0.3,delay=30,burst=0.01:2,dir=down,seed=12;\
-                127.0.0.4,delay=90,jitter=15,seed=13;127.0.0.5,delay=90,loss=0.02,seed=14";
+                127.0.0.4,delay=90,jitter=15,seed=13;127.0.0.5,delay=90,loss=0.02,seed=14;127.0.0.7,delay=30,cut=1.5:70,dir=down,seed=16";
     let env = [("NHL_DEDICATED_LAG", spec.to_string()), ("NHL_DEDICATED_LAGKICK", "0".to_string())];
-    let mut l = Lobby::open(t, exe, 6, 5, 0, &env)?;
+    let mut l = Lobby::open(t, exe, 7, 6, 0, &env)?;
     l.start()?;
     l.play(1500, &l.all());
     let from: Vec<(usize, u32, u32)> = l.games.iter().map(|g| (g.got.len(), g.duplicates, g.resends_asked)).collect();
@@ -62,7 +64,7 @@ pub fn loss(t: &mut T, exe: &Exe) -> R {
         thread::sleep(Duration::from_millis(2));
     }
 
-    let names = ["2% lost, 60 ms", "bursts, 60 ms", "clean, 180 ms", "2% lost, 180 ms", "clean, near"];
+    let names = ["2% lost, 60 ms", "bursts, 60 ms", "clean, 180 ms", "2% lost, 180 ms", "clean, near", "dropouts, 60 ms"];
     let mut seen = vec![];
     for (i, g) in l.games.iter().enumerate() {
         let (at, dup, asked) = from[i];
