@@ -227,6 +227,7 @@ Environment variables read by `Dedicated` (all test/ops knobs; none required):
 | `NHL_DEDICATED_RTT_RESEND` | `1` resend timers follow the measured RTT |
 | `NHL_DEDICATED_TICKLOG`, `_TICKLOG_SAMPLE`, `_TICKLOG_DAYS` | tick log (below) |
 | `NHL_DEDICATED_OBSERVER_KEY`, `_OBSERVER_MAX` | observer stream (below) |
+| `NHL_DEDICATED_TELEMETRY_STDOUT` | `1` (set by Blaze's in-process provider when its telemetry is on; Rust relay): telemetry lines go to stdout as `{"ev":"telemetry","line":"..."}` |
 | `NHL_DEDICATED_TELEMETRY_URL`, `_TELEMETRY_KEY` | test only, managed mode: post telemetry there (see Managed.cs below) |
 
 ### Player.cs and Roster.cs
@@ -316,7 +317,8 @@ packets to players away from the server (rounds are 20-70 bytes in small matches
 
 Receive buffers: the relay asks for 1 MB and the tunnel for 4 MB (the default is 208 KB; production had dropped 59,058
 datagrams on full buffers by 2026-12-24, `nstat -az UdpRcvbufErrors`). Linux gives at most `net.core.rmem_max`, so the
-server needs `net.core.rmem_max=4194304` in `/etc/sysctl.d/` for the full sizes.
+server needs a higher limit: production has 7500000 (and `rmem_default` 1048576, which also covers relays that ask for
+nothing) in `/etc/sysctl.d/90-rinkside-net.conf` since 2026-12-24.
 
 `LobbyFragmentGrouper<T>` (`NHL_DEDICATED_LOBBY_GROUP=<bytes>`): the game reassembles lobby messages in
 arrival order with no sender field, so two senders' fragments must not interleave. While one sender's message
@@ -356,8 +358,10 @@ profile wins; seeded runs are reproducible. A bad spec logs `LAGSIM spec ... not
 - `TelemetrySink` (static): queue of NDJSON lines for the match server's `/api/server/telemetry`
   (`MaxQueued` 20000, `MaxBatchBytes` 256 KiB). `Enabled` is false until a forwarder turns it on, so a relay
   run on its own produces no telemetry; in the Blaze process `online/blazeserver/TelemetryForwarder.cs` enables
-  it and drains it every 10 s. A managed (child process) relay never enables it (inferred from `Managed.cs`:
-  nothing sets `Enabled`). Line format `TelemetrySink.Line`: `{v:1, src, game, ts(ms), kind, ...}`; null fields
+  it and drains it every 10 s. The Rust relay is always a child process: with `NHL_DEDICATED_TELEMETRY_STDOUT=1` it
+  hands its lines to the node code in Blaze on stdout (`sink.rs`, `Piped`, a thread of its own), and Blaze posts them
+  with its own, so a relay never holds the match server's key. Without it (a remote node) they are not made; production
+  recorded no `player` or `ticks` lines from 2026-12-03 until this was added. Line format `TelemetrySink.Line`: `{v:1, src, game, ts(ms), kind, ...}`; null fields
   are omitted. Slots only; never an address or name.
 - `TelemetryUploader`: posts batches (`X-Server-Key` header, `application/x-ndjson`) every 10 s or on
   `TelemetrySink.Wake`; on any failure it drops the queue (counted) so nothing piles up.
