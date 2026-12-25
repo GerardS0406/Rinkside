@@ -194,7 +194,8 @@ self-described, as BlazeSDK does. Real case: `ReplicatedGameData.HNET` (`List<Ne
   framed JSON lines; [blaze.md](blaze.md) "Game server control"). The Rust node (`crates/node`) already implements both
   ends' wire formats (`zprotocol.rs`, `auth.rs`) with golden vectors shared with Blaze.
 - **PostgreSQL** (`DatabaseConnectionString`; unreachable or empty = database off, and then reports, user settings,
-  clubs, known users and HUT are skipped and game ids count from 1):
+  clubs, known users and HUT are skipped and game ids count from 1). Every connection runs `SET jit = off` (`Db::connect`): the
+  long EASHL statements took 3.5 s in production with PostgreSQL's JIT compiler and 0.4 s without:
   - Blaze (`Database.cs`, `Clubs.cs`, `KnownUsers.cs`, `EashlStats.cs`, `UltimateTeamHost.cs`): sequence
     `zamboni_game_id_seq`; `games`, `reports_vs`, `reports_so`, `reports_otp`, `reports_hut` (columns created on
     demand from report fields), legacy `games_l`, `reports_l`, `so_reports_l`, `otp_reports_l`, `hut_reports_l`;
