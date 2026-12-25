@@ -584,7 +584,8 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
   `malformed` (about 230 bad datagrams from a stranger and a player: dropped, counted in NETSTATS, never dumped),
   `bad-inputs` (252 bytes and kind 9 forwarded; 253 bytes, kinds 0/5/16 and a 1100-input queue kick the sender),
   `sync-vote` (play start, drop after `NHL_DEDICATED_DESYNC_KICK_MS`, back in step, no majority, no quorum with two),
-  `departures` (from `test_sync_departures.cs`), `vote-kick`, `token-vector`, `observer-stream`, `observer-limits`, `observer-full-lobby`,
+  `loss` (40 s of lost rounds: single losses near and far must not freeze the picture, a clean player gets each packet at
+  most twice), `departures` (from `test_sync_departures.cs`), `vote-kick`, `token-vector`, `observer-stream`, `observer-limits`, `observer-full-lobby`,
   `observer-in-match` (from `test_observer_relay.cs`: refusals, TICK frames equal the tick log, late joiner, LIVE, lobby
   replay, cap, rate limit, one stream per token, revoke, LOBBY order), `checkpoints` (RSC1 refusals; agreement by
   ordinal and X within 1800, majority by take tick + archive, else the first vote once all voted or after 1000 ms; SNAP
