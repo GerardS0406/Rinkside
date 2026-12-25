@@ -20,6 +20,8 @@
 //!   results     [--blaze <exe>] [--out <dir>]   only conformance's result path checks (resultchecks.rs)
 //!   eashlstats  [--blaze <exe>] [--blaze2 <exe>] [--data <dump.sql>] [--out <dir>]: the EASHL stats query: PostgreSQL's memory after every
 //!               group, position, board and card, and with --blaze2 the same answers from both (statsquery.rs)
+//!   leaders     --match <rinkside-match> [--blaze <exe>] [--out <dir>] [--hold <s>]: the leaderboards by week, month and all
+//!               time and the leaders' names, with a real match server (leaders.rs)
 //!   queuecompat --blaze <A> --blaze2 <B> [--out <dir>]: a result queue folder left by A drained by B and the reverse
 //!
 //! Output goes to out/blaze-harness/<command>-<time>/ under the repo root. Localhost only; the
@@ -38,6 +40,7 @@ mod eashl;
 mod fakematch;
 mod gameservers;
 mod hutchecks;
+mod leaders;
 mod lobby;
 #[cfg(windows)]
 mod metrics;
@@ -122,6 +125,16 @@ fn main() {
             };
             println!("conformance: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
             write("conformance.json", &r);
+            std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
+        }
+        "leaders" => {
+            let Some(server) = arg(&args, "--match").and_then(|p| std::path::absolute(p).ok()).filter(|p| p.is_file()) else {
+                eprintln!("leaders needs --match <rinkside-match>");
+                std::process::exit(2);
+            };
+            let r = leaders::run(&exe, &server, &out, arg(&args, "--hold").and_then(|s| s.parse().ok()).unwrap_or(0));
+            println!("leaders: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
+            write("leaders.json", &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
         }
         "eashlstats" => {

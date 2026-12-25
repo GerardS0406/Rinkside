@@ -226,8 +226,15 @@ void Run(const std::string& line) {
     a = 0;
     Bump();
   } else if (uint16_t bit = ButtonBit(cmd)) {
-    uint32_t ms = 120;
-    in >> ms;
+    std::string arg;
+    in >> arg;
+    if (arg == "on" || arg == "off") {  // held across the next lines (a menu's dropdown)
+      if (arg == "on") g_pads[t_user].buttons |= bit;
+      else g_pads[t_user].buttons &= uint16_t(~bit);
+      Bump();
+      return;
+    }
+    const uint32_t ms = arg.empty() ? 120 : uint32_t(std::strtoul(arg.c_str(), nullptr, 10));
     nhl::probe::OnPress(bit);
     nhl::menu_probe::Log("press {:04x}", bit);
     g_pads[t_user].buttons |= bit;
