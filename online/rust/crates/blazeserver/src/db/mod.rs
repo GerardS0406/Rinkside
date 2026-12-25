@@ -306,6 +306,12 @@ impl Db {
                 log_warn!("Database", "connection lost: {e}");
             }
         });
+        // PostgreSQL's JIT compiles a statement by its estimated cost: it spent 3 s of a player board's 3.5 s on that
+        // (2026-12-25), on each connection anew. No statement here runs long enough to earn it back.
+        // PostgreSQL before 11 has no such setting.
+        if let Err(e) = client.batch_execute("SET jit = off").await {
+            log_warn!("Database", "jit stays on: {}", describe(&e));
+        }
         Ok(Conn { client, stmts: Default::default() })
     }
 

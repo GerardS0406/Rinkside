@@ -810,7 +810,9 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
   of finished HUT games, offline, online, over the cap, and under, at and a day after the daily limit on offline coins.
 - `leaders --match <rinkside-match> [--hold s]` (about 10 s, needs PostgreSQL; `leaders.rs`): the leaderboards by period end to
   end, this Blaze and a real match server asking each other. EASHL games a second or a minute on each side of the week's and
-  the month's start, read as the game does (by place in the tree) and as the website does, then the leaders' tags.
+  the month's start, read as the game does (by place in the tree) and as the website does, then the leaders' tags. Last, 585 players and 14,000
+  made-up reports (production's size): the first count of every board must answer in 5 s (`boards-full.json`, to compare two
+  builds; `postgres-slow.log`). PostgreSQL built without LLVM has no JIT, so a JIT slowdown shows only on one that has it.
 - `eashlstats [--blaze2 B] [--data dump.sql]` (about 25 s with two builds, needs PostgreSQL; `statsquery.rs`): every EASHL stat group
   at every position, every player's career and lobby card, and the player boards, over 60 players and 600 made-up games, then
   again with later columns and tables missing. Fails when a database connection holds over 8 MB afterwards. With `--blaze2`

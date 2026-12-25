@@ -67,6 +67,47 @@ struct Game {
     saves: i64, // of 100 shots
 }
 
+/// The boards with as many reports as the production server had on 2026-12-25 (585 players, 14,000 reports), made up: a
+/// first count there took 10 to 14 s, past the API's 10 s, and no small database showed it. Most of it was PostgreSQL's JIT,
+/// which a PostgreSQL built without LLVM (Windows' portable one) does not have: 2 s there. The answer is left in
+/// `<out>/boards-full.json` (the same rows each run on the same day), to compare two builds.
+fn full_size(report: &Report, pg: &Pg, blaze: &dyn Fn() -> Result<Blaze, String>, out: &Path) -> Result<(), String> {
+    pg.sql("CREATE TABLE IF NOT EXISTS forfeit_players (game_id NUMERIC(20,0) NOT NULL, user_id NUMERIC(20,0) NOT NULL, won BOOLEAN NOT NULL, PRIMARY KEY (game_id, user_id));
+        INSERT INTO known_users (blaze_id, xuid, name, seen) SELECT 20000 + n, 20000 + n, 'Player_' || n, 0 FROM generate_series(0, 584) n;
+        CREATE FUNCTION pick(what TEXT, a BIGINT, b BIGINT, n INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS
+            $$ SELECT ((('x' || substr(md5(what || a || '.' || b), 1, 7))::bit(28)::int) % n)::int $$;
+        INSERT INTO games (game_id, gtyp, created_at) SELECT 100000 + g, 'gameType5', date_trunc('day', timezone('utc', now())) - g * interval '30 minutes' FROM generate_series(1, 2400) g;
+        INSERT INTO eashl_games (game_id, created) SELECT 100000 + g, 0 FROM generate_series(1, 2400) g;
+        INSERT INTO reports_otp (game_id, user_id, created_at, post, swin, gwin, got, gendphase, quit, disc, sgls, sass, splu, shit, gsht, gsav, gso, gmin, sovr, spos, stem, ssta, govr, gpos, gtem, gsta)
+            SELECT 100000 + g, u, date_trunc('day', timezone('utc', now())) - g * interval '30 minutes', CASE WHEN pick('null', g, i, 13) = 0 THEN NULL ELSE post END,
+                CASE WHEN post <> 0 THEN won ELSE 0 END, CASE WHEN post = 0 THEN won ELSE 0 END, CASE WHEN post = 0 AND won = 0 THEN pick('ot', g, 0, 2) ELSE 0 END,
+                CASE WHEN pick('end', g, 0, 20) = 0 THEN 1 ELSE 0 END, (pick('quit', g, i, 25) = 0)::int, (pick('disc', g, i, 30) = 0)::int,
+                pick('goal', g, i, 4), pick('assist', g, i, 4), pick('plus', g, i, 7) - 3, pick('hit', g, i, 9), 30, 20 + pick('save', g, i, 11), (pick('save', g, i, 11) = 10)::int, 60,
+                pick('r1', g, i, 101), pick('r2', g, i, 101), pick('r3', g, i, 101), pick('r4', g, i, 101), pick('r5', g, i, 101), pick('r6', g, i, 101), pick('r7', g, i, 101), pick('r8', g, i, 101)
+            FROM (SELECT g, i, 20000 + (pick('who', g, 0, 585) * (1 + pick('who', g, 1, 3)) + i * 97) % 585 AS u, (ARRAY[0, 1, 3, 4, 5, 4])[1 + i % 6] AS post,
+                ((pick('won', g, 0, 2) + i / 3) % 2) AS won FROM generate_series(1, 2400) g, generate_series(0, 5) i) x;
+        INSERT INTO forfeit_players SELECT game_id, user_id, swin + gwin > 0 FROM reports_otp WHERE game_id > 100000 AND game_id % 250 = 0;
+        INSERT INTO eashl_games (game_id, created) SELECT 110000 + n, 0 FROM generate_series(1, 56) n;
+        INSERT INTO eashl_walkovers (game_id, user_id, xp_game, xp_win, created_at, post)
+            SELECT 110000 + n, 20000 + n * 7, 50, 25, date_trunc('day', timezone('utc', now())) - n * interval '9 hours', n % 5 FROM generate_series(1, 56) n;
+        ALTER DATABASE rinkside SET log_min_duration_statement = 300;
+        ANALYZE;")?;
+    let blaze = blaze()?;
+    let at = Instant::now();
+    let answer = ureq::get(&format!("{}/boards", blaze.api)).set("X-Observer-Key", KEY).timeout(Duration::from_secs(60)).call();
+    let took = at.elapsed().as_secs_f64();
+    let text = answer.map_err(|x| format!("after {took:.1} s: {x}")).and_then(|r| r.into_string().map_err(e));
+    if let Ok(t) = &text {
+        std::fs::write(out.join("boards-full.json"), t).map_err(e)?;
+    }
+    let rows = text.as_ref().ok().and_then(|t| serde_json::from_str::<Json>(t).ok()).and_then(|v| v["boards"].as_array().map(|b| b.iter().filter(|b| b["rows"].as_array().map(Vec::len) == Some(50)).count()));
+    std::fs::write(out.join("postgres-slow.log"), pg.log()).map_err(e)?;
+    report.check("full size: every board's first count, all 21 of them", rows == Some(21), format!("{rows:?} full boards; {}", text.err().unwrap_or_default()));
+    report.check("full size: the first count takes under 5 s (the API drops an answer after 10)", took < 5.0, format!("{took:.2} s"));
+    println!("full size: the first count took {took:.2} s");
+    Ok(())
+}
+
 pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
     let report = Report::default();
     let started = Instant::now();
@@ -116,7 +157,8 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
             v.sort_by_key(|x| -x.0);
             v
         };
-        let blaze = blaze("blaze")?;
+        let start = blaze;
+        let blaze = start("blaze")?;
         let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
         let udp = std::net::UdpSocket::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
         let key = out.join("observer.key");
@@ -197,6 +239,7 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         report.check("website: /api/leaders has the best place of each", l["leaders"]["Old_Star"]["place"] == 1 && l["leaders"].as_object().map(|m| m.len()) == o["leaders"].as_object().map(|m| m.len()), l.to_string());
         let warned: Vec<String> = blaze.log().lines().filter(|l| l.contains("player boards:") || l.contains("match server players:")).map(String::from).collect();
         report.check("Blaze logged no failed board", warned.is_empty(), warned.join(" | "));
+        full_size(&report, &pg, &|| start("full"), out)?;
         if hold > 0 {
             println!("holding {hold} s with the website at {site} (a file {} ends it)", out.join("stop").display());
             let end = Instant::now() + Duration::from_secs(hold);
