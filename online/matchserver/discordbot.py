@@ -30,6 +30,28 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger("discordbot")
 
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """urllib sends every header on to wherever a redirect points: the token stays with the
+    address (scheme, host, port) it was meant for, and https never becomes http."""
+
+    @staticmethod
+    def _origin(url: str) -> tuple:
+        u = urllib.parse.urlsplit(url)
+        return u.scheme, u.hostname, u.port or {"http": 80, "https": 443}.get(u.scheme)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        was, to = self._origin(req.full_url), self._origin(newurl)
+        if was[0] == "https" and to[0] != "https":
+            return None  # not followed: the 3xx is the answer, an error
+        if new is not None and was != to:
+            new.remove_header("Authorization")
+        return new
+
+
+_open = urllib.request.build_opener(_Redirects).open  # for every request that carries a token
+
 PLACEMENT_GAMES = 5  # the match server's; it sends its own with the leaderboard and profiles
 UNRANKED = "Unranked"
 
@@ -173,7 +195,7 @@ class DiscordBot:
                                      data=json.dumps(body).encode() if body is not None else None, headers={
             "Authorization": f"Bot {self.token}", "Content-Type": "application/json",
             "User-Agent": "DiscordBot (https://zamboni.gg/rinkside, 1)"})
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with _open(req, timeout=10) as r:
             return json.loads(r.read() or b"null")
 
     def setup(self) -> None:
@@ -675,7 +697,7 @@ class OpenAIJudge:
         req = urllib.request.Request(self.api + "/chat/completions", data=json.dumps(body).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with _open(req, timeout=20) as r:
                 out = json.loads(r.read())
             use["tokens"] += int((out.get("usage") or {}).get("total_tokens") or 0)
             ans = json.loads(out["choices"][0]["message"]["content"])
@@ -764,7 +786,7 @@ class IssueBot:
             **headers, "Content-Type": "application/json", "User-Agent": "DiscordBot (https://zamboni.gg/rinkside, 1)"},
             data=json.dumps(body).encode() if body is not None else None)
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with _open(req, timeout=15) as r:
                 return json.loads(r.read() or b"null")
         except urllib.error.HTTPError as e:
             raw = e.read()
