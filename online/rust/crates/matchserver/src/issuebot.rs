@@ -28,6 +28,7 @@ const AI_CANDIDATES: usize = 8; // what the judge is shown: the best word matche
 const AI_SNIPPET: usize = 240; // this much of each
 const TRY_LIMIT: i64 = 3; // a message GitHub refuses this many times is skipped
 const DISCORD_EPOCH_MS: i128 = 1420070400000;
+const PLATFORMS: [&str; 3] = ["windows", "linux", "macos"]; // what the launcher sends (rinkside_core::PLATFORM)
 const DISCORD_API: &str = "https://discord.com/api/v10";
 const GITHUB_API: &str = "https://api.github.com";
 const OPENAI_API: &str = "https://api.openai.com/v1";
@@ -485,6 +486,13 @@ struct Reporter {
     logs: Vec<String>,
 }
 
+/// A game ticket's release and platform. The match server keeps whatever a client sent, so
+/// anything that isn't a version or a known platform is a ?.
+fn release(version: Option<&str>, platform: Option<&str>) -> String {
+    let plain = |v: &&str| (1..=32).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c));
+    format!("release {} on {}", version.filter(plain).unwrap_or("?"), platform.filter(|p| PLATFORMS.contains(p)).unwrap_or("?"))
+}
+
 /// `RemoteBotData.reporter`: from the match server's database (read-only) and reports/ next to it.
 /// None when the Discord id is linked to no one.
 fn reporter(db: &str, discord_id: &str) -> Result<Option<Reporter>, Box<dyn std::error::Error>> {
@@ -906,8 +914,7 @@ impl IssueBot {
         lines.push(format!("- RinkSide user: **{shown}**"));
         if r.version.is_some() || r.platform.is_some() {
             let seen = r.ticket_expires.map_or(String::new(), |t| format!(", ticket until {} UTC", utc(t, MINUTE)));
-            let or = |v: &Option<String>| v.clone().unwrap_or("?".into());
-            lines.push(format!("- Last game: release {} on {}{seen}", or(&r.version), or(&r.platform)));
+            lines.push(format!("- Last game: {}{seen}", release(r.version.as_deref(), r.platform.as_deref())));
         }
         if r.logs.is_empty() {
             lines.push("- No uploaded log: ask them for Report a problem in the launcher".into());
