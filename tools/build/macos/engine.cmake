@@ -20,7 +20,8 @@ function(mac_include header)
 endfunction()
 mac_include(shared/app/macos/guest_access.h online/client/netplay/sim_rng.cpp
     online/client/hut/hut_boosts.cpp online/client/hut/hut_coins.cpp
-    online/client/hut/hut_favorite.cpp online/client/hut/hut_goalie.cpp)
+    online/client/hut/hut_favorite.cpp online/client/hut/hut_goalie.cpp
+    online/client/hut/hut_legacy.cpp)
 mac_include(rex/system/kernel_state.h offline/rosters/save_migration.cpp offline/pwhl/save_migration.cpp
     online/client/spectating/observer.cpp online/client/spectating/midjoin_report.cpp shared/runtime/contact_stack_guard.cpp)
 set_source_files_properties(online/client/diagnostics/probe_digest.cpp PROPERTIES COMPILE_DEFINITIONS "_getpid=getpid")
