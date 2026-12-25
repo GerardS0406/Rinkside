@@ -35,6 +35,7 @@
 #include "shared/input/menu_kbm.h"
 #include "shared/diagnostics/menu_probe.h"
 #include "online/client/netplay/netplay.h"
+#include "shared/input/pad_activity.h"
 #include "shared/input/pad_tuning.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
@@ -237,6 +238,18 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   return result;
 }
 
+// What the game was answered also counts the player's actions (HUT's coins for an AFK match,
+// online/client/hut/hut_coins.cpp).
+u32 CountedXamInputGetState(u32 user_index, u32 flags, ppc_ptr_t<rex::input::X_INPUT_STATE> input_state) {
+  const u32 result = NhlXamInputGetState(user_index, flags, input_state);
+  if (input_state && result == kXErrorSuccess) {
+    const uint32_t pad = (user_index & 0xFF) == 0xFF || (flags & kXInputFlagAnyUser) ? 0 : uint32_t(user_index);
+    const rex::input::X_INPUT_STATE* s = input_state;
+    nhl::pad_activity::Sample(pad, *s);
+  }
+  return result;
+}
+
 // Rumble strength (advanced controller settings, pad_rumble): the game's vibration,
 // scaled, on a copy (the guest's own struct is left as the game wrote it). Same user
 // handling as the SDK's XamInputSetState_entry.
@@ -256,5 +269,5 @@ u32 NhlXamInputSetState(u32 user_index, u32 unk, ppc_ptr_t<rex::input::X_INPUT_V
 
 // Override the guest imports (no registrar needed: the dispatch table references
 // the symbols directly).
-REX_HOOK(__imp__XamInputGetState, NhlXamInputGetState);
+REX_HOOK(__imp__XamInputGetState, CountedXamInputGetState);
 REX_HOOK(__imp__XamInputSetState, NhlXamInputSetState);

@@ -176,6 +176,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/gameplay/pro_unlocks.cpp
     shared/gameplay/shootout_camera.cpp
 
+    shared/input/pad_activity.cpp
     shared/input/pad_tuning.cpp
     shared/input/ps_buttons.cpp
 

@@ -8,6 +8,7 @@
 // kernel module, never through the executable's own interposed symbol.
 #include "shared/app/macos/netplay.h"
 #include "shared/app/macos/social.h"
+#include "shared/input/pad_activity.h"
 #include "shared/input/pad_tuning.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/netplay/sim_pass.h"
@@ -49,6 +50,7 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
       if ((buttons & rex::input::X_INPUT_GAMEPAD_LEFT_THUMB) && nhl::online::LeftStickInvites())
         state->gamepad.buttons = buttons & ~rex::input::X_INPUT_GAMEPAD_LEFT_THUMB;
       nhl::konami::Sample(user, 0, state);
+      nhl::pad_activity::Sample(user, *state);  // HUT's coins for an AFK match (online/client/hut/hut_coins.cpp)
     }
     return;
   }
