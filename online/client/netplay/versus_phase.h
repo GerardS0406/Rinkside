@@ -12,7 +12,7 @@ bool On();  // NHL_VERSUS_PHASE=0 turns it off (versus_pace.cpp's 34 ms clock th
 // This match sends through the 2-player comm (OnSend has run since StartMatch), and it is on.
 // Or the match is a team one with timed sends (OnTeamSend).
 bool Active();
-bool Team();  // the second kind
+bool Team();  // the second kind (also while NHL_VERSUS_PHASE=0 only measures it)
 
 double NowMs();
 

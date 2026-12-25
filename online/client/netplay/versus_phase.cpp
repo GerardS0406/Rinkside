@@ -159,7 +159,7 @@ bool On() {
 
 bool Active() { return On() && g.started; }
 
-bool Team() { return Active() && g.team; }
+bool Team() { return g.started && g.team; }
 
 double NowMs() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();

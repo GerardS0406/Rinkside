@@ -59,7 +59,7 @@ bool FullRate() {
 // the full rate.
 bool PhaseWanted() {
   static const bool on = OnUnlessZero("NHL_TEAM_PHASE") && OnUnlessZero("NHL_VERSUS_PACE") && FullRate();
-  return on && nhl::versus_phase::On();
+  return on;
 }
 
 uint32_t Mod64(uint32_t x) { return uint32_t((int32_t(x) % 64 + 64) % 64); }
@@ -69,7 +69,14 @@ uint32_t Mod64(uint32_t x) { return uint32_t((int32_t(x) % 64 + 64) % 64); }
 // sub_83211348(transport): 1 when an input is due.
 extern "C" REX_FUNC(sub_83211348) {
   const uint32_t transport = ctx.r3.u32;
+  const bool chosen = REX_LOAD_U8(transport + kChosen) != 0;
   __imp__sub_83211348(ctx, base);
+  // Rig only: a small match chooses the 66 ms timer, as one of more than 8 players does.
+  static const bool slow_test = std::getenv("NHL_TEAM_SLOW_TEST") != nullptr;
+  if (slow_test && !chosen && REX_LOAD_U8(transport + kChosen)) {
+    REX_STORE_U8(transport + kSlowTimer, 1);
+    REXLOG_INFO("[team-rate] test: the timer of more than 8 players");
+  }
   // The call that chose the timer only started it (0 ms gone, not due), so nothing was sent yet.
   if (!FullRate() || !REX_LOAD_U8(transport + kChosen) || !REX_LOAD_U8(transport + kSlowTimer)) return;
   REX_STORE_U8(transport + kSlowTimer, 0);
@@ -83,7 +90,8 @@ extern "C" REX_FUNC(sub_825837D0) {
   const uint32_t entry = REX_LOAD_U32(dist + kSendNext);
   __imp__sub_825837D0(ctx, base);
   if (REX_LOAD_U32(dist + kSendNext) == entry || !PhaseWanted() || nhl::observer::On()) return;
-  nhl::versus_phase::OnTeamSend(entry, REX_LOAD_U32(dist + kServerMode) != 0);
+  // NHL_VERSUS_PHASE=0 only measures: the log then has the game's own clock to compare with.
+  nhl::versus_phase::OnTeamSend(entry, nhl::versus_phase::On() && REX_LOAD_U32(dist + kServerMode) != 0);
 }
 
 namespace nhl::team_rate {

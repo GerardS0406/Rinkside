@@ -636,7 +636,7 @@ Players reported (2026-12) that 1v1 modes feel delayed with a good ping. Product
 - Section 7.2's schedule (`versus_phase.cpp`) also times team matches. Their multi comm sends through `sub_825837D0` and reads rounds through `sub_82583288` (hooked in `probe.cpp`), on the same rings of the same dist as the 2-player comm. `OnTeamSend` marks the match as a team one, so the 2-player hooks and these never both feed the schedule. The consumed count comes from how far the parser moved the send offset (`dist+0x428`).
 - Off for a copy that joined a match in progress (`observer::On()`), with `NHL_VERSUS_PACE=0` or with `NHL_TEAM_FULL_RATE=0`. **Not Sim**, like 7.1 to 7.3.
 - Check without the game: `tools/tests/team_phase/team_phase.py <rinkside-relay.exe> <out dir>` (under a minute): 9 players with the real schedule code against the real relay, pings 20-100 ms, 5 ms jitter each way. Send to use, 2026-12-24: 80.0 ms on the 32 ms clock, 73.7 timed (95th percentile about 16 ms less for clean players); rounds without an input 4.5% before, 1.6% timed (0.2% for clean players).
-- Not yet run in the real game. There, look for `[versus-phase] team, ... rounds` in the log, and the two copies' sync checks.
+- In the game's log: `[versus-phase] team, ... rounds: input used X ms after its send`. `NHL_VERSUS_PHASE=0` leaves the 32 ms clock on and logs the same line (`off: team, ...`) to compare with.
 
 ---
 
