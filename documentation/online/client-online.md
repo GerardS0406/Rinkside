@@ -115,6 +115,7 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | `NHL_VERSUS_PACE` | `versus_pace.cpp` | Input send clock kept to wall time for the 2-player comm on the relay (no stale burst, no 2x catch-up): on by default, `0` turns it off (and `NHL_VERSUS_PHASE` with it). |
 | `NHL_VERSUS_PHASE` | `versus_phase.cpp` | Versus/HUT inputs sent in step with the relay's tick (lowest input delay): on by default, `0` goes back to one every 34 ms. |
 | `NHL_TEAM_FULL_RATE` | `team_rate.cpp` | Matches of 9-12 players send inputs 30 times a second: on by default, `0` goes back to one every 66 ms. |
+| `NHL_TEAM_PHASE` | `team_rate.cpp` | Team matches: inputs sent in step with the relay's tick, as in Versus: on by default, `0` goes back to the 32 ms clock. |
 | `NHL_DIRECT_LAG` | `direct_path.cpp` | Rigs: `<ms>[,<jitter ms>]` added to every packet the direct socket receives. |
 | `NHL_DIRECT`, `NHL_DIRECT_CUT_AFTER` | `direct_path.cpp` | `0`: no direct path; `force`: direct whenever it answers; cut after N s (rigs). |
 | `NHL_INPUT_QUEUE_ROOM` | `input_queue_room.cpp` | `0` keeps the stock 200-record received-input queue per player (default 3000, so a copy that falls behind does not drop inputs). |
@@ -627,6 +628,15 @@ Players reported (2026-12) that 1v1 modes feel delayed with a good ping. Product
 - The hook clears the choice (byte `+0x21`) right after the original makes it, so the send clock stays in charge, with the pace fix of 7.1. **Not Sim**: only this copy's sends change, so copies with and without it share a match.
 - The full rate with 9-11 players is not new: matches that started with 8 or fewer and grew ran that way (5 in the same days), with no more resends than the others.
 - Check: the log line `[team-rate]`, and the relay's NETSTATS `inputs received` (about 156 per 5 s, 75 before). Not yet run in a real match started with 9 or more.
+
+---
+
+## 7.4 Team matches: inputs in step with the relay's tick (`team_rate.cpp`)
+
+- Section 7.2's schedule (`versus_phase.cpp`) also times team matches. Their multi comm sends through `sub_825837D0` and reads rounds through `sub_82583288` (hooked in `probe.cpp`), on the same rings of the same dist as the 2-player comm. `OnTeamSend` marks the match as a team one, so the 2-player hooks and these never both feed the schedule. The consumed count comes from how far the parser moved the send offset (`dist+0x428`).
+- Off for a copy that joined a match in progress (`observer::On()`), with `NHL_VERSUS_PACE=0` or with `NHL_TEAM_FULL_RATE=0`. **Not Sim**, like 7.1 to 7.3.
+- Check without the game: `tools/tests/team_phase/team_phase.py <rinkside-relay.exe> <out dir>` (under a minute): 9 players with the real schedule code against the real relay, pings 20-100 ms, 5 ms jitter each way. Send to use, 2026-12-24: 80.0 ms on the 32 ms clock, 73.7 timed (95th percentile about 16 ms less for clean players); rounds without an input 4.5% before, 1.6% timed (0.2% for clean players).
+- Not yet run in the real game. There, look for `[versus-phase] team, ... rounds` in the log, and the two copies' sync checks.
 
 ---
 
