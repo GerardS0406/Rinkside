@@ -660,6 +660,16 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   showed clubs and the dropdowns were empty. The player boards count every pro with an EASHL game by the same query as one
   player's career (`EashlStats.BoardPlayers`), kept 60 s. A centred request for a player not on a board answers their own
   zero row under everyone's; for a club not in a region, no row.
+  **By period** (Rust server only, `stats.rs` `Period`): Ranked Versus and every Player Stats board also have a month's and a
+  week's board, named with `_month` and `_week` (`RinkSide_Elo_week`, `ClubPlayerGoalsLB_month`). The main folder is a real
+  tree too (`main_tree`: board 0 Ranked Versus, its index the period), and Player Stats' index is the position and the period
+  ("Skaters All-Time", "Skaters This Month", "Skaters This Week", then Goalies'). Periods are the calendar's, in UTC: the week
+  from Monday 00:00, the month from the 1st. A period's player board counts the career query's games made since then,
+  walkovers included; the level stays the player's own. A period's ranked board comes from the match server
+  (`/api/leaderboard?period=`), by the rating gained: "Gained" takes the Status column's place, so the cells keep the
+  player card's order. Save % lists goalies with under 10 games (5 a month, 3 a week: `qualifying_games`) after the others.
+  `GET /<id>/boards` (API port, observer key) has the seven EASHL boards of each period, 50 rows each, with how many of
+  the first three count as leaders (none with a zero): the match server's `/api/eashl/players` and leaders' name tags.
   **Column metadata** is `alignment|width|link|entity link|hidden|property` (guest `sub_82F49640`): a summary card finds its
   values by the property number (`Card`), and a hidden column is one only the card shows (`Hidden`). Season card
   (LeaderboardSeasonsCard): 1 name, 2 W, 3 L, 4 OTL, 5 season, 6 league titles, 7 / 8 cups won / entered, 9 titles, 10

@@ -19,6 +19,7 @@
 
 #include "shared/renderer/core/nhl_input_gate.h"
 #include "online/client/ui/nhl_lobby_pictures.h"
+#include "online/client/lobby/lobby_pictures.h"
 #include "shared/renderer/core/nhl_settings.h"
 #include "shared/renderer/core/rinkside_style.h"
 #include "online/client/social/chat.h"
@@ -128,6 +129,9 @@ void SetHidden(bool hidden) {
 }
 
 ImU32 NameColor(const std::string& name, float alpha) {
+  // A leaderboard leader's colour is bright: for the dark glass only.
+  if (const auto leader = Dark() ? nhl::lobby_pictures::LeaderColor(name) : std::nullopt)
+    return Col(rinkside::Rgb(*leader), alpha);
   // The player's gamertag colour (rank / role, online/client/profile/name_tags.h) when known: made for
   // dark grounds, so pulled towards the ink on light glass to stay readable.
   if (auto style = nhl::name_tags::ForGamertag(name); style && style->color != 0xFFFFFF) {
@@ -136,7 +140,12 @@ ImU32 NameColor(const std::string& name, float alpha) {
   }
   return Col(Pal().ink, alpha);
 }
-ImU32 NameColor(const nhl::chat::Message& m, float alpha) { return NameColor(m.from, alpha); }
+
+// A player's name in its colour; a leaderboard leader's with a halo.
+void NameText(ImDrawList* draw, ImFont* font, float size, ImVec2 at, const std::string& name, float alpha) {
+  if (const auto leader = nhl::lobby_pictures::LeaderColor(name)) DrawNameHalo(draw, font, size, at, *leader, alpha, name.c_str());
+  Text(draw, font, size, at, NameColor(name, alpha), name.c_str());
+}
 
 // The accent key: Up (Down: the other way) turns the letter before the cursor into
 // its next accented form, e, e acute, e grave, e circumflex, e umlaut, e (online/client/social/chat_filter.h NextAccent),
@@ -654,7 +663,7 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
     const float cy = y + h / 2;
     DrawPerson(draw, imgui_drawer(), name, ImVec2(x + pop_pad + face / 2, y + pop_pad + face / 2), face, a,
                Col(p.ink), Col(p.ground), Bold());
-    Text(draw, Bold(), name_size, ImVec2(x + text_x, cy - ns.y / 2), NameColor(name, a), name.c_str());
+    NameText(draw, Bold(), name_size, ImVec2(x + text_x, cy - ns.y / 2), name, a);
     MicGlyph(draw, ImVec2(x + text_x + ns.x + 8.0f * scale + mic / 2, cy), mic, Col(p.red, a), false, 0);
     y += h + gap;
   }
@@ -843,7 +852,7 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
       const float left = x + pad;
       DrawPerson(draw, imgui_drawer(), m.from, ImVec2(left + face / 2, top + face / 2), face, 1.0f,
                  Col(p.ink), Col(p.ground), bold);
-      Text(draw, bold, name_size, ImVec2(left + text_x, top), NameColor(m, 1.0f), m.from.c_str());
+      NameText(draw, bold, name_size, ImVec2(left + text_x, top), m.from, 1.0f);
       const float name_h = bold->CalcTextSizeA(name_size, FLT_MAX, 0, m.from.c_str()).y;
       Text(draw, regular, text_size, ImVec2(left + text_x, top + name_h + 2.0f * scale), Col(p.ink),
                     m.text.c_str(), nullptr, wrap);
@@ -864,7 +873,7 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
            Col(p.ink3, l.alpha), kChip);
       at += l.chip_width + 8.0f * scale;
     }
-    Text(draw, bold, name_size, ImVec2(at, line_y), NameColor(m, l.alpha), m.from.c_str());
+    NameText(draw, bold, name_size, ImVec2(at, line_y), m.from, l.alpha);
     const float name_w = bold->CalcTextSizeA(name_size, FLT_MAX, 0, m.from.c_str()).x + 8.0f * scale;
     Text(draw, regular, text_size, ImVec2(at + name_w, line_y), Col(p.ink, l.alpha), m.text.c_str(), nullptr,
                   wrap - l.lead);

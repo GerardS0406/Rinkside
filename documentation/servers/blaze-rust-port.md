@@ -1147,7 +1147,8 @@ This replaces section 11's "Left" items for stats, leaderboards and the EASHL re
   keeps the last list; an online player's own id, else FNV-1a of the lower-cased name; status from presence, then the
   match server, then Offline); the club boards from the club records; the club screens' player boards with each
   player's EASHL career; HUT's Online Seasons board (`hut::seasons::standings`, now with names, the all-time record and
-  C#'s order, also used by the division sizes).
+  C#'s order, also used by the division sizes). The weekly and monthly boards, the Save % minimum and `GET /<id>/boards` are
+  this port's only (blaze.md, "By period").
 - No new TDF types: every type these need was in `schema.json` already. `blaze-proto-check`: 676/676 golden, 8/8
   frames, 676/676 typed, 338/338 defaults, 0 panics in 101,165 malformed decodes; the fixtures are unchanged.
 
