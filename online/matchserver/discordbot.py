@@ -634,7 +634,12 @@ def similarity(a: dict, b: dict, df: dict, n: int) -> float:
 
 
 def _gh_safe(text: str) -> str:
-    """Discord text as GitHub markdown that pings no one and links no issue."""
+    """Discord text as GitHub markdown that pings no one and links no issue: a zero-width space
+    breaks HTML entities (&#64; is an @), GH-123, github.com addresses (an issue's, pull request's
+    or commit's would show up there), @name and #123. A backslash before - or . doesn't help."""
+    text = re.sub(r"&(?=#|[A-Za-z][A-Za-z0-9]*;)", "&\u200b", text)
+    text = re.sub(r"([Gg][Hh]\\*-)(?=[0-9])", "\\1\u200b", text)
+    text = re.sub(r"([Gg][Ii][Tt][Hh][Uu][Bb])(?=\\*\.[Cc][Oo][Mm])", "\\1\u200b", text)
     text = re.sub(r"@(?=\w)", "@​", text)
     return re.sub(r"#(?=\d)", "#​", text)
 
