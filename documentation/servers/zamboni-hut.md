@@ -212,7 +212,12 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   used the bare 3-bit value of every category: Igor Skuin gave 4,5,0,5,0 instead of 2,3,0,3,-2. Every player
   card the server reads (`HutHelper.ReadCardData`) is sent with them added to its TRNG (the stored list stays its own).
   The coach is read again on `getDeckInfo`, `squadLoadActive`, `squadSave` and `squadLoad` (the loaded club's, so
-  another squad's or an opponent's own coach counts). The game never applied coaches itself;
+  another squad's or an opponent's own coach counts). A card shown to a club that may not own it (`ISSearch`,
+  `ISViewTrade`, the watch list, `ISGetOffers`, `viewCards`) has the coach of the club that looks, not its owner's
+  (`ReadCardData`'s `viewer`, Rust `Hut::card_for`): until 2026-12-25 a listing had its seller's coach's boosts and the
+  same card its buyer's once sold, so its categories changed with every trade, up to 5 a category for the coach lost
+  and as much for the one gained (player report "after a trade is made, there stats change"). The card's row never
+  changed. Check: `rinkside-blaze-harness hutmarket`, "trades keep stats". The game never applied coaches itself;
   `getStaffBonus` still answers zeros.
 - **The head coach card's face** (`HutCoach.Fill` / `Hut::fill_coach`): the game draws it from the card itself
   (`sub_82F991C8`), so each read fills it from the card's `fcc_headcoachcards` row: `TMID` the picture (`assetid`,
