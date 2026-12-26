@@ -52,6 +52,7 @@ add_executable(nhllegacy shared/app/macos/main.cpp
     "${goalie_source}" "${replay_source}")
 include("${CMAKE_CURRENT_LIST_DIR}/engine.cmake")
 rexglue_setup_target(nhllegacy)
+rinkside_guest_math()
 target_include_directories(nhllegacy PRIVATE shared/app/macos/compat "${REXSDK_DIR}/thirdparty/xxHash")
 target_link_libraries(nhllegacy PRIVATE SDL3::SDL3-shared fmt::fmt rexxenos rexgpu-xenos-metal
     "-framework AppKit" "-framework CoreGraphics" "-framework CoreFoundation")
