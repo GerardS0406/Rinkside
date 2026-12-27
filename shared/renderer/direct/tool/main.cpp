@@ -13,6 +13,7 @@
 using namespace nhl::direct;
 
 int Shaders(int argc, char** argv);
+int ShaderResults(int argc, char** argv);
 
 namespace {
 
@@ -73,13 +74,39 @@ int Draws(int argc, char** argv) {
   return ok ? 0 : 1;
 }
 
+// memory <recording> <draw> <file>: saves guest memory and registers as they are at one draw.
+int Memory(char** argv) {
+  struct Sink : CommandReader::Sink {
+    uint32_t left;
+    FILE* file;
+    bool done = false;
+    void Draw(const CommandReader& state, const DrawCommand&) override {
+      if (done || left--) return;
+      done = std::fwrite(state.memory(), 1, kMemorySize, file) == kMemorySize &&
+             std::fwrite(state.registers(), 4, kRegisterCount, file) == kRegisterCount;
+    }
+  } sink;
+  sink.left = uint32_t(std::atoi(argv[1]));
+  sink.file = std::fopen(argv[2], "wb");
+  if (!sink.file) return 1;
+  Recording recording;
+  const bool ok = recording.Play(argv[0], &sink) && sink.done;
+  std::fclose(sink.file);
+  std::printf("%s\n", ok ? "PASS" : "FAIL");
+  return ok ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   const std::string command = argc > 1 ? argv[1] : "";
   if (command == "draws" && argc > 2) return Draws(argc - 2, argv + 2);
+  if (command == "memory" && argc == 5) return Memory(argv + 2);
   if (command == "shaders" && argc > 3) return Shaders(argc - 2, argv + 2);
+  if (command == "results" && argc > 3) return ShaderResults(argc - 2, argv + 2);
   std::printf("usage: direct_tool draws <recording.xtr> [reference file]\n"
-              "       direct_tool shaders <output folder> <recording.xtr>...\n");
+              "       direct_tool shaders <output folder> <recording.xtr>...\n"
+              "       direct_tool results <recording.xtr> <shader reference file>\n"
+              "       direct_tool memory <recording.xtr> <draw> <file>\n");
   return 2;
 }

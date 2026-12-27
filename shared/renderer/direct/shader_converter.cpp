@@ -61,13 +61,13 @@ bool EndsShader(uint32_t opcode) {
 }
 
 constexpr char kHelpers[] = R"(
-vec4 M(vec4 a, vec4 b) { return mix(a * b, vec4(0), equal(min(abs(a), abs(b)), vec4(0))); }
-float M(float a, float b) { return min(abs(a), abs(b)) == 0.0 ? 0.0 : a * b; }
+vec4 M(vec4 a, vec4 b) { precise vec4 p = a * b; return mix(p, vec4(0), equal(min(abs(a), abs(b)), vec4(0))); }
+float M(float a, float b) { precise float p = a * b; return min(abs(a), abs(b)) == 0.0 ? 0.0 : p; }
 vec4 Mx(vec4 a, vec4 b) { return mix(b, a, greaterThanEqual(a, b)); }
 vec4 Mn(vec4 a, vec4 b) { return mix(b, a, lessThan(a, b)); }
-float D4(vec4 a, vec4 b) { vec4 p = M(a, b); return p.x + p.y + p.z + p.w; }
-float D3(vec4 a, vec4 b) { vec4 p = M(a, b); return p.x + p.y + p.z; }
-float D2(vec4 a, vec4 b) { vec4 p = M(a, b); return p.x + p.y; }
+float D4(vec4 a, vec4 b) { vec4 p = M(a, b); precise float d = p.x + p.y + p.z + p.w; return d; }
+float D3(vec4 a, vec4 b) { vec4 p = M(a, b); precise float d = p.x + p.y + p.z; return d; }
+float D2(vec4 a, vec4 b) { vec4 p = M(a, b); precise float d = p.x + p.y; return d; }
 float M4(vec4 a) { float m = a.z >= a.w ? a.z : a.w; m = a.y >= m ? a.y : m; return a.x >= m ? a.x : m; }
 vec4 Sat(vec4 a) { return min(max(a, vec4(0)), vec4(1)); }
 float Sat(float a) { return min(max(a, 0.0), 1.0); }
@@ -815,6 +815,11 @@ class Converter {
     if (options_.test) g += "layout(local_size_x = 1) in;\n";
     const int stage = vertex_ ? 0 : 1;
     g += "layout(set = 0, binding = 0, std430) readonly buffer Memory { uint memory[]; };\n";
+    g += "// constants:";
+    for (uint16_t index : out_.constants) g += Format(" %u", index);
+    g += "\n// vertex fetches:";
+    for (uint8_t index : out_.vertex_fetches) g += Format(" %u", index);
+    g += "\n";
     if (out_.ParameterWords()) {
       g += Format("layout(set = 0, binding = %d, std140) uniform Parameters {\n", 2 + stage);
       if (!out_.vertex_fetches.empty()) g += Format("  uvec4 vertex[%zu];\n", out_.vertex_fetches.size());

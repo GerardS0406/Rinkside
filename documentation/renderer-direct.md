@@ -57,12 +57,39 @@ Written before the code. The check that catches each failure is in the last colu
 
 ## Tool
 
+Needs the Vulkan SDK, with its `Bin` folder on `PATH`.
+
 ```
 cmake -G Ninja -S shared/renderer/direct -B out/dr/tool -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
 cmake --build out/dr/tool
-out/dr/tool/direct_tool draws <recording.xtr> [reference]
+direct_tool draws <recording.xtr> [reference]
+direct_tool shaders <output folder> <recording.xtr>...
+direct_tool results <recording.xtr> <shader reference>
+direct_tool memory <recording.xtr> <draw> <file>
 ```
 
-`draws` reads the commands. With a reference file it compares the draw arguments, both shaders, all context
-registers and all shader constants of every draw with the shipping renderer's. To make a reference, replay the same
-recording in the game with `NHL_REPLAY_XTR=<recording.xtr>` and `NHL_DRAW_REFERENCE=<file>`.
+Every check ends with a line starting with `PASS` or `FAIL`, and returns 0 or 1.
+
+- `draws` reads the commands. With a reference file it compares the draw arguments, both shaders, all context
+  registers and all shader constants of every draw with the shipping renderer's.
+- `shaders` converts every shader the recordings draw with, compiles it and runs the SPIR-V validator. The GLSL is
+  written to the output folder.
+- `results` runs the converted shaders on the GPU with the inputs of the reference file and compares every output.
+  Textures read as 0 on both sides, so this covers arithmetic, constants, control flow and vertex formats, not
+  sampling, screen-space derivatives or the final position transform.
+- `memory` saves guest memory and registers at one draw, for looking into a difference.
+
+To make reference files, replay the same recording in the game with `NHL_REPLAY_XTR=<recording.xtr>`,
+`--async_shader_compilation=false`, and `NHL_DRAW_REFERENCE=<file>` or `NHL_SHADER_REFERENCE=<file>`.
+
+### The SDK's interpreter has bugs
+
+`NHL_SHADER_REFERENCE` uses the SDK's `ShaderInterpreter`, which gets three things wrong. Build the game that writes
+the reference with `shared/renderer/direct/tool/reference-interpreter.patch` applied to the SDK, or `results`
+reports differences that are not ours:
+
+- Unsigned packed vertex values are not shifted down to their position.
+- The position of the first packed component is never set, so signed values are shifted by a random amount.
+- The absolute value flag of constants is ignored (the SDK's shader translator does honour it).
+
+The shipping renderer uses the interpreter only to estimate how much of the screen a draw covers.

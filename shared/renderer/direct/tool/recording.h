@@ -10,13 +10,20 @@
 #include "../trace.h"
 
 struct Recording {
-  std::unique_ptr<uint8_t, decltype(&std::free)> memory{
-      static_cast<uint8_t*>(std::calloc(nhl::direct::kMemorySize, 1)), &std::free};
+  std::unique_ptr<uint8_t, decltype(&std::free)> owned{nullptr, &std::free};
+  uint8_t* memory;
   uint64_t packets = 0;
   double packet_seconds = 0;
 
+  // Guest memory may come from elsewhere, for example from a buffer the GPU can see.
+  explicit Recording(uint8_t* guest = nullptr) : memory(guest) {
+    if (memory) return;
+    owned.reset(static_cast<uint8_t*>(std::calloc(nhl::direct::kMemorySize, 1)));
+    memory = owned.get();
+  }
+
   bool Play(const char* path, nhl::direct::CommandReader::Sink* sink) {
-    nhl::direct::CommandReader reader(memory.get(), sink);
+    nhl::direct::CommandReader reader(memory, sink);
     nhl::direct::TraceHandler handler;
     handler.packet = [&](const uint32_t* packet, uint32_t count) {
       ++packets;
@@ -28,7 +35,7 @@ struct Recording {
     handler.registers = [&](uint32_t first, const uint32_t* v, uint32_t n) { reader.SetRegisters(first, v, n); };
     handler.swap = [] {};
     nhl::direct::Trace trace;
-    if (!trace.Load(path) || !trace.Play(memory.get(), handler)) {
+    if (!trace.Load(path) || !trace.Play(memory, handler)) {
       std::printf("FAIL %s: %s\n", path, trace.error().c_str());
       return false;
     }
