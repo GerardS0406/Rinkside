@@ -3,6 +3,7 @@
 //! (tpm 3, smb 2, dsk 2, mac 1; one machine at 3).
 
 use crate::check::{Check, Ctx};
+use crate::checks::records::edit_db;
 use crate::http::{Fake, Reply};
 use crate::server::{Opts, Server, PW};
 use crate::udp::{u64_at, Game};
@@ -21,6 +22,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "moderation.admin_not_linked", covers: &[], run: admin_not_linked },
         Check { name: "moderation.voice_and_verify", covers: &[], run: voice_and_verify },
         Check { name: "moderation.game_chat", covers: &[], run: game_chat },
+        Check { name: "moderation.name_colors", covers: &[], run: name_colors },
         Check { name: "moderation.card_backgrounds", covers: &[], run: card_backgrounds },
         Check { name: "moderation.card_redeem", covers: &[], run: card_redeem },
         #[cfg(feature = "c_tunnel")]
@@ -97,6 +99,90 @@ fn log_lines(s: &Server, boss: &str) -> R<Vec<String>> {
     Ok(log["entries"].as_array().cloned().unwrap_or_default().iter()
         .map(|e| format!("{} {} {}", e["action"].as_str().unwrap_or(""), e["target"].as_str().unwrap_or(""), e["detail"].as_str().unwrap_or("")))
         .collect())
+}
+
+/// Name colours (GET/POST /api/name-colors, the profile's tag and name_color, the menus' leaders). What
+/// could go wrong, each checked: a locked or unknown one put on; a rank's lost with the rating; a
+/// placement game's rating counted as a rank held; a leaderboard's kept after the place is lost, or not
+/// back with it; a role's kept after the role; a pick not reaching the menus; "auto" changed for those who never picked.
+fn name_colors(c: &Ctx) -> R {
+    if c.imp.kind != crate::server::Kind::Rust {
+        return Ok(()); // the Rust server's only
+    }
+    let (mut s, boss) = admin_server(c, Opts::new())?;
+    let ace = s.register("Ace_1")?;
+    let foe = s.register("Foe_2")?;
+    eq!(s.get("/api/name-colors")?.0, 401);
+    let list = |s: &Server, t: &str| -> R<Value> {
+        let (st, b) = s.get_t("/api/name-colors", t)?;
+        eq!(st, 200, "{b}");
+        Ok(b)
+    };
+    let open = |b: &Value| -> Vec<String> {
+        b["colors"].as_array().cloned().unwrap_or_default().iter().filter(|r| r["unlocked"] == json!(true))
+            .map(|r| r["id"].as_str().unwrap_or("").to_string()).collect()
+    };
+    let pick = |s: &Server, id: &str, t: &str| s.post_t("/api/name-colors", json!({"id": id}), t);
+    let me = |s: &Server| -> R<(Value, Value)> {
+        let p = s.get("/api/players/Ace_1")?.1;
+        Ok((p["name_color"].clone(), p["tag"].clone()))
+    };
+    // New: Rookie's and automatic, which is what the name had before there were picks.
+    let b = list(&s, &ace)?;
+    eq!(b["equipped"], json!("auto"));
+    eq!(open(&b), vec!["auto", "rookie"]);
+    eq!(b["colors"].as_array().map(Vec::len), Some(9), "{b}");
+    let plain = json!({"color": 0x2B2F36, "glow": null});
+    eq!(me(&s)?, (json!("auto"), plain.clone()));
+    for (id, st) in [("gold", 403), ("starter", 403), ("role", 403), ("pink", 400), ("", 400)] {
+        eq!(pick(&s, id, &ace)?.0, st, "{id}");
+    }
+    eq!(s.post_t("/api/name-colors", json!({"id": 5}), &ace)?.0, 400);
+    eq!(s.post("/api/name-colors", json!({"id": "rookie"}))?.0, 401);
+    // Seven ranked wins: placed, and first of the board. An 1800 in a placement game was never a rank;
+    // a 1350 after them was, though the rating is lower now.
+    for i in 0..7 {
+        s.key_post("/api/server/results", json!({"match_id": format!("n{i}"), "mode": "ranked_versus", "host": "Ace_1", "guest": "Foe_2",
+                                          "host_score": 3, "guest_score": 1}))?;
+    }
+    edit_db(&mut s, "UPDATE matches SET host_elo_after = 1800 WHERE id = 'n1'; UPDATE matches SET host_elo_after = 1350 WHERE id = 'n5'; \
+                     UPDATE stats SET rating = 1120 WHERE user_id = (SELECT id FROM users WHERE username = 'Ace_1');")?;
+    let b = list(&s, &ace)?;
+    eq!(open(&b), vec!["auto", "gold", "all_star", "starter", "prospect", "rookie"], "{b}");
+    let gold = json!({"color": 0xB87400, "glow": 0xFFC52E});
+    eq!(me(&s)?, (json!("auto"), gold.clone()));
+    eq!((b["colors"][0]["color"].clone(), b["colors"][0]["glow"].clone()), (gold["color"].clone(), gold["glow"].clone()));
+    eq!(pick(&s, "hall_of_fame", &ace)?.0, 403);
+    // A rank's instead of the leaderboard's: on the ice, and no leader's colour on the menus.
+    eq!(pick(&s, "all_star", &ace)?, (200, json!({"equipped": "all_star"})));
+    let purple = json!({"color": 0x6330B5, "glow": 0x6330B5});
+    eq!(me(&s)?, (json!("all_star"), purple));
+    eq!(list(&s, &ace)?["equipped"], json!("all_star"));
+    let menus = |s: &Server| -> R<Value> {
+        sleep_ms(3_000); // the listing is kept a moment
+        Ok(s.get("/api/online")?.1["leaders"]["Ace_1"].clone())
+    };
+    eq!(menus(&s)?, Value::Null);
+    // The role's, while it lasts.
+    eq!(admin(&s, &boss, "Ace_1", "role", json!({"role": "dev"}))?.0, 200);
+    let dev = json!({"color": 0xA71936, "glow": 0xA71936});
+    eq!(pick(&s, "role", &ace)?.0, 200);
+    eq!(me(&s)?, (json!("role"), dev));
+    eq!(list(&s, &ace)?["colors"][1]["name"], json!("Dev"));
+    eq!(admin(&s, &boss, "Ace_1", "role", json!({"role": ""}))?.0, 200);
+    eq!(me(&s)?, (json!("auto"), gold.clone()));
+    eq!(list(&s, &ace)?["equipped"], json!("auto"));
+    // Gold: gone with the place, back with it.
+    eq!(pick(&s, "gold", &ace)?.0, 200);
+    eq!(menus(&s)?, gold.clone());
+    edit_db(&mut s, "UPDATE matches SET resolved_at = 1; UPDATE stats SET ranked_games = 0 WHERE user_id = (SELECT id FROM users WHERE username = 'Ace_1');")?;
+    eq!(me(&s)?, (json!("auto"), plain.clone()));
+    eq!(pick(&s, "gold", &ace)?.0, 403);
+    edit_db(&mut s, "UPDATE stats SET ranked_games = 7;")?;
+    eq!(me(&s)?, (json!("gold"), gold));
+    // Someone else's pick is their own.
+    eq!(list(&s, &foe)?["equipped"], json!("auto"));
+    Ok(())
 }
 
 /// Player card backgrounds (GET/POST /api/card-backgrounds, the admin grant-card / revoke-card,
