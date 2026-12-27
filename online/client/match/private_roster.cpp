@@ -15,7 +15,11 @@
 #include <utility>
 #include <fmt/format.h>
 #include <rex/logging.h>
+#ifdef __APPLE__
 #include <rex/string/text.h>
+#else
+#include <rex/string/utf8.h>
+#endif
 
 namespace nhl::online::custom {
 namespace {
@@ -99,7 +103,12 @@ std::string DisplayName(const Name& name) {
     if (!c) break;
     if (c >= 32 && !(c >= 0xD800 && c <= 0xDFFF)) text.push_back(c);
   }
-  return text.empty() ? "Custom roster" : rex::string::ToUTF8(text);
+  if (text.empty()) return "Custom roster";
+#ifdef __APPLE__
+  return rex::string::ToUTF8(text);
+#else
+  return rex::string::to_utf8(text);
+#endif
 }
 
 Name Label(const Path& path) {
