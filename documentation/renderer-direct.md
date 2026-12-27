@@ -126,7 +126,11 @@ ReXGlue headers and the renderer.
   gear needs.
 - **Shaders** are compiled on worker threads and saved in the folder `direct_shaders`, or `NHL_DIRECT_SHADERS`. A draw
   whose shader is not ready is left out. Compiling needs `shaderc_shared.dll` beside the game.
-- **Log.** `[nhl-vk-fps]` has the same fields for both renderers. `[nhl-direct] per frame` counts draws, uploads and
+- **Showing frames.** The window's own thread shows each frame, which takes Windows 1 ms or more. The next frame is
+  drawn meanwhile, and waits just before it is handed over, so none is lost. Waiting after the hand-over, as the
+  shipping renderer does, was about 20% slower when the two were switched every quarter second in a match. More
+  swapchain images and `NHL_PRESENT_AHEAD=2` do not help; the second loses frames.
+- **Log.** `idle_ms` is time without commands from the game, `present_wait_ms` time waiting for the window. `[nhl-vk-fps]` has the same fields for both renderers. `[nhl-direct] per frame` counts draws, uploads and
   caught writes once a second.
 
 Slot 0 of every texture table holds a permanent blank texture. Draws with an unset texture read slot 0, and when it

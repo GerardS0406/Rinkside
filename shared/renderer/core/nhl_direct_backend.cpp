@@ -25,6 +25,7 @@
 
 #include "shared/renderer/core/frame_log.h"
 #include "shared/renderer/core/nhl_present_pacing.h"
+#include "shared/renderer/core/nhl_vk_backend.h"
 #include "shared/renderer/direct/command_reader.h"
 #include "shared/renderer/direct/renderer.h"
 #include "shared/renderer/direct/shader_store.h"
@@ -196,6 +197,7 @@ class DirectCommandProcessor final : public rex::graphics::CommandProcessor, pub
   uint32_t max_read_back_ = 0;
   FrameLog frame_log_;
   nhl::direct::Renderer::Counts last_{};
+  double idle_ = 0, present_wait_ = 0;  // Seconds without commands from the game, and for the window to show a frame.
   uint64_t last_frames_ = 0, last_calls_ = 0, drawn_ = 0;
   std::map<std::string, uint32_t> reported_;
 };
@@ -256,12 +258,14 @@ void DirectCommandProcessor::Main() {
     // The game moves the write position when it has added commands. It is not set up at first.
     uint32_t end = write_ptr_index_.load(std::memory_order_acquire);
     auto idle = [&] { return end == 0xBAADF00D || end == read_ptr_index_; };
+    const auto idle_from = std::chrono::steady_clock::now();
     for (uint32_t tries = 0; idle() && worker_running_ && pending_fns_.empty(); ++tries) {
       // Sleeping has a cost of its own, so look for a moment first.
       if (tries > 500) rex::thread::Wait(write_ptr_index_event_.get(), true, 5ms);
       rex::thread::MaybeYield();
       end = write_ptr_index_.load(std::memory_order_acquire);
     }
+    idle_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - idle_from).count();
     if (idle()) continue;
     CollectWrites();
     // Gear is painted once per match, so it must not miss a shader.
@@ -285,7 +289,12 @@ bool DirectCommandProcessor::CpuReads(uint32_t address, uint32_t size) {
 
 // The frame is complete but not sent to the GPU yet.
 void DirectCommandProcessor::OnSwap() {
-  const uint64_t swap = CountSwap();
+  // Wait for the frame before this one, not for this one: the window shows a frame while the next is being drawn. The
+  // wait comes before the hand-over, because a frame handed over early would replace one that was never shown.
+  const auto wait_from = std::chrono::steady_clock::now();
+  WaitForPresenter(VkSwapCount());
+  present_wait_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - wait_from).count();
+  CountSwap();
   ++counter_;
   if (auto* presenter = graphics_system_->presenter()) {
     const uint32_t width = 640 * renderer_->settings.scale_halves, height = 360 * renderer_->settings.scale_halves;
@@ -303,7 +312,6 @@ void DirectCommandProcessor::OnSwap() {
   const uint64_t drawn = counts.draws + counts.skipped + counts.copies;
   const uint32_t draws = uint32_t(drawn - drawn_);
   drawn_ = drawn;
-  WaitForPresenter(swap);
   if (frame_log_.Add(now, draws)) Report();
 }
 
@@ -312,14 +320,15 @@ void DirectCommandProcessor::Report() {
   const nhl::direct::Renderer::Counts& c = renderer_->counts();
   const double n = double(std::max<uint64_t>(frame_log_.frames() - last_frames_, 1));
   REXLOG_INFO(
-      "[nhl-direct] per frame: draws={:.0f} skipped={:.0f} passes={:.1f} copies={:.1f} submissions={:.2f} gpu_ms={:.3f} gpu_wait_ms={:.3f} "
+      "[nhl-direct] per frame: draws={:.0f} skipped={:.0f} passes={:.1f} copies={:.1f} submissions={:.2f} gpu_ms={:.3f} gpu_wait_ms={:.3f} idle_ms={:.3f} present_wait_ms={:.3f} "
       "upload_kb={:.0f} textures={:.2f} indices={:.2f} watch_calls={:.1f} page_conflicts={:.2f}; in all: left_out={} read_backs={} pipelines={} pending={} malformed={}",
       double(c.draws - last_.draws) / n, double(c.skipped - last_.skipped) / n, double(c.passes - last_.passes) / n, double(c.copies - last_.copies) / n,
-      double(c.submissions - last_.submissions) / n, (c.gpu_seconds - last_.gpu_seconds) * 1000 / n, (c.waited - last_.waited) * 1000 / n,
+      double(c.submissions - last_.submissions) / n, (c.gpu_seconds - last_.gpu_seconds) * 1000 / n, (c.waited - last_.waited) * 1000 / n, idle_ * 1000 / n, present_wait_ * 1000 / n,
       double(c.upload_bytes - last_.upload_bytes) / 1024 / n, double(c.texture_uploads - last_.texture_uploads) / n,
       double(c.index_conversions - last_.index_conversions) / n, double(watch_->calls - last_calls_) / n, double(c.page_conflicts - last_.page_conflicts) / n,
       c.left_out, c.read_backs, c.pipelines, renderer_->PendingPipelines(), reader_->malformed());
   last_ = c;
+  idle_ = present_wait_ = 0;
   last_frames_ = frame_log_.frames();
   last_calls_ = watch_->calls;
   for (const auto& [text, count] : renderer_->problems()) {
