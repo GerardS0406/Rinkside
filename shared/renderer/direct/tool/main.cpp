@@ -1,5 +1,4 @@
 // Runs the direct renderer's parts on graphics recordings. See documentation/renderer-direct.md.
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -9,38 +8,13 @@
 
 #include "../command_reader.h"
 #include "../reference.h"
-#include "../trace.h"
+#include "recording.h"
 
 using namespace nhl::direct;
 
+int Shaders(int argc, char** argv);
+
 namespace {
-
-struct Recording {
-  std::unique_ptr<uint8_t, decltype(&std::free)> memory{static_cast<uint8_t*>(std::calloc(kMemorySize, 1)), &std::free};
-  Trace trace;
-  uint64_t packets = 0;
-  double packet_seconds = 0;
-
-  bool Play(const char* path, CommandReader::Sink* sink) {
-    CommandReader reader(memory.get(), sink);
-    TraceHandler handler;
-    handler.packet = [&](const uint32_t* packet, uint32_t count) {
-      ++packets;
-      const auto start = std::chrono::steady_clock::now();
-      const bool ok = reader.Execute(packet, count);
-      packet_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-      return ok;
-    };
-    handler.registers = [&](uint32_t first, const uint32_t* v, uint32_t count) { reader.SetRegisters(first, v, count); };
-    handler.swap = [] {};
-    if (!trace.Load(path) || !trace.Play(memory.get(), handler)) {
-      std::printf("FAIL %s: %s\n", path, trace.error().c_str());
-      return false;
-    }
-    for (auto [opcode, count] : reader.unknown()) std::printf("FAIL unknown packet 0x%02X, %u times\n", opcode, count);
-    return reader.unknown().empty();
-  }
-};
 
 // draws <recording> [reference]: reads the commands, and compares every draw with the shipping renderer's.
 int Draws(int argc, char** argv) {
@@ -104,6 +78,8 @@ int Draws(int argc, char** argv) {
 int main(int argc, char** argv) {
   const std::string command = argc > 1 ? argv[1] : "";
   if (command == "draws" && argc > 2) return Draws(argc - 2, argv + 2);
-  std::printf("usage: direct_tool draws <recording.xtr> [reference file]\n");
+  if (command == "shaders" && argc > 3) return Shaders(argc - 2, argv + 2);
+  std::printf("usage: direct_tool draws <recording.xtr> [reference file]\n"
+              "       direct_tool shaders <output folder> <recording.xtr>...\n");
   return 2;
 }
