@@ -7,6 +7,7 @@
 #include <rex/graphics/pipeline/shader/shader.h>
 #include "shared/diagnostics/cp_prof.h"
 #include "shared/performance/perf_mode.h"
+#include "shared/renderer/direct/reference.h"
 
 #include <algorithm>
 #include <atomic>
@@ -220,6 +221,31 @@ void BuildArenaView(float (&m)[64], float elapsed, float depth, float bias) {
       for (int k=0; k<4; ++k) m[48+i*4+j] += m[i*4+k]*m[16+k*4+j];
 }
 
+// Test aid: writes the exact state of every draw for tools that check another renderer against this one.
+void WriteDrawReference(const rex::graphics::RegisterFile& regs, uint32_t primitive, uint32_t index_count,
+                        bool indexed, const rex::graphics::Shader* vertex, const rex::graphics::Shader* pixel) {
+  using namespace nhl::direct;
+  static FILE* const file = [] {
+    const char* path = std::getenv("NHL_DRAW_REFERENCE");
+    return path ? std::fopen(path, "wb") : nullptr;
+  }();
+  if (!file) return;
+  static ReferenceDraw r;
+  r.magic = kReferenceMagic;
+  r.primitive = primitive;
+  r.index_count = index_count;
+  r.indexed = indexed;
+  const rex::graphics::Shader* const shaders[] = {vertex, pixel};
+  for (int i = 0; i < 2; ++i) {
+    r.shader_words[i] = shaders[i] ? uint32_t(shaders[i]->ucode_dword_count()) : 0;
+    r.shader_check[i] = shaders[i] ? ReferenceCheck(shaders[i]->ucode_dwords(), r.shader_words[i]) : 0;
+  }
+  std::memcpy(r.context, &regs.values[kReferenceContextFirst], sizeof(r.context));
+  std::memcpy(r.constants, &regs.values[kReferenceConstantFirst], sizeof(r.constants));
+  std::fwrite(&r, sizeof(r), 1, file);
+  std::fflush(file);
+}
+
 }  // namespace
 
 bool NhlVkCommandProcessor::IssueDraw(
@@ -232,6 +258,9 @@ bool NhlVkCommandProcessor::IssueDraw(
   namespace xe = rex::graphics::xenos;
   if (nhl::menu_probe::g_on && register_file_ && memory_)
     ProbeHashDraw(*register_file_, memory_, index_count);
+  if (register_file_)
+    WriteDrawReference(*register_file_, uint32_t(primitive_type), index_count, index_buffer_info != nullptr,
+                       active_vertex_shader(), active_pixel_shader());
   // A draw with no indices draws nothing (shared/performance/perf_mode.cpp hides crowd draws
   // this way); skip the shader and pipeline work. Copies keep their path.
   if (index_count == 0 && register_file_ &&
