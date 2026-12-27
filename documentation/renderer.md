@@ -989,6 +989,9 @@ game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds th
   `<` / `>` (or the controller's Y) to browse, dots for the list (filled = unlocked), Equip (or X) for an unlocked one,
   and for a locked one its challenge, your progress and a bar. The progress is your `FetchOtpLine`, fetched on a thread when the
   tab opens and each minute after. `[scorer-card] showing <id> unlocked|locked [equipped]` and `[scorer-card] equipped <id>` log the picker.
+* Above it, "Name color" (`online/client/ui/nhl_name_colors.cpp`): a tile a color, your name on the ice in it; pressing an unlocked
+  one picks it (servers/matchserver.md, Name colors). Asked for on a thread each minute while the tab is open; not shown until the
+  server answers. `[name-color] pick <id>: ok|<why>` logs a pick.
 * The match server keeps the backgrounds (servers/matchserver.md, `/api/card-backgrounds`): which one you equipped (your
   profile's `card_bg`, which every other game reads) and what's unlocked (it checks the challenges against your EASHL line and
   keeps the granted ones). `Equipped()` / `Unlocked()` ask it on a thread (`account::FetchCardBackgrounds`, again each minute and

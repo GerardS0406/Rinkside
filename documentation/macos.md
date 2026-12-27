@@ -29,6 +29,14 @@ A to accept or B to decline. During a match, use F3 or F4 so gameplay
 buttons cannot answer a request. See [all social controls](../launcher/macos/README.md#in-game-friends-and-chat).
 Invitation delivery and joining use the same game tunnel as on Windows.
 
+Choose **Custom Roster** with left and right in the **Play a Friend** settings or private
+Team Play creation settings with **Use EASHL Player** off. It defaults to Off. Guests accept
+from the main menu. A missing roster downloads directly from the host and opens the regular
+save list. Create or overwrite a slot, edit the suggested name and back out to join, or
+back out without saving. A matching save skips both steps on future invites. Starting
+stays locked until all accepted guests finish loading. See
+[Private roster saves](online/client-online.md#private-roster-saves) for requirements and troubleshooting.
+
 To reproduce locally, use the two-account private setup below. Add the
 accounts as friends on that server first. Leave player two at the main
 menu. Expect one friend in each `XFriendsCreateEnumerator` trace, then
@@ -348,6 +356,17 @@ render frame numbers can differ between machines.
   checker logs `[sync-check]` at the first comparison and every hundred.
   Check for differences and `[sync-vote]` warnings. A missing comparison
   on a non-checker or a disconnect before puck drop cannot establish drift.
+
+A log with a Windows game path and MoltenVK comes from the Windows game under
+Wine. The native Apple Silicon client uses Metal. Both use the same deterministic
+vector log2 in this release. Look for `[det] vlogefp uses the deterministic log2f`
+on both players before comparing a match.
+
+For a return to a previous faceoff, run `python3 tools/analysis/rig_report.py`
+on a folder containing the match logs. A positive `repeated_faceoffs` count
+means the same nonzero checkpoint tick and all 41 trajectories appeared again
+at a later input record. Only the checker logs the actual sync comparison.
+Repeated controller inputs in `[versus-repeat]` are a separate network statistic.
 
 The regular log is enough for these checks. Keep verbose network traces
 private, as they can include player and connection information.
