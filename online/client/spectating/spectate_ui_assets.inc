@@ -61,6 +61,15 @@ public:
     return index;
   }
   bool Has(const std::string &s) const { return strings_.count(s) != 0; }
+  // Every use of the string `from` in the movie becomes `to`.
+  void Rename(const std::string &from, const std::string &to) {
+    const uint32_t at = uint32_t(c_.size());
+    for (uint32_t i = 0, n = Word(c_, 24); i < n; ++i)
+      if (String(Word(c_, 32 + i * 8 + 4)) == from) Store(c_, 32 + i * 8 + 4, at);
+    c_.insert(c_.end(), to.begin(), to.end());
+    c_.push_back(0);
+    strings_.erase(from);
+  }
   Bytes &data() { return d_; }
   // The root movie (its offset is the constant file's +20) and its frames.
   uint32_t Movie() const { return Word(c_, 20); }

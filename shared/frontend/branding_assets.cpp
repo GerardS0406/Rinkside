@@ -678,6 +678,8 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 #include "shared/frontend/menu_speed_assets.inc"
 #include "shared/frontend/native_menu_theme.inc"
 #include "online/client/lobby/coop_versus_assets.inc"
+#include "online/client/hut/hut_collection_assets.inc"
+#include "online/client/hut/hut_lineup_assets.inc"
 #include "shared/frontend/broadcast_art.inc"
 #ifndef NHL_OFFLINE_ONLY
 #include "shared/frontend/welcome_screen_assets.inc"
@@ -849,6 +851,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
 #endif
 #ifndef NHL_OFFLINE_ONLY
   PrepareCoopVersusAssets(root, cache);
+  PrepareHutGearAssets(root, cache);
   try {
     // MudLegacyDraftOrder.MAX_TEAMS_PER_PANEL sets both panels' row counts and the
     // right panel's rank offset. GetDraftTeamIDsByRound already returns all 32 owners.
