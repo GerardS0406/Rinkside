@@ -11,10 +11,21 @@ for folder in "$recordings"/*/; do
   "$tool" textures "$out/$name" "$trace" "$references/$name.textures" > "$out/$name.textures.log" 2>&1 &
   (
     "$tool" render "$trace" "$out/$name.png" 3 "$out/spv" > "$out/$name.render.log" 2>&1
-    python "$(dirname "$0")/compare.py" "$references/$name.png" "$out/$name.png" "$out/$name.difference.png" 0.1 > "$out/$name.picture.log" 2>&1
+    python "$(dirname "$0")/compare.py" "$references/$name.png" "$out/$name.png" "$out/$name.difference.png" 0.05 > "$out/$name.picture.log" 2>&1
   ) &
 done
 wait
+# Higher resolutions: 1080p and 4K, shrunk back to 720p for the comparison, so edges may differ a little.
+for scale in 3 6; do
+  for folder in "$recordings"/*/; do
+    name=$(basename "$folder") trace=$(ls "$folder"*.xtr | head -1)
+    (
+      DIRECT_TOOL_SCALE=$scale "$tool" render "$trace" "$out/$name.x$scale.png" 1 "$out/spv" > "$out/$name.x$scale.render.log" 2>&1
+      python "$(dirname "$0")/compare.py" "$references/$name.png" "$out/$name.x$scale.png" "$out/$name.x$scale.difference.png" 2.5 > "$out/$name.x$scale.picture.log" 2>&1
+    ) &
+  done
+  wait
+done
 "$tool" shaders "$out/glsl" "$recordings"/*/*.xtr > "$out/all.shaders.log" 2>&1
 failed=0
 : > "$out/report.txt"
