@@ -25,11 +25,13 @@ REX_EXTERN(__imp__sub_833CFBE0);
 REX_EXTERN(__imp__sub_83481038);
 REX_EXTERN(__imp__sub_83409958);
 REX_EXTERN(__imp__sub_83514D50);
+REX_EXTERN(__imp__sub_83582C90);
 
 namespace {
 // 170 by 75 feet. Move both nets and boards 15 feet toward centre.
 constexpr float kWidth = 22.86f;
 constexpr float kLength = 51.816f;
+constexpr float kSideInset = (25.908f - kWidth) / 2;
 constexpr float kEndInset = (60.96f - kLength) / 2;
 
 // The guest statically initializes separate copies of the end plane and goal
@@ -421,6 +423,18 @@ extern "C" REX_FUNC(sub_83405FD0) {
               2 * std::bit_cast<float>(REX_LOAD_U32(0x83C84984)), std::bit_cast<float>(REX_LOAD_U32(0x83C97D40)));
 }
 
+// 83591970 places the bench and 835A3020 updates it during play. Both
+// ask for the same seat vector as the animation system (8332F850).
+// Move the row with the side boards, preserving the pose and goalie offsets.
+extern "C" REX_FUNC(sub_83582C90) {
+  const uint32_t seat = ctx.r6.u32;
+  __imp__sub_83582C90(ctx, base);
+  if (seat >= 14 || !nhl::online::ArcadeThrees()) return;
+  const uint32_t pos = ctx.r3.u32;
+  const float x = std::bit_cast<float>(REX_LOAD_U32(pos));
+  REX_STORE_U32(pos, std::bit_cast<uint32_t>(x - kSideInset));
+}
+
 // Transform the in-memory copy of the venue's RW4 geometry. Positions
 // are big-endian float3 in centimetres, with Z across the ice. Carry the
 // corners in with the boards and taper the displacement out into the stands.
@@ -457,8 +471,12 @@ bool nhl::arcade::ResizeVenue(std::vector<uint8_t>& bytes, bool ice) {
       if (!(std::abs(x) < 4000 && std::abs(z) < 1900 && y < 550 && y > -1000)) continue;
       // Translate each corner as a unit, tapering outside the glass.
       const float fade = std::min({1.f, (1900 - std::abs(z)) / 450, (4000 - std::abs(x)) / 750, (550 - y) / 200});
-      const float nx = x - kEndInset * 100 * fade * std::clamp(x / 2194.56f, -1.f, 1.f);
-      const float nz = z - (25.908f - kWidth) * 50 * fade * std::clamp(z / 442.f, -1.f, 1.f);
+      // Keep full seat spacing and both doors within 35 ft of centre.
+      // Shorten the straight runs between the benches and the corner arcs.
+      constexpr float benchEnd = 1066.8f, cornerStart = 2194.56f;
+      const float shift = std::clamp((std::abs(x) - benchEnd) / (cornerStart - benchEnd), 0.f, 1.f);
+      const float nx = x - std::copysign(kEndInset * 100 * fade * shift, x);
+      const float nz = z - kSideInset * 100 * fade * std::clamp(z / 442.f, -1.f, 1.f);
       put(0, nx);
       put(8, nz);
       // The lines, centre logo and ads occupy separate pieces of the

@@ -60,6 +60,7 @@ menu and language pack together.
   reports 75% of regulation size. RinkSide interprets this as the rectangular area and uses
   **170 × 75 ft** (51.816 × 22.86 m). The exact NHL 18 lengths are unconfirmed.
   The boards, goal line, net and goalie move 15 ft inward at each end.
+  Both benches move five feet toward the ice and keep their original seat spacing.
 - The print in `shared/assets/branding/threes-ice.png` adapts the supplied rink references
   with the RinkSide emblem. The client adds the stripe and loads the print as `ice_lines_*`.
   Each part of the ice, including ads and the club logo, uses slot zero and continuous texture
@@ -80,6 +81,14 @@ perimeter, allowing 78 cm at the sides and about 96 cm behind the net. It remove
 velocity while retaining motion along the boards. The current on-ice slots are at team +424.
 Restore the stick contact flag at 83C902AD along with the original dimensions. The title
 normally masks stick contact with the boards in 83412C40.
+
+The bench position helper `83582C90` supplies the seat to the initial placement
+(`83591970`), live updates (`835A3020`) and animation (`8332F850`). In Arcade Threes,
+move its returned X coordinate by the same side inset as the bench mesh. Keep the
+backup goalie's offset and leave the non-seated roster entries alone. The venue uses
+centimetres and the opposite axis convention. Preserve the first 35 ft on either side
+of centre along the boards, then shorten the straight section up to the corner. This
+keeps the end seats inside the glass partitions.
 
 Use line zero at 833C25B8 even after a whistle. Skip the change decision at 83409958
 before skaters head to the bench. For both teams the query at 83514D50 returns false.
@@ -109,6 +118,8 @@ that both nets sit inside the end boards and that shots crossing either line sco
 whistle during advantage with `NHL_TEST_WHISTLE_MINOR=1` and `NHL_TEST_WHISTLE=96`.
 With `NHL_3V3_TRACE=1`, compare complete units after a goal and a long shift.
 Skate into the corners and behind both nets while carrying the puck and during contact.
+Pan along both benches. Check the first and last occupied seats against the glass and
+the middle seats against the bench plank, including after a restart.
 Check that skaters turn along the boards and can skate away without a sudden inward jump.
 Verify that the normal sheet, ads and crew return in the next regular match.
 
@@ -123,6 +134,9 @@ put both goalies in front of their nets, the defenders at ±6 m and the wide ska
 at ±9.93 m across the rink. The puck stayed with the intended defender through the first 15 live ticks. A reason 7 whistle awarded one
 pending penalty shot while the fouled team still held the puck. Both teams returned
 to their opening units after the attempt. All six skaters used the fixed-line energy path.
+
+Two native Mac runs showed 13 skaters and the backup goalie on each bench. The skaters
+sat 0.671 m apart and kept their positions after each side scored.
 
 A two-client club game through the menus, intermission, all four penalty types and
 replay restores still need verification.
