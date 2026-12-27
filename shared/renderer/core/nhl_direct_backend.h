@@ -1,5 +1,5 @@
 // Runs the direct renderer (shared/renderer/direct/) in the game, in place of the SDK's Vulkan renderer:
-// NHL_DIRECT_RENDERER=1. Off by default. See documentation/renderer-direct.md.
+// NHL_DIRECT_RENDERER=1 or direct_renderer=1 in nhl_enhancements.ini. Off by default. See documentation/renderer-direct.md.
 #pragma once
 
 #include <memory>

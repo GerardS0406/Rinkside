@@ -25,6 +25,7 @@
 
 #include "shared/renderer/core/frame_log.h"
 #include "shared/renderer/core/nhl_present_pacing.h"
+#include "shared/renderer/core/nhl_settings.h"
 #include "shared/renderer/core/nhl_vk_backend.h"
 #include "shared/renderer/direct/command_reader.h"
 #include "shared/renderer/direct/renderer.h"
@@ -258,7 +259,7 @@ void DirectCommandProcessor::Stop() {
 }
 
 void DirectCommandProcessor::Main() {
-  if (!Start()) return rex::FatalError("The direct renderer could not start. Remove NHL_DIRECT_RENDERER to use the normal one.");
+  if (!Start()) return rex::FatalError("The direct renderer could not start. Set direct_renderer=0 in nhl_enhancements.ini to use the normal one.");
   while (worker_running_) {
     while (!pending_fns_.empty()) {
       const auto fn = std::move(pending_fns_.front());
@@ -366,7 +367,7 @@ bool Supported(const rex::ui::vulkan::VulkanDevice& device) {
 
 std::unique_ptr<rex::graphics::CommandProcessor> CreateDirectCommandProcessor(rex::graphics::GraphicsSystem* graphics, rex::system::KernelState* kernel) {
   const char* wanted = std::getenv("NHL_DIRECT_RENDERER");
-  if (!wanted || *wanted != '1') return nullptr;
+  if (wanted && *wanted ? *wanted != '1' : !nhl::LoadDirectRenderer()) return nullptr;
   const auto* provider = static_cast<const rex::ui::vulkan::VulkanProvider*>(graphics->provider());
   if (!provider || !provider->vulkan_device() || !Supported(*provider->vulkan_device())) {
     REXLOG_WARN("[nhl-direct] this graphics card or driver lacks something the direct renderer needs, using the normal renderer");

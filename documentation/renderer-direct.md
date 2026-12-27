@@ -2,7 +2,8 @@
 
 Our own renderer for the game's graphics commands. It contains no ReXGlue code and does not include ReXGlue
 headers. The game still runs on ReXGlue, and the shipping renderer is still the one in
-[renderer.md](renderer.md). `NHL_DIRECT_RENDERER=1` runs the game with this one instead; it is off by default.
+[renderer.md](renderer.md). `direct_renderer=1` in `nhl_enhancements.ini` (beside the game) runs the game with this one instead; it is off by
+default, and `NHL_DIRECT_RENDERER=1` or `0` overrides it. No menu shows it yet.
 
 It has four parts plus a command line tool that runs them on graphics recordings (`.xtr` files, see
 `NHL_CAPTURE_TRIGGER` in [renderer.md](renderer.md)):
