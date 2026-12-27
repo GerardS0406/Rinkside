@@ -244,6 +244,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | F1 menu (settings UI) | renderer.md | `shared/renderer/core/nhl_overlay.cpp` `NhlEnhancementsDialog`; look in `rinkside_style.h` |
 | Persisted settings (`nhl_enhancements.ini`) | renderer.md | `shared/renderer/core/nhl_settings.h` |
 | Chat box, voice pills, update notice | renderer.md | `online/client/ui/nhl_chat_overlay.cpp` |
+| Name colors a player picks (rank, leaderboard, role) | servers/matchserver.md ("Name colors"), renderer.md, launcher-and-release.md | `online/rust/crates/matchserver/src/name_color.rs`; F1 `online/client/ui/nhl_name_colors.cpp`; launcher `poll_banners`, `renderNameColors` |
 | Player card backgrounds ("banners"): art, random unlocks every 5 EASHL games | renderer.md, servers/matchserver.md, launcher-and-release.md | `online/client/ui/nhl_scorer_backgrounds.cpp`, `nhl_card_art.cpp`; the pictures `shared/assets/card-art/`; `card_bg.rs`; launcher `poll_banners` |
 | Post-game rating card | renderer.md | `online/client/ui/nhl_rating_card.cpp`, its picture `nhl_rank_card.cpp` |
 | EASHL scorer banner ("SCORED BY") | renderer.md | `online/client/match/scorer_banner.cpp`, `online/client/ui/nhl_scorer_banner.cpp`, the card `nhl_scorer_card.cpp` |

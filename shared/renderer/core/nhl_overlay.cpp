@@ -39,6 +39,7 @@
 #include "shared/renderer/core/nhl_input_gate.h"
 #include "online/client/ui/nhl_lobby_pictures.h"
 #include "shared/renderer/core/nhl_present_pacing.h"
+#include "online/client/ui/nhl_name_colors.h"
 #include "online/client/ui/nhl_scorer_backgrounds.h"
 #include "online/client/ui/nhl_level_badge.h"
 #include "online/client/ui/nhl_scorer_banner.h"
@@ -2625,6 +2626,8 @@ void NhlEnhancementsDialog::DrawProfileTab() {  const rinkside::Palette& pal = r
     }
     ImGui::Dummy(ImVec2(avail, h));
   }
+
+  nhl::ui::name_colors::Draw(pr.username, g_menu_bold);
 
   // Your goal card: preview, browse, equip (unlockable backgrounds).
   scorer_card_picker::Draw(imgui_drawer(), pr.username, x0, avail);
