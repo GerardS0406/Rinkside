@@ -133,6 +133,10 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         800 => c.sticker_book_stats(StickerBookStats2Request::from_struct(req)?).await,
         802 => {
             let q = StickerBookSearchRequest::from_struct(req)?;
+            if q.collection_search_card_type.0 == hut::best::EQUIP_BEST {
+                hut.equip_best(c.user).await.map_err(|e| fail(802, e))?;
+                return Ok(StickerBookSearchResponse { search_results: Some(vec![]), auction_history: Some(vec![]) }.to_struct());
+            }
             let cards = hut.sticker_search(c.user, &q).await.map_err(|e| fail(802, e))?;
             let mut ids: Vec<i32> = cards.iter().map(|c| c.card_db_id as i32).collect();
             ids.sort_unstable();
