@@ -1,5 +1,7 @@
 #include "command_reader.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace nhl::direct {
@@ -50,6 +52,12 @@ uint32_t SwapEndian(uint32_t v, uint32_t endian) {
   }
 }
 
+CommandReader::CommandReader(uint8_t* memory, Sink* sink, uint32_t* registers, Host* host)
+    : memory_(memory), sink_(sink), host_(host), own_registers_(registers ? 0 : kRegisterCount),
+      registers_(registers ? registers : own_registers_.data()) {
+  for (uint32_t i = 0; i < 256; ++i) gamma_[i] = (i * 1023 / 255) * 0x100401;
+}
+
 const uint32_t* CommandReader::Memory(uint32_t address, uint32_t dwords) const {
   address &= kMemoryMask & ~3u;
   return uint64_t(dwords) * 4 <= kMemorySize - address ? reinterpret_cast<const uint32_t*>(memory_ + address) : nullptr;
@@ -57,26 +65,46 @@ const uint32_t* CommandReader::Memory(uint32_t address, uint32_t dwords) const {
 
 void CommandReader::StoreMemory(uint32_t address, uint32_t value) {
   value = SwapEndian(value, address);
-  std::memcpy(memory_ + (address & kMemoryMask & ~3u), &value, 4);
+  // The game's threads wait on such values, and may then reuse what earlier commands read.
+  std::atomic_ref(*reinterpret_cast<uint32_t*>(memory_ + (address & kMemoryMask & ~3u))).store(value, std::memory_order_release);
 }
 
 void CommandReader::SetRegisters(uint32_t first, const uint32_t* values, uint32_t count) {
-  std::memcpy(registers_.data() + first, values, size_t(count) * 4);
+  std::memcpy(registers_ + first, values, size_t(count) * 4);
 }
 
 void CommandReader::SetRegister(uint32_t index, uint32_t value) {
   if (index >= kRegisterCount) return;
   registers_[index] = value;
   // Scratch registers are mirrored to memory, the game's CPU code waits on them.
+  if (index >= reg::kGammaMode && index <= reg::kGammaMask) return WriteGamma(index, value);
   const uint32_t scratch = index - reg::kScratch0;
   if (scratch < 8 && (registers_[reg::kScratchMask] >> scratch) & 1)
     StoreMemory(((registers_[reg::kScratchAddress] & ~3u) + scratch * 4) | 2, value);
 }
 
+void CommandReader::WriteGamma(uint32_t index, uint32_t value) {
+  uint32_t& entry = registers_[reg::kGammaIndex];
+  if (index == reg::kGammaIndex) gamma_component_ = 0;
+  if (index == reg::kGammaColor) {  // All three at once.
+    const uint32_t enabled = registers_[reg::kGammaMask];
+    const uint32_t mask = (enabled & 1 ? 0x3FF : 0) | (enabled & 2 ? 0xFFC00 : 0) | (enabled & 4 ? 0x3FF00000 : 0);
+    uint32_t& color = gamma_[entry & 255];
+    color = (color & ~mask) | (value & mask);
+    ++entry;
+    gamma_component_ = 0;
+  } else if (index == reg::kGammaSequence) {  // Red, green, blue, one after the other, in the upper bits.
+    const uint32_t shift = 10 * (2 - gamma_component_);
+    uint32_t& color = gamma_[entry & 255];
+    if (registers_[reg::kGammaMask] >> (2 - gamma_component_) & 1) color = (color & ~(0x3FFu << shift)) | (value >> 6 & 0x3FF) << shift;
+    if (++gamma_component_ == 3) gamma_component_ = 0, ++entry;
+  }
+}
+
 void CommandReader::WriteSwapped(uint32_t first, const uint32_t* data, uint32_t count) {
   // Draw state and constants have no side effects, which makes them one plain loop.
   if (first >= reg::kContext && first < kRegisterCount && count <= kRegisterCount - first) {
-    uint32_t* out = registers_.data() + first;
+    uint32_t* out = registers_ + first;
     for (uint32_t i = 0; i < count; ++i) out[i] = Swap32(data[i]);
     return;
   }
@@ -129,6 +157,66 @@ bool CommandReader::Draw(const uint32_t* data, uint32_t count) {
   return true;
 }
 
+uint32_t CommandReader::Run(const uint32_t* commands, uint32_t dwords, uint32_t depth) {
+  uint32_t at = 0;
+  depth_ = depth;
+  while (at < dwords) {
+    const uint32_t header = Swap32(commands[at]), type = header >> 30;
+    const uint32_t size = !header || type == 2 ? 1 : type == 1 ? 3 : ((header >> 16) & 0x3FFF) + 2;
+    if (size > dwords - at) break;
+    if (!Execute(commands + at, size)) ++malformed_;
+    depth_ = depth;
+    at += size;
+  }
+  return at;
+}
+
+void CommandReader::RunBuffer(uint32_t address, uint32_t dwords, uint32_t depth) {
+  const uint32_t* commands = Memory(address, dwords);
+  if (!commands || depth > 8 || Run(commands, dwords, depth) != dwords) ++malformed_;
+}
+
+void CommandReader::RunRing(uint32_t address, uint32_t size, uint32_t from, uint32_t to) {
+  const uint32_t* ring = Memory(address, size);
+  if (!ring || from >= size || to >= size) return void(++malformed_);
+  if (to < from) {
+    from += Run(ring + from, size - from, 0);
+    if (from < size) {
+      // The last packet continues at the start of the ring.
+      const uint32_t header = Swap32(ring[from]), length = header >> 30 == 1 ? 3 : ((header >> 16) & 0x3FFF) + 2;
+      const uint32_t head = size - from, rest = length - head;
+      if (rest > to) return void(++malformed_);
+      wrapped_.assign(ring + from, ring + size);
+      wrapped_.insert(wrapped_.end(), ring, ring + rest);
+      Run(wrapped_.data(), length, 0);
+      from = rest;
+    } else {
+      from = 0;
+    }
+  }
+  if (from < to && Run(ring + from, to - from, 0) != to - from) ++malformed_;
+}
+
+bool CommandReader::Wait(uint32_t info, uint32_t address, uint32_t reference, uint32_t mask, uint32_t interval) {
+  if (!host_) return true;
+  bool waited = false;
+  for (;;) {
+    uint32_t value;
+    if (info & 0x10) {
+      value = SwapEndian(std::atomic_ref(*reinterpret_cast<uint32_t*>(memory_ + (address & kMemoryMask & ~3u))).load(std::memory_order_acquire), address);
+    } else {
+      // Caches are always in step here, so a flush is done as soon as it is waited for.
+      if (address == reg::kCoherence) registers_[address] = 0;
+      value = address < kRegisterCount ? std::atomic_ref(registers_[address]).load(std::memory_order_acquire) : 0;
+    }
+    if (Compare(info, value & mask, reference)) break;
+    waited = true;
+    if (!host_->Wait(interval >> 8)) return true;
+  }
+  if (waited) host_->Resumed();
+  return true;
+}
+
 bool CommandReader::Execute(const uint32_t* packet, uint32_t size) {
   if (!size) return false;
   const uint32_t header = Swap32(packet[0]);
@@ -161,13 +249,20 @@ bool CommandReader::Execute(const uint32_t* packet, uint32_t size) {
   switch (opcode) {
     case kNop:
     case kWaitIdle:
-    case kWaitRegister:
     case kInvalidateState:
+    case kInitialize:
+    case kContextUpdate:
+      return true;
+    case kWaitRegister:
+      return needs(5) && Wait(at(0), at(1), at(2), at(3), at(4));
     case kIndirect:
     case kIndirectPrefetch:
-    case kInitialize:
+      if (!needs(2)) return false;
+      if (host_) RunBuffer(at(0), at(1) & 0xFFFFF, depth_ + 1);
+      return true;
     case kInterrupt:
-    case kContextUpdate:
+      if (!needs(1)) return false;
+      if (host_) host_->Interrupt(at(0) & 0x3F), host_->Resumed();
       return true;
     case kRegisterModify: {
       if (!needs(3)) return false;
@@ -230,14 +325,29 @@ bool CommandReader::Execute(const uint32_t* packet, uint32_t size) {
       }
       return true;
     }
+    case kEventDepthCount: {
+      SetRegister(reg::kEventInitiator, at(0) & 0x3F);
+      if (!host_) return true;
+      // Start or end of counting visible pixels: 8 counters, and the game marks the ones it expects an end in.
+      // We report a fixed number of visible pixels.
+      const uint32_t address = registers_[reg::kSampleCountAddress] & kMemoryMask & ~3u;
+      if (address > kMemorySize - 32) return true;
+      uint32_t counts[8];
+      std::memcpy(counts, memory_ + address, 32);
+      constexpr uint32_t kUnfinished = 0xEDFEFFFF;
+      const bool end = (counts[4] == kUnfinished && counts[5] == kUnfinished) || (counts[2] == kUnfinished && counts[3] == kUnfinished);
+      std::memset(counts, 0, 32);
+      if (end) counts[0] = counts[4] = 1000;
+      for (uint32_t i = 0; i < 8; ++i) StoreMemory(address + i * 4, counts[i]);
+      return true;
+    }
     case kEvent:
-    case kEventDepthCount:
       SetRegister(reg::kEventInitiator, at(0) & 0x3F);
       return true;
     case kEventShader:
       if (!needs(3)) return false;
       SetRegister(reg::kEventInitiator, at(0) & 0x3F);
-      StoreMemory(at(1), at(0) >> 31 ? frame_ : at(2));
+      StoreMemory(at(1), at(0) >> 31 ? host_ ? host_->FrameCounter() : frame_ : at(2));
       return true;
     case kEventExtent: {
       if (!needs(2)) return false;

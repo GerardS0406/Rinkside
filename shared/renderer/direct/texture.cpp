@@ -201,6 +201,18 @@ bool UnpackTexture(const TextureDescription& t, const TextureLevel& level, uint3
   return true;
 }
 
+bool PackPicture(const uint32_t* pixels, uint32_t left, uint32_t top, uint32_t width, uint32_t height, uint32_t pitch,
+                 uint32_t endian, uint32_t address, uint8_t* memory) {
+  const uint32_t row_blocks = AlignUp(pitch, 32);
+  if (address + uint64_t(row_blocks) * AlignUp(top + height, 32) * 4 > kMemorySize) return false;
+  for (uint32_t y = top; y < top + height; ++y)
+    for (uint32_t x = left; x < left + width; ++x) {
+      const uint32_t value = SwapEndian(*pixels++, endian);
+      std::memcpy(memory + address + TiledOffset2D(x, y, row_blocks, 2), &value, 4);
+    }
+  return true;
+}
+
 namespace {
 
 uint32_t Expand(uint32_t value, uint32_t bits) { return (value * 255 + (1u << (bits - 1)) - 1) / ((1u << bits) - 1); }

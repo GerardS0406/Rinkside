@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "vulkan_functions.h"
+
 namespace nhl::direct {
 namespace {
 
@@ -14,6 +16,8 @@ constexpr uint32_t kRectangles = 8, kQuads = 13;
 constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkDeviceSize kIndexHeapSize = 64u << 20;
 constexpr uint32_t kMaxQuads = 16384;
+constexpr uint32_t kSmallSets = 256;
+constexpr uint64_t kUnusedFrames = 1000;
 
 float Float(uint32_t bits) { return std::bit_cast<float>(bits); }
 
@@ -177,6 +181,7 @@ Renderer::Memory Renderer::MakeBuffer(VkDeviceSize size, VkBufferUsageFlags usag
 Renderer::Image Renderer::MakeImage(VkFormat format, uint32_t width, uint32_t height, uint32_t depth, uint32_t layers,
                                     uint32_t levels, uint32_t samples, VkImageUsageFlags usage, bool is_3d, bool cube) {
   Image image;
+  image.id = ++image_ids_;
   image.format = format;
   image.width = width;
   image.height = height;
@@ -219,13 +224,19 @@ void Renderer::Destroy(Image& image) {
   image = {};
 }
 
-Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler)
-    : device_(device), compiler_(std::move(compiler)), page_version_(kPages, 1), page_stale_(kPages, 1),
+Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, RendererHost host, const std::vector<uint8_t>& pipelines)
+    : device_(device), compiler_(std::move(compiler)), host_(std::move(host)), page_version_(kPages, 1), page_stale_(kPages, 1),
       page_frame_(kPages, ~0ull), page_staging_(kPages) {
+  limits_ = {};
+  if (!LoadVulkanFunctions(device_.functions, device_.instance, device_.device)) {
+    Problem("Vulkan 1.3 functions missing");
+    return;
+  }
   ok_ = true;
   VkPhysicalDeviceProperties properties;
   vkGetPhysicalDeviceProperties(device_.physical, &properties);
   limits_ = properties.limits;
+  timestamp_period_ = properties.limits.timestampPeriod;
   vkGetPhysicalDeviceMemoryProperties(device_.physical, &memory_types_);
 
   constexpr VkShaderStageFlags kVertex = VK_SHADER_STAGE_VERTEX_BIT, kPixel = VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -281,7 +292,22 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler)
   layout.setLayoutCount = 2;
   layout.pSetLayouts = layouts;
   Check(vkCreatePipelineLayout(device_.device, &layout, nullptr, &layout_), "pipeline layout");
+  const VkDescriptorSetLayoutBinding copy[] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, kPixel, nullptr},
+                                               {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kPixel, nullptr}};
+  VkDescriptorSetLayoutCreateInfo copy_set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  copy_set.bindingCount = 2;
+  copy_set.pBindings = copy;
+  Check(vkCreateDescriptorSetLayout(device_.device, &copy_set, nullptr, &copy_layout_), "copy layout");
+  const VkPushConstantRange range{kPixel, 0, 16};
+  layout.setLayoutCount = 1;
+  layout.pSetLayouts = &copy_layout_;
+  layout.pushConstantRangeCount = 1;
+  layout.pPushConstantRanges = &range;
+  Check(vkCreatePipelineLayout(device_.device, &layout, nullptr, &copy_pipeline_layout_), "copy pipeline layout");
   VkPipelineCacheCreateInfo cache{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+  // The driver checks that the data is its own.
+  cache.initialDataSize = pipelines.size();
+  cache.pInitialData = pipelines.data();
   vkCreatePipelineCache(device_.device, &cache, nullptr, &pipeline_cache_);
 
   for (Frame& frame : frames_) {
@@ -298,6 +324,16 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler)
     frame.commands = made[1];
     VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     Check(vkCreateFence(device_.device, &fence, nullptr, &frame.fence), "fence");
+    const VkDescriptorPoolSize small[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSmallSets}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSmallSets}};
+    pool.flags = 0;
+    pool.maxSets = kSmallSets;
+    pool.poolSizeCount = 2;
+    pool.pPoolSizes = small;
+    Check(vkCreateDescriptorPool(device_.device, &pool, nullptr, &frame.small_pool), "small descriptor pool");
+    VkQueryPoolCreateInfo times{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    times.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    times.queryCount = 2;
+    Check(vkCreateQueryPool(device_.device, &times, nullptr, &frame.times), "timer");
   }
   gpu_guest_ = MakeBuffer(kMemorySize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, false);
   index_heap_ = MakeBuffer(kIndexHeapSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, true, true);
@@ -307,11 +343,21 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler)
       const uint32_t corners[6] = {i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3};
       std::memcpy(quads_.data + i * 24, corners, 24);
     }
+  // Leaves most of the processor to the game.
+  for (uint32_t i = 0; i < std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u); ++i) workers_.emplace_back([this] { Work(); });
 }
 
 Renderer::~Renderer() {
+  {
+    std::lock_guard lock(work_mutex_);
+    stopping_ = true;
+    work_.clear();
+  }
+  work_ready_.notify_all();
+  for (std::thread& worker : workers_) worker.join();
   VkDevice d = device_.device;
-  vkDeviceWaitIdle(d);
+  if (!limits_.maxImageDimension2D) return;  // Nothing was made.
+  WaitForGpu();
   auto free = [&](Memory& m) {
     vkDestroyBuffer(d, m.buffer, nullptr);
     vkFreeMemory(d, m.memory, nullptr);
@@ -322,6 +368,8 @@ Renderer::~Renderer() {
     for (Ring* ring : {&frame.parameters, &frame.staging})
       for (Memory& block : ring->blocks) free(block);
     vkDestroyFence(d, frame.fence, nullptr);
+    vkDestroyDescriptorPool(d, frame.small_pool, nullptr);
+    vkDestroyQueryPool(d, frame.times, nullptr);
     vkDestroyCommandPool(d, frame.pool, nullptr);
   }
   for (auto& [key, target] : targets_) Destroy(target->image);
@@ -329,8 +377,9 @@ Renderer::~Renderer() {
   for (auto& [key, texture] : textures_) Destroy(texture->image);
   for (auto& [key, binding] : bindings_) vkDestroyImageView(d, binding->view, nullptr);
   for (auto& [key, sampler] : samplers_) vkDestroySampler(d, sampler, nullptr);
-  for (auto& [key, pipeline] : pipelines_) vkDestroyPipeline(d, pipeline, nullptr);
+  for (auto& [key, pipeline] : pipelines_) vkDestroyPipeline(d, pipeline->handle, nullptr);
   for (auto& [key, pipeline] : depth_copies_) vkDestroyPipeline(d, pipeline, nullptr);
+  vkDestroyPipeline(d, present_pipeline_, nullptr);
   for (auto& [key, shader] : shaders_) vkDestroyShaderModule(d, shader->module, nullptr);
   free(gpu_guest_);
   free(index_heap_);
@@ -396,18 +445,61 @@ void Renderer::BeginFrame() {
     counts_.waited += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     vkResetFences(device_.device, 1, &now_->fence);
     now_->submitted = false;
+    uint64_t times[2];
+    if (vkGetQueryPoolResults(device_.device, now_->times, 0, 2, sizeof(times), times, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+      counts_.gpu_seconds += double(times[1] - times[0]) * timestamp_period_ * 1e-9;
+  }
+  if (index_used_ > kIndexHeapSize / 4 * 3) {
+    WaitForGpu();
+    indices_.clear();
+    index_used_ = 0;
   }
   for (Image& image : now_->dead_images) Destroy(image);
   for (VkImageView view : now_->dead_views) vkDestroyImageView(device_.device, view, nullptr);
   now_->dead_images.clear();
   now_->dead_views.clear();
   for (Ring* ring : {&now_->parameters, &now_->staging}) ring->block = 0, ring->used = 0;
+  // Loading a match needs far more than playing it.
+  for (std::vector<Memory>& blocks = now_->staging.blocks; blocks.size() > 2; blocks.pop_back()) {
+    vkDestroyBuffer(device_.device, blocks.back().buffer, nullptr);
+    vkFreeMemory(device_.device, blocks.back().memory, nullptr);
+  }
+  vkResetDescriptorPool(device_.device, now_->small_pool, 0);
   vkResetCommandPool(device_.device, now_->pool, 0);
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   vkBeginCommandBuffer(now_->uploads, &begin);
   vkBeginCommandBuffer(now_->commands, &begin);
+  vkCmdResetQueryPool(now_->uploads, now_->times, 0, 2);
+  vkCmdWriteTimestamp(now_->uploads, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, now_->times, 0);
   bound_ = {};
+  if (frame_ % 256 == 255) DropUnused();
+}
+
+// Forgets textures that have not been drawn for a while. Players and arenas change from match to match.
+void Renderer::DropUnused() {
+  if (frame_ < kUnusedFrames) return;
+  const uint64_t oldest = frame_ - kUnusedFrames;
+  // Bindings first: each use of one is a use of its texture as well.
+  std::erase_if(bindings_, [&](auto& entry) {
+    Binding& binding = *entry.second;
+    if (binding.checked == ~0ull || binding.checked >> 16 >= oldest) return false;
+    if (binding.view) {
+      now_->dead_views.push_back(binding.view);
+      table_free_[int(binding.kind)].push_back({frame_, binding.index});
+    }
+    return true;
+  });
+  std::erase_if(textures_, [&](auto& entry) {
+    if (entry.second->checked != ~0ull && entry.second->checked >= oldest) return false;
+    if (entry.second->image.image) now_->dead_images.push_back(entry.second->image);
+    return true;
+  });
+}
+
+void Renderer::WaitForGpu() {
+  for (Frame& frame : frames_)
+    if (frame.submitted) Check(vkWaitForFences(device_.device, 1, &frame.fence, VK_TRUE, UINT64_MAX), "wait for GPU");
 }
 
 void Renderer::Submit() {
@@ -425,24 +517,109 @@ void Renderer::Submit() {
     page_copy_groups_.clear();
   }
   vkCmdPipelineBarrier(now_->uploads, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
+  vkCmdWriteTimestamp(now_->commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, now_->times, 1);
   vkEndCommandBuffer(now_->uploads);
   vkEndCommandBuffer(now_->commands);
   const VkCommandBuffer commands[] = {now_->uploads, now_->commands};
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   submit.commandBufferCount = 2;
   submit.pCommandBuffers = commands;
-  Check(vkQueueSubmit(device_.queue, 1, &submit, now_->fence), "submit");
+  Check(device_.submit(submit, now_->fence), "submit");
   now_->submitted = true;
   now_ = nullptr;
   ++frame_;
-  ++counts_.frames;
+  ++counts_.submissions;
 }
 
 void Renderer::Swap(uint32_t address, uint32_t, uint32_t) {
   const auto found = copies_.find(address & kMemoryMask & ~0xFFFu);
   shown_ = found == copies_.end() ? nullptr : found->second.get();
-  if (!shown_) Problem("shown picture was not drawn by the GPU");
+  if (!shown_) Problem("note: shown picture was not drawn by the GPU");
+  ++counts_.frames;
+  if (before_submit) before_submit();
   Submit();
+}
+
+void Renderer::Present(VkImage image, VkImageView view, VkFormat format, uint32_t width, uint32_t height, bool used,
+                       const std::array<uint32_t, 256>& gamma) {
+  BeginFrame();
+  EndPass();
+  if (!present_pipeline_)
+    present_pipeline_ = MakeFullScreen(R"(#version 460
+layout(set = 0, binding = 0) uniform sampler2D source;
+layout(set = 0, binding = 1) uniform Gamma { uvec4 colors[64]; } gamma;
+layout(push_constant) uniform Values { vec2 scale; uint swapped; } values;
+layout(location = 0) out vec4 color;
+uint Look(float value) {
+  uint i = uint(clamp(value, 0.0, 1.0) * 255.0 + 0.5);
+  return gamma.colors[i >> 2][i & 3];
+}
+void main() {
+  vec3 c = textureLod(source, gl_FragCoord.xy * values.scale, 0.0).xyz;
+  if (values.swapped != 0) c = c.zyx;
+  color = vec4(vec3(Look(c.x) >> 20 & 1023, Look(c.y) >> 10 & 1023, Look(c.z) & 1023) / 1023.0, 1.0);
+}
+)", format, 15);
+  Image target;
+  target.image = image;
+  target.format = format;
+  target.layout = used ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+  Barrier(now_->commands, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  attachment.imageView = view;
+  attachment.imageLayout = target.layout;
+  attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  const VkRect2D area{{0, 0}, {width, height}};
+  VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  rendering.renderArea = area;
+  rendering.layerCount = 1;
+  rendering.colorAttachmentCount = 1;
+  rendering.pColorAttachments = &attachment;
+  vkCmdBeginRendering(now_->commands, &rendering);
+  if (shown_ && present_pipeline_) {
+    vkCmdBindPipeline(now_->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, present_pipeline_);
+    const VkViewport viewport{0, 0, float(width), float(height), 0, 1};
+    vkCmdSetViewport(now_->commands, 0, 1, &viewport);
+    vkCmdSetScissor(now_->commands, 0, 1, &area);
+    const Slice values = Take(now_->parameters, 1024, std::max<VkDeviceSize>(limits_.minUniformBufferOffsetAlignment, 16), true);
+    std::memcpy(values.data, gamma.data(), 1024);
+    const VkDescriptorSet set = TakeSmallSet(shown_->image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, &values, 1024);
+    vkCmdBindDescriptorSets(now_->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, copy_pipeline_layout_, 0, 1, &set, 0, nullptr);
+    const struct {
+      float scale[2];
+      uint32_t swapped, unused;
+    } push{{1.0f / float(shown_->image.width), 1.0f / float(shown_->image.height)}, shown_->swapped, 0};
+    vkCmdPushConstants(now_->commands, copy_pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, &push);
+    vkCmdDraw(now_->commands, 3, 1, 0, 0);
+  }
+  vkCmdEndRendering(now_->commands);
+  Barrier(now_->commands, target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  bound_ = {};
+}
+
+VkDescriptorSet Renderer::TakeSmallSet(VkImageView view, VkImageLayout layout, const Slice* values, uint32_t bytes) {
+  VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  allocate.descriptorPool = now_->small_pool;
+  allocate.descriptorSetCount = 1;
+  allocate.pSetLayouts = &copy_layout_;
+  VkDescriptorSet set = VK_NULL_HANDLE;
+  if (!Check(vkAllocateDescriptorSets(device_.device, &allocate, &set), "small set")) return set;
+  static const uint32_t kNoFetch[6] = {};
+  const VkDescriptorImageInfo image{GetSampler(kNoFetch, 0), view, layout};
+  const VkDescriptorBufferInfo buffer = values ? VkDescriptorBufferInfo{values->buffer, values->offset, bytes} : VkDescriptorBufferInfo{};
+  VkWriteDescriptorSet writes[2];
+  for (uint32_t i = 0; i < 2; ++i) {
+    writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    writes[i].dstSet = set;
+    writes[i].dstBinding = i;
+    writes[i].descriptorCount = 1;
+    writes[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  }
+  writes[0].pImageInfo = &image;
+  writes[1].pBufferInfo = &buffer;
+  vkUpdateDescriptorSets(device_.device, values ? 2 : 1, writes, 0, nullptr);
+  return set;
 }
 
 // Guest memory.
@@ -467,11 +644,17 @@ void Renderer::UseMemory(uint32_t address, uint32_t size) {
   if (!size || address >= kMemorySize) return;
   const uint32_t last = std::min<uint32_t>(address + std::min(size, kMemorySize - address) - 1, kMemoryMask) >> kPageBits;
   constexpr uint32_t kPage = 1u << kPageBits;
-  for (uint32_t page = address >> kPageBits; page <= last; ++page) {
+  for (uint32_t page = address >> kPageBits, watched = page; page <= last; ++page) {
     if (!page_stale_[page]) continue;
+    // Watch before reading, in runs since each call is slow. Pages in between may be watched again, at no cost.
+    if (host_.watch && page >= watched) {
+      for (watched = page + 1; watched <= last && page_stale_[watched];) ++watched;
+      host_.watch(page << kPageBits, (watched - page) << kPageBits, false);
+    }
     page_stale_[page] = 0;
     const uint8_t* from = guest_ + (size_t(page) << kPageBits);
     if (page_frame_[page] == frame_) {  // Already on its way this frame: replace it there.
+      if (std::memcmp(page_staging_[page], from, kPage)) ++counts_.page_conflicts;
       std::memcpy(page_staging_[page], from, kPage);
       continue;
     }
@@ -666,7 +849,7 @@ bool Renderer::RecordClear(const CommandReader& state) {
 }
 
 namespace {
-constexpr char kCopyVertex[] = R"(#version 460
+constexpr char kFullScreenVertex[] = R"(#version 460
 void main() { gl_Position = vec4(vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2) * 2.0 - 1.0, 0.0, 1.0); }
 )";
 constexpr char kCopyDepth[] = R"(#version 460
@@ -676,6 +859,58 @@ layout(location = 0) out float depth;
 void main() { depth = texelFetch(source, ivec2(gl_FragCoord.xy) + push.offset, %d).x; }
 )";
 }  // namespace
+
+VkPipeline Renderer::MakeFullScreen(const std::string& pixel, VkFormat format, VkColorComponentFlags mask) {
+  std::string error;
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  VkPipelineShaderStageCreateInfo stages[2];
+  for (int i = 0; i < 2; ++i) {
+    const std::vector<uint32_t> spirv = compiler_(i ? pixel : kFullScreenVertex, i, error);
+    VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    module.codeSize = spirv.size() * 4;
+    module.pCode = spirv.data();
+    stages[i] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    stages[i].stage = i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
+    stages[i].pName = "main";
+    if (spirv.empty() || !Check(vkCreateShaderModule(device_.device, &module, nullptr, &stages[i].module), "full screen shader"))
+      return Problem("full screen shader: " + error), VK_NULL_HANDLE;
+  }
+  VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+  VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+  assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+  viewport.viewportCount = viewport.scissorCount = 1;
+  VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  raster.lineWidth = 1;
+  VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+  multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+  VkPipelineColorBlendAttachmentState blend{};
+  blend.colorWriteMask = mask;
+  VkPipelineColorBlendStateCreateInfo blending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  blending.attachmentCount = 1;
+  blending.pAttachments = &blend;
+  const VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+  VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+  dynamic.dynamicStateCount = 2;
+  dynamic.pDynamicStates = states;
+  VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+  rendering.colorAttachmentCount = 1;
+  rendering.pColorAttachmentFormats = &format;
+  VkGraphicsPipelineCreateInfo create{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rendering};
+  create.stageCount = 2;
+  create.pStages = stages;
+  create.pVertexInputState = &input;
+  create.pInputAssemblyState = &assembly;
+  create.pViewportState = &viewport;
+  create.pRasterizationState = &raster;
+  create.pMultisampleState = &multisample;
+  create.pColorBlendState = &blending;
+  create.pDynamicState = &dynamic;
+  create.layout = copy_pipeline_layout_;
+  Check(vkCreateGraphicsPipelines(device_.device, pipeline_cache_, 1, &create, nullptr, &pipeline), "full screen pipeline");
+  for (auto& stage : stages) vkDestroyShaderModule(device_.device, stage.module, nullptr);
+  return pipeline;
+}
 
 // The game's copy ("resolve") from video memory to a texture.
 void Renderer::CopyOut(const CommandReader& state) {
@@ -701,13 +936,13 @@ void Renderer::CopyOut(const CommandReader& state) {
   // The address of the right half of the screen lies inside the picture that starts with the left half.
   const uint32_t address = state.Register(reg::kCopyAddress) & kMemoryMask & ~0xFFFu;
   const uint32_t pitch = size & 0x3FFF, rows = size >> 16 & 0x3FFF;
-  uint32_t left = 0, top = 0;
+  uint32_t left = 0, top = 0, start = address;
   Copy* copy = nullptr;
   for (auto& [base, candidate] : copies_) {
     if (candidate->pitch != pitch || candidate->depth != depth || candidate->image.height != rows || address <= base) continue;
     const uint32_t tile = (address - base) >> 12, across = (pitch + 31) / 32;
     const uint32_t x = tile % across * 32, y = tile / across * 32;
-    if (y + height <= rows && x + width <= pitch) copy = candidate.get(), left = x, top = y;
+    if (y + height <= rows && x + width <= pitch) copy = candidate.get(), left = x, top = y, start = base;
   }
   if (!copy) {
     std::unique_ptr<Copy>& slot = copies_[address];
@@ -729,6 +964,11 @@ void Renderer::CopyOut(const CommandReader& state) {
   }
   if (copy->swapped != bool(info >> 24 & 1)) copy->swapped = info >> 24 & 1, ++copy_generation_;
   copy->frame = frame_;
+  if (const uint32_t bytes = ((pitch + 31) & ~31u) * ((rows + 31) & ~31u) * 4; host_.watch && (!copy->is_watched || Version(start, bytes) > copy->watched)) {
+    host_.watch(start, bytes, true);
+    copy->is_watched = true;
+    copy->watched = version_;
+  }
   copy->version = version_;
   ++counts_.copies;
 
@@ -747,74 +987,14 @@ void Renderer::CopyOut(const CommandReader& state) {
       vkCmdResolveImage(now_->commands, target.image.image, target.image.layout, copy->image.image, copy->image.layout, 1, &region);
     }
   } else {
-    if (!copy_layout_) {
-      const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-      VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-      set.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-      set.bindingCount = 1;
-      set.pBindings = &binding;
-      Check(vkCreateDescriptorSetLayout(device_.device, &set, nullptr, &copy_layout_), "copy layout");
-      const VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8};
-      VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-      layout.setLayoutCount = 1;
-      layout.pSetLayouts = &copy_layout_;
-      layout.pushConstantRangeCount = 1;
-      layout.pPushConstantRanges = &range;
-      Check(vkCreatePipelineLayout(device_.device, &layout, nullptr, &copy_pipeline_layout_), "copy pipeline layout");
-    }
     VkPipeline& pipeline = depth_copies_[samples];
     if (!pipeline) {
-      std::string text = kCopyDepth, error;
+      std::string text = kCopyDepth;
       text.replace(text.find("%s"), 2, samples == 1 ? "" : "MS");
       // The console's first of two samples is Vulkan's second.
       text.replace(text.find("%d"), 2, samples == 2 ? "1" : "0");
-      VkPipelineShaderStageCreateInfo stages[2];
-      for (int i = 0; i < 2; ++i) {
-        const std::vector<uint32_t> spirv = compiler_(i ? text : kCopyVertex, i, error);
-        VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        module.codeSize = spirv.size() * 4;
-        module.pCode = spirv.data();
-        stages[i] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-        stages[i].stage = i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
-        stages[i].pName = "main";
-        if (spirv.empty() || !Check(vkCreateShaderModule(device_.device, &module, nullptr, &stages[i].module), "copy shader"))
-          return Problem("copy shader: " + error);
-      }
-      VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-      VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-      assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-      VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
-      viewport.viewportCount = viewport.scissorCount = 1;
-      VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-      raster.lineWidth = 1;
-      VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-      multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-      VkPipelineColorBlendAttachmentState blend{};
-      blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
-      VkPipelineColorBlendStateCreateInfo blending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-      blending.attachmentCount = 1;
-      blending.pAttachments = &blend;
-      const VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-      VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-      dynamic.dynamicStateCount = 2;
-      dynamic.pDynamicStates = states;
-      const VkFormat format = VK_FORMAT_R32_SFLOAT;
-      VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-      rendering.colorAttachmentCount = 1;
-      rendering.pColorAttachmentFormats = &format;
-      VkGraphicsPipelineCreateInfo create{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rendering};
-      create.stageCount = 2;
-      create.pStages = stages;
-      create.pVertexInputState = &input;
-      create.pInputAssemblyState = &assembly;
-      create.pViewportState = &viewport;
-      create.pRasterizationState = &raster;
-      create.pMultisampleState = &multisample;
-      create.pColorBlendState = &blending;
-      create.pDynamicState = &dynamic;
-      create.layout = copy_pipeline_layout_;
-      Check(vkCreateGraphicsPipelines(device_.device, pipeline_cache_, 1, &create, nullptr, &pipeline), "copy pipeline");
-      for (auto& stage : stages) vkDestroyShaderModule(device_.device, stage.module, nullptr);
+      pipeline = MakeFullScreen(text, VK_FORMAT_R32_SFLOAT, VK_COLOR_COMPONENT_R_BIT);
+      if (!pipeline) return;
     }
     Barrier(now_->commands, target.image, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     Barrier(now_->commands, copy->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -837,14 +1017,8 @@ void Renderer::CopyOut(const CommandReader& state) {
     const VkViewport viewport{0, 0, float(pitch), float(rows), 0, 1};
     vkCmdSetViewport(now_->commands, 0, 1, &viewport);
     vkCmdSetScissor(now_->commands, 0, 1, &area);
-    static const uint32_t kNoFetch[6] = {};
-    const VkDescriptorImageInfo image{GetSampler(kNoFetch, 0), view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.pImageInfo = &image;
-    static const auto push = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(vkGetDeviceProcAddr(device_.device, "vkCmdPushDescriptorSetKHR"));
-    push(now_->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, copy_pipeline_layout_, 0, 1, &write);
+    const VkDescriptorSet set = TakeSmallSet(view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, nullptr, 0);
+    vkCmdBindDescriptorSets(now_->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, copy_pipeline_layout_, 0, 1, &set, 0, nullptr);
     const int32_t offset[2] = {r.left - int32_t(left), r.top - int32_t(top)};
     vkCmdPushConstants(now_->commands, copy_pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8, offset);
     vkCmdDraw(now_->commands, 3, 1, 0, 0);
@@ -852,6 +1026,7 @@ void Renderer::CopyOut(const CommandReader& state) {
     bound_ = {};
   }
   Barrier(now_->commands, copy->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  if (!depth && host_.cpu_reads && host_.cpu_reads(address, width * height * 4)) WriteBack(*copy, start, left, top, width, height, info & 3);
 
   // The copy can also clear what it copied from.
   const uint32_t sx = SamplesX(samples), sy = SamplesY(samples);
@@ -877,6 +1052,34 @@ void Renderer::CopyOut(const CommandReader& state) {
   }
 }
 
+// Puts a copied picture where the game's CPU code can read it. Waits for the GPU, so only for the few that need it.
+void Renderer::WriteBack(Copy& copy, uint32_t address, uint32_t left, uint32_t top, uint32_t width, uint32_t height, uint32_t endian) {
+  ++counts_.read_backs;
+  Memory buffer = MakeBuffer(VkDeviceSize(width) * height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, false);
+  Barrier(now_->commands, copy.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  VkBufferImageCopy region{};
+  region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  region.imageOffset = {int32_t(left), int32_t(top), 0};
+  region.imageExtent = {width, height, 1};
+  vkCmdCopyImageToBuffer(now_->commands, copy.image.image, copy.image.layout, buffer.buffer, 1, &region);
+  Barrier(now_->commands, copy.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  Submit();
+  WaitForGpu();
+  if (buffer.data) {
+    std::vector<uint32_t> pixels(size_t(width) * height);
+    std::memcpy(pixels.data(), buffer.data, pixels.size() * 4);
+    if (copy.swapped)
+      for (uint32_t& pixel : pixels) pixel = (pixel & 0xFF00FF00) | (pixel >> 16 & 255) | (pixel & 255) << 16;
+    if (!PackPicture(pixels.data(), left, top, width, height, copy.pitch, endian, address, const_cast<uint8_t*>(guest_))) Problem("copy outside memory");
+    // The memory is as new as the picture, which stays valid.
+    MemoryWritten(address, ((copy.pitch + 31) & ~31u) * ((copy.image.height + 31) & ~31u) * 4);
+    copy.version = copy.watched = version_;
+  }
+  vkDestroyBuffer(device_.device, buffer.buffer, nullptr);
+  vkFreeMemory(device_.device, buffer.memory, nullptr);
+  BeginFrame();
+}
+
 // Shaders and pipelines.
 
 Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptions& options) {
@@ -888,25 +1091,77 @@ Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptio
   shader->options = options;
   shader->id = uint32_t(shaders_.size());
   shader->converted = ConvertShader(code, options);
-  std::string error = shader->converted.error;
-  if (error.empty()) {
-    const std::vector<uint32_t> spirv = compiler_(shader->converted.glsl, code.stage == ShaderStage::kPixel, error);
-    if (!spirv.empty()) {
-      VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-      info.codeSize = spirv.size() * 4;
-      info.pCode = spirv.data();
-      Check(vkCreateShaderModule(device_.device, &info, nullptr, &shader->module), "shader module");
-    }
-  }
-  if (!error.empty()) Problem("shader: " + error.substr(0, 300));
+  if (!shader->converted.error.empty()) Problem("shader: " + shader->converted.error.substr(0, 300));
   return shader.get();
+}
+
+VkShaderModule Renderer::Compile(Shader& shader) {
+  std::call_once(shader.compiled, [&] {
+    if (!shader.converted.error.empty()) return;
+    const std::vector<uint32_t> spirv = compiler_(shader.converted.glsl, shader.code.stage == ShaderStage::kPixel, shader.error);
+    if (spirv.empty()) return;
+    VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    info.codeSize = spirv.size() * 4;
+    info.pCode = spirv.data();
+    if (vkCreateShaderModule(device_.device, &info, nullptr, &shader.module) != VK_SUCCESS) shader.error = "refused by the driver";
+  });
+  return shader.module;
+}
+
+void Renderer::Work() {
+  std::unique_lock lock(work_mutex_);
+  for (;;) {
+    work_ready_.wait(lock, [&] { return stopping_ || !work_.empty(); });
+    if (stopping_) return;
+    const std::function<void()> job = std::move(work_.front());
+    work_.pop_front();
+    lock.unlock();
+    job();
+    lock.lock();
+    --pending_;
+    work_done_.notify_all();
+  }
+}
+
+std::vector<uint8_t> Renderer::SavePipelines() const {
+  size_t size = 0;
+  std::vector<uint8_t> data;
+  if (!ok_ || vkGetPipelineCacheData(device_.device, pipeline_cache_, &size, nullptr) != VK_SUCCESS) return data;
+  data.resize(size);
+  if (vkGetPipelineCacheData(device_.device, pipeline_cache_, &size, data.data()) != VK_SUCCESS) size = 0;
+  data.resize(size);
+  return data;
 }
 
 // Key: vertex shader, pixel shader, blend control, write mask | has colour, samples, primitive class.
 VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel) {
-  VkPipeline& pipeline = pipelines_[key];
-  if (pipeline) return pipeline;
-  ++counts_.pipelines;
+  std::unique_ptr<Pipeline>& entry = pipelines_[key];
+  if (!entry) {
+    entry = std::make_unique<Pipeline>();
+    ++counts_.pipelines;
+    ++pending_;
+    {
+      std::lock_guard lock(work_mutex_);
+      work_.push_back([this, key, vertex, pixel, depth_format = pass_depth_->image.format, pipeline = entry.get()] {
+        pipeline->handle = MakePipeline(key, vertex, pixel, depth_format);
+        std::lock_guard lock(work_mutex_);
+        pipeline->state = pipeline->handle ? Pipeline::kReady : Pipeline::kFailed;
+      });
+    }
+    work_ready_.notify_one();
+  }
+  if (entry->state == Pipeline::kQueued) {
+    if (!settings.wait_for_shaders) return ++counts_.left_out, VK_NULL_HANDLE;
+    std::unique_lock lock(work_mutex_);
+    work_done_.wait(lock, [&] { return entry->state != Pipeline::kQueued; });
+  }
+  if (entry->state == Pipeline::kFailed) Problem("pipeline: " + vertex->error.substr(0, 300) + (pixel ? pixel->error.substr(0, 300) : ""));
+  return entry->handle;
+}
+
+VkPipeline Renderer::MakePipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, VkFormat depth_format) {
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  if (!Compile(*vertex) || (pixel && !Compile(*pixel))) return pipeline;
   VkPipelineShaderStageCreateInfo stages[2];
   for (int i = 0; i < 2; ++i) {
     stages[i] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
@@ -958,7 +1213,7 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
   VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
   rendering.colorAttachmentCount = blending.attachmentCount;
   rendering.pColorAttachmentFormats = &kColorFormat;
-  rendering.depthAttachmentFormat = rendering.stencilAttachmentFormat = pass_depth_->image.format;
+  rendering.depthAttachmentFormat = rendering.stencilAttachmentFormat = depth_format;
   VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rendering};
   info.stageCount = pixel ? 2 : 1;
   info.pStages = stages;
@@ -971,8 +1226,7 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
   info.pColorBlendState = &blending;
   info.pDynamicState = &dynamic;
   info.layout = layout_;
-  Check(vkCreateGraphicsPipelines(device_.device, pipeline_cache_, 1, &info, nullptr, &pipeline), "pipeline");
-  return pipeline;
+  return vkCreateGraphicsPipelines(device_.device, pipeline_cache_, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
 }
 
 // Textures.
@@ -1035,7 +1289,14 @@ Renderer::Texture* Renderer::GetTexture(const uint32_t* fetch, const TextureDesc
     uint64_t version = 0;
     if (description.base_address) TextureRange(description, 0, 0, address, size), version = Version(address, size);
     if (description.mip_address) TextureRange(description, std::max(description.first_level, 1u), description.last_level, address, size), version = std::max(version, Version(address, size));
-    if (version > texture->version) texture->version = version, Upload(*texture);
+    if (version > texture->version) {
+      if (host_.watch) {
+        if (description.base_address) TextureRange(description, 0, 0, address, size), host_.watch(address, size, false);
+        if (description.mip_address) TextureRange(description, std::max(description.first_level, 1u), description.last_level, address, size), host_.watch(address, size, false);
+      }
+      texture->version = version;
+      Upload(*texture);
+    }
   }
   return texture.get();
 }
@@ -1107,21 +1368,30 @@ void Renderer::Refresh(Binding& binding) {
     const bool same_size = copy.image.width == d.width && copy.image.height == d.height;
     const bool same_kind = copy.depth == (d.format == 22) && (copy.depth || d.format == 6);
     // The CPU may have reused the memory for another texture since.
-    if (same_size && same_kind) image = &copy.image, swapped = copy.swapped;
+    if (host_.watch && Version(d.base_address, ((copy.pitch + 31) & ~31u) * ((copy.image.height + 31) & ~31u) * 4) > copy.version) image = nullptr;
+    else if (same_size && same_kind) image = &copy.image, swapped = copy.swapped;
     else if (copy.frame + 1 >= frame_) Problem("copied picture sampled with another size or format");
   }
   if (!image) image = &GetTexture(fetch, d)->image;
-  if (!image->image || (image->image == binding.bound && !swapped)) return;
-  binding.bound = image->image;
+  if (!image->image || image->id == binding.bound) return;
+  binding.bound = image->id;
   const VkImageViewType type = d.shape == TextureShape::kCube ? VK_IMAGE_VIEW_TYPE_CUBE : d.shape == TextureShape::k3D ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
   const HostFormat format = GetHostFormat(d.format);
-  if (binding.view) now_->dead_views.push_back(binding.view);
+  std::deque<std::pair<uint64_t, uint32_t>>& free = table_free_[int(binding.kind)];
+  if (binding.view) now_->dead_views.push_back(binding.view), free.push_back({frame_, binding.index});
   binding.view = MakeView(*image, type, VK_IMAGE_ASPECT_COLOR_BIT, Swizzle(d.swizzle, format.swizzle, swapped));
   // A new slot, since earlier frames may still read the old one.
   const uint32_t slots[3] = {kTableSize, 64, 1024};
   uint32_t& used = table_used_[int(binding.kind)];
-  if (used >= slots[int(binding.kind)]) return Problem("texture table full");
-  binding.index = used++;
+  if (!free.empty() && free.front().first + kFrames < frame_) {
+    binding.index = free.front().second;
+    free.pop_front();
+  } else if (used < slots[int(binding.kind)]) {
+    binding.index = used++;
+  } else {
+    binding.view = VK_NULL_HANDLE;
+    return Problem("texture table full");
+  }
   binding.parameters.signs_index_bias = signs | binding.index << 8 | (fetch[4] >> 12 & 0x3FF) << 22;
   const VkDescriptorImageInfo info{GetSampler(fetch, binding.key[6]), binding.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -1158,19 +1428,12 @@ bool Renderer::GetIndices(const CommandReader& state, const DrawCommand& draw, I
   if (entry.buffer && entry.version >= version) return out = entry, true;
   VkDeviceSize at = (index_used_ + 3) & ~VkDeviceSize(3);
   if (at + bytes > kIndexHeapSize) {
-    // Start over. Frames in flight still read the old contents.
-    for (Frame& frame : frames_)
-      if (frame.submitted) vkWaitForFences(device_.device, 1, &frame.fence, VK_TRUE, UINT64_MAX);
-    Problem("note: index memory started over");
-    const std::array<uint32_t, 4> key{draw.index_base, draw.index_count, draw.index_bytes, draw.index_endian};
-    indices_.clear();
-    at = 0;
-    if (bytes > kIndexHeapSize) return false;
-    index_used_ = 0;
-    indices_[key] = {};
+    Problem("index memory full");  // Emptied between frames.
+    return false;
   }
   index_used_ = at + bytes;
   ++counts_.index_conversions;
+  if (host_.watch) host_.watch(draw.index_base, bytes, false);
   const uint8_t* from = state.memory() + draw.index_base;
   uint8_t* to = index_heap_.data + at;
   if (draw.index_bytes == 2) {
@@ -1247,7 +1510,6 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
   ConvertOptions vertex_options;
   if (pixel) vertex_options.extra_outputs = pixel->converted.inputs;
   Shader* vertex = GetShader(*vertex_code, vertex_options);
-  if (!vertex->module || (pixel && !pixel->module)) return;
 
   const uint32_t color_control = r[0x2202], line = topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
   const VkPipeline pipeline = GetPipeline({vertex->id, pixel ? pixel->id : 0, mask ? r[0x2201] & 0x1FFF1FFF : 0x00010001,
@@ -1422,7 +1684,7 @@ bool Renderer::ReadPicture(std::vector<uint32_t>& rgba, uint32_t& width, uint32_
   vkCmdCopyImageToBuffer(now_->commands, copy->image.image, copy->image.layout, buffer.buffer, 1, &region);
   Barrier(now_->commands, copy->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   Submit();
-  vkDeviceWaitIdle(device_.device);
+  WaitForGpu();
   rgba.resize(size_t(width) * height);
   if (buffer.data) std::memcpy(rgba.data(), buffer.data, rgba.size() * 4);
   if (copy->depth) {  // Most depths are close to 1, so stretch what is there.

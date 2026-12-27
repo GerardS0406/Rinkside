@@ -4,10 +4,15 @@
 #include <vulkan/vulkan.h>
 
 #include <array>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -18,17 +23,31 @@
 namespace nhl::direct {
 
 struct RendererDevice {
+  PFN_vkGetInstanceProcAddr functions;
+  VkInstance instance;
   VkPhysicalDevice physical;
   VkDevice device;
-  VkQueue queue;
   uint32_t queue_family;
+  // Submits to a queue of that family. Whoever owns the queue may have to lock it first.
+  std::function<VkResult(const VkSubmitInfo&, VkFence)> submit;
 };
 
-// GLSL to SPIR-V. Empty on failure.
+// What the renderer needs to know from, and tell, the running game. All optional: a recording has none of it.
+struct RendererHost {
+  // Called before a range of guest memory is read, or (copy) when a picture the GPU made takes its place. From then on
+  // MemoryWritten has to be called for changes to it; for a copy only when its own pages are written.
+  std::function<void(uint32_t address, uint32_t size, bool copy)> watch;
+  // Whether the CPU reads a picture the GPU just copied to this address.
+  std::function<bool(uint32_t address, uint32_t size)> cpu_reads;
+};
+
+// GLSL to SPIR-V. Empty on failure. Called from several threads.
 using ShaderCompiler = std::function<std::vector<uint32_t>(const std::string& glsl, bool pixel, std::string& error)>;
 
 struct RendererSettings {
   int anisotropy = 5;  // For textures with mips: 0 off, 1 to 5 for 1x to 16x, -1 as the game asks.
+  // Off: draws are left out until their shaders are compiled on another thread.
+  bool wait_for_shaders = true;
 };
 
 class Renderer : public CommandReader::Sink {
@@ -36,11 +55,13 @@ class Renderer : public CommandReader::Sink {
   RendererSettings settings;
   struct Counts {
     double waited = 0;  // Seconds spent waiting for the GPU.
-    uint64_t draws = 0, skipped = 0, passes = 0, copies = 0, pipelines = 0, texture_uploads = 0, upload_bytes = 0,
+    double gpu_seconds = 0;  // From the start to the end of each submission, a few frames late.
+    uint64_t draws = 0, skipped = 0, left_out = 0, page_conflicts = 0, read_backs = 0, submissions = 0, passes = 0, copies = 0, pipelines = 0, texture_uploads = 0, upload_bytes = 0,
              parameter_bytes = 0, index_conversions = 0, frames = 0, merged = 0;
   };
 
-  Renderer(const RendererDevice& device, ShaderCompiler compiler);
+  // `pipelines` is what SavePipelines returned earlier, to compile less.
+  Renderer(const RendererDevice& device, ShaderCompiler compiler, RendererHost host = {}, const std::vector<uint8_t>& pipelines = {});
   ~Renderer() override;
   bool ok() const { return ok_; }
 
@@ -48,6 +69,17 @@ class Renderer : public CommandReader::Sink {
   void Swap(uint32_t address, uint32_t width, uint32_t height) override;
   // Guest memory changed. Everything counts as changed at the start.
   void MemoryWritten(uint32_t address, uint32_t size);
+
+  // Draws the last shown picture into an image of the host, which is then ready for sampling in pixel shaders. Belongs to
+  // the frame Submit sends. `used` tells whether the image has been drawn to before.
+  void Present(VkImage image, VkImageView view, VkFormat format, uint32_t width, uint32_t height, bool used,
+               const std::array<uint32_t, 256>& gamma);
+  // Hands the recorded work to the GPU. Swap does it too, after this callback.
+  void Submit();
+  std::function<void()> before_submit;
+
+  std::vector<uint8_t> SavePipelines() const;
+  size_t PendingPipelines() const { return pending_.load(); }
 
   // Waits for the GPU and returns a picture as RGBA: the last one shown, or the one copied to an address.
   // Depth comes back as grey.
@@ -74,6 +106,7 @@ class Renderer : public CommandReader::Sink {
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     uint32_t width = 0, height = 0;
+    uint64_t id = 0;  // Unlike handles, never used again.
   };
   // Memory filled front to back during a frame.
   struct Ring {
@@ -88,6 +121,8 @@ class Renderer : public CommandReader::Sink {
     bool submitted = false;
     Ring parameters, staging;
     std::vector<VkDescriptorSet> sets;  // One per parameter block.
+    VkDescriptorPool small_pool = VK_NULL_HANDLE;  // For copies and presenting.
+    VkQueryPool times = VK_NULL_HANDLE;
     std::vector<Image> dead_images;
     std::vector<VkImageView> dead_views;
   };
@@ -119,7 +154,8 @@ class Renderer : public CommandReader::Sink {
     Image image;
     uint32_t pitch = 0;
     bool depth = false, swapped = false;
-    uint64_t frame = 0, version = 0;
+    uint64_t frame = 0, version = 0, watched = 0;
+    bool is_watched = false;
   };
   struct Texture {
     TextureDescription description;
@@ -134,7 +170,7 @@ class Renderer : public CommandReader::Sink {
     TextureParameters parameters;
     uint32_t index = 0;
     uint64_t checked = ~0ull;
-    VkImage bound = VK_NULL_HANDLE;
+    uint64_t bound = 0;
     VkImageView view = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
   };
@@ -142,8 +178,15 @@ class Renderer : public CommandReader::Sink {
     ShaderCode code;
     ConvertOptions options;
     ConvertedShader converted;
-    VkShaderModule module = VK_NULL_HANDLE;
     uint32_t id = 0;
+    std::once_flag compiled;  // On whichever thread needs it first.
+    VkShaderModule module = VK_NULL_HANDLE;
+    std::string error;
+  };
+  struct Pipeline {
+    enum State { kQueued, kReady, kFailed };
+    std::atomic<int> state{kQueued};
+    VkPipeline handle = VK_NULL_HANDLE;
   };
   struct Indices {
     VkBuffer buffer;
@@ -170,7 +213,8 @@ class Renderer : public CommandReader::Sink {
   void Barrier(VkCommandBuffer commands, Image& image, VkImageLayout to);
 
   void BeginFrame();
-  void Submit();
+  void WaitForGpu();
+  void DropUnused();
 
   void UseMemory(uint32_t address, uint32_t size);
   uint64_t Version(uint32_t address, uint32_t size) const;
@@ -182,8 +226,16 @@ class Renderer : public CommandReader::Sink {
   void EndPass();
   void ApplyClears();
 
+  // A pipeline that draws one triangle over the target: a texture at binding 0, values at binding 1, an offset pushed.
+  VkPipeline MakeFullScreen(const std::string& pixel, VkFormat format, VkColorComponentFlags mask);
+  VkDescriptorSet TakeSmallSet(VkImageView view, VkImageLayout layout, const Slice* values, uint32_t bytes);
+  void WriteBack(Copy& copy, uint32_t address, uint32_t left, uint32_t top, uint32_t width, uint32_t height, uint32_t endian);
+
   Shader* GetShader(const ShaderCode& code, const ConvertOptions& options);
+  VkShaderModule Compile(Shader& shader);
   VkPipeline GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel);
+  VkPipeline MakePipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, VkFormat depth_format);
+  void Work();
   Binding& GetBinding(const uint32_t* fetch, const TextureUse& use);
   void Refresh(Binding& binding);
   Texture* GetTexture(const uint32_t* fetch, const TextureDescription& description);
@@ -193,6 +245,7 @@ class Renderer : public CommandReader::Sink {
 
   RendererDevice device_;
   ShaderCompiler compiler_;
+  RendererHost host_;
   bool ok_ = false;
   VkPhysicalDeviceMemoryProperties memory_types_;
   VkPhysicalDeviceLimits limits_;
@@ -220,6 +273,8 @@ class Renderer : public CommandReader::Sink {
   VkPipelineLayout layout_ = VK_NULL_HANDLE, copy_pipeline_layout_ = VK_NULL_HANDLE;
   VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
   std::map<uint32_t, VkPipeline> depth_copies_;  // By sample count.
+  VkPipeline present_pipeline_ = VK_NULL_HANDLE;
+  float timestamp_period_ = 1;
 
   std::map<TargetKey, std::unique_ptr<Target>> targets_;
   std::map<std::pair<uint32_t, bool>, TargetKey> last_writer_;  // By base and kind.
@@ -230,7 +285,13 @@ class Renderer : public CommandReader::Sink {
   bool in_pass_ = false;
 
   std::unordered_map<std::array<uint64_t, 2>, std::unique_ptr<Shader>, KeyHash> shaders_;
-  std::unordered_map<std::array<uint32_t, 6>, VkPipeline, KeyHash> pipelines_;
+  std::unordered_map<std::array<uint32_t, 6>, std::unique_ptr<Pipeline>, KeyHash> pipelines_;
+  std::vector<std::thread> workers_;
+  std::mutex work_mutex_;
+  std::condition_variable work_ready_, work_done_;
+  std::deque<std::function<void()>> work_;
+  bool stopping_ = false;
+  std::atomic<uint32_t> pending_{0};
   std::unordered_map<std::array<uint32_t, 6>, std::unique_ptr<Texture>, KeyHash> textures_;
   std::unordered_map<std::array<uint32_t, 7>, std::unique_ptr<Binding>, KeyHash> bindings_;
   std::unordered_map<uint64_t, VkSampler> samplers_;
@@ -239,6 +300,8 @@ class Renderer : public CommandReader::Sink {
   VkDeviceSize index_used_ = 0;
   Memory quads_;
   uint32_t table_used_[3] = {};
+  std::deque<std::pair<uint64_t, uint32_t>> table_free_[3];  // Frame given back, slot.
+  uint64_t image_ids_ = 0;
   uint64_t copy_generation_ = 0;
 
   // What the command buffer has bound.

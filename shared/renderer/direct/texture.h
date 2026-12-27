@@ -52,6 +52,11 @@ uint32_t UnpackedBytes(const TextureDescription& texture, const TextureLevel& le
 bool UnpackTexture(const TextureDescription& texture, const TextureLevel& level, uint32_t layer, const uint8_t* memory,
                    uint8_t* out);
 
+// Writes a part of a picture of 4-byte pixels the way the console stores a tiled texture. False if it would go
+// outside guest memory.
+bool PackPicture(const uint32_t* pixels, uint32_t left, uint32_t top, uint32_t width, uint32_t height, uint32_t pitch,
+                 uint32_t endian, uint32_t address, uint8_t* memory);
+
 // Pixels of an unpacked layer slice as 8-bit RGBA with the texture's swizzle, for looking at. False if not supported.
 bool DecodeToRgba(const TextureDescription& texture, const TextureLevel& level, const uint8_t* blocks,
                   uint32_t width, uint32_t height, std::vector<uint32_t>& rgba);

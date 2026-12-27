@@ -32,6 +32,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL OnMessage(VkDebugUtilsMessageSeverityFlagBitsEXT,
 struct Device {
   VkInstance instance = VK_NULL_HANDLE;
   RendererDevice renderer{};
+  VkQueue queue = VK_NULL_HANDLE;
 
   bool Start(bool validation) {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -66,7 +67,7 @@ struct Device {
     }
     if (!renderer.physical) return false;
     VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-    v13.dynamicRendering = v13.shaderDemoteToHelperInvocation = v13.synchronization2 = VK_TRUE;
+    v13.dynamicRendering = v13.shaderDemoteToHelperInvocation = VK_TRUE;
     VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13};
     v12.runtimeDescriptorArray = v12.descriptorBindingPartiallyBound = v12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
     v12.descriptorBindingUpdateUnusedWhilePending = v12.samplerMirrorClampToEdge = VK_TRUE;
@@ -74,17 +75,17 @@ struct Device {
     features.features.samplerAnisotropy = features.features.textureCompressionBC = VK_TRUE;
     features.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
     const float priority = 1;
-    VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-    queue.queueCount = 1;
-    queue.pQueuePriorities = &priority;
-    const char* push = "VK_KHR_push_descriptor";
+    VkDeviceQueueCreateInfo queue_info{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    queue_info.queueCount = 1;
+    queue_info.pQueuePriorities = &priority;
     VkDeviceCreateInfo create{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &features};
     create.queueCreateInfoCount = 1;
-    create.pQueueCreateInfos = &queue;
-    create.enabledExtensionCount = 1;
-    create.ppEnabledExtensionNames = &push;
+    create.pQueueCreateInfos = &queue_info;
     if (vkCreateDevice(renderer.physical, &create, nullptr, &renderer.device) != VK_SUCCESS) return false;
-    vkGetDeviceQueue(renderer.device, 0, 0, &renderer.queue);
+    vkGetDeviceQueue(renderer.device, 0, 0, &queue);
+    renderer.functions = vkGetInstanceProcAddr;
+    renderer.instance = instance;
+    renderer.submit = [this](const VkSubmitInfo& info, VkFence fence) { return vkQueueSubmit(queue, 1, &info, fence); };
     return true;
   }
   ~Device() {
