@@ -32,6 +32,8 @@
 REXCVAR_DECLARE(bool, async_shader_compilation);
 REXCVAR_DECLARE(bool, vsync);
 REXCVAR_DECLARE(int32_t, anisotropic_override);
+REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
+REXCVAR_DECLARE(bool, draw_resolution_scale_1_5x);
 REXCVAR_DECLARE(std::string, readback_resolve);
 
 namespace nhl::graphics {
@@ -221,10 +223,15 @@ bool DirectCommandProcessor::Start() {
   host.cpu_reads = [this](uint32_t address, uint32_t size) { return CpuReads(address, size); };
   renderer_ = std::make_unique<nhl::direct::Renderer>(
       device, [this](const std::string& glsl, bool pixel, std::string& error) { return shaders_->Get(glsl, pixel, error); }, host, pipelines);
+  // Same settings as the shipping renderer, which stops at 2; NHL_VK_SS=3 (4K) works here.
+  int halves = REXCVAR_GET(draw_resolution_scale_1_5x) ? 3 : REXCVAR_GET(draw_resolution_scale_x) * 2;
+  if (const char* scale = std::getenv("NHL_VK_SS"); scale && *scale) halves = std::atoi(scale) * 2;
+  renderer_->settings.scale_halves = uint32_t(std::clamp(halves, 2, 6));
   renderer_->before_submit = [this] { OnSwap(); };
   reader_ = std::make_unique<nhl::direct::CommandReader>(memory_->physical_membase(), renderer_.get(), register_file_->values, this);
   if (const char* limit = std::getenv("NHL_VK_READBACK_MAX_LEN")) max_read_back_ = uint32_t(std::strtoul(limit, nullptr, 0));
-  REXLOG_INFO("[nhl-direct] direct renderer {}, shaders in {}", renderer_->ok() ? "running" : "FAILED to start", std::filesystem::absolute(folder).string());
+  REXLOG_INFO("[nhl-direct] direct renderer {} at {}x{}, shaders in {}", renderer_->ok() ? "running" : "FAILED to start",
+              640 * renderer_->settings.scale_halves, 360 * renderer_->settings.scale_halves, std::filesystem::absolute(folder).string());
   return renderer_->ok();
 }
 
@@ -280,10 +287,10 @@ void DirectCommandProcessor::OnSwap() {
   const uint64_t swap = CountSwap();
   ++counter_;
   if (auto* presenter = graphics_system_->presenter()) {
-    constexpr uint32_t kWidth = 1280, kHeight = 720;
-    presenter->RefreshGuestOutput(kWidth, kHeight, 16, 9, [&](rex::ui::Presenter::GuestOutputRefreshContext& context) {
+    const uint32_t width = 640 * renderer_->settings.scale_halves, height = 360 * renderer_->settings.scale_halves;
+    presenter->RefreshGuestOutput(width, height, 16, 9, [&](rex::ui::Presenter::GuestOutputRefreshContext& context) {
       auto& target = static_cast<rex::ui::vulkan::VulkanPresenter::VulkanGuestOutputRefreshContext&>(context);
-      renderer_->Present(target.image(), target.image_view(), VK_FORMAT_A2B10G10R10_UNORM_PACK32, kWidth, kHeight,
+      renderer_->Present(target.image(), target.image_view(), VK_FORMAT_A2B10G10R10_UNORM_PACK32, width, height,
                          target.image_ever_written_previously(), reader_->gamma());
       renderer_->Submit();
       return true;

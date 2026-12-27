@@ -10,7 +10,7 @@
 
 #define NHL_DIRECT_DEVICE_FUNCTIONS(X) \
   X(vkAllocateCommandBuffers) X(vkAllocateDescriptorSets) X(vkAllocateMemory) X(vkBeginCommandBuffer) \
-  X(vkBindBufferMemory) X(vkBindImageMemory) X(vkCmdBeginRendering) X(vkCmdClearColorImage) X(vkCmdBindDescriptorSets) \
+  X(vkBindBufferMemory) X(vkBindImageMemory) X(vkCmdBeginRendering) X(vkCmdClearColorImage) X(vkCmdBlitImage) X(vkCmdBindDescriptorSets) \
   X(vkCmdBindIndexBuffer) X(vkCmdBindPipeline) X(vkCmdClearAttachments) X(vkCmdCopyBuffer) \
   X(vkCmdCopyBufferToImage) X(vkCmdCopyImage) X(vkCmdCopyImageToBuffer) X(vkCmdDraw) X(vkCmdDrawIndexed) \
   X(vkCmdEndRendering) X(vkCmdPipelineBarrier) X(vkCmdPushConstants) X(vkCmdResetQueryPool) X(vkCmdResolveImage) \

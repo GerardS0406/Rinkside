@@ -48,6 +48,9 @@ struct RendererSettings {
   int anisotropy = 5;  // For textures with mips: 0 off, 1 to 5 for 1x to 16x, -1 as the game asks.
   // Off: draws are left out until their shaders are compiled on another thread.
   bool wait_for_shaders = true;
+  // Host pixels per console pixel in each direction, in halves: 2 is 720p, 3 is 1080p, 4 is 1440p, 6 is 4K. Set before
+  // the first draw.
+  uint32_t scale_halves = 2;
 };
 
 class Renderer : public CommandReader::Sink {
@@ -105,7 +108,7 @@ class Renderer : public CommandReader::Sink {
     VkImageView view = VK_NULL_HANDLE;  // Attachments only.
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0;  // In console pixels for what the console draws; see RendererSettings::scale_halves.
     uint64_t id = 0;  // Unlike handles, never used again.
   };
   // Memory filled front to back during a frame.
@@ -215,6 +218,13 @@ class Renderer : public CommandReader::Sink {
   void BeginFrame();
   void WaitForGpu();
   void DropUnused();
+  // Console pixels to ours. Edges that meet still meet.
+  int32_t Px(int32_t v) const { return v * int32_t(settings.scale_halves) >> 1; }
+  float Scale() const { return float(settings.scale_halves) * 0.5f; }
+  VkRect2D PxRect(int32_t left, int32_t top, int32_t right, int32_t bottom) const {
+    return {{Px(left), Px(top)}, {uint32_t(Px(right) - Px(left)), uint32_t(Px(bottom) - Px(top))}};
+  }
+  Image MakeScaled(VkFormat format, uint32_t width, uint32_t height, uint32_t samples, VkImageUsageFlags usage);
   void SetTable(uint32_t kind, uint32_t index, VkSampler sampler, VkImageView view);
 
   void UseMemory(uint32_t address, uint32_t size);

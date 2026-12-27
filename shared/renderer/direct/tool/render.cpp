@@ -92,6 +92,11 @@ struct Device {
   }
 };
 
+// DIRECT_TOOL_SCALE=<halves>: 2 is 720p (default), 3 is 1080p, 4 is 1440p, 6 is 4K.
+void SetScale(Renderer& renderer) {
+  if (const char* scale = std::getenv("DIRECT_TOOL_SCALE")) renderer.settings.scale_halves = uint32_t(std::clamp(std::atoi(scale), 2, 8));
+}
+
 std::vector<uint32_t> CompileStage(const std::string& glsl, bool pixel, std::string& error) {
   return CompileGlsl(glsl, pixel ? GlslStage::kPixel : GlslStage::kVertex, error);
 }
@@ -132,6 +137,7 @@ int Render(int argc, char** argv) {
   std::vector<double> times;
   {
     Renderer renderer(device.renderer, [&](const std::string& glsl, bool pixel, std::string& error) { return store.Get(glsl, pixel, error); });
+    SetScale(renderer);
     // For debugging: DIRECT_TOOL_STOP=<draws> stops early, DIRECT_TOOL_COPIES saves every picture copied out as well.
     const char* stop = std::getenv("DIRECT_TOOL_STOP");
     Recording recording;
@@ -189,6 +195,7 @@ int Bench(int argc, char** argv) {
   const bool read_only = argc > 3;
   trace.benchmark = true;
   Renderer renderer(device.renderer, [&](const std::string& glsl, bool pixel, std::string& error) { return store.Get(glsl, pixel, error); });
+  SetScale(renderer);
   Recording recording;
   uint64_t swaps = 0;
   auto play = [&] {

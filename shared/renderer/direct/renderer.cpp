@@ -205,6 +205,13 @@ Renderer::Image Renderer::MakeImage(VkFormat format, uint32_t width, uint32_t he
   return image;
 }
 
+Renderer::Image Renderer::MakeScaled(VkFormat format, uint32_t width, uint32_t height, uint32_t samples, VkImageUsageFlags usage) {
+  Image image = MakeImage(format, uint32_t(Px(int32_t(width) + 1)), uint32_t(Px(int32_t(height) + 1)), 1, 1, 1, samples, usage, false, false);
+  image.width = width;
+  image.height = height;
+  return image;
+}
+
 VkImageView Renderer::MakeView(const Image& image, VkImageViewType type, VkImageAspectFlags aspect, VkComponentMapping swizzle) {
   VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
   info.image = image.image;
@@ -607,7 +614,7 @@ void main() {
     const struct {
       float scale[2];
       uint32_t swapped, unused;
-    } push{{1.0f / float(shown_->image.width), 1.0f / float(shown_->image.height)}, !shown_->swapped, 0};
+    } push{{1.0f / float(Px(shown_->image.width)), 1.0f / float(Px(shown_->image.height))}, !shown_->swapped, 0};
     vkCmdPushConstants(now_->commands, copy_pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, &push);
     vkCmdDraw(now_->commands, 3, 1, 0, 0);
   }
@@ -727,9 +734,9 @@ Renderer::Target& Renderer::GetTarget(const TargetKey& key, uint32_t height) {
     vkGetPhysicalDeviceFormatProperties(device_.physical, VK_FORMAT_D24_UNORM_S8_UINT, &properties);
     format = properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
   }
-  target->image = MakeImage(format, key.pitch, height, 1, 1, 1, key.samples,
+  target->image = MakeScaled(format, key.pitch, height, key.samples,
                             key.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
-                                      : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, false, false);
+                                      : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
   target->image.view = MakeView(target->image, VK_IMAGE_VIEW_TYPE_2D,
                                 key.depth ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_COLOR_BIT, {});
   return *target;
@@ -794,7 +801,7 @@ void Renderer::BeginPass(const TargetKey* color, const TargetKey* depth, uint32_
       Barrier(now_->commands, target.image, info.imageLayout);
     }
     VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    info.renderArea = {{0, 0}, {(pass_color_ ? pass_color_ : pass_depth_)->image.width, height}};
+    info.renderArea = PxRect(0, 0, int32_t((pass_color_ ? pass_color_ : pass_depth_)->image.width), int32_t(height));
     info.layerCount = 1;
     info.colorAttachmentCount = pass_color_ ? 1 : 0;
     info.pColorAttachments = &attachments[0];
@@ -824,7 +831,7 @@ void Renderer::ApplyClears() {
     const uint32_t right = std::min(clear.right / sx, target->image.width), bottom = std::min(clear.bottom / sy, target->image.height);
     const uint32_t left = clear.left / sx, top = clear.top / sy;
     if (left < right && top < bottom) {
-      const VkClearRect rect{{{int32_t(left), int32_t(top)}, {right - left, bottom - top}}, 0, 1};
+      const VkClearRect rect{PxRect(int32_t(left), int32_t(top), int32_t(right), int32_t(bottom)), 0, 1};
       vkCmdClearAttachments(now_->commands, 1, &attachment, 1, &rect);
     }
     clears_.erase(clears_.begin() + ptrdiff_t(i));
@@ -970,9 +977,9 @@ void Renderer::CopyOut(const CommandReader& state) {
     }
     if (!slot) {
       slot = std::make_unique<Copy>();
-      slot->image = MakeImage(depth ? VK_FORMAT_R32_SFLOAT : kColorFormat, pitch, rows, 1, 1, 1, 1,
+      slot->image = MakeScaled(depth ? VK_FORMAT_R32_SFLOAT : kColorFormat, pitch, rows, 1,
                               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, false, false);
+                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
       slot->image.view = MakeView(slot->image, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, {});
       slot->pitch = pitch;
       slot->depth = depth;
@@ -995,12 +1002,13 @@ void Renderer::CopyOut(const CommandReader& state) {
             std::to_string(pitch) + "x" + std::to_string(rows) + " texture");
   width = std::min(width, pitch - left);
   height = std::min(height, rows - top);
+  const VkRect2D area = PxRect(int32_t(left), int32_t(top), int32_t(left + width), int32_t(top + height));
   if (!depth) {
     Barrier(now_->commands, target.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     Barrier(now_->commands, copy->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     const VkImageSubresourceLayers layers{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    const VkOffset3D from{r.left, r.top, 0}, to{int32_t(left), int32_t(top), 0};
-    const VkExtent3D extent{width, height, 1};
+    const VkOffset3D from{Px(r.left), Px(r.top), 0}, to{area.offset.x, area.offset.y, 0};
+    const VkExtent3D extent{area.extent.width, area.extent.height, 1};
     if (samples == 1) {
       const VkImageCopy region{layers, from, layers, to, extent};
       vkCmdCopyImage(now_->commands, target.image.image, target.image.layout, copy->image.image, copy->image.layout, 1, &region);
@@ -1028,7 +1036,6 @@ void Renderer::CopyOut(const CommandReader& state) {
     attachment.imageLayout = copy->image.layout;
     attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    const VkRect2D area{{int32_t(left), int32_t(top)}, {width, height}};
     VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
     rendering.renderArea = area;
     rendering.layerCount = 1;
@@ -1036,12 +1043,12 @@ void Renderer::CopyOut(const CommandReader& state) {
     rendering.pColorAttachments = &attachment;
     vkCmdBeginRendering(now_->commands, &rendering);
     vkCmdBindPipeline(now_->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-    const VkViewport viewport{0, 0, float(pitch), float(rows), 0, 1};
+    const VkViewport viewport{0, 0, float(Px(int32_t(pitch))), float(Px(int32_t(rows))), 0, 1};
     vkCmdSetViewport(now_->commands, 0, 1, &viewport);
     vkCmdSetScissor(now_->commands, 0, 1, &area);
     const VkDescriptorSet set = TakeSmallSet(view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, nullptr, 0);
     vkCmdBindDescriptorSets(now_->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, copy_pipeline_layout_, 0, 1, &set, 0, nullptr);
-    const int32_t offset[2] = {r.left - int32_t(left), r.top - int32_t(top)};
+    const int32_t offset[2] = {Px(r.left) - area.offset.x, Px(r.top) - area.offset.y};
     vkCmdPushConstants(now_->commands, copy_pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8, offset);
     vkCmdDraw(now_->commands, 3, 1, 0, 0);
     vkCmdEndRendering(now_->commands);
@@ -1083,7 +1090,24 @@ void Renderer::WriteBack(Copy& copy, uint32_t address, uint32_t left, uint32_t t
   region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   region.imageOffset = {int32_t(left), int32_t(top), 0};
   region.imageExtent = {width, height, 1};
-  vkCmdCopyImageToBuffer(now_->commands, copy.image.image, copy.image.layout, buffer.buffer, 1, &region);
+  const Image* from = &copy.image;
+  Image reduced;
+  if (settings.scale_halves != 2) {
+    reduced = MakeImage(copy.image.format, width, height, 1, 1, 1, 1, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, false, false);
+    Barrier(now_->commands, reduced, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const VkRect2D area = PxRect(int32_t(left), int32_t(top), int32_t(left + width), int32_t(top + height));
+    VkImageBlit blit{};
+    blit.srcSubresource = blit.dstSubresource = region.imageSubresource;
+    blit.srcOffsets[0] = {area.offset.x, area.offset.y, 0};
+    blit.srcOffsets[1] = {area.offset.x + int32_t(area.extent.width), area.offset.y + int32_t(area.extent.height), 1};
+    blit.dstOffsets[1] = {int32_t(width), int32_t(height), 1};
+    vkCmdBlitImage(now_->commands, copy.image.image, copy.image.layout, reduced.image, reduced.layout, 1, &blit, VK_FILTER_LINEAR);
+    Barrier(now_->commands, reduced, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    region.imageOffset = {};
+    from = &reduced;
+    now_->dead_images.push_back(reduced);
+  }
+  vkCmdCopyImageToBuffer(now_->commands, from->image, from->layout, buffer.buffer, 1, &region);
   Barrier(now_->commands, copy.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   Submit();
   WaitForGpu();
@@ -1112,7 +1136,9 @@ Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptio
   shader->code = code;
   shader->options = options;
   shader->id = uint32_t(shaders_.size());
-  shader->converted = ConvertShader(code, options);
+  ConvertOptions scaled = options;
+  scaled.scale = Scale();
+  shader->converted = ConvertShader(code, scaled);
   if (!shader->converted.error.empty()) Problem("shader: " + shader->converted.error.substr(0, 300));
   return shader.get();
 }
@@ -1590,13 +1616,14 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
   }
   if (changed(5) || changed(6)) {
     // The console counts slope in sixteenths of a pixel.
-    const float slope = Float(fixed[5]) / 16.0f, constant = Float(fixed[6]) * 16777216.0f;
+    // Ours may be smaller, so depth changes less from one to the next.
+    const float slope = Float(fixed[5]) / 16.0f * Scale(), constant = Float(fixed[6]) * 16777216.0f;
     vkCmdSetDepthBiasEnable(commands, slope != 0 || constant != 0);
     vkCmdSetDepthBias(commands, constant, 0, slope);
   }
   if (changed(7) || changed(8)) {
     const uint32_t right = std::min<uint32_t>(scissor.right, pass_depth_->image.width), bottom = std::min<uint32_t>(scissor.bottom, pass_depth_->image.height);
-    const VkRect2D rect{{scissor.left, scissor.top}, {right - uint32_t(scissor.left), bottom - uint32_t(scissor.top)}};
+    const VkRect2D rect = PxRect(std::min<int32_t>(scissor.left, right), std::min<int32_t>(scissor.top, bottom), right, bottom);
     vkCmdSetScissor(commands, 0, 1, &rect);
   }
   if (changed(9) || changed(10) || changed(11)) vkCmdSetBlendConstants(commands, reinterpret_cast<const float*>(&r[0x2105]));
@@ -1626,7 +1653,8 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
     place.offset[0] = 2 * ox / w - 1, place.offset[1] = 2 * oy / h - 1, place.offset[2] = oz;
   }
   if (all || bound_.viewport != viewport) {
-    const VkViewport v{viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]};
+    const float k = Scale();
+    const VkViewport v{viewport[0] * k, viewport[1] * k, viewport[2] * k, viewport[3] * k, viewport[4], viewport[5]};
     vkCmdSetViewport(commands, 0, 1, &v);
     bound_.viewport = viewport;
   }
@@ -1704,8 +1732,8 @@ bool Renderer::ReadPicture(std::vector<uint32_t>& rgba, uint32_t& width, uint32_
   Copy* const copy = address ? found == copies_.end() ? nullptr : found->second.get() : shown_;
   if (!copy) return false;
   BeginFrame();
-  width = copy->image.width;
-  height = copy->image.height;
+  width = uint32_t(Px(copy->image.width));
+  height = uint32_t(Px(copy->image.height));
   Memory buffer = MakeBuffer(VkDeviceSize(width) * height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, false);
   Barrier(now_->commands, copy->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   VkBufferImageCopy region{};

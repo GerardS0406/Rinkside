@@ -28,6 +28,8 @@ struct ConvertOptions {
   uint32_t centroid_inputs = 0;
   // Pixel shaders: samples per pixel if alpha decides which samples are drawn ("alpha to mask"), else 0.
   uint32_t alpha_to_mask_samples = 0;
+  // Pixel shaders: host pixels per console pixel.
+  float scale = 1;
   // Build a compute shader that runs the same program on given registers and stores its results, for checking.
   // Textures read as 0.
   bool test = false;

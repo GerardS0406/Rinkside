@@ -905,10 +905,12 @@ class Converter {
     for (uint32_t i = 0; i < 16; ++i)
       if (out_.inputs >> i & 1) g += "  " + Register(i, false) + Format(" = in%u;\n", i);
     // Position in whole pixels. The sign of x tells back faces.
-    if (position >= 0)
+    if (position >= 0) {
+      const std::string at = options_.scale == 1 ? "gl_FragCoord" : Format("(gl_FragCoord / %.1f)", options_.scale);
       g += "  " + Register(uint32_t(position), false) +
-           " = vec4(floor(gl_FragCoord.x) * (gl_FrontFacing ? 1.0 : -1.0), floor(gl_FragCoord.y), gl_PointCoord);\n"
-           "  if (!gl_FrontFacing && gl_FragCoord.x < 1.0) " + Register(uint32_t(position), false) + ".x = -0.0;\n";
+           " = vec4(floor(" + at + ".x) * (gl_FrontFacing ? 1.0 : -1.0), floor(" + at + ".y), gl_PointCoord);\n"
+           "  if (!gl_FrontFacing && " + at + ".x < 1.0) " + Register(uint32_t(position), false) + ".x = -0.0;\n";
+    }
     g += "  Program();\n";
     if (out_.outputs & 1)
       g += "  float reference = uintBitsToFloat(pixel.alpha_test.y); bool keep = true;\n"
