@@ -7,6 +7,7 @@
 //! SQL text is fixed: values are parameters, and the few lists C# pastes in (sub types, pack
 //! filters from packs.yml) are numbers this server owns.
 
+pub mod best;
 pub mod coach;
 pub mod daily;
 pub mod offline;
