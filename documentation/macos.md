@@ -520,8 +520,16 @@ players through the dedicated relay and played past puck drop.
 These tests did not exercise remote
 latency, a Windows peer, a complete match or persistent results. Servers
 that enforce a supported release or machine ID may decline this experimental
-build. Public matchmaking, cross-platform invites, voice, spectating, GM Connected, HUT
+build. Public matchmaking, cross-platform invites, voice, spectating, HUT
 and full club play are unverified or incomplete.
+
+[GM Connected](online/gm-connected.md) uses the same six schedule periods
+as Windows. In a local test through a strict HTTP/1.1 gateway, the Mac
+client opened My Leagues, loaded a 32-team league set to **To Season End**
+and advanced it to June 23. Public play remains unverified. For connection errors, use **Report a problem**
+in the launcher. It checks the offline profile and the signed-in player's
+online profile for the [latest game log](launcher-and-release.md#apple-silicon).
+
 The native F1 panel includes performance controls, goal cards and voice chat.
 Voice defaults to off. Select Hold V or Open mic to enable it. F7 toggles
 microphone mute. A live voice session can prompt for microphone permission.
