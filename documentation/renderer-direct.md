@@ -72,6 +72,24 @@ Written down before the code:
 | Wrong viewport, half pixel, culling, depth or blending | Shifted or missing objects | Picture check |
 | Runs out of ring or table space | Crash or wrong draws after a while | `render` repeats the recording many times |
 
+### In the game
+
+| Failure | Result | Check |
+|---|---|---|
+| A packet runs past the end of the command ring | Garbage state, then a hang | Malformed packet count in the log stays 0 |
+| A wait that never ends, or ends too early | Hang, or the CPU overwrites data in use | Match plays through; hang watchdog |
+| Fences or interrupts missed or sent before the data they guard is read | Hang, flicker | Same; data is copied when the draw is read, before the fence |
+| Memory changes missed (page watched too late, or never again) | Old textures, exploding meshes | Watch first, then copy; pictures of the same moment against the shipping renderer |
+| Watching costs more than drawing | Slower than the shipping renderer | Graphics thread time per frame in `[nhl-vk-fps]` |
+| Memory changes between two draws of one frame that use the same page | First draw shows the second one's data | Counted: `page changed within a frame` |
+| Memory of a copied picture reused for a normal texture | Old picture shown on another object | Writes to a copy's own pages end the copy |
+| Copies the CPU reads never reach guest memory | Black or wrong helmets and goalie gear | Pictures of players and goalie |
+| Shaders compile while playing | Stutter | Compiled on other threads and saved; draws wait only while gear is painted |
+| Queue used by two threads at once | Device lost | Submit under the SDK's queue lock |
+| Picture handed over before its work is submitted | Tearing, black frames | Same submission draws the frame and the shown picture |
+| Memory or descriptors grow during a long session | Crash after some matches | Counts in the log over a full match |
+| A device without the needed features | Crash at start | Checked first; falls back to the shipping renderer |
+
 ## State
 
 Draws whole frames of four recordings (menu and three match scenes) without validation messages. It is not used by
