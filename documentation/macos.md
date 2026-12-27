@@ -530,6 +530,16 @@ and advanced it to June 23. Public play remains unverified. For connection error
 in the launcher. It checks the offline profile and the signed-in player's
 online profile for the [latest game log](launcher-and-release.md#apple-silicon).
 
+<details>
+<summary>GM Connected screenshots from the local Mac test</summary>
+
+| Test | Before | After |
+|---|---|---|
+| Open My Leagues through a gateway that requires CRLF and a nonempty Host | ![Connection error after three HTTP 400 replies](images/gmc-mac-before.png) | ![My Leagues showing both test leagues](images/gmc-mac-leagues.png) |
+| Open and advance a league set to To Season End | ![Competition download stalled with the header fix alone](images/gmc-mac-stalled.png) | ![League hub on June 23 after the schedule advance](images/gmc-mac-advanced.png) |
+
+</details>
+
 The native F1 panel includes performance controls, goal cards and voice chat.
 Voice defaults to off. Select Hold V or Open mic to enable it. F7 toggles
 microphone mute. A live voice session can prompt for microphone permission.
