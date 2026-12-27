@@ -226,7 +226,7 @@ bool DirectCommandProcessor::Start() {
       device, [this](const std::string& glsl, bool pixel, std::string& error) { return shaders_->Get(glsl, pixel, error); }, host, pipelines);
   // Same settings as the shipping renderer, which stops at 2; NHL_VK_SS=3 (4K) works here.
   int halves = REXCVAR_GET(draw_resolution_scale_1_5x) ? 3 : REXCVAR_GET(draw_resolution_scale_x) * 2;
-  if (const char* scale = std::getenv("NHL_VK_SS"); scale && *scale) halves = std::atoi(scale) * 2;
+  if (const char* scale = std::getenv("NHL_VK_SS"); scale && *scale) halves = int(std::atof(scale) * 2 + 0.5);
   renderer_->settings.scale_halves = uint32_t(std::clamp(halves, 2, 6));
   renderer_->before_submit = [this] { OnSwap(); };
   reader_ = std::make_unique<nhl::direct::CommandReader>(memory_->physical_membase(), renderer_.get(), register_file_->values, this);
