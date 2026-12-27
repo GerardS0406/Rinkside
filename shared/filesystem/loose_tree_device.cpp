@@ -408,11 +408,14 @@ class LooseTreeEntry final : public fs::Entry {
       }
     }
 #endif
-    if (nhl::online::ArcadeThrees() && StartsWithCi(path(), "rendering\\icesurface\\ice_lines_") &&
+    if (nhl::online::ArcadeThrees() && StartsWithCi(path(), "rendering\\icesurface\\") &&
         EndsWithCi(name_, ".rx2")) {
-      if (auto data = nhl::branding::ThreesIce(ReadFile(host_))) {
-        *out_file = new MemFile(desired_access, this, data);
-        return X_STATUS_SUCCESS;
+      const auto layer = nhl::branding::ThreesIceLayer(name_);
+      if (layer != nhl::branding::ThreesLayer::None) {
+        if (auto data = nhl::branding::ThreesIce(ReadFile(host_), layer)) {
+          *out_file = new MemFile(desired_access, this, data);
+          return X_STATUS_SUCCESS;
+        }
       }
     }
     // GM Connected's ice (online/client/gm-connected/gmc_ice.cpp): while GM Connected is open, the Stanley Cup

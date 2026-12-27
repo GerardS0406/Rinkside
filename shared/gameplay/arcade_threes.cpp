@@ -29,8 +29,8 @@ REX_EXTERN(__imp__sub_83582C90);
 
 namespace {
 // 170 by 75 feet. Move both nets and boards 15 feet toward centre.
-constexpr float kWidth = 22.86f;
-constexpr float kLength = 51.816f;
+using nhl::arcade::kWidth;
+using nhl::arcade::kLength;
 constexpr float kSideInset = (25.908f - kWidth) / 2;
 constexpr float kEndInset = (60.96f - kLength) / 2;
 
@@ -460,6 +460,18 @@ bool nhl::arcade::ResizeVenue(std::vector<uint8_t>& bytes, bool ice) {
       continue;
     const size_t start = data + word(entry-24), size = word(entry-16);
     if (start > bytes.size() || size > bytes.size()-start || count > size/stride) continue;
+    // The centre square and its narrow crossing strip have distinct UVs.
+    // Identify by extent, since the piece order varies between ice meshes.
+    constexpr float halfLogo = kLogoSize * 50.f;
+    float extentX = 0, extentZ = 0;
+    if (ice && (stride == 44 || stride == 52)) {
+      for (size_t j = 0; j < count; ++j) {
+        const size_t p = start + stride*j;
+        extentX = std::max(extentX, std::abs(std::bit_cast<float>(word(p))));
+        extentZ = std::max(extentZ, std::abs(std::bit_cast<float>(word(p+8))));
+      }
+    }
+    const bool logo = extentX > 0 && extentX <= halfLogo && extentZ <= halfLogo;
     for (size_t j = 0; j < count; ++j) {
       const size_t p = start + stride*j;
       const auto put = [&](size_t offset, float f) {
@@ -476,19 +488,28 @@ bool nhl::arcade::ResizeVenue(std::vector<uint8_t>& bytes, bool ice) {
       constexpr float benchEnd = 1066.8f, cornerStart = 2194.56f;
       const float shift = std::clamp((std::abs(x) - benchEnd) / (cornerStart - benchEnd), 0.f, 1.f);
       const float nx = x - std::copysign(kEndInset * 100 * fade * shift, x);
-      const float nz = z - kSideInset * 100 * fade * std::clamp(z / 442.f, -1.f, 1.f);
+      // Keep the badge round on the narrower ice. Take the width
+      // out between the badge and the side boards, leaving corners intact.
+      const float side = ice && std::abs(x) <= benchEnd
+          ? std::clamp((std::abs(z) - halfLogo) / 600.f, 0.f, 1.f)
+          : std::min(std::abs(z) / 442.f, 1.f);
+      const float nz = z - std::copysign(kSideInset * 100 * fade * side, z);
       put(0, nx);
       put(8, nz);
-      // The lines, centre logo and ads occupy separate pieces of the
-      // surface. Map every print layer to the same sheet and preserve the
-      // two intervening reflection and lightmap coordinate sets.
+      // UV3 samples the badge or sheet. UV4 carries the crossing stripe.
+      // Leave the reflection and lightmap coordinates alone.
       if (ice && (stride == 36 || stride == 44 || stride == 52)) {
         const float u = std::clamp(0.5f - nx / (kLength * 100), 0.001f, 0.999f);
         const float v = std::clamp(0.5f - nz / (kWidth * 100), 0.001f, 0.999f);
-        for (size_t layer : {12u, 36u, 44u}) {
-          if (layer >= stride) break;
-          put(layer, v);
-          put(layer + 4, u);
+        put(12, v);
+        put(16, u);
+        if (logo) {
+          put(36, 0.5f - nx / (2 * halfLogo));
+          put(40, 0.5f - nz / (2 * halfLogo));
+          if (stride == 52) put(48, v);
+        } else if (stride >= 44) {
+          put(36, v);
+          put(40, u);
         }
       }
       changed = true;

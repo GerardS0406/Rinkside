@@ -110,8 +110,11 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesyste
   if (folder == "icesurface") {
     auto name = path.filename().string();
     SDL_strlwr(name.data());
-    if (nhl::online::ArcadeThrees() && name.starts_with("ice_lines_"))
-      if (auto data = nhl::branding::ThreesIce(bytes)) return data;
+    if (nhl::online::ArcadeThrees()) {
+      const auto layer = nhl::branding::ThreesIceLayer(name);
+      if (layer != nhl::branding::ThreesLayer::None)
+        if (auto data = nhl::branding::ThreesIce(bytes, layer)) return data;
+    }
     if (nhl::online::GmcIce() && name.starts_with("ice_hotspot_")) {
       // Both halves of the rink, including the French variant of the ad.
       const unsigned id = nhl::online::GmcIceLogoId();

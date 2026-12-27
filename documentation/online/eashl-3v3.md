@@ -61,11 +61,17 @@ menu and language pack together.
   **170 × 75 ft** (51.816 × 22.86 m). The exact NHL 18 lengths are unconfirmed.
   The boards, goal line, net and goalie move 15 ft inward at each end.
   Both benches move five feet toward the ice and keep their original seat spacing.
-- The print in `shared/assets/branding/threes-ice.png` adapts the supplied rink references
-  with the RinkSide emblem. The client adds the stripe and loads the print as `ice_lines_*`.
-  Each part of the ice, including ads and the club logo, uses slot zero and continuous texture
-  coordinates. The portrait atlas puts its 2,048 texels along the length of the sheet. Use
-  the plain dasher strip without sponsor tiles. Keep both overrides out of the branding cache.
+- Threes uses three native ice textures. Slot 0 (`ice_lines_*`) holds the clean
+  `shared/assets/branding/threes-ice.png` sheet, with 2,048 texels along its length.
+  Sponsor panels sample this sheet using the same coordinates. Slot 1 (`centerlogo_*`)
+  uses the transparent `threes-center.png` badge with a silver RinkSide emblem at
+  1,024 × 1,024. The shader fills transparency with white, so the client fills the corners
+  with the matching part of the sheet and filters the badge before compression.
+  Slot 2 (`ice_cline_*`) continues the sheet’s centre stripe across the badge. Each
+  texture has its own mipmaps. All three use `ColorFit::Projected` to normalize the
+  compression axis and avoid halos on high-contrast edges at every zoom level.
+  The ice mesh keeps the centre square intact when the rink narrows. Keep the plain
+  dashers and ice changes out of the branding cache.
 - [Operation Sports](https://www.operationsports.com/nhl-18s-threes-mode-fun-return-arcade-hockey/)
   describes the smaller sheet, simplified rules, shots and optional scoring variants in NHL 18.
   [EGM](https://egmnow.com/nhl-18-review/) describes possession after goals.

@@ -1,5 +1,6 @@
 #include "online/client/network/online.h"
 #include "shared/frontend/branding.h"
+#include "shared/gameplay/arcade_threes.h"
 #include "offline/rosters/roster_upgrade.h"
 #include "offline/mods/mods.h"
 #ifndef NHL_OFFLINE_ONLY
@@ -1326,45 +1327,107 @@ std::shared_ptr<const std::vector<uint8_t>> ControllerButton(const std::vector<u
 }
 
 #endif
-std::shared_ptr<const std::vector<uint8_t>> ThreesIce(const std::vector<uint8_t> &rx2) {
+ThreesLayer ThreesIceLayer(std::string_view filename) {
+  const auto starts = [&](std::string_view prefix) {
+    return filename.size() >= prefix.size() &&
+           std::equal(prefix.begin(), prefix.end(), filename.begin(),
+                      [](char a, unsigned char b) { return a == std::tolower(b); });
+  };
+  if (starts("ice_lines_")) return ThreesLayer::Sheet;
+  if (starts("centerlogo_")) return ThreesLayer::Center;
+  if (starts("ice_cline_")) return ThreesLayer::Stripe;
+  return ThreesLayer::None;
+}
+
+namespace {
+// One colour ramp for the centre stripe on the sheet and over the badge.
+std::array<uint8_t, 3> StripeColor(float t) {
+  const float blend = std::clamp(6*t - 2.5f, 0.f, 1.f);
+  return {uint8_t(40 + 215 * blend), uint8_t(220 - 115 * std::max(0.f, 2*t - 1)),
+          uint8_t(245 - 215 * blend)};
+}
+
+// Filter the badge before block compression. A small separable tent
+// suppresses ringing on the lettering without softening the rink or HUD.
+void SmoothBadge(Image &image) {
+  const size_t row = size_t(image.w) * 4;
+  const auto filter = [&](size_t step) {
+    const Bytes source = image.rgba;
+    for (size_t y = 1; y + 1 < image.h; ++y) {
+      for (size_t i = y * row + 4; i + 4 < (y + 1) * row; ++i)
+        image.rgba[i] = uint8_t((source[i-step] + 2 * source[i] + source[i+step] + 2) / 4);
+    }
+  };
+  filter(4);
+  filter(row);
+}
+}  // namespace
+
+std::shared_ptr<const std::vector<uint8_t>> ThreesIce(const std::vector<uint8_t> &rx2, ThreesLayer layer) {
+  if (layer == ThreesLayer::None) return nullptr;
   try {
+#ifndef __APPLE__
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE) throw std::runtime_error("COM unavailable");
+    struct Release { HRESULT hr; ~Release() { if (SUCCEEDED(hr)) CoUninitialize(); } } release{com};
+#endif
     auto out = std::make_shared<Bytes>(rx2);
     for (const auto &layout : Rx2Rasters(rx2)) {
       if (!layout.size) continue;
-      // The guest atlas is portrait. Keep its long axis along the rink to
-      // give the print the full 2048 texels from end to end.
-      const unsigned w = layout.h, h = layout.w;
-#ifndef __APPLE__
-      const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-      if (FAILED(com) && com != RPC_E_CHANGED_MODE) throw std::runtime_error("COM unavailable");
-      struct Release { HRESULT hr; ~Release() { if (SUCCEEDED(hr)) CoUninitialize(); } } release{com};
-#endif
-      Image print = Art(10247).Draw(w, h, false);
-      Image img{h, w, Bytes(size_t(w) * h * 4)};
-      for (unsigned y = 0; y < h; ++y) {
-        // The centre stripe changes from cyan to orange at the dot.
-        const float t = float(y) / h;
-        const float color[] = {40 + 215 * std::clamp(6*t - 2.5f, 0.f, 1.f),
-                               220 - 115 * std::max(0.f, 2*t - 1), 245 - 215 * std::clamp(6*t - 2.5f, 0.f, 1.f)};
-        for (unsigned x = 0; x < w; ++x) {
-          const auto *src = print.at(x, y);
-          auto *dst = img.at(y, x);
-          // Keep the small RinkSide mark silver and lift the darkest ink
-          // so the puck remains visible across the centre badge.
-          const bool mark = y > h * 0.33f && y < h * 0.41f && x > w * 0.423f && x < w * 0.455f;
-          for (unsigned c = 0; c < 3; ++c) {
-            float ink = mark ? std::max({src[0], src[1], src[2]}) : src[c];
-            ink = std::max(ink, 40.f + ink * 0.70f);
-            if (x >= w / 2 - w / 440 && x < w / 2 + w / 440)
-              ink = 0.25f * ink + 0.75f * color[c];
-            dst[c] = uint8_t(ink);
+      const unsigned w = layout.w, h = layout.h;
+      Image img;
+      if (layer == ThreesLayer::Center) {
+        img = Art(10248).Draw(w, h, false);
+        // This material blends transparent pixels with plain white. Fill
+        // only the badge's uncovered area with the matching patch of ice.
+        Image sheet = Art(10247).Draw(2048, 1024, false);
+        const auto sample = [](unsigned i, unsigned size, unsigned pixels, float metres) {
+          return unsigned((0.5f + ((i + 0.5f) / size - 0.5f) * arcade::kLogoSize / metres) * pixels);
+        };
+        for (unsigned y = 0; y < h; ++y) {
+          const unsigned sy = sample(y, h, sheet.h, arcade::kWidth);
+          for (unsigned x = 0; x < w; ++x) {
+            auto *dst = img.at(x, y);
+            const auto *ice = sheet.at(sample(x, w, sheet.w, arcade::kLength), sy);
+            for (unsigned c = 0; c < 3; ++c) {
+              // Lift dark ink for puck visibility.
+              const float ink = std::max(float(dst[c]), 40 + dst[c] * 0.70f);
+              dst[c] = uint8_t((ink * dst[3] + ice[c] * (255 - dst[3])) / 255);
+            }
+            dst[3] = 255;
           }
-          dst[3] = 255;
+        }
+        SmoothBadge(img);
+      } else if (layer == ThreesLayer::Sheet) {
+        // The outer stripe panels sample the portrait sheet directly.
+        Image print = Art(10247).Draw(h, w, false);
+        img = Image{w, h, Bytes(size_t(w) * h * 4)};
+        for (unsigned y = 0; y < h; ++y) {
+          for (unsigned x = 0; x < w; ++x) {
+            auto *dst = img.at(x, y);
+            std::memcpy(dst, print.at(y, x), 4);
+            if (std::abs((y + 0.5f) / h - 0.5f) * arcade::kLength < 0.10f) {
+              const auto color = StripeColor((x + 0.5f) / w);
+              for (unsigned c = 0; c < 3; ++c) dst[c] = (dst[c] + 3 * color[c]) / 4;
+            }
+          }
+        }
+      } else {
+        // Only the crossing over the badge supports the stripe overlay.
+        img = Image{w, h, Bytes(size_t(w) * h * 4)};
+        for (unsigned y = 0; y < h; ++y) {
+          const auto color = StripeColor((y + 0.5f) / h);
+          for (unsigned x = 0; x < w; ++x) {
+            auto *dst = img.at(x, y);
+            std::copy(color.begin(), color.end(), dst);
+            dst[3] = std::abs((x + 0.5f) / w - 0.5f) < 0.22f ? 191 : 0;
+          }
         }
       }
-      Encode(*out, layout, img, 0, 0, h, w);
-      EncodeMips(*out, layout, img, 0, 0, h, w);
-      REXLOG_INFO("[arcade] Threes ice {}x{}", w, h);
+      Encode(*out, layout, img, 0, 0, w, h, ColorFit::Projected);
+      EncodeMips(*out, layout, img, 0, 0, w, h, ColorFit::Projected);
+      REXLOG_INFO("[arcade] Threes {} {}x{}", layer == ThreesLayer::Center ? "badge" :
+                  layer == ThreesLayer::Sheet ? "ice" : "stripe", w, h);
     }
     return out;
   } catch (const std::exception &e) {

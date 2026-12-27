@@ -6,6 +6,10 @@
 struct PPCContext;
 
 namespace nhl::arcade {
+// Metres. The decal and venue must use the same physical dimensions.
+inline constexpr float kWidth = 22.86f, kLength = 51.816f;
+inline constexpr float kLogoSize = 10.44f;
+
 bool ResizeVenue(std::vector<uint8_t>& bytes, bool ice);
 void ResolveBoardContact(PPCContext& ctx, uint8_t* base);
 bool Restart(PPCContext& ctx, uint8_t* base);
