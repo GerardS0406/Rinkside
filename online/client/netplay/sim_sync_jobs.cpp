@@ -90,6 +90,7 @@ extern "C" REX_FUNC(sub_828ADFD8) {
   }
 #endif
   nhl::probe::SimPass(ctx, base);  // the probe's timing around __imp__sub_828ADFD8
+  nhl::arcade::ResolveBoardContact(ctx, base);
   t_in_pass = false;
   ++g_passes;
   bool report = g_passes % 600 == 0;

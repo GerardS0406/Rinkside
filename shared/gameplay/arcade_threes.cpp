@@ -40,7 +40,11 @@ constexpr float kEndInset = (60.96f - kLength) / 2;
 // builder alone doesn't update the copies read by physics, AI and officials.
 constexpr uint32_t kEnds[] = {
     0x83BB871C, 0x83BE0010, 0x83BE0014, 0x83C1E964, 0x83C308D0, 0x83C624B8, 0x83C70F84,
-    0x83C72958, 0x83C85BB8, 0x83C8A16C, 0x83C92818, 0x83C95324, 0x83CB5860};
+    0x83C72958, 0x83C85BB8, 0x83C8A16C, 0x83C92818, 0x83C95324, 0x83CB5860,
+    // Skater and hit reactions, corner geometry (8359E7F0), movement
+    // (835CF688), pathing and board occlusion (83658D50 and 83665BC0).
+    0x83CBDBC4, 0x83CC88A8, 0x83CD22FC, 0x83CD3E1C, 0x83CD542C, 0x83CE14A4,
+    0x83CF3D5C, 0x83CF652C, 0x83D24F84, 0x83D254D4, 0x83D25968, 0x83D2FD88, 0x83D3083C};
 constexpr uint32_t kGoals[] = {
     0x83BC42D0, 0x83BEEE78, 0x83C21854, 0x83C2F30C, 0x83C41F34, 0x83C6C3DC,
     0x83C77AA8, 0x83C826F4, 0x83C8801C, 0x83C8F28C, 0x83C9323C, 0x83C97D40,
@@ -138,52 +142,107 @@ extern "C" REX_FUNC(sub_83409958) {
   if (!nhl::online::ArcadeThrees()) __imp__sub_83409958(ctx, base);
 }
 
+namespace {
+float ReadFloat(uint8_t* base, uint32_t addr) {
+  return std::bit_cast<float>(REX_LOAD_U32(addr));
+}
+
+void WriteFloat(uint8_t* base, uint32_t addr, float value) {
+  REX_STORE_U32(addr, std::bit_cast<uint32_t>(value));
+}
+
+constexpr float kCornerRadius = 8.5344f;  // 28 ft
+constexpr float kSide = kWidth / 2 - kCornerRadius;
+constexpr float kEnd = kLength / 2 - kCornerRadius;
+
+bool NearBoards(uint8_t* base, uint32_t body) {
+  const float x = std::max(0.f, std::abs(ReadFloat(base, body + 64)) - kSide);
+  const float z = std::max(0.f, std::abs(ReadFloat(base, body + 72)) - kEnd);
+  constexpr float edge = kCornerRadius - 1.5f;
+  return x * x + z * z > edge * edge;
+}
+
+// The skater's contact radius includes room to lean. Project both animation
+// samples onto the rounded rink and remove only the outward component of
+// motion. Otherwise the next stride can reuse the pre-contact speed.
+void ConstrainSkater(PPCContext& ctx, uint8_t* base, uint32_t body) {
+  for (const uint32_t offset : {0x30u, 0x40u}) {
+    const uint32_t pos = body + offset;
+    const float x = ReadFloat(base, pos), z = ReadFloat(base, pos + 8);
+    const float dx = x - std::clamp(x, -kSide, kSide), dz = z - std::clamp(z, -kEnd, kEnd);
+    const float limit = kCornerRadius - (0.78f + 0.20f * std::min(1.f, std::abs(dz) / kCornerRadius));
+    const float squared = dx * dx + dz * dz;
+    if (!(squared > limit * limit)) continue;
+    const float distance = std::sqrt(squared);
+    const float nx = dx / distance, nz = dz / distance;
+    const float push = distance - limit;
+    WriteFloat(base, pos, x - nx * push);
+    WriteFloat(base, pos + 8, z - nz * push);
+    if (offset != nhl::trajectory::kPosition) continue;
+    const uint32_t vel = body + nhl::trajectory::kVelocity;
+    const float vx = ReadFloat(base, vel), vz = ReadFloat(base, vel + 8);
+    const float outward = vx * nx + vz * nz;
+    if (outward <= 0) continue;
+    WriteFloat(base, vel, vx - nx * outward);
+    WriteFloat(base, vel + 8, vz - nz * outward);
+    PPCContext scratch = ctx;
+    scratch.r3.u64 = body;
+    scratch.r4.u64 = vel;
+    sub_8358CAC8(scratch, base);
+  }
+}
+// The draw holds the formation before the skating jobs run. Discard
+// motion accumulated by those jobs too. 833B7730 stamps the release tick
+// in draw+40. Ramp to skating speed over the first strides after release.
+void LimitStride(PPCContext& ctx, uint8_t* base, uint32_t body, float maximum) {
+  const float vx = ReadFloat(base, body + 80), vz = ReadFloat(base, body + 88);
+  const float speed2 = vx * vx + vz * vz;
+  if (speed2 > maximum * maximum) {
+    const float ratio = maximum / std::sqrt(speed2);
+    WriteFloat(base, body + 80, vx * ratio);
+    WriteFloat(base, body + 88, vz * ratio);
+    PPCContext scratch = ctx;
+    scratch.r3.u64 = body;
+    scratch.r4.u64 = body + 80;
+    sub_8358CAC8(scratch, base);
+  }
+  const float x = ReadFloat(base, body + 64), z = ReadFloat(base, body + 72);
+  const float dx = ReadFloat(base, body + 48) - x, dz = ReadFloat(base, body + 56) - z;
+  const float step2 = dx * dx + dz * dz;
+  if (step2 > maximum * maximum) {
+    const float ratio = maximum / std::sqrt(step2);
+    WriteFloat(base, body + 48, x + dx * ratio);
+    WriteFloat(base, body + 56, z + dz * ratio);
+  }
+}
+
+}  // namespace
+
 namespace nhl::arcade {
-// Player contact can push a skater past the rounded boards after the
-// guest's skating step. Resolve the penetration before AI reads the next
-// trajectory. Keep motion along the wall, including on the curved ends.
 void ResolveBoardContact(PPCContext& ctx, uint8_t* base) {
-  if (!resized || !ReadPlayState(base).live() || Attempt(base)) return;
-  constexpr float radius = 8.5344f;  // guest corner radius, 28 feet
-  constexpr float side = kWidth / 2 - radius, end = kLength / 2 - radius;
-  auto read = [&](uint32_t addr) { return std::bit_cast<float>(REX_LOAD_U32(addr)); };
-  auto write = [&](uint32_t addr, float f) { REX_STORE_U32(addr, std::bit_cast<uint32_t>(f)); };
+  if (!resized || Attempt(base)) return;
+  const auto state = ReadPlayState(base);
+  const bool hold = state.sitcom == 3 && REX_LOAD_U32(kDraw + 60) == 2 && !PeriodOpener(base);
+  if (!state.live() && !hold) return;
+  const uint32_t age = REX_LOAD_U32(kGame + 168) - REX_LOAD_U32(kDraw + 40);
+  // The contested drop clears last_team. Only possession restarts use
+  // the acceleration limit, in metres per tick at 30 simulation Hz.
+  const bool start = state.live() && age < 30 && last_team >= 0;
   for (int team = 0; team < 2; ++team) {
     const uint32_t club = REX_LOAD_U32(kClubs + 4 * team);
-    // Use the on-ice slots, including after a penalty shot.
     for (int slot = 1; club && slot < 7; ++slot) {
       const uint32_t player = REX_LOAD_U32(club + 424 + 4 * slot);
       const uint32_t body = player ? REX_LOAD_U32(player + 32) : 0;
       if (!body || REX_LOAD_U32(body) != nhl::trajectory::kSkelVtable) continue;
-      const uint32_t pos = body + nhl::trajectory::kPosition;
-      const float x = read(pos), z = read(pos + 8);
-      const float dx = x - std::clamp(x, -side, side), dz = z - std::clamp(z, -end, end);
-      // Allow for the reach of the upper body and stick. Behind the net
-      // the skater has less room to turn before hitting the end glass.
-      const float limit = radius - (0.78f + 0.20f * std::min(1.f, std::abs(dz) / radius));
-      const float squared = dx * dx + dz * dz;
-      if (!(squared > limit * limit)) continue;
-      const float distance = std::sqrt(squared);
-      const float nx = dx / distance, nz = dz / distance;
-      const float push = distance - limit;
-      write(pos, x - nx * push);
-      write(pos + 8, z - nz * push);
-      // Avoid an apparent rebound from the interpolator's previous sample.
-      const float previous = (read(pos + 16) - x) * nx + (read(pos + 24) - z) * nz + push;
-      if (previous > 0) {
-        write(pos + 16, read(pos + 16) - nx * previous);
-        write(pos + 24, read(pos + 24) - nz * previous);
+      if (hold || start) {
+        LimitStride(ctx, base, body, hold ? 0.f : 0.014f * age);
+      } else if (NearBoards(base, body)) {
+        // A board hit can leave a large inward correction even when the
+        // new endpoint is inside. Bound that single step to 15 m/s, above
+        // skating speed, before projecting against the rounded boards.
+        LimitStride(ctx, base, body, 0.50f);
       }
-      const uint32_t vel = body + nhl::trajectory::kVelocity;
-      const float outward = read(vel) * nx + read(vel + 8) * nz;
-      if (outward <= 0) continue;
-      write(vel, read(vel) - nx * outward);
-      write(vel + 8, read(vel + 8) - nz * outward);
-      // Refresh speed and heading as well as the velocity vector.
-      PPCContext scratch = ctx;
-      scratch.r3.u64 = body;
-      scratch.r4.u64 = vel;
-      sub_8358CAC8(scratch, base);
+      ConstrainSkater(ctx, base, body);
     }
   }
 }
@@ -294,6 +353,20 @@ extern "C" REX_FUNC(sub_833CFBE0) {
   REX_STORE_U32(pos + 8, std::bit_cast<uint32_t>(-attack * (defence ? 6.f : 1.5f)));
 }
 
+// Use the game's skip request only from the broadcast readiness check.
+// Leave the goal story to normal replay playback and controller skips.
+REX_EXTERN(__imp__sub_8330C9B0);
+extern "C" REX_FUNC(sub_8330C9B0) {
+  if (ctx.lr == 0x834D536C && nhl::online::ArcadeThrees()) {
+    const auto state = REX_LOAD_U32(0x83C1D220);
+    if (state == 1 || (state == 10 && REX_LOAD_U32(kLastWhistle) != 2)) {
+      ctx.r3.u64 = 1;
+      return;
+    }
+  }
+  __imp__sub_8330C9B0(ctx, base);
+}
+
 // One referee drop and centre contest at the start of each period.
 extern "C" REX_FUNC(sub_833DBA28) {
   if (nhl::online::ArcadeThrees() && !Attempt(base)) {
@@ -315,6 +388,10 @@ static void PlaceFormation(PPCContext& ctx, uint8_t* base, uint32_t draw) {
           ctx.r3.u64 = skater;
           sub_835CD258(ctx, base);
         }
+        // 8358C840 resets the vectors, but 8358C9A0 immediately rebuilds
+        // them from cached speed when 833CFFF8 sets the new heading.
+        const uint32_t body = REX_LOAD_U32(skater + 32);
+        if (body) REX_STORE_U32(body + 144, 0);
         ctx.r3.u64 = draw;
         ctx.r4.u64 = skater;
         sub_833CFFF8(ctx, base);

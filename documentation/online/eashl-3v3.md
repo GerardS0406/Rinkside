@@ -48,13 +48,20 @@ menu and language pack together.
 - Each period begins with a contested centre draw. At other restarts both teams line up on their own
   side of centre. The defender starts six metres back and the forwards start wide, 1.5 metres
   from the boards. The lineup waits one second for the camera with the clock stopped.
+  Skaters start from rest and accelerate over their first strides.
   The conceding side gets the puck after a goal. Other stoppages transfer
   possession to the team opposite the last owner, with alternating restarts if there was no owner.
 - Tripping, hooking, slashing and delay of game use the native delayed penalty shot.
   A touch by the offending team or any whistle ends the advantage and awards the pending shot.
   The fouled skater shoots, with the opposing centre as fallback for delay of game.
   Contact penalties, fights, offside and icing are disabled. No skater goes to the box.
-- Club scoring and five-minute periods remain in effect. Metal and Vulkan display one referee
+- Skip the broadcast intro and pre-draw stories. Keep the on-ice celebration
+  for at least five seconds unless skipped. Follow it with the skippable goal replay
+  without a trip to the bench. Leave the arena announcer and rink sounds enabled.
+  The commentary filter applies only to the match and leaves saved volumes intact.
+- Offline and EASHL Arcade Threes start each period at 3:00 and count down in real time.
+  The simulation uses 180 seconds per period and 30 ticks per second of live play.
+  The club match keeps club scoring. Metal and Vulkan display one referee
   and preserve the saved crew preference.
 - [Game Informer](https://gameinformer.com/games/nhl_18/b/playstation4/archive/2017/06/21/game-informer-nhl-18-preview.aspx)
   reports 75% of regulation size. RinkSide interprets this as the rectangular area and uses
@@ -81,10 +88,16 @@ The rink builder `83405FD0` updates board planes. The guest also caches half len
 lines in separate translation units at boot. `Resize` saves the original values for the match
 and restores them when `8289F930` releases the settings or the next regular game builds its rink.
 Rebuild the derived goal areas as well as the net anchor. A visible net alone does not move
-the area where the game checks a scoring play. During live play the AI0 hook checks each
-team’s current on-ice slots after player collisions. It projects skaters onto the rounded
-perimeter, allowing 78 cm at the sides and about 96 cm behind the net. It removes outward
-velocity while retaining motion along the boards. The current on-ice slots are at team +424.
+the area where the game checks a scoring play. The contact checks run before AI0 and after the simulation
+pass. They project both trajectory samples for the on-ice skaters onto the rounded
+perimeter, allowing 78 cm at the sides and about 96 cm behind the net. They remove outward
+velocity while retaining motion along the boards. For steps that start within 1.5 m
+of a wall, cap displacement and horizontal speed at 0.50 m per tick to catch an
+inward correction that would land inside the rink. The corner builder (8359E7F0),
+movement limits (835CF688) and puck visibility test (83658D50) all read their own
+half-length values. In particular, the board intersection and offscreen indicator
+use 83D254D4, which must be 25.908 m while the short rink is loaded.
+The current on-ice slots are at team +424.
 Restore the stick contact flag at 83C902AD along with the original dimensions. The title
 normally masks stick contact with the boards in 83412C40.
 
@@ -106,6 +119,17 @@ before skaters head to the bench. For both teams the query at 83514D50 returns f
 This selects the native fixed-line branches in 83386B98 for energy loss (8350BD80)
 and recovery (8350B960). The latter uses gNoLineChangeEnergyIncScale at 8350BCA4.
 The user’s team settings stay intact.
+
+At a possession restart, `833B7730` stores the release tick at draw +40.
+Limit speed and displacement to zero during the hold and at release. For the
+next second allow 0.014 m/tick more each tick. A period-opening faceoff
+retains its normal skating path.
+
+The match requests a native skip at `834D536C` for the introduction and
+pre-draw stories. Unskipped goal reactions get at least 150 ticks. The two goal requests
+to `834D3260` select script 16, which goes directly to replay. The normal skip
+button still works. In `82460570`, decline only the English play-by-play module
+(79B7) and pass the arena speech module through.
 
 A delayed penalty lives in the guest rules at offsets 67–68 and 80–84. Whistle `83481038` routes
 it through `83485F90`, whose own reason 4 whistle must pass through once.
@@ -136,12 +160,19 @@ Skate into the corners and behind both nets while carrying the puck and during c
 Pan along both benches. Check the first and last occupied seats against the glass and
 the middle seats against the bench plank, including after a restart.
 Check that skaters turn along the boards and can skate away without a sudden inward jump.
-Verify that the normal sheet, ads and crew return in the next regular match.
+Watch a loose puck behind the near net. The native indicator should appear as the
+boards conceal it and fade once the puck is visible. Score at each end, watch one
+replay through and skip another. Check for 3:00 at the first and second draws,
+one second per second in live play, and no countdown during the replay.
+Check for a stationary formation at release
+even with the left stick held forward. Check the public address audio on goals.
+Verify that the normal sheet, ads, commentary, intro and crew return in the next regular match.
 
 #### Verification scope
 
 The local Rust conformance run passed 16 club-search checks, including distinct queues,
-eight seats, the four-member party limit and ordinary Team Play pairing. A diagnostic
+eight seats, three-minute arcade and five-minute standard club settings, the four-member
+party limit and ordinary Team Play pairing. A diagnostic
 Apple Silicon build exercised the rules in an offline exhibition with three skaters per side,
 a virtual controller and scripted goals and delay of game. The scoring run recorded one
 contested drop and five restarts. Each hold lasted 30 simulation ticks. Each restart

@@ -321,8 +321,8 @@ pub fn club_formats(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Resu
     let id = game(&found);
     let f = format(&found);
     let joined: Vec<_> = arcade[1..].iter_mut().chain(other.iter_mut()).map(|c| game(&setup(c, 15 * S))).collect();
-    report.check("club search: both Arcade Threes clubs get the same eight-seat arcade game",
-        err == 0 && id > 0 && f == ("3A".into(), "5".into(), 8) && joined.iter().all(|g| *g == id),
+    report.check("club search: both Arcade Threes clubs get the same eight-seat arcade game with three-minute periods",
+        err == 0 && id > 0 && f == ("3A".into(), "3".into(), 8) && joined.iter().all(|g| *g == id),
         format!("error {err} game {id} {f:?} others {joined:?}"));
     let (q3, q5) = (status("user_cf_a0", "Queue: EASHL Club (3v3)"), status("user_cf_f0", "Queue: EASHL Club"));
     report.check("club search: its status says 3v3; a 5v5 one's stays EASHL Club", q3 && q5, format!("3v3 {q3} 5v5 {q5}"));

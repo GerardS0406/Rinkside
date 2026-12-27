@@ -68,7 +68,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | Address | What it is | Use | Files | Context |
 |---|---|---|---|---|
 | `82450000` | Not a real reference: an example frame string ("nhllegacy.exe+0x1234 sub_82450000+0x40") in a comment describing the crash report's stack format. Listed only because the grep found it. | named in comments only | crash_report.cpp | host-side only |
-| `82460570` | Dispatch a selected speech event with its source arguments | hooked | womens_commentary.cpp | presentation / English commentary |
+| `82460570` | Dispatch a selected speech event with its source arguments. In Arcade Threes, decline play-by-play events before sentence construction. | hooked | womens_commentary.cpp | presentation / English commentary |
 | `82464AA0` | Converts a bool in r3 to the Apt (front-end scripts) value returned to the scripts (call-site comment "the bool as the scripts' value"). | called / referenced in code | online/three_on_three.cpp | session setup |
 | `82465270` | The Apt natives' argument k as its Apt value (r3 = k, 0 is the first; reads the argument stack at 0x83D953D8); the OSDK natives read their arguments with it. | called / referenced in code | online/otp_card.cpp | UI only (frontend) |
 | `82478EB8` | Makes the Apt return value from an int in r3 (inferred from its call sites in `favorite_team_probe.cpp` and `online/client/hut/uniforms.cpp`, which pass a team/uniform id and return `r3` to the scripts; no comment in code). | called / referenced in code | favorite_team_probe.cpp, online/client/hut/uniforms.cpp, online/otp_card.cpp | UI only; net + session setup |
@@ -656,7 +656,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8330C2C0` | Gameplay generator: rand(n) from the u32 state at 0x83C875B4 (AD+0xAC). The EASHL CPU fill draws it (sub_83214060, jersey numbers at 0x83217744). | called | online/lobby_positions.cpp | sim + match load |
 | `8330C830` | The SITCOM driver (AI0, 0x8340A978). | hooked | online/observer_join.cpp | spectator copy only |
 | `8330C890` | the setter: exit, SYNCHING enter, then the update, which exits at X | hooked | online/observer.cpp, online/observer_join.cpp | spectator copy only |
-| `8330C9B0` | Presentation skip predicate; inside the story barrier readiness call, latches the local request and permits skip only after every valid staged slot votes. | hooked | online/story_barrier.cpp; referenced in online/observer_alias.cpp | sim (lockstep-sensitive) |
+| `8330C9B0` | Presentation skip predicate. Arcade Threes requests a skip for non-goal broadcast stories and pre-draw shots at 834D536C. The shared readiness barrier still runs. | hooked | shared/gameplay/arcade_threes.cpp; online/client/netplay/story_barrier.cpp; referenced in online/observer_alias.cpp | sim (lockstep-sensitive) |
 | `8330D000` | SYNCHING enter (SITCOM table 0x83AA5B40); raises native 0x200. Online Team Play resets the story barrier's per-visit SYNCHING membership record before the original runs. | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `8330D1E0` | STORYTELLER hands the FE the callback sub_8330D1E0 and parks (S+0x3C = 2); the FE runs it (S+0x3C = 3), shows the intermission screens and holds the intermission (sub-state 3) until every player's input shows 0x4, ... | named in comments only | online/observer_join.cpp | spectator copy only |
 | `8330D460` | PRE_FACEOFF exit (SITCOM table 0x83AA5B20 entry 1, +8). | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
@@ -719,10 +719,10 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `833FF5C0` | sub_833FF5C0(player, team * 6 + slot, slot): the line AI's change request, the wanted player in the change table (0x83C87508 +216, the slot at +264); the decider sub_83409958 carries it out. NHL_TEST_LINE_CHANGE calls it. | called | online/client/match/team_play_lines.cpp | sim (lockstep-sensitive), test only |
 | `834006B8` | ...tion and +0x20 velocity per tick (12 B each) home skaters: objects 0-17 of 0x83C1D318 (team 0's tSkaters, sub_834006B8): body +0x30 and +0x50 (12 B each) away skaters: objects 20-37 (team 1), the same ranges ... | named in comments only | online/probe_digest.cpp | diagnostic or checkpoint capture, env-gated |
 | `83403378` | Writes the Blaze game's shared seed ('gsmp' vfn 0x28, the game id) to the gameplay generator (AD+0xAC) and type-1 settings +4; sub_832170E0 calls it (return 0x83217638) right before the CPU fill. Logged as [cpu-fill] game seed. | hooked | online/lobby_positions.cpp | match load |
-| `83405FD0` | Set the match dimensions, goal lines and net anchor before building the rink. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
+| `83405FD0` | Set the match dimensions, goal lines, skater boundaries and puck occlusion plane before building the rink. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `83408820` | The game's goal handler: the moment the puck goes in it adds the goal to the teams' and players' stats (the scorer banner fires here). Mac counts goals for the local four-official crew. | hooked | scorer_banner.cpp, shared/app/macos/main.cpp | sim (lockstep-sensitive) |
 | `83409958` | Decide on substitutions. Skip this step for the fixed Arcade Threes lineup. | hooked | shared/gameplay/arcade_threes.cpp | sim (lockstep-sensitive) |
-| `8340A670` | AI0 update for each A tick. Arcade Threes resolves board contact at entry. | hooked | det_clock.cpp, sim_pass.h, sim_sync_jobs.cpp | sim (lockstep-sensitive) |
+| `8340A670` | AI0 update for each A tick. Arcade Threes resolves board contact and restart motion at entry and after the simulation pass (828ADFD8). | hooked | det_clock.cpp, sim_pass.h, sim_sync_jobs.cpp | sim (lockstep-sensitive) |
 | `83414DF8` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `8341C8C8` | Capture point: the restore sub_83426430(mgr) calls sub_8341C8C8(mgr, archive) at 0x834264A8, after its archive swap, so r4 there is exactly the archive about to be read. | hooked | online/c1_capture.cpp | diagnostic or checkpoint capture, env-gated |
 | `8341EFE8` | sub_8341EFE8(player): the player leaves his on-ice place (+504), as a changing player who reaches the bench does (sub_833BFAB8 at 0x833C008C, which also clears his change table entry +312). NHL_TEST_LINE_CHANGE calls it. | called | online/client/match/team_play_lines.cpp | sim (lockstep-sensitive), test only |
@@ -763,7 +763,9 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83467E18` | Camera director vf+0x28, once a frame: applies a main camera change, then from +428 (render copy: a cut-in is live) and the replay flags sets +500..+508, which camera is on screen (+507 = the cut-in). | hooked | goal_camera.cpp | render thread |
 | `83468230` | Two threads work on it at once: - the render thread's director update (sub_83468230) refreshes the camera state every frame through sub_834665C0, and sets +461 while it updates the cut-in camera; - the sim thread ... | hooked | camera_director_lock.cpp | mixed render/sim threads |
 | `83468D50` | Cut-in setup sub_83468D50: r4 non-zero = keep, r5 = camera, r6 non-zero = flip +458 into +459. | hooked | camera_director_lock.cpp, camera_probe.cpp | mixed render/sim threads; diagnostic, env-gated |
-| `83475E08` | ...e short in the sync value), +0x1B0 period (4 B), +0x1B4 (4 B), all read as integers by the clock getters (sub_83475E08); then GameStats, both teams (*0x83C1D120, 2 x 0x754 B: the per-team game stats, read and ... | named in comments only | online/probe_digest.cpp | diagnostic or checkpoint capture, env-gated |
+| `83475D50` | Period duration in seconds, read by 83480A40 to set the countdown. Arcade Threes uses 180 seconds. | hooked | online/client/match/period_length.cpp | Arcade Threes and test period caps |
+| `83475E08` | Elapsed match time. Replace the 1200-second stride per completed period at 83475E48 with 180 seconds. | hooked | online/client/match/period_length.cpp | Arcade Threes |
+| `83480C10` | Ticks per clock second, read by 83485740. Arcade Threes uses 30 throughout the period. | hooked | online/client/match/period_length.cpp | Arcade Threes |
 | `83477BA8` | sub_83477BA8 | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `83478358` | sub_83478358 | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `834784D8` | sub_834784D8 | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
@@ -852,13 +854,13 @@ The main table covers the existing penalty and scorebug hooks at `8331AB60` and 
 
 | Address | What it is | Use | Files | Context |
 |---|---|---|---|---|
-| `83315808` | Stoppage duration. The calls from `sub_83326AC8` at 0x83326DF8 and `sub_83326950` at 0x83326974 control the handoff from goal reactions to STORYTELLER and the transition lead. Jailbreak extends that slot for its celebration. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `83315808` | Stoppage duration. Arcade Threes gives unskipped on-ice goal reactions at least 150 ticks. The calls from `sub_83326AC8` at 0x83326DF8 and `sub_83326950` at 0x83326974 control the handoff from goal reactions to STORYTELLER and the transition lead. Jailbreak extends that slot for its celebration. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline and club Threes |
 | `8335CB90` | Playback service vf+72 returns the render record for global player r4. The record holds visibility at +12 and the 174 world-space bone matrices at +128. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
 | `8335CC38` | Playback service vf+104 returns the prop angles. Entries 0 and 1 control the away and home penalty box doors. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
 | `83434860` | Camera field of view in f1. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 | `834551C8` | Camera eye position in the caller’s output vector. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 | `834D21C8` | Maps script names to presentation IDs. Entries 53 and 54 select the home and away bench celebrations (13 and 18). | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
-| `834D3260` | Presentation script request. At 0x834D4534 and 0x834D45AC, Jailbreak selects the bench script in r3, team in r4 and credited scorer in r5. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `834D3260` | Presentation script request. Threes selects the direct goal replay. At 0x834D4534 and 0x834D45AC, Jailbreak selects the bench script in r3, team in r4 and credited scorer in r5. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline and club Threes |
 | `834D4188` | Builds the goal presentation event. A deflection can select a defender for the reaction instead of the scorer. | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `8361CAE8` | Scene update after playback, before culling and the skinning jobs. Jailbreak temporarily supplies its cast’s poses and a render-thread camera here. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 

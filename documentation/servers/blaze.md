@@ -364,7 +364,8 @@ in `online/client/match/three_on_three.cpp`).
 **EASHL club searches** use `ClubFormat` (Rust `matchmaking.rs` function `club_format`).
 In mode 5, `Skaters=3A` selects Arcade Threes and `Skaters=3` selects standard 3v3. Other or
 missing values select 5v5. Only different clubs in the same format pair. Both three-skater formats
-carry the selected value to the match, allow eight players and use five-minute periods.
+carry the selected value to the match and allow eight players. Arcade Threes advertises
+three-minute periods. The standard club formats keep five-minute periods.
 A party over four gets `GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES` in either format.
 Other modes ignore this rule for pairing. Live format changes remain exclusive to lobby sessions.
 All three formats use the same club records and EASHL stats.

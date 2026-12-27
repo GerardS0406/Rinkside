@@ -386,13 +386,18 @@ fn is_three_on_three_session(a: &Option<Vec<(String, String)>>) -> bool {
 /// Rules a search sent "abstain" for get the values a Versus search sends; NHL_TEST_PERIOD_LENGTH
 /// (rigs) sets every game's period length.
 fn with_rule_values(a: Option<Vec<(String, String)>>) -> Option<Vec<(String, String)>> {
-    let mut a = sorted(a)?;
+    let a = sorted(a);
+    let arcade = attr(&a, "OSDK_gameMode") == Some("5") && attr(&a, "Skaters") == Some("3A");
+    let mut a = a?;
     // Only server-issued private roster state may reach a joining client.
     a.retain(|(k, _)| !matches!(k.as_str(), "RSHost" | "RSRoster" | "RSLoad") && !k.starts_with("RH"));
     for (rule, value) in [("PeriodLength", "5"), ("Rules", "1"), ("Injuries", "1"), ("Fighting", "1"), ("Penalties", "1")] {
         if a.iter().any(|(k, v)| k == rule && v == "abstain") {
             set_attr(&mut a, rule, value.to_string());
         }
+    }
+    if arcade {
+        set_attr(&mut a, "PeriodLength", "3".to_string());
     }
     let test = std::env::var("NHL_TEST_PERIOD_LENGTH").ok().and_then(|m| m.parse::<i32>().ok()).filter(|&m| m > 0);
     if let (Some(minutes), true) = (test, a.iter().any(|(k, _)| k == "PeriodLength")) {
