@@ -186,6 +186,9 @@ pub struct View {
     pub launch_offline: bool,
     pub server_host: String,
     pub report_busy: bool,
+    /// Lifetime playtime on this PC in seconds (including the running game), and how it reads.
+    pub playtime_secs: u64,
+    pub playtime_text: String,
 
     // --- Profile ---
     pub profile: Profile,

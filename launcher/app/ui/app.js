@@ -409,6 +409,9 @@
       : S.game_running ? "The game is running"
       : S.classic_rosters ? "Ready, offline"
       : "Ready to play");
+    const playtime = $("#playTime");
+    show(playtime, supported && S.installed && !!S.playtime_text);
+    setText(playtime, S.playtime_text ? `Played ${S.playtime_text}` : "");
     setText($("#playLede"), !supported ? "NHL Legacy can't run on a Mac yet. Mac support is coming soon. Until then you can sign in, check your profile and keep up with friends here."
       : !S.installed ? "Install the game from your own disc to start playing."
       : S.classic_rosters && S.roster_mod_name ? `You're using custom rosters from ${S.roster_mod_name}.`

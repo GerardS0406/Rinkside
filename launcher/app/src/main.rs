@@ -165,6 +165,7 @@ fn main() {
     let shared: app::Shared = Arc::new(Mutex::new(launcher));
 
     let for_setup = Arc::clone(&shared);
+    let for_exit = Arc::clone(&shared);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(shared)
@@ -184,6 +185,10 @@ fn main() {
             Ok(())
         })
         .run(tauri::generate_context!())));
+    // The window closed while the game may still be running: count the time so far.
+    if let Ok(mut a) = for_exit.lock() {
+        a.flush_playtime();
+    }
     let failed = match result {
         Ok(Ok(())) => return,
         Ok(Err(e)) => e.to_string(),

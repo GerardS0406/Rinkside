@@ -30,7 +30,7 @@ const PAD_REMAP_USER: &str = "user";
 /// holding it with no marker recorded yet is the launcher's own.
 const PAD_POWERA_REMAP: &str = "B,Y,A,X,LB,RB,LT,RT,L3,R3,BACK,START,DPAD_UP,DPAD_DOWN,DPAD_LEFT,DPAD_RIGHT";
 use rinkside_core::runner::{self, Runner};
-use rinkside_core::{launch, launcher_log, mods, mover, music, packs, paths, roster_saves, updater};
+use rinkside_core::{launch, launcher_log, mods, mover, music, packs, paths, playtime, roster_saves, updater};
 
 use crate::gmc_leagues;
 use crate::gmc_roster;
@@ -305,6 +305,8 @@ pub struct App {
     report_after_diagnosis: bool,
     /// When the game was started; taken when its exit is logged (`note_game_exit`).
     game_started: Option<Instant>,
+    /// Lifetime playtime on this PC, saved to `<config dir>/playtime.json`.
+    playtime: playtime::Playtime,
 
     settings: Option<GameSettings>,
     settings_for: String,
@@ -338,6 +340,7 @@ impl App {
         if let Ok(tab) = std::env::var("NHLLAUNCHER_TAB") {
             page = tab;
         }
+        let playtime = playtime::Playtime::load(&playtime::path());
         let view = View {
             page,
             friends_open: true,
@@ -356,6 +359,8 @@ impl App {
             window_sizes: WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect(),
             upscale_names: App::upscale_names(EFFECTS[0]),
             has_password: true,
+            playtime_secs: playtime.seconds,
+            playtime_text: playtime::format(playtime.seconds),
             ..View::default()
         };
         Self {
@@ -445,6 +450,7 @@ impl App {
             #[cfg(windows)]
             report_after_diagnosis: false,
             game_started: None,
+            playtime,
             settings: None,
             settings_for: String::new(),
             settings_at: Instant::now(),
@@ -1680,6 +1686,10 @@ impl App {
         }
         let Some(status) = self.game.as_mut().and_then(|c| c.try_wait().ok().flatten()) else { return };
         let ran = self.game_started.take().map(|t| t.elapsed()).unwrap_or_default();
+        if let Some(secs) = playtime::session_seconds(ran, status.code()) {
+            self.playtime.add(Duration::from_secs(secs));
+            self.playtime.save(&playtime::path());
+        }
         let Some(code) = status.code() else {
             launcher_log::line(format!("game ended after {:.1} s: {status}", ran.as_secs_f32()));
             return;
@@ -1707,6 +1717,15 @@ impl App {
                 "The game couldn't start (error {code:#010X}: {}). Press Report a problem to send the details.",
                 meaning.split(": ").nth(1).unwrap_or("Windows couldn't load it")
             ));
+        }
+    }
+
+    /// Adds the time the running game has played so far and saves it: the launcher is
+    /// closing and the game keeps running without it.
+    pub fn flush_playtime(&mut self) {
+        if let Some(t) = self.game_started.take() {
+            self.playtime.add(t.elapsed());
+            self.playtime.save(&playtime::path());
         }
     }
 
@@ -2648,6 +2667,9 @@ impl App {
         self.finish_game_start();
         self.upload_crash_reports();
         self.view.game_running = self.game_running();
+        let live = self.game_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        self.view.playtime_secs = self.playtime.seconds.saturating_add(live);
+        self.view.playtime_text = playtime::format(self.view.playtime_secs);
         self.view.launch_busy = self.busy_with_game_files();
         self.view.launch_offline = self.launch.busy() && !self.launch_online;
         self.view.server_host = rinkside_core::config::shown_host(&self.cfg.server);
@@ -3488,6 +3510,8 @@ fn demo(v: &mut View) {
         };
         v.music_preview_label = "Heroes (not in the game yet)".into();
     }
+    v.playtime_secs = 445_500;
+    v.playtime_text = playtime::format(v.playtime_secs);
     let row = |id: &str, name: &str, version: &str, author: &str, files: i32, tags: &[&str], on: bool, rosters: bool| ModRow {
         id: id.into(),
         name: name.into(),
