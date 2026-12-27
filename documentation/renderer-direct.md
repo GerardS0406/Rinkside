@@ -2,7 +2,7 @@
 
 Our own renderer for the game's graphics commands. It contains no ReXGlue code and does not include ReXGlue
 headers. The game still runs on ReXGlue, and the shipping renderer is still the one in
-[renderer.md](renderer.md); nothing here is used by the game yet.
+[renderer.md](renderer.md). `NHL_DIRECT_RENDERER=1` runs the game with this one instead; it is off by default.
 
 It has four parts plus a command line tool that runs them on graphics recordings (`.xtr` files, see
 `NHL_CAPTURE_TRIGGER` in [renderer.md](renderer.md)):
@@ -92,10 +92,8 @@ Written down before the code:
 
 ## State
 
-Draws whole frames of four recordings (menu and three match scenes) without validation messages. It is not used by
-the game yet. That still needs: waits, interrupts and indirect buffers in the command reader, tracking of guest memory
-changes, copies back to guest memory for the few textures the CPU reads, showing the picture, higher resolutions, and
-shaders compiled ahead of time.
+Draws whole frames of four recordings (menu and three match scenes), and runs in the game with
+`NHL_DIRECT_RENDERER=1`. Tested on one card (RTX 4090, Windows). Not tested: Linux, the Steam Deck, AMD and Intel.
 
 Average picture difference from the shipping renderer, of 255: menu 0.000, match1 0.024, match2 0.032, match3 0.073.
 What is known to differ:
@@ -111,6 +109,28 @@ What is known to differ:
 Easy to get wrong, found by comparing pictures: a clear in depth-only mode must leave colour alone; the sampler's level
 bias is part of the answer when a shader asks for the level, and must be taken out there; the console's first of two
 samples is Vulkan's second; with several samples, inputs are taken at the centroid when the register says so.
+
+### In the game
+
+`shared/renderer/core/nhl_direct_backend.cpp` connects the renderer to the game. It is the only file that includes both
+ReXGlue headers and the renderer.
+
+- **Commands.** `DirectCommandProcessor` takes the place of the SDK's command processor and hands the command ring to
+  `CommandReader`. If the card lacks a needed feature, the shipping renderer starts instead and the log says so.
+- **Memory.** `MemoryWatch` write-protects pages the renderer has copied, so that a write by the game marks them as
+  changed. Each caught write is slow, so memory and textures that change in nearly every frame are not watched but
+  copied whenever new commands arrive.
+- **Copies for the CPU.** Small copies (`NHL_VK_READBACK_MAX_LEN`) are written back to guest memory, which painted
+  gear needs.
+- **Shaders** are compiled on worker threads and saved in the folder `direct_shaders`, or `NHL_DIRECT_SHADERS`. A draw
+  whose shader is not ready is left out. Compiling needs `shaderc_shared.dll` beside the game.
+- **Log.** `[nhl-vk-fps]` has the same fields for both renderers. `[nhl-direct] per frame` counts draws, uploads and
+  caught writes once a second.
+
+Slot 0 of every texture table holds a permanent blank texture. Draws with an unset texture read slot 0, and when it
+could be freed the card hung about 9 s into play.
+
+When comparing speed, use live play only: menus, stoppages and replays are capped at 143 fps for both renderers.
 
 ### Speed
 
@@ -164,7 +184,8 @@ Every check ends with a line starting with `PASS` or `FAIL`, and returns 0 or 1.
   finds are mostly 1x1 levels and are like that in the game's files.
 - `render` draws the recording, with the validation layer unless told otherwise (set `VK_LAYER_PATH` to the SDK's `Bin`),
   and saves what the last swap shows. For debugging: `DIRECT_TOOL_STOP=<draws>` stops early, `DIRECT_TOOL_COPIES=1` also
-  saves every copied picture, `DIRECT_TOOL_SKIP=<pixel shader hash>` leaves out the draws with that shader.
+  saves every copied picture, `DIRECT_TOOL_SKIP=<pixel shader hash>` leaves out the draws with that shader,
+  `DIRECT_TOOL_SCALE=<halves>` draws at a higher resolution (2 is 720p, 3 is 1080p, 4 is 1440p, 6 is 4K).
 - `compare.py` (needs Pillow and numpy) compares two pictures and saves both next to their difference.
 - `survey` lists the passes, copies and state a recording uses; `DIRECT_TOOL_DRAW=<n>` prints one draw's shaders,
   constants and textures.

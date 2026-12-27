@@ -127,6 +127,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_OFFICIALS_TRACE` | Log crew positions, faceoff assignments, native zone and offside flags, pending penalty, reporting referee, shot attempt mode, arm weights and replay keys every 10 rendered frames when present. Also log source and rendered ankle heights once per live key during the first six seconds after a draw. | `shared/renderer/core/officials_vk.inl` |
 | `NHL_FOUR_OFFICIALS` | Local Vulkan or Mac Metal presentation, including online games. At launch `0` selects one referee and `1` selects four officials, overriding the officials bit of `NHL_PERF_HIDE` or the saved setting (`four_officials`, off by default). | `shared/performance/perf_mode.cpp` |
 | `NHL_VK_BACKEND` | Selects the Vulkan graphics system (`NhlVkGraphicsSystem`); default on; also gates the enhancements overlay | `app.h` |
+| `NHL_DIRECT_RENDERER` | `1` draws with the [direct renderer](../renderer-direct.md) instead of the shipping one (off by default; falls back if the card lacks a feature) | `nhl_direct_backend.cpp` |
+| `NHL_DIRECT_SHADERS` | Folder for the direct renderer's saved shaders and pipelines (default `direct_shaders`) | `nhl_direct_backend.cpp` |
 | `NHL_VK_BACKEND_OFF` | `1` forces the legacy D3D12 path (GPUs without fragment shader interlock) | `app.h` |
 | `NHL_VK_RT_PATH` | `fbo` (default, host render targets) or `fsi` (EDRAM emulation via fragment shader interlock); `fsi` skips `execute_unclipped_draw_vs_on_cpu` | `app.h` |
 | `NHL_CLEAR_PAGE_STATE` | `1` turns the frame-end page-state refresh back on (`clear_memory_page_state`; default off) | `app.h` |
