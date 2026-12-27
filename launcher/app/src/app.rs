@@ -3680,9 +3680,9 @@ fn demo(v: &mut View) {
         color("auto", "Automatic", 0xB87400, Some(0xFFC52E), "Your best: leaderboard place, role, then rank", true),
         color("gold", "Gold", 0xB87400, Some(0xFFC52E), "While you're 1st on a leaderboard", true),
         color("bronze", "Bronze", 0xA6441A, Some(0xFF9455), "While you're 3rd on a leaderboard", false),
-        color("all_star", "All-Star", 0x6330B5, Some(0x6330B5), "Reach All-Star in ranked (1300 rating)", false),
-        color("starter", "Starter", 0x0643A3, None, "Reach Starter in ranked (1100 rating)", true),
-        color("rookie", "Rookie", 0x2B2F36, None, "Everyone has it", true)]});
+        color("all_star", "All-Star", 0x6330B5, Some(0x6330B5), "While you're All-Star in ranked (from 1300 rating)", false),
+        color("rank", "Starter", 0x0643A3, None, "Your rank's, and changes with it", true),
+        color("rookie", "Rookie", 0x2B2F36, None, "While you're Rookie in ranked", false)]});
     v.friends_loaded = true;
     v.incoming = vec!["sens_army".into()];
     v.incoming_requests = 1;

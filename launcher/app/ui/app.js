@@ -1036,7 +1036,7 @@
     const name = S.profile.username, busy = S.name_color_equipping;
     keepFocus(grid, () => rebuild(grid, JSON.stringify([d, name, busy]), () => d.colors.map((c) => {
       const on = c.id === d.equipped;
-      const note = on ? "In use" : c.id === busy ? "Putting it on..." : c.unlocked && c.id !== "auto" ? "Use this one" : c.how;
+      const note = on ? "In use" : c.id === busy ? "Putting it on..." : c.unlocked && c.id !== "auto" && c.id !== "rank" ? "Use this one" : c.how;
       const glow = c.glow === null ? "" : `;--nc-glow:${hex(c.glow)}`;
       return `<button type="button" class="nc-card${on ? " on" : ""}${c.unlocked ? "" : " locked"}" data-id="${esc(c.id)}" aria-pressed="${on}"${c.unlocked ? "" : " disabled"}>` +
         `<span class="nc-ice${glow ? " glow" : ""}" style="--nc:${hex(c.color)}${glow}">${esc(name)}</span><b>${esc(c.name)}</b><span class="nc-note">${esc(note)}</span></button>`;

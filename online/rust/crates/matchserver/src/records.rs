@@ -590,17 +590,6 @@ impl Records {
         standing_of(&self.accounts.db.lock(), user_id)
     }
 
-    /// The colour of a name nobody picked one for, but for the leaderboards: the role's, else the rank's.
-    pub fn auto_tag(&self, user_id: i64, st: &crate::name_color::Standing) -> Result<Value> {
-        let g = self.accounts.db.lock();
-        let row: Option<(f64, i64)> = g
-            .conn
-            .prepare_cached("SELECT rating, ranked_games FROM stats WHERE user_id = ?")?
-            .query_row([user_id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
-        name_tag(row.map_or(UNRANKED, |(rating, games)| rank_for(rating, games)), st.role_style)
-    }
-
     /// `tag` is the colour picked for the name, else the role's or the rank's; `name_color` the pick
     /// ("auto" when it's locked). A leaderboard place's colour is Leaders::profile's to put in.
     pub fn player(&self, username: &str) -> Result<Map<String, Value>> {
@@ -653,10 +642,11 @@ impl Records {
         m.insert("placement".into(), placement(ranked));
         m.insert("role".into(), json!(role));
         let picked = standing.picked.as_str();
-        let (picked, tag) = match crate::name_color::rank_of(picked) {
-            Some(r) if crate::name_color::rank_unlocked(picked, standing.best_rank) => (picked, name_tag(r, None)?),
-            None if picked == crate::name_color::ROLE && standing.role_style.is_some() => (picked, name_tag(rank, standing.role_style)?),
-            None if crate::name_color::place_of(picked).is_some() => (picked, name_tag(rank, standing.role_style)?),
+        let (picked, tag) = match picked {
+            crate::name_color::RANK => (picked, name_tag(rank, None)?),
+            _ if crate::name_color::place_of(picked).is_some() || (picked == crate::name_color::ROLE && standing.role_style.is_some()) => {
+                (picked, name_tag(rank, standing.role_style)?)
+            }
             _ => (crate::name_color::AUTO, name_tag(rank, standing.role_style)?),
         };
         m.insert("tag".into(), tag);
@@ -688,29 +678,13 @@ fn standing_of(g: &Inner, user_id: i64) -> Result<crate::name_color::Standing> {
             .query_row([&role], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?
     };
-    // The best rating since the placement games were done: the rating now, or after any ranked game from the last of them on.
     let now: Option<(f64, i64)> = g
         .conn
         .prepare_cached("SELECT rating, ranked_games FROM stats WHERE user_id = ?")?
         .query_row([user_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    let best_rank = match now {
-        Some((rating, games)) if games >= PLACEMENT_GAMES => {
-            let sql = format!(
-                "SELECT MAX(elo) FROM (SELECT CASE WHEN host_id = ? THEN host_elo_after ELSE guest_elo_after END AS elo \
-                 FROM matches WHERE (host_id = ? OR guest_id = ?) AND status = 'confirmed' AND mode IN ({}) \
-                 ORDER BY resolved_at, id LIMIT -1 OFFSET {})",
-                ranked_marks(),
-                PLACEMENT_GAMES - 1
-            );
-            let mut args: Vec<&dyn ToSql> = vec![&user_id, &user_id, &user_id];
-            args.extend(RANKED_MODES.iter().map(|m| m as &dyn ToSql));
-            let best: Option<f64> = g.conn.prepare_cached(&sql)?.query_row(&args[..], |r| r.get(0))?;
-            rank_for_rating(best.map_or(rating, |b| b.max(rating)))
-        }
-        _ => UNRANKED,
-    };
-    Ok(crate::name_color::Standing { picked, best_rank, role, role_style })
+    let rank = now.map_or(UNRANKED, |(rating, games)| rank_for(rating, games));
+    Ok(crate::name_color::Standing { picked, rank, role, role_style })
 }
 
 fn rebuild_records(g: &Inner) -> Result<()> {

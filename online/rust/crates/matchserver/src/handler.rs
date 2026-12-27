@@ -982,7 +982,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         // What "auto" is now: the place's, else the role's, else the rank's.
         let auto = match places.first() {
             Some(p) => p.tag(),
-            None => app.records.auto_tag(uid, &st)?,
+            None => crate::records::name_tag(st.rank, st.role_style)?,
         };
         return ok(listing(&st, &places, &auto)?);
     }

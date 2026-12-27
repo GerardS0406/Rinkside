@@ -102,8 +102,8 @@ fn log_lines(s: &Server, boss: &str) -> R<Vec<String>> {
 }
 
 /// Name colours (GET/POST /api/name-colors, the profile's tag and name_color, the menus' leaders). What
-/// could go wrong, each checked: a locked or unknown one put on; a rank's lost with the rating; a
-/// placement game's rating counted as a rank held; a leaderboard's kept after the place is lost, or not
+/// could go wrong, each checked: a locked or unknown one put on; a rank's kept
+/// after the rating drops, or not following a promotion; another rank's picked; a leaderboard's kept after the place is lost, or not
 /// back with it; a role's kept after the role; a pick not reaching the menus; "auto" changed for those who never picked.
 fn name_colors(c: &Ctx) -> R {
     if c.imp.kind != crate::server::Kind::Rust {
@@ -127,10 +127,10 @@ fn name_colors(c: &Ctx) -> R {
         let p = s.get("/api/players/Ace_1")?.1;
         Ok((p["name_color"].clone(), p["tag"].clone()))
     };
-    // New: Rookie's and automatic, which is what the name had before there were picks.
+    // New: the rank's (Rookie's) and automatic, which is what the name had before there were picks.
     let b = list(&s, &ace)?;
     eq!(b["equipped"], json!("auto"));
-    eq!(open(&b), vec!["auto", "rookie"]);
+    eq!(open(&b), vec!["auto", "rank"]);
     eq!(b["colors"].as_array().map(Vec::len), Some(9), "{b}");
     let plain = json!({"color": 0x2B2F36, "glow": null});
     eq!(me(&s)?, (json!("auto"), plain.clone()));
@@ -138,26 +138,37 @@ fn name_colors(c: &Ctx) -> R {
         eq!(pick(&s, id, &ace)?.0, st, "{id}");
     }
     eq!(s.post_t("/api/name-colors", json!({"id": 5}), &ace)?.0, 400);
-    eq!(s.post("/api/name-colors", json!({"id": "rookie"}))?.0, 401);
-    // Seven ranked wins: placed, and first of the board. An 1800 in a placement game was never a rank;
-    // a 1350 after them was, though the rating is lower now.
+    eq!(s.post("/api/name-colors", json!({"id": "rank"}))?.0, 401);
+    // Seven ranked wins: placed, and first of the board. The rank is the rating's now, whatever it was after a game.
     for i in 0..7 {
         s.key_post("/api/server/results", json!({"match_id": format!("n{i}"), "mode": "ranked_versus", "host": "Ace_1", "guest": "Foe_2",
                                           "host_score": 3, "guest_score": 1}))?;
     }
-    edit_db(&mut s, "UPDATE matches SET host_elo_after = 1800 WHERE id = 'n1'; UPDATE matches SET host_elo_after = 1350 WHERE id = 'n5'; \
-                     UPDATE stats SET rating = 1120 WHERE user_id = (SELECT id FROM users WHERE username = 'Ace_1');")?;
+    let rate = |s: &mut Server, rating: i64| {
+        edit_db(s, &format!("UPDATE matches SET host_elo_after = 1350 WHERE id = 'n5'; \
+                             UPDATE stats SET rating = {rating} WHERE user_id = (SELECT id FROM users WHERE username = 'Ace_1');"))
+    };
+    rate(&mut s, 1310)?;
     let b = list(&s, &ace)?;
-    eq!(open(&b), vec!["auto", "gold", "all_star", "starter", "prospect", "rookie"], "{b}");
+    eq!(open(&b), vec!["auto", "gold", "rank"], "{b}");
+    eq!(b["colors"].as_array().and_then(|a| a.iter().find(|r| r["id"] == json!("rank")).cloned()).unwrap_or_default()["name"], json!("All-Star"));
     let gold = json!({"color": 0xB87400, "glow": 0xFFC52E});
     eq!(me(&s)?, (json!("auto"), gold.clone()));
     eq!((b["colors"][0]["color"].clone(), b["colors"][0]["glow"].clone()), (gold["color"].clone(), gold["glow"].clone()));
-    eq!(pick(&s, "hall_of_fame", &ace)?.0, 403);
-    // A rank's instead of the leaderboard's: on the ice, and no leader's colour on the menus.
-    eq!(pick(&s, "all_star", &ace)?, (200, json!({"equipped": "all_star"})));
+    for id in ["hall_of_fame", "starter", "rookie"] {
+        eq!(pick(&s, id, &ace)?.0, 403, "{id}");
+    }
+    // The rank's instead of the leaderboard's: on the ice, and no leader's colour on the menus.
+    eq!(pick(&s, "rank", &ace)?, (200, json!({"equipped": "rank"})));
     let purple = json!({"color": 0x6330B5, "glow": 0x6330B5});
-    eq!(me(&s)?, (json!("all_star"), purple));
-    eq!(list(&s, &ace)?["equipped"], json!("all_star"));
+    eq!(me(&s)?, (json!("rank"), purple.clone()));
+    // Down a rank: that colour is gone. Up again: back.
+    rate(&mut s, 1120)?;
+    eq!(me(&s)?, (json!("rank"), json!({"color": 0x0643A3, "glow": null})));
+    eq!(pick(&s, "all_star", &ace)?.0, 403);
+    rate(&mut s, 1310)?;
+    eq!(me(&s)?, (json!("rank"), purple));
+    eq!(list(&s, &ace)?["equipped"], json!("rank"));
     let menus = |s: &Server| -> R<Value> {
         sleep_ms(3_000); // the listing is kept a moment
         Ok(s.get("/api/online")?.1["leaders"]["Ace_1"].clone())

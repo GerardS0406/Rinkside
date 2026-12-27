@@ -320,7 +320,7 @@ puts the colour in a profile's `tag` (names on the ice and in chat, share pictur
 
 ### Name colors (Rust server only: `matchserver/src/name_color.rs`)
 A player picks the color of their name on the launcher's or the F1 menu's Profile page (`users.name_color`), of the ones they
-unlocked: a rank's for good once reached (the best rating since the placement games, from `matches.*_elo_after`), `gold` /
+unlocked: `rank`, their current rank's, which changes when the rank does (the other ranks are listed, always locked), `gold` /
 `silver` / `bronze` only while they hold that place on a board, `role` while they have a role. `auto`, the default, is the
 leaderboard place's, else the role's, else the rank's. A pick that is locked now counts as `auto`, stays stored and comes back
 when it's unlocked again. The profile's `tag` is the result, so the ice, chat, Blaze's ranked labels and the share picture follow it;

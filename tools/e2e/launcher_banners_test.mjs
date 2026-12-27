@@ -159,14 +159,14 @@ try {
   const tag = async () => (await api("GET", "/api/players/Banner_Rat_Long")).body;
   if (serverExe) {
     const listed = await until("the name colors", async () => { const c = await colors(); return c.length && c; });
-    step("name colors: automatic is on, Rookie's can be picked, the others are locked", listed.length === 9 && listed[0].id === "auto" && listed[0].on
-      && listed.filter((c) => !c.off).map((c) => c.id).join() === "auto,rookie", listed.filter((c) => !c.off).map((c) => c.id).join());
+    step("name colors: automatic is on, the rank's can be picked, the others are locked", listed.length === 9 && listed[0].id === "auto" && listed[0].on
+      && listed.filter((c) => !c.off).map((c) => c.id).join() === "auto,rank", listed.filter((c) => !c.off).map((c) => c.id).join());
     await pickColor("gold");
     await sleep(600);
     step("a click on a locked one does nothing", (await tag()).name_color === "auto");
-    await pickColor("rookie");
-    await until("Rookie's on the page", async () => (await colors()).some((c) => c.id === "rookie" && c.on));
-    step("a click on an unlocked one picks it", (await tag()).name_color === "rookie");
+    await pickColor("rank");
+    await until("the rank's on the page", async () => (await colors()).some((c) => c.id === "rank" && c.on));
+    step("a click on an unlocked one picks it", (await tag()).name_color === "rank");
     spawnSync(path.resolve(serverExe), ["--db", db, "--set-role", "Banner_Rat_Long", "dev"], { cwd: dir });
     await js(`window.__TAURI__.core.invoke("call", { action: "refresh_banners", args: {} })`);
     await until("the role's color", async () => (await colors()).some((c) => c.id === "role" && !c.off));
