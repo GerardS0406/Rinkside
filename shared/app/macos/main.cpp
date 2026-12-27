@@ -43,6 +43,7 @@
 #include "online/client/social/chat.h"
 #include "shared/app/language.h"
 #include "shared/frontend/branding.h"
+#include "shared/gameplay/arcade_threes.h"
 #include "shared/media/womens_commentary.h"
 #include "shared/frontend/ice_partners.h"
 #include <fstream>
@@ -134,6 +135,14 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesyste
       if (auto data = nhl::branding::OntoOutdoorIce(bytes)) return data;
     }
   }
+  if (folder == "stadium" && nhl::online::ArcadeThrees()) {
+    const auto name = path.filename().string();
+    const bool ice = name.starts_with("ice_");
+    if ((ice || name.starts_with("stadium_")) && nhl::arcade::NarrowRink(bytes, ice)) {
+      if (auto data = nhl::branding::PatchArenaTextures(bytes)) return data;
+      return std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+    }
+  }
   return nhl::branding::PatchArenaTextures(bytes);
 }
 
@@ -216,7 +225,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
     officials_ = {
         static_cast<rex::kernel::GuestAddressSpace*>(&title.GetGuestHeap()),
-        [] { return !(nhl::perf::GetHidden() & nhl::perf::kHideExtraOfficials); },
+        [] { return nhl::perf::ShowFourOfficials(); },
         [] { return nhl::scorer_banner::GoalSequence(); }};
     RinkSideInstallOfficials(&officials_);
     nhl::profile::BindContentUser();

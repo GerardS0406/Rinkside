@@ -303,11 +303,27 @@ pub fn club_formats(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Resu
     let (mut a, ga) = party(core, "cf_a", 3601, 4)?;
     let (mut twin, _) = party(core, "cf_t", 3611, 1)?;
     let (mut five, _) = party(core, "cf_f", 3621, 1)?;
+    // An arcade club must wait for another arcade club. Neither standard format can fill it.
+    let (mut arcade, ag) = party(core, "cf_arc", 3691, 4)?;
+    let arcade_err = search(&mut arcade[0], &club_search("76", Some("3A"), ag))?;
     let errors = [search(&mut a[0], &club_search("71", Some("3"), ga))?, search(&mut twin[0], &club_search("71", Some("3"), 0))?,
         search(&mut five[0], &club_search("72", Some("5"), 0))?];
     // Two passes of the queue at least.
     let early = [game(&setup(&mut a[0], 12 * S)), game(&setup(&mut twin[0], S)), game(&setup(&mut five[0], S))];
     report.check("club search: 3v3 does not meet another club's 5v5, nor its own club's 3v3", errors == [0; 3] && early == [-1; 3], format!("{errors:?} games {early:?}"));
+    let pending = game(&setup(&mut arcade[0], S));
+    report.check("club search: Arcade Threes waits separately from both formats",
+        arcade_err == 0 && pending == -1 && status("user_cf_arc0", "Queue: EASHL Club (Arcade Threes)"),
+        format!("error {arcade_err} game {pending}"));
+    let (mut other, og) = party(core, "cf_opp", 3696, 4)?;
+    let err = search(&mut other[0], &club_search("77", Some("3A"), og))?;
+    let found = setup(&mut arcade[0], 20 * S);
+    let id = game(&found);
+    let f = format(&found);
+    let joined: Vec<_> = arcade[1..].iter_mut().chain(other.iter_mut()).map(|c| game(&setup(c, 15 * S))).collect();
+    report.check("club search: both Arcade Threes clubs get the same eight-seat arcade game",
+        err == 0 && id > 0 && f == ("3A".into(), "5".into(), 8) && joined.iter().all(|g| *g == id),
+        format!("error {err} game {id} {f:?} others {joined:?}"));
     let (q3, q5) = (status("user_cf_a0", "Queue: EASHL Club (3v3)"), status("user_cf_f0", "Queue: EASHL Club"));
     report.check("club search: its status says 3v3; a 5v5 one's stays EASHL Club", q3 && q5, format!("3v3 {q3} 5v5 {q5}"));
     twin[0].call("GameManager.cancelMatchmaking", &Struct::new().with("MSID", 0u32)).map_err(e)?;
@@ -341,6 +357,8 @@ pub fn club_formats(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Resu
     }
 
     let (mut big, gg) = party(core, "cf_g", 3661, 5)?;
+    let err = search(&mut big[0], &club_search("74", Some("3A"), gg))?;
+    report.check("club search: Arcade Threes refuses a party of five", err == GM_ERR_NO_JOINABLE_GAMES, error_name(err));
     let err = search(&mut big[0], &club_search("74", Some("3"), gg))?;
     report.check("club search: a party of 5 for 3v3: GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES", err == GM_ERR_NO_JOINABLE_GAMES, error_name(err));
     let (mut last, _) = party(core, "cf_l", 3671, 1)?;

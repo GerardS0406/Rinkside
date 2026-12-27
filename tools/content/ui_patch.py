@@ -1357,10 +1357,10 @@ def three_on_three_positions(script, const):
     return bytes(out), const
 
 
-# EASHL club matches, 5 on 5 or 3 on 3: a third row, Format, in the club dressing room's Captain's
+# EASHL club matches, 5 on 5, 3 on 3 or Arcade Threes: a third row, Format, in the club dressing room's Captain's
 # Options (game.custom.OnlineClubsStrategy builds the rows and submits them, in the custom library; the
 # popup takes any number). The native setting is ION_OnlineSession.Set/GetClubMatchupSetting(club game
-# type, CLUB_FORMAT_SETTING[, true = 3 on 3]), an id the game does not have: the host answers it and
+# type, CLUB_FORMAT_SETTING[, 0 = 5v5, 1 = 3v3, 2 = arcade]), an id the game does not have: the host answers it and
 # makes the club quick match carry it (online/client). Bytecode of these functions is assembled with
 # names, each looked up in the constant pool of the function's own frame (ClubCode), as an Apt function
 # can name nothing else; the names a pool lacks replace texts only its functions' traces used.
@@ -1374,15 +1374,17 @@ def three_on_three_positions(script, const):
 # a position is C 1, RW 2, LW 3, RD 4, LD 5, G 6 (the lineup's rows), and nobody's position ^ 1 may be
 # taken (both wings or both D), which leaves C, one D, one wing and G, 4 at most.
 CLUB_DRESSING_ROOM = "fe/ion/online/screens/clubs/clubdressroomscreen.big"
-CLUB_FORMAT_SETTING = 100
+CLUB_FORMAT_SETTING = 101
 CLUB_LIBRARY_POOL = 0x4DA0
 CLUB_LIBRARY_NAMES = (
+    ("::SetDressRoomCaptainOptionsDefaultParams(), gameType = ", "TXT_CLUBS_ARCADE"),
     ("::GetDressRoomCaptainOptionsParams(), gameType = ", "TXT_SKATERS"),
     ("::SubmitDressRoomCaptainOptionsParams(), gameType = ", "TXT_SKATERS_5"),
     (", newParamsData = ", "TXT_SKATERS_3"),
     ("Invalid club game type", "TXT_CLUBS_SKATERS_HELP"))
 CLUB_ROOM_POOL = 0x4660
 CLUB_ROOM_NAMES = (
+    ("_OnFormationDropdownSelectionChanged: nMenuId = ", "TXT_CLUBS_ARCADE"),
     (" users that entered the Game Group", "ION_OnlineSession"),
     (" users that entered the Practice Group", "GetClubMatchupSetting"),
     (" users on the Lineup", "SetClubMatchupSetting"),
@@ -1457,7 +1459,7 @@ def club_format_options(script, const):
                 ("label", "regular")]
 
     # GetDressRoomCaptainOptionsParams(gameType r10): r3 the rows, r6 seasonal play, r7 the club game
-    # type, r4 / r2 / r5 the goalie, club size and format settings (as before, seasonal play's goalie row
+    # type, r4 / r2 the goalie and club size settings (as before, seasonal play's goalie row
     # is fixed at On, and club practice has no row).
     def values(reg, on, off, tag):
         """toggleTextValue and toggleDataValue, the current value first (arrays are pushed last first)."""
@@ -1465,42 +1467,51 @@ def club_format_options(script, const):
                 c.text(on) + c.text(off), ("jump", tag + "_text"),
                 ("label", tag + "_on"), c.text(off) + c.text(on),
                 ("label", tag + "_text"), push_byte(2) + INIT_ARRAY + c.text("toggleDataValue"),
-                *numbers(reg, tag), push_byte(2) + INIT_ARRAY]
+                r(reg) + NOT + r(reg) + push_byte(2) + INIT_ARRAY]
 
-    def numbers(reg, tag):
-        """The two values: booleans, but 0 (5 on 5) and 1 for the format, which the dressing room also sends
-        as its formation (a boolean's ToNumber is undefined)."""
-        if tag != "format":
-            return [r(reg) + NOT + r(reg)]
-        return [r(reg), ("if", "three"), b"\x5a\x59", ("jump", "numbers"), ("label", "three"), b"\x59\x5a", ("label", "numbers")]
+    def formats():
+        # Captain's Options opens on element zero. Rotate labels and integer formation IDs
+        # together so reopening the popup or handing off the captain keeps the current choice.
+        labels = ("TXT_SKATERS_5", "TXT_SKATERS_3", "TXT_CLUBS_ARCADE")
+        items = [c.text("toggleTextValue"), c.call(session, "GetClubMatchupSetting", r(7), setting["format"]),
+                 ("store", 5), r(5) + NOT, ("if", "fmt0"),
+                 r(5) + b"\x5a" + EQUALS, ("if", "fmt1")]
+        for current in (2, 1, 0):
+            order = [(current + i) % 3 for i in (2, 1, 0)]
+            items += [("label", f"fmt{current}"), b"".join(c.text(labels[i]) for i in order) +
+                      push_byte(3) + INIT_ARRAY + c.text("toggleDataValue") +
+                      b"".join((b"\x59", b"\x5a", push_byte(2))[i] for i in order)]
+            if current:
+                items.append(("jump", "fmt_done"))
+        return items + [("label", "fmt_done"), push_byte(3) + INIT_ARRAY]
 
     def row(index, label, help_text, middle):
-        return [r(3) + push_byte(index) + c.text("label") + c.text(label)] + middle + [
+        return [r(3) + (b"\x59", b"\x5a", push_byte(2))[index] + c.text("label") + c.text(label)] + middle + [
             c.text("help") + c.text(help_text) + push_byte(5) + b"\x43" + SET_MEMBER]
 
     enabled = c.text("isEnabled") + TRUE
-    items = [push_byte(0) + c.text("Array") + b"\x40", ("store", 3),
+    items = [b"\x59" + c.text("Array") + b"\x40", ("store", 3),
              c.call(r(1) + c.member("gEaso"), "getAttribute",
                     c.var("game", "custom", "ClubDressRoomScreenCustomization", "CLUB_PRACTICE_ATTRIBUTE")),
              ("if", "done")]
     items += club_type(10, 6, 7)
-    for reg, name in ((4, "CLUB_SETTING_MATCH_GOALIE"), (2, "CLUB_SETTING_MATCH_SIZE"), (5, "format")):
-        items += [c.call(session, "GetClubMatchupSetting", r(7), setting[name]) + TRUE + EQUALS, ("store", reg)]
+    for reg, name in ((4, "CLUB_SETTING_MATCH_GOALIE"), (2, "CLUB_SETTING_MATCH_SIZE")):
+        items += [c.call(session, "GetClubMatchupSetting", r(7), setting[name]), ("store", reg)]
     items += row(0, "TXT_CLUBS_MATCH_GOALIE_TYPE", "TXT_CLUBS_MATCH_GOALIE_TYPE_HELP", [
-        r(6), ("if", "fixed")] + values(4, "TXT_ON", "TXT_OFF", "goalie") + [enabled, ("jump", "goalie"),
-        ("label", "fixed"), c.text("toggleTextValue") + c.text("TXT_ON") + push_byte(1) + INIT_ARRAY +
-        c.text("toggleDataValue") + TRUE + push_byte(1) + INIT_ARRAY + c.text("isEnabled") + FALSE,
-        ("label", "goalie")])
+        r(6), ("if", "fixed")] + values(4, "TXT_ON", "TXT_OFF", "goalie") + [("jump", "goalie"),
+        ("label", "fixed"), c.text("toggleTextValue") + c.text("TXT_ON") + b"\x5a" + INIT_ARRAY +
+        c.text("toggleDataValue") + TRUE + b"\x5a" + INIT_ARRAY,
+        ("label", "goalie"), c.text("isEnabled") + r(6) + NOT])
     items += row(1, "TXT_CLUBS_MATCH_CLUB_SIZE", "TXT_CLUBS_MATCH_CLUB_SIZE_HELP",
                  values(2, "TXT_ON", "TXT_OFF", "size") + [enabled])
     items += row(2, "TXT_SKATERS", "TXT_CLUBS_SKATERS_HELP",
-                 values(5, "TXT_SKATERS_3", "TXT_SKATERS_5", "format") + [enabled])
+                 formats() + [enabled])
     c.replace(0x5CE8, 0x1AB, items + [("label", "done"), r(3) + RETURN], 0x2712f53d)
 
     # SubmitDressRoomCaptainOptionsParams(gameType r4, newParamsData r3): r2 the club game type.
     items = club_type(4, 0, 2)
     for index, name in enumerate(("CLUB_SETTING_MATCH_GOALIE", "CLUB_SETTING_MATCH_SIZE", "format")):
-        value = r(3) + push_byte(index) + GET_MEMBER + (b"\x5a" + EQUALS if name == "format" else b"")
+        value = r(3) + push_byte(index) + GET_MEMBER
         items.append(c.call(session, "SetClubMatchupSetting", r(2), setting[name], value, pop=True))
     c.replace(0x5EB8, 0xD2, items, 0xfd11bb3e)
     return bytes(c.script), c.const
@@ -1521,9 +1532,9 @@ def club_format_room(script, const):
 
     # _InitFormationDropDown(): this copy's setting and the game type's text from the room's format (r3).
     c.replace(0x56C0, 0xFF, [
-        FALSE, ("store", 3),
+        push_byte(0), ("store", 3),
         practice, ("if", "set"),
-        c.call(room, "GetFormation") + push_byte(1) + EQUALS, ("store", 3),
+        c.call(room, "GetFormation"), ("store", 3),
         ("label", "set"), set_format(r(3)),
         practice, ("if", "end"),
         this + c.member("txtGameStateValue") + c.text("text"),
@@ -1531,7 +1542,9 @@ def club_format_room(script, const):
         localized(c.text("OSDK_CLUBS_SEASONAL_PLAYOFF")), ("jump", "format"),
         ("label", "regular"), localized(c.text("OSDK_CLUBS_REGULAR")),
         ("label", "format"), r(3) + NOT, ("if", "show"),
-        c.text(" - ") + ADD + localized(c.text("TXT_SKATERS_3")) + ADD,
+        c.text(" - ") + ADD + r(3) + push_byte(2) + EQUALS, ("if", "arcade"),
+        localized(c.text("TXT_SKATERS_3")) + ADD, ("jump", "show"),
+        ("label", "arcade"), localized(c.text("TXT_CLUBS_ARCADE")) + ADD,
         ("label", "show"), SET_MEMBER,
         ("label", "end"), UNDEFINED + RETURN], 0x26d4b7c5)
     # _UpdateGameTypeText(); entering the room (OnSetArbitratorReadySuccess' trace); the room's formation
@@ -1686,7 +1699,7 @@ PATCHES = (
                                      "at a position he may take, 3 on 3 positions nobody may take are crossed out"),
     (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
                                            "a team nobody is on needs no captain; 3 on 3 sessions offer C, one D and one wing; "
-                                           "club matches: a Format row (5 vs 5, 3 vs 3) in Captain's Options"),
+                                           "club matches: a Format row (5 vs 5, 3 vs 3, Arcade Threes) in Captain's Options"),
     (CLUB_DRESSING_ROOM, patch_club_dressing_room, "the club dressing room shares the club match's format with its members, "
                                                    "shows 3 vs 3 and searches only with a lineup it allows"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),

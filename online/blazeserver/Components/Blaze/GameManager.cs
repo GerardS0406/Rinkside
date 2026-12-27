@@ -37,8 +37,7 @@ internal class GameManager : GameManagerBase.Server
         // roster: different rosters in one lockstep game desync. Online Team Play
         // and EASHL's Drop-In are both mode 3; ClubRules tells them apart.
         var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => string.Join("|", MatchRules.Select(r => Rule(u, r))) +
-            // A club search also agrees on its format (3 on 3 or 5 on 5).
-            (IsClubThreeOnThree(u.StartMatchmakingRequest) ? "|3" : "|"));
+            "|" + ClubFormat(u.StartMatchmakingRequest));
 
         foreach (var group in grouped)
         {
@@ -79,7 +78,12 @@ internal class GameManager : GameManagerBase.Server
                 Logger.Info($"match: {queuedPlayerA.ServerPlayer.UserIdentification.mName} (host) vs " +
                             $"{queuedPlayerB.ServerPlayer.UserIdentification.mName}" +
                             string.Concat(rest.Select(r => ", " + r.ServerPlayer.UserIdentification.mName)) +
-                            (IsClubThreeOnThree(queuedPlayerA.StartMatchmakingRequest) ? " (3v3 club game)" : ""));
+                            (ClubFormat(queuedPlayerA.StartMatchmakingRequest) switch
+                            {
+                                "3A" => " (Arcade Threes club game)",
+                                "3" => " (3v3 club game)",
+                                _ => ""
+                            }));
                 _ = SendToMatchMakingGame(queuedPlayerA, queuedPlayerB, queuedPlayerA.StartMatchmakingRequest, rest);
             }
         }
@@ -173,10 +177,16 @@ internal class GameManager : GameManagerBase.Server
     // it only meets the same club's practice, and a Drop-In never lands in a practice.
     private static readonly string[] MatchRules = { "OSDK_gameMode", "OSDK_rosterVersion", "ClubRules", "ClubIDPractice" };
 
-    // A club search (mode 5) for 3 on 3. Any other Skaters value, or none (older games), is 5 on 5;
-    // no other mode is searched by format.
-    public static bool IsClubThreeOnThree(StartMatchmakingRequest request) =>
-        Rule(request, "OSDK_gameMode") == "5" && Rule(request, "Skaters") == "3";
+    // Only club searches split by format. Missing and legacy values share the 5v5 queue.
+    public static string? ClubFormat(StartMatchmakingRequest request) =>
+        Rule(request, "OSDK_gameMode") == "5" ? Rule(request, "Skaters") switch
+        {
+            "3" => "3",
+            "3A" => "3A",
+            _ => null
+        } : null;
+
+    public static bool IsClubThreeOnThree(StartMatchmakingRequest request) => ClubFormat(request) != null;
 
     private static string Rule(QueuedPlayer player, string name) => Rule(player.StartMatchmakingRequest, name);
 
@@ -1278,13 +1288,13 @@ internal class GameManager : GameManagerBase.Server
     // EASHL 3 on 3 (online/client/match/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
     // and Skaters "3" has three skaters and a goalie a side, so at most 8 players (ServerGame.PlayerCapacity:
     // joins past 8 are refused as a full game's; cutting the session's slots instead crashed the host's
-    // game when the next player joined). An EASHL club game (mode 5) with Skaters "3" is one too.
+    // game when the next player joined). An EASHL club game (mode 5) with Skaters "3" or "3A" is one too.
     public const int ThreeOnThreePlayers = 8;
 
     public static bool IsThreeOnThree(IDictionary<string, string>? attribs) =>
         attribs != null && attribs.TryGetValue("OSDK_gameMode", out var mode) &&
         (mode == "5" || (mode == "3" && attribs.TryGetValue("ClubRules", out var rules) && rules == "1")) &&
-        attribs.TryGetValue("Skaters", out var skaters) && skaters == "3";
+        attribs.TryGetValue("Skaters", out var skaters) && (skaters == "3" || (mode == "5" && skaters == "3A"));
 
     private static void LogCreate(string rpc, ServerPlayer? host, CreateGameRequest request)
     {
@@ -1354,7 +1364,12 @@ internal class GameManager : GameManagerBase.Server
 
         var listed = new SortedDictionary<string, string>(attributes ?? new());
         if (addLabel)
-            listed["band"] = attributes?.GetValueOrDefault("Skaters") == "3" ? "3v3" : "5v5";
+            listed["band"] = attributes?.GetValueOrDefault("Skaters") switch
+            {
+                "3A" when mode == "5" => "Arcade",
+                "3" => "3v3",
+                _ => "5v5"
+            };
         if (spectator)
         {
             listed["RSLIVE"] = "1";

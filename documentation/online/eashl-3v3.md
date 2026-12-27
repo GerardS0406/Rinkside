@@ -21,19 +21,68 @@ do not expose the host control.
 
 ## Club matches
 
-A club picks 5 vs 5 (the default) or 3 vs 3 in its dressing room before it searches for a match. The match then
+A club picks 5 vs 5 (the default), 3 vs 3 or **Arcade Threes** in its dressing room before it searches for a match. The match then
 plays as a 3 on 3 lobby session does (the parts below), except for the rink: a club match stays in the normal EASHL
 arena, as in 5 vs 5 (`three_on_three.cpp` `Outdoors`).
 
 | Piece | Where |
 |---|---|
 | The Format choice in the dressing room, its lineup check (C, one D, one wing, G: 4 at most) and how the room's members share it | `tools/content/ui_patch.py`, [ui-scripts-and-assets.md](../re/ui-scripts-and-assets.md) |
-| The room's format on each copy: setting 100 of `ION_OnlineSession.SetClubMatchupSetting` / `GetClubMatchupSetting` | `online/client/lobby/club_format.cpp` (`sub_832F4870`, `sub_832F4808`) |
-| The search (`sub_82EFCA60`, the club quick match) gets one more matchmaking rule, `Skaters` "3"; a 5 vs 5 search has none, as older builds | `online/client/lobby/club_format.cpp` (`sub_82E7CA00`) |
-| The server pairs 3 vs 3 clubs with each other only; the game carries `Skaters` "3" | [blaze.md](../servers/blaze.md) |
+| The room's format on each copy: numeric setting 101 of `ION_OnlineSession.SetClubMatchupSetting` / `GetClubMatchupSetting` | `online/client/lobby/club_format.cpp` (`sub_832F4870`, `sub_832F4808`) |
+| The search (`sub_82EFCA60`, the club quick match) gets one more matchmaking rule, `Skaters` "3" or "3A"; a 5 vs 5 search has none, as older builds | `online/client/lobby/club_format.cpp` (`sub_82E7CA00`) |
+| The server pairs clubs with the same format and replicates the chosen `Skaters` value | [blaze.md](../servers/blaze.md) |
 
 Club practice and club challenges are always 5 vs 5. Logs: `[club-format] dressing room: 3 on 3`,
 `[club-format] club search: 3 on 3`, then `[3v3] session: 3 skaters a side`. Rig: `tools/e2e/club_3v3.ps1`.
+
+### Arcade Threes
+
+In **EASHL Seasons → Play Game → Room Captain’s Options → Format**, select **Arcade Threes**.
+The club uses its created pros and the existing three-skater lineup with a goalie. Unoccupied positions
+use the usual club AI. Only a joined club game with mode 5 and `Skaters=3A` enables these rules.
+The Team Play and Drop-In menus have no arcade setting. Deploy the client, server and rebuilt
+menu and language pack together.
+
+- The opening faceoff is the only contested draw. At later restarts both teams line up on their own
+  side of centre. The defender starts six metres back and the forwards start wide, 1.5 metres
+  from the boards. The conceding side gets the puck after a goal. Other stoppages transfer
+  possession to the team opposite the last owner, with alternating restarts if there was no owner.
+- Tripping, hooking, slashing and delay of game use the native delayed penalty shot.
+  A touch by the offending team ends the advantage. Where play is already dead the shot can
+  proceed directly. The fouled skater shoots, with the opposing centre as fallback for delay of game.
+  Contact penalties, fights, offside and icing are disabled. No skater goes to the box.
+- Club scoring and five-minute periods remain in effect. The arena has a 75 by 200 ft sheet.
+  The narrower width is a RinkSide choice. The rink builder and in-memory venue geometry change
+  together. Metal and Vulkan display the original referee and preserve the saved crew preference.
+- [Operation Sports](https://www.operationsports.com/nhl-18s-threes-mode-fun-return-arcade-hockey/)
+  describes the smaller sheet, simplified rules, shots and optional scoring variants in NHL 18.
+  [EGM](https://egmnow.com/nhl-18-review/) describes possession after goals.
+  This club format omits the coin toss, target scores and MoneyPucks.
+
+The simulation hooks live in `shared/gameplay/arcade_threes.cpp`. The existing placement
+hook in `online/client/spectating/c1_capture.cpp` runs the restart before the referee can
+receive the puck. Keep the phase-1 checkpoint, release both teams with `833CDC10` and set
+both puck positions via `833B7428` before pickup. Confirm that the defender can immediately
+skate or pass and the other players can move, even when a replay is skipped.
+Run the Blaze conformance
+club searches to check separation, capacity and legacy searches. Use
+`tools/e2e/club_3v3.ps1 -Format Arcade` with the usual rig paths to exercise two dressing rooms
+and compare their game records. Add `-Lineup` to test propagation of the captain’s format and duplicate
+wing rejection. For a visual check enable Four officials, watch the opening draw, score on each
+side, freeze the puck and play through intermission. Expect a single referee, one opening draw,
+then wide restarts with the defender in possession. Verify the crew returns in the next regular match.
+
+#### Verification scope
+
+The local Rust conformance run passed 16 club-search checks, including distinct queues,
+eight seats, the four-member party limit and ordinary Team Play pairing. A diagnostic
+Apple Silicon build exercised the rules in an offline exhibition with three skaters per side,
+a virtual controller and scripted goals and delay of game. One contested drop and three
+completed restarts were recorded. Each restart put both goalies in their creases, the
+defenders at ±6 m and the wide skaters at ±9.93 m across the rink. The puck stayed with
+the intended defender through the first 15 live ticks. The referee handled the opening
+drop and the penalty-shot setup. A two-client club game through the menus, intermission,
+all four penalty types and replay restores still need verification.
 
 ## The parts
 

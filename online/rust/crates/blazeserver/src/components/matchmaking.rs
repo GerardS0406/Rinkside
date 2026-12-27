@@ -41,10 +41,14 @@ pub fn rule(r: &StartMatchmakingRequest, name: &str) -> String {
     normal(name, &v)
 }
 
-/// A club search (mode 5) for 3 on 3. Any other Skaters value, or none (older games), is 5 on 5; no
-/// other mode is searched by format.
-pub fn club_three_on_three(r: &StartMatchmakingRequest) -> bool {
-    rule(r, "OSDK_gameMode") == "5" && rule(r, "Skaters") == "3"
+/// Only club matches split by format. Missing and legacy values share the 5v5 queue.
+pub fn club_format(r: &StartMatchmakingRequest) -> Option<&'static str> {
+    if rule(r, "OSDK_gameMode") != "5" { return None; }
+    match rule(r, "Skaters").as_str() {
+        "3" => Some("3"),
+        "3A" => Some("3A"),
+        _ => None,
+    }
 }
 
 pub fn start_matchmaking(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
@@ -65,7 +69,7 @@ pub fn start_matchmaking(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
         }
     }
     // A bigger party has no place in the game (the game shows its "no opponents" answer, as above).
-    if club_three_on_three(&r) && 1 + with.len() > THREE_ON_THREE_PARTY {
+    if club_format(&r).is_some() && 1 + with.len() > THREE_ON_THREE_PARTY {
         log_info!("GameManager", "{}: 3v3 club search refused, a party of {} (at most {THREE_ON_THREE_PARTY})", p.name, 1 + with.len());
         return Err(Fail::Code(GM_ERR_NO_JOINABLE_GAMES));
     }
@@ -172,8 +176,7 @@ pub async fn run(srv: Arc<Server>) {
         let all: Vec<Queued> = std::mem::take(&mut gm.queue).into_iter().filter(|q| q.player.conn.is_open()).collect();
         let mut groups: Vec<(String, Vec<Queued>)> = Vec::new();
         for q in all {
-            // A club search also agrees on its format (3 on 3 or 5 on 5).
-            let format = if club_three_on_three(&q.req) { "3" } else { "" };
+            let format = club_format(&q.req).unwrap_or_default();
             let key = MATCH_RULES.iter().map(|r| rule(&q.req, r)).collect::<Vec<_>>().join("|") + "|" + format;
             match groups.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, g)) => g.push(q),
@@ -192,7 +195,11 @@ pub async fn run(srv: Arc<Server>) {
                 let a = users.remove(0);
                 // An EASHL practice is one club's game: every member who searched goes into it.
                 let rest = if !rule(&a.req, "ClubIDPractice").is_empty() { std::mem::take(&mut users) } else { Vec::new() };
-                let format = if club_three_on_three(&a.req) { " (3v3 club game)" } else { "" };
+                let format = match club_format(&a.req) {
+                    Some("3A") => " (Arcade Threes club game)",
+                    Some("3") => " (3v3 club game)",
+                    _ => "",
+                };
                 log_info!("GameManager", "match: {} (host) vs {}{}{format}", a.player.name, b.player.name,
                     rest.iter().map(|r| format!(", {}", r.player.name)).collect::<String>());
                 tokio::spawn(to_matchmaking_game(srv.clone(), a, Some(b), rest));
@@ -315,7 +322,7 @@ fn matchmade_request(r: &StartMatchmakingRequest, topology: Topology) -> CreateG
         slots = slots.max(PRACTICE_PLACES);
     }
     if rule(r, "OSDK_gameMode") == "5" {
-        if club_three_on_three(r) {
+        if club_format(r).is_some() {
             // As a 3 on 3 lobby session has: 8 players. Its periods are a 5 on 5 club game's.
             slots = slots.min(THREE_ON_THREE_PLAYERS as u16);
         } else if attribs.iter().any(|(k, _)| k == "Skaters") {

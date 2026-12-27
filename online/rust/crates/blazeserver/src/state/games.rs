@@ -373,9 +373,9 @@ pub fn sorted(m: Option<Vec<(String, String)>>) -> Option<Vec<(String, String)>>
     })
 }
 
-/// EASHL 3 on 3: a Team Play lobby session with Club Rules on, or a club game, with Skaters 3.
+/// EASHL 3 on 3: a Team Play lobby session with Club Rules on, or either three-skater club format.
 pub fn is_three_on_three(a: &Option<Vec<(String, String)>>) -> bool {
-    is_three_on_three_session(a) || (attr(a, "OSDK_gameMode") == Some("5") && attr(a, "Skaters") == Some("3"))
+    is_three_on_three_session(a) || (attr(a, "OSDK_gameMode") == Some("5") && matches!(attr(a, "Skaters"), Some("3" | "3A")))
 }
 
 /// The lobby session's kind only: its host can change the format; a club game's is its search's.

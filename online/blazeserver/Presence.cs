@@ -46,6 +46,7 @@ public static class Presence
         "1" => ranked ? "Ranked" : "Versus",
         "3" when clubRules is "" or "abstain" => "Team Play",
         "3" => skaters == null ? "EASHL Drop-In" : skaters == "3" ? "EASHL Drop-In (3v3)" : "EASHL Drop-In (5v5)",
+        "5" when skaters == "3A" => "EASHL Club (Arcade Threes)",
         "5" => skaters == "3" ? "EASHL Club (3v3)" : "EASHL Club",
         "6" => "HUT",
         _ => "Online"
@@ -65,7 +66,7 @@ public static class Presence
             var search = queued.StartMatchmakingRequest;
             return "Queue: " + ModeName(Rule(search, "OSDK_gameMode"), Rule(search, "ClubRules"),
                                          search.mGameSettings.HasFlag(GameSettings.Ranked),
-                                         Components.Blaze.GameManager.IsClubThreeOnThree(search) ? "3" : null);
+                                         Components.Blaze.GameManager.ClubFormat(search));
         }
         if (ServerManager.GetServerGame(player) is { } game)
         {

@@ -19,7 +19,8 @@
 
 namespace {
 
-std::atomic<bool> g_session{false};  // the joined Blaze game says Skaters 3
+enum class Session { Standard, Three, Arcade };
+std::atomic<Session> g_session{Session::Standard};
 
 bool Forced() {
   static const bool on = [] { const char *v = std::getenv("NHL_3V3"); return v && *v == '1'; }();
@@ -34,15 +35,19 @@ bool Outdoors() { return nhl::online::ThreeOnThree() && nhl::online::OnlineGameM
 
 namespace nhl::online {
 
-bool ThreeOnThree() { return Forced() || g_session.load(std::memory_order_relaxed); }
+bool ThreeOnThree() { return Forced() || g_session.load(std::memory_order_relaxed) != Session::Standard; }
 
 bool ThreeOnThreeOutdoorIce() {
   static const bool off = [] { const char *v = std::getenv("NHL_3V3_OUTDOOR_ICE"); return v && *v == '0'; }();
   return !off && Outdoors();
 }
 
-void SetThreeOnThreeSession(bool on) {
-  if (g_session.exchange(on) != on) REXLOG_INFO("[3v3] session: {} skaters a side", on ? 3 : 5);
+bool ArcadeThrees() { return g_session.load(std::memory_order_relaxed) == Session::Arcade; }
+
+void SetThreeOnThreeSession(bool on, bool arcade) {
+  const Session next = arcade ? Session::Arcade : on ? Session::Three : Session::Standard;
+  if (g_session.exchange(next) != next)
+    REXLOG_INFO("[3v3] session: {} skaters a side{}", on ? 3 : 5, arcade ? " (Arcade Threes)" : "");
 }
 
 }  // namespace nhl::online
@@ -89,7 +94,7 @@ extern "C" REX_FUNC(sub_832F0240) {
     __imp__sub_832F0240(ctx, base);
     return;
   }
-  const bool on = g_session.load(std::memory_order_relaxed);
+  const bool on = g_session.load(std::memory_order_relaxed) != Session::Standard;
   static std::atomic<int> logged{-1};
   if (logged.exchange(on) != int(on)) {
     // The game's own value, as the native reads it (setup service u32[0x83C1C728], method +104).

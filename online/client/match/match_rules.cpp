@@ -139,7 +139,9 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game, uint64_t ga
   // and Skaters 3 (the setting is only offered, and only sent, with Club Rules on), or a club match two
   // clubs searched for as 3 on 3 (online/client/lobby/club_format.cpp).
   g_format_host = m == kModeTeamPlay && club_rules == "1" && Attribute(base, game, "RSFmt") == "host";
-  SetThreeOnThreeSession(skaters == "3" && (m == kModeClub || (m == kModeTeamPlay && club_rules == "1")));
+  const bool arcade = m == kModeClub && skaters == "3A" && unset("ClubIDPractice");
+  const bool three = skaters == "3" && (m == kModeClub || (m == kModeTeamPlay && club_rules == "1"));
+  SetThreeOnThreeSession(three || arcade, arcade);
   g_session_club_rules.store(m == kModeTeamPlay && (club_rules == "0" || club_rules == "1") ? club_rules == "1" : -1,
                              std::memory_order_relaxed);
   SetOwnClubRules(base, g_session_club_rules.load(std::memory_order_relaxed));

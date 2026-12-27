@@ -4,11 +4,11 @@
 #      with the menus and this checkout's club patches), a throwaway PostgreSQL cluster, the local
 #      servers and two copies, Player1 and Player2, each the owner of its own club
 #   2. both go to EASHL > EASHL Seasons > Play Game (the dressing room), take centre, pick the format in
-#      Room Captain's Options (-Format 3) or leave it (-Format 5), and search. With -Format 3 Player2 first
+#      Room Captain's Options (-Format 3 or Arcade) or leave it (-Format 5), and search. With -Format 3 Player2 first
 #      searches 5 vs 5 while Player1 waits in 3 vs 3: Blaze must not pair them
 #   3. Blaze pairs the two clubs, both ready up, load the match and play it in step; 3 vs 3 club games
 #      stay in the arena (no outdoor stadium)
-#   -Format 5|3      the format both clubs search with (default 3)
+#   -Format 5|3|Arcade      the format both clubs search with (default 3)
 #   -Lineup          the lineup check instead of a match: both are in one club, Player1 (captain) RW and
 #                    Player2 LW. Player1's 3 vs 3 must reach Player2's copy, and his search must be stopped
 #                    with a message; once Player2 plays LD it must start (Skaters 3)
@@ -26,7 +26,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Out,
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
-    [ValidateSet("5", "3")][string]$Format = "3",
+    [ValidateSet("5", "3", "Arcade")][string]$Format = "3",
     [ValidateSet("rust", "csharp")][string]$Servers = "rust",
     [string]$PgBin = $env:PG_BIN,
     [int]$PgPort = 55434,
@@ -213,12 +213,18 @@ function TakeSpot([int]$n) {
     Send $n (@("wait 1000") + @("UP 150", "wait 500") * $(if ($n -eq 1) { 6 } else { 1 }) + @("A 150"))
     Until "Player$n in a practice spot" 20 { Blaze "Player$n sets POS=([7-9]|1\d)" }
 }
-# The captain's Room Captain's Options: third row to 3 vs 3, Accept.
+# The third row starts on 5 vs 5. One step chooses regular threes, two choose Arcade.
+$arcade = $Format -eq "Arcade"
+$short = $Format -ne "5"
+$choice = if ($arcade) { "Arcade Threes" } else { "3 on 3" }
+$formation = if ($arcade) { 2 } else { 1 }
+$skaters = if ($arcade) { "3A" } else { "3" }
 function PickThree([int]$n) {
-    Go "Player$n picked 3 vs 3" $n @("wait 1500", "Y 150", "wait 1500", "shot p_03_options", "DOWN 150", "wait 500", "DOWN 150", "wait 500", "RIGHT 150",
-        "wait 700", "shot p_04_three", "DOWN 150", "wait 500", "A 150") "\[club-format\] dressing room: 3 on 3[\s\S]*OnSettingChanged, key = FRM, value = 1"
+    $keys = @("wait 1500", "Y 150", "wait 1500", "shot p_03_options", "DOWN 150", "wait 500", "DOWN 150") +
+        @("wait 500", "RIGHT 150") * $formation + @("wait 700", "shot p_04_three", "DOWN 150", "wait 500", "A 150")
+    Go "Player$n picked $choice" $n $keys "\[club-format\] dressing room: $choice[\s\S]*OnSettingChanged, key = FRM, value = $formation"
 }
-function LastFormat([int]$n) { $m = [regex]::Matches((LogText $n), "\[club-format\] dressing room: (\S+ on \S+)"); if ($m.Count) { $m[$m.Count - 1].Groups[1].Value } else { "5 on 5" } }
+function LastFormat([int]$n) { $m = [regex]::Matches((LogText $n), "\[club-format\] dressing room: (\S+ on \S+|Arcade Threes)"); if ($m.Count) { $m[$m.Count - 1].Groups[1].Value } else { "5 on 5" } }
 function Searches([int]$n) { @(Select-String -Path $blazeLog -Pattern "Player$n`: searching \(mode 5" -ErrorAction SilentlyContinue).Count }
 # A player's Blaze id: the FNV-1a of its name in the online id space (friends_invites.cpp XuidForName).
 function BlazeId([string]$name) {
@@ -329,8 +335,8 @@ try {
         ToDressingRoom 2
         TakePosition 2 3
         PickThree 1
-        Until "Player2's copy has the room's format" 10 { (LastFormat 2) -eq "3 on 3" }
-        Verdict "the captain's 3 vs 3 reaches the other member's copy" $true
+        Until "Player2's copy has the room's format" 10 { (LastFormat 2) -eq $choice }
+        Verdict "the captain's $choice reaches the other member's copy" $true
         Shots "05_room"
         Pause 1.5
         $from = LogSize 1
@@ -349,7 +355,7 @@ try {
         Send 1 @("X 150")
         Until "Player1's search" 20 { (Searches 1) -ge 1 }
         Verdict "RW and LD: the 3 vs 3 search starts" $true
-        Verdict "the search says Skaters 3" (Blaze "Player1: .*rules .*Skaters=3") ""
+        Verdict "the search says Skaters $skaters" (Blaze "Player1: .*rules .*Skaters=$skaters\b") ""
         Shots "07_searching"
         Pause 2
     } else {
@@ -357,7 +363,7 @@ try {
         ToDressingRoom 2
         foreach ($n in 1..2) { TakePosition $n 1 }
         Pause 2
-        if ($Format -eq "3") {
+        if ($short) {
             PickThree 1
             Shots "05_room"
             Pause 1
@@ -378,7 +384,8 @@ try {
         }
         Until "matched" 40 { Blaze "match: Player[12] \(host\) vs Player[12]" }
         $m = LogMatch $blazeLog "match: Player[12] \(host\) vs .*"
-        Verdict "Blaze made a $Format vs $Format club game" (($m.Value -match "3v3 club game") -eq ($Format -eq "3")) $m.Value
+        $type = if ($arcade) { "Arcade Threes club game" } else { "3v3 club game" }
+        Verdict "Blaze matched the requested format ($Format)" (($m.Value -match $type) -eq $short) $m.Value
         $sides = "nhlsideselectscreen\.big[\s\S]*onAnimateInComplete"
         Until "side select" 40 { @(1..2 | Where-Object { (LogText $_) -notmatch $sides }).Count -eq 0 }
         Shots "08_sides"
@@ -405,8 +412,13 @@ try {
         Pause 2
         foreach ($n in 1..2) {
             $log = LogText $n
-            Verdict "Player$n's search was $Format on $Format" (([regex]::Matches($log, "\[club-format\] club search: (\d) on") | Select-Object -Last 1).Groups[1].Value -eq $Format)
-            Verdict "Player$n's match has $Format skaters a side" (($log -match "\[3v3\] session: 3 skaters a side") -eq ($Format -eq "3")) (($log -split "`n" | Where-Object { $_ -match "\[3v3\]|\[match-rules\] game" } | ForEach-Object { ($_ -replace '^.*?(\[3v3\]|\[match-rules\])', '$1').Trim() }) -join " / ")
+            $expected = if ($short) { $choice } else { "5 on 5" }
+            Verdict "Player$n searched for $expected" (([regex]::Matches($log, "\[club-format\] club search: (\S+ on \S+|Arcade Threes)") | Select-Object -Last 1).Groups[1].Value -eq $expected)
+            Verdict "Player$n received the right rink" (($log -match "\[arcade\] rink width 22\.86 m") -eq $arcade)
+            if ($arcade) {
+                foreach ($mesh in "stadium", "ice") { Verdict "Player$n loaded the smaller $mesh" ($log -match "\[arcade\] adjusted $mesh geometry") }
+            }
+            Verdict "Player$n has the right strength" (($log -match "\[3v3\] session: 3 skaters a side") -eq $short) (($log -split "`n" | Where-Object { $_ -match "\[3v3\]|\[match-rules\] game" } | ForEach-Object { ($_ -replace '^.*?(\[3v3\]|\[match-rules\])', '$1').Trim() }) -join " / ")
             Verdict "Player$n's match is in the arena" ($log -notmatch "\[3v3\] stadium")
             $behind = [regex]::Matches($log, "\[sync-check\] record .*out of step|\[sync-vote\].*out of step").Count
             Verdict "Player$n stayed in step" ($behind -eq 0) "$behind line(s)"
@@ -419,6 +431,16 @@ try {
                 # Through the goal's replay, the intermissions and the post-game screens.
                 if ($clock.Elapsed.TotalSeconds - $last -ge 3) { foreach ($n in 1..2) { Send $n @("A 100") }; $last = $clock.Elapsed.TotalSeconds }
                 @(Select-String -Path $blazeLog -Pattern "EASHL season: club \d+ season 1 division 10" -ErrorAction SilentlyContinue).Count -ge 2
+            }
+            if ($arcade) {
+                foreach ($n in 1..2) {
+                    $log = LogText $n
+                    $drops = [regex]::Matches($log, "\[arcade\] opening faceoff").Count
+                    Verdict "Player$n had one opening faceoff" ($drops -eq 1) "$drops draws"
+                    $restarts = [regex]::Matches($log, "\[arcade\] restart team (\d) player (\d+) owner (\d+)")
+                    $wrong = @($restarts | Where-Object { $_.Groups[2].Value -ne $_.Groups[3].Value })
+                    Verdict "Player$n restarted with possession" ($restarts.Count -gt 0 -and !$wrong.Count) "$($restarts.Count) restarts"
+                }
             }
             Shots "20_over"
             Pause 12

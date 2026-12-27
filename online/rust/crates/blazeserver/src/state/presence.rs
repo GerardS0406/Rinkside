@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use blaze_proto::types::{DisconnectReason, GameSettings, GameState, UserSessionDisconnectReason};
 use serde_json::{json, Value as Json};
 
-use crate::components::matchmaking::{club_three_on_three, rule};
+use crate::components::matchmaking::{club_format, rule};
 use crate::links::matchserver;
 use crate::log::{log_info, log_warn};
 use crate::state::games::Gm;
@@ -35,6 +35,7 @@ fn mode_name(mode: &str, club_rules: &str, ranked: bool, skaters: Option<&str>) 
             Some("3") => "EASHL Drop-In (3v3)",
             Some(_) => "EASHL Drop-In (5v5)",
         },
+        "5" if skaters == Some("3A") => "EASHL Club (Arcade Threes)",
         "5" if skaters == Some("3") => "EASHL Club (3v3)",
         "5" => "EASHL Club",
         "6" => "HUT",
@@ -50,7 +51,7 @@ pub fn mode_of(g: &crate::state::games::Game) -> &'static str {
 pub fn status_of(gm: &Gm, p: &Player) -> String {
     if let Some(q) = gm.queued(p) {
         let ranked = q.req.game_settings.0 & GameSettings::Ranked.0 != 0;
-        let skaters = club_three_on_three(&q.req).then_some("3");
+        let skaters = club_format(&q.req);
         return format!("Queue: {}", mode_name(&rule(&q.req, "OSDK_gameMode"), &rule(&q.req, "ClubRules"), ranked, skaters));
     }
     if let Some(g) = gm.playing_in(p).and_then(|id| gm.games.get(&id)) {

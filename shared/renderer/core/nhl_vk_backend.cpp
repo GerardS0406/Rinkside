@@ -564,7 +564,7 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   // Latch the local choice between frames so the native and replacement
   // draws never disagree. Discard stale match bindings and replay samples
   // on disable, keeping the GPU scratch allocation alive for pending draws.
-  const bool crew = !(nhl::perf::GetHidden() & nhl::perf::kHideExtraOfficials);
+  const bool crew = nhl::perf::ShowFourOfficials();
   if (show_crew_ && !crew && officials_) officials_->clear();
   show_crew_ = crew;
   if (nhl::menu_probe::g_on) {

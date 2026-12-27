@@ -39,6 +39,7 @@
 #endif
 
 #include "online/client/spectating/c1.h"
+#include "shared/gameplay/arcade_threes.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1526,7 +1527,7 @@ extern "C" REX_FUNC(sub_833DEAE0) {
   const bool lockstep = nhl::observer::RelayPort() != 0 || nhl::observer::On();
   uint32_t any_phase = 0;
   if (lockstep && ReadU32(base, kAD + 0x48, any_phase) && any_phase == 1) CanonicalScales(ctx, base, stream_index);
-  __imp__sub_833DEAE0(ctx, base);
+  if (!nhl::arcade::Restart(ctx, base)) __imp__sub_833DEAE0(ctx, base);
   if (log_after) {
     logged = true;
     last_stream_index = stream_index;

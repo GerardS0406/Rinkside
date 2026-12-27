@@ -701,10 +701,12 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `833C7BA0` | Return addresses of the automatic offers' calls to sub_833C7BA0 (bl + 4). | hooked | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `833CC3E0` | The even-strength line asked for (sub_833C25B8(team, line, &line, &unit) picks a power-play or penalty-kill unit of 4 or 5 by the strengths, which nothing trims): the lines are the team's 3 less the boxed ... | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `833CCE18` | The player for a line's slot (sub_833CCE18(team, line, slot, flag), from the roster's lines by the unit sub_833C25B8 picks): what a faceoff and a line change put on the ice, and what the stored lines are built from. | hooked | overtime.cpp | sim (lockstep-sensitive) |
+| `833CFBE0` | Return each skater’s starting position and heading. Spread forwards wide at centre. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `833D8DF0` | sub_833D8DF0 (big hits, shooter vs goalie) | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `833D9E00` | The team's lines again from its roster, trimmed to its strength (sub_833D9E00 -> sub_833CC3E0 below), so the next faceoff or line change puts on the skaters it has now. | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
+| `833DBA28` | Resolve the opening contest and mark the end of the opening draw. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `833DC6A8` | The faceoff man is whoever the line has at C when the players go on the ice (sub_833DC6A8). | named in comments only | overtime.cpp | sim (lockstep-sensitive) |
-| `833DEAE0` | Faceoff phase 1 placement; logs puck/object trajectory hash and each team's seven on-ice entries after the original returns, once per relay-player stream index. | hooked | online/c1_capture.cpp | logging-only faceoff-state diagnostic |
+| `833DEAE0` | Faceoff phase 1 placement. Arcade Threes restarts skip referee possession and use the free-play transition in 833CDC10. Log the final trajectories per relay stream index. | hooked | online/client/spectating/c1_capture.cpp, shared/gameplay/arcade_threes.cpp | simulation and faceoff-state diagnostic |
 | `833E53B8` | asks whether the front end's mode number is one of Ultimate Team's (1001-1006); a spectator comes past those menus, so yes on their copy while they watch an Ultimate Team match | hooked | `online/spectating/team_records.cpp` | lockstep-sensitive |
 | `833E5450` | as `833E53B8`; line chemistry (`82F79E08`) goes by it | hooked | `online/spectating/team_records.cpp` | lockstep-sensitive |
 | `833FAE30` | The line is the stored one (sub_833CCE18 above) or the game's own EASHL lineup line, written from the lobby's lineup before players go on (sub_833FAE30(team, line, LW, C, RW, LD, RD, ...), roster indices, -1 none). | hooked | overtime.cpp | sim (lockstep-sensitive) |
@@ -715,6 +717,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `833FF5C0` | sub_833FF5C0(player, team * 6 + slot, slot): the line AI's change request, the wanted player in the change table (0x83C87508 +216, the slot at +264); the decider sub_83409958 carries it out. NHL_TEST_LINE_CHANGE calls it. | called | online/client/match/team_play_lines.cpp | sim (lockstep-sensitive), test only |
 | `834006B8` | ...tion and +0x20 velocity per tick (12 B each) home skaters: objects 0-17 of 0x83C1D318 (team 0's tSkaters, sub_834006B8): body +0x30 and +0x50 (12 B each) away skaters: objects 20-37 (team 1), the same ranges ... | named in comments only | online/probe_digest.cpp | diagnostic or checkpoint capture, env-gated |
 | `83403378` | Writes the Blaze game's shared seed ('gsmp' vfn 0x28, the game id) to the gameplay generator (AD+0xAC) and type-1 settings +4; sub_832170E0 calls it (return 0x83217638) right before the CPU fill. Logged as [cpu-fill] game seed. | hooked | online/lobby_positions.cpp | match load |
+| `83405FD0` | Build rink bounds using the match width. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `83408820` | The game's goal handler: the moment the puck goes in it adds the goal to the teams' and players' stats (the scorer banner fires here). Mac counts goals for the local four-official crew. | hooked | scorer_banner.cpp, shared/app/macos/main.cpp | sim (lockstep-sensitive) |
 | `8340A670` | AI0's update (sub_8340A670, hooked in online/client/netplay/sim_sync_jobs.cpp) ran an A tick. | hooked | det_clock.cpp, sim_pass.h, sim_sync_jobs.cpp | sim (lockstep-sensitive) |
 | `83414DF8` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
@@ -760,10 +763,13 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83477BA8` | sub_83477BA8 | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `83478358` | sub_83478358 | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `834784D8` | sub_834784D8 | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
+| `83481038` | Whistle. Remember possession for the next restart. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
+| `83481520` | Register a delayed penalty shot. Filter breakaway infractions and retain advantage. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `83481650` | sub_83481650(rules, player, penalty type): the game misconduct a major brings (32) or 0. | hooked | online/match_rules.cpp | session setup |
 | `83484AA0` | Call icing and start the stoppage. | called / referenced in code | shared/gameplay/hybrid_icing.cpp | sim (lockstep-sensitive) |
 | `83484E60` | Signal pending icing or a wave-off. | called / referenced in code | shared/gameplay/hybrid_icing.cpp | sim (lockstep-sensitive) |
 | `83485BD0` | Its caller (sub_83485BD0) ORs that into the penalty's flags, and the misconduct ejects the player: in EASHL a human who sat out a 5-minute major never came back and an AI took his place. | hooked: rig switch only (`NHL_TEST_GI_HUMAN`, shared/gameplay/goalie_interference.cpp) | online/match_rules.cpp | session setup |
+| `83486FD0` | Reset the rules and disable icing and offside for this match. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `83487298` | Compare hybrid icing pickup ticks after goal-line crossing. | hooked | shared/gameplay/hybrid_icing.cpp | sim (lockstep-sensitive) |
 | `83488448` | sub_83488448(_, offender, victim, flags, type, info): sub_83485BD0 with nothing held; one caller, sub_83310E68, calls a held penalty after a goal. | hooked (log only) | shared/gameplay/goalie_interference.cpp | goal |
 | `834C57E0` | ContainerLib::Stack resize (r3 {count, capacity, records}, r4 capacity; 0x50-byte records): the collision engine's 256 contacts. | hooked | shared/runtime/contact_stack_guard.cpp | sim (lockstep-sensitive) |

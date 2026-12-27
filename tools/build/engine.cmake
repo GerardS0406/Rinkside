@@ -177,6 +177,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/frontend/ice_partners.cpp
     shared/frontend/modern_team_assets.cpp
 
+    shared/gameplay/arcade_threes.cpp
     shared/gameplay/camera_director_lock.cpp
     shared/gameplay/goalie_interference.cpp
     shared/gameplay/hybrid_icing.cpp

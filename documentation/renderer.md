@@ -13,7 +13,7 @@ Related docs: [architecture.md](architecture.md), [build-and-sdk.md](build-and-s
 
 ## Four on-ice officials
 
-Vulkan and Mac Metal games can show two referees and two linesmen, including in online games and direct netplay. This is off by default, which keeps the original referee. Turn on **F1 → Graphics → Performance → Four officials** on PC or **F1 → Four officials** in the [Mac Performance panel](macos.md#in-game-performance). Each client saves its own choice in `nhl_enhancements.ini` (`four_officials`). The game still runs its original officiating logic. No crew state or setting is sent to peers.
+Vulkan and Mac Metal games can show two referees and two linesmen, including in online games and direct netplay. This is off by default, which keeps the original referee. Turn on **F1 → Graphics → Performance → Four officials** on PC or **F1 → Four officials** in the [Mac Performance panel](macos.md#in-game-performance). Each client saves its own choice in `nhl_enhancements.ini` (`four_officials`). The game still runs its original officiating logic. No crew state or setting is sent to peers. [Arcade Threes](online/eashl-3v3.md#arcade-threes) always shows one referee. Both renderers call `perf::ShowFourOfficials()` without changing the saved setting.
 
 The renderer applies changes between frames. Turning the crew off clears the cached meshes and local replay history. When enabled, the crew appears once the game draws the required referee meshes. A recording made entirely with the option off has no saved four-official poses.
 
