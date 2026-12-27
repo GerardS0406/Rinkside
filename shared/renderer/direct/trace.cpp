@@ -1,5 +1,6 @@
 #include "trace.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -94,6 +95,17 @@ bool Trace::Play(uint8_t* memory, const TraceHandler& handler) {
   auto unpack = [&](uint32_t encoding, uint32_t packed, uint8_t* out, uint32_t size) {
     if (data_.size() - at < packed) return false;
     const uint8_t* in = data_.data() + at;
+    if (benchmark) {
+      auto [kept, added] = unpacked_.try_emplace(at);
+      at += packed;
+      if (added) {
+        kept->second.resize(size);
+        if (encoding == 1 ? !SnappyUnpack(in, packed, kept->second.data(), size) : packed != size) return false;
+        if (encoding == 0) std::memcpy(kept->second.data(), in, size);
+      }
+      std::memcpy(out, kept->second.data(), size);
+      return true;
+    }
     at += packed;
     if (encoding == 1) return SnappyUnpack(in, packed, out, size);
     if (encoding != 0 || packed != size) return false;
@@ -109,12 +121,21 @@ bool Trace::Play(uint8_t* memory, const TraceHandler& handler) {
     std::memcpy(memory + address, data, size);
     if (handler.written) handler.written(address, size);
   };
-  bool pending = false;
+  bool pending = false, running = false;
+  std::chrono::steady_clock::time_point started;
+  auto run = [&](bool on) {
+    if (!benchmark || on == running) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (running) packet_seconds += std::chrono::duration<double>(now - started).count();
+    running = on;
+    started = now;
+  };
   while (at < data_.size()) {
     const size_t start = at;
     if (data_.size() - at < 4) return Fail("cut off", start);
     uint32_t type;
     std::memcpy(&type, data_.data() + at, 4);
+    run(type != kMemoryRead && type != kMemoryWrite && type != kEdram && type != kRegisters);
     switch (type) {
       case kPrimaryStart:
       case kIndirectStart:
@@ -182,6 +203,7 @@ bool Trace::Play(uint8_t* memory, const TraceHandler& handler) {
         return Fail("unknown record", start);
     }
   }
+  run(false);
   return true;
 }
 

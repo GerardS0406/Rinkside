@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace nhl::direct {
@@ -30,9 +31,15 @@ class Trace {
   bool Play(uint8_t* memory, const TraceHandler& handler);
   const std::string& error() const { return error_; }
 
+  // For benchmarks: keeps unpacked data between plays, and adds up the time in which packets run back to back,
+  // without the reading of memory and registers in between.
+  bool benchmark = false;
+  double packet_seconds = 0;
+
  private:
   bool Fail(const char* what, size_t offset);
   std::vector<uint8_t> data_;
+  std::unordered_map<size_t, std::vector<uint8_t>> unpacked_;
   std::string error_;
 };
 

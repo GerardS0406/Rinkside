@@ -35,6 +35,7 @@ class Renderer : public CommandReader::Sink {
  public:
   RendererSettings settings;
   struct Counts {
+    double waited = 0;  // Seconds spent waiting for the GPU.
     uint64_t draws = 0, skipped = 0, passes = 0, copies = 0, pipelines = 0, texture_uploads = 0, upload_bytes = 0,
              parameter_bytes = 0, index_conversions = 0, frames = 0, merged = 0;
   };

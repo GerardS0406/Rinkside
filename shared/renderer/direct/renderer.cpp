@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -390,7 +391,9 @@ void Renderer::BeginFrame() {
   if (now_) return;
   now_ = &frames_[frame_ % kFrames];
   if (now_->submitted) {
+    const auto start = std::chrono::steady_clock::now();
     Check(vkWaitForFences(device_.device, 1, &now_->fence, VK_TRUE, UINT64_MAX), "wait for frame");
+    counts_.waited += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     vkResetFences(device_.device, 1, &now_->fence);
     now_->submitted = false;
   }

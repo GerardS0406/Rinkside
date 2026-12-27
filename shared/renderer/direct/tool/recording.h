@@ -39,6 +39,7 @@ struct Recording {
     handler.gamma = [&](const uint32_t* table) { gamma.assign(table, table + 256); };
     handler.packet = [&](const uint32_t* packet, uint32_t count) {
       ++packets;
+      if (trace.benchmark) return reader.Execute(packet, count);  // It has a cheaper clock of its own.
       const auto start = std::chrono::steady_clock::now();
       const bool ok = reader.Execute(packet, count);
       packet_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

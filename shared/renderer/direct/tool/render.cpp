@@ -1,4 +1,8 @@
 // render <recording> <picture> [repeats] [shader folder] [no-validation]: draws the recording and saves the last frame.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
 #include "../renderer.h"
 
 #include <algorithm>
@@ -185,4 +189,54 @@ int Render(int argc, char** argv) {
   std::sort(times.begin(), times.end());
   std::printf("%s %.3f ms per frame with the reading of the recording (middle of %zu runs)\n", ok ? "PASS" : "FAIL", times.empty() ? 0.0 : times[times.size() / 2], times.size());
   return ok ? 0 : 1;
+}
+
+// bench <recording> <shader folder> <seconds> [read]: processor and GPU time per frame. "read" only reads the recording,
+// to take that cost out. The numbers are made like those of NHL_REPLAY_BENCH in the game.
+int Bench(int argc, char** argv) {
+  if (argc < 3) return std::printf("bench <recording> <shader folder> <seconds> [read]\n"), 1;
+  Trace trace;
+  if (!trace.Load(argv[0])) return std::printf("FAIL %s\n", trace.error().c_str()), 1;
+  Device device;
+  if (!device.Start(false)) return std::printf("FAIL no Vulkan 1.3 device\n"), 1;
+  const std::string folder = argv[1];
+  const double seconds = std::atof(argv[2]);
+  const bool read_only = argc > 3;
+  trace.benchmark = true;
+  Renderer renderer(device.renderer, [&](const std::string& glsl, bool pixel, std::string& error) { return Compile(folder, glsl, pixel, error); });
+  Recording recording;
+  uint64_t swaps = 0;
+  auto play = [&] {
+    if (!read_only) return recording.Play(trace, &renderer);
+    TraceHandler handler;
+    handler.packet = [](const uint32_t*, uint32_t) { return true; };
+    handler.registers = [](uint32_t, const uint32_t*, uint32_t) {};
+    handler.swap = [&] { ++swaps; };
+    return trace.Play(recording.memory, handler);
+  };
+  if (!read_only) recording.written = [&](uint32_t address, uint32_t size) { renderer.MemoryWritten(address, size); };
+  auto read = [](double& thread, double& process) {
+    FILETIME created, ended, kernel, user;
+    auto sum = [&] { return double((uint64_t(kernel.dwHighDateTime) << 32 | kernel.dwLowDateTime) + (uint64_t(user.dwHighDateTime) << 32 | user.dwLowDateTime)) / 1e4; };
+    GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user), thread = sum();
+    GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user), process = sum();
+  };
+  for (int i = 0; i < 10; ++i)
+    if (!play()) return 1;
+  double thread = 0, process = 0, thread_end = 0, process_end = 0;
+  const uint64_t first = read_only ? swaps : renderer.counts().frames;
+  read(thread, process);
+  trace.packet_seconds = 0;
+  const double waited = renderer.counts().waited;
+  const auto start = std::chrono::steady_clock::now();
+  auto elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
+  while (elapsed() < seconds)
+    if (!play()) return 1;
+  read(thread_end, process_end);
+  const double wall = elapsed(), frames = double(std::max<uint64_t>((read_only ? swaps : renderer.counts().frames) - first, 1));
+  std::printf("per frame ms: packets=%.3f thread cpu=%.3f process cpu=%.3f wall=%.3f gpu wait=%.3f (%.0f frames)\n",
+              (trace.packet_seconds - (renderer.counts().waited - waited)) * 1000 / frames, (thread_end - thread) / frames,
+              (process_end - process) / frames, wall * 1000 / frames,
+              (renderer.counts().waited - waited) * 1000 / frames, frames);
+  return 0;
 }

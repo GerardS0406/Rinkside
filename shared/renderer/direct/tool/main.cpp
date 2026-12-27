@@ -17,6 +17,7 @@ int ShaderResults(int argc, char** argv);
 int Textures(int argc, char** argv);
 int Survey(int argc, char** argv);
 int Render(int argc, char** argv);
+int Bench(int argc, char** argv);
 
 namespace {
 
@@ -105,6 +106,7 @@ int main(int argc, char** argv) {
   const std::string command = argc > 1 ? argv[1] : "";
   if (command == "draws" && argc > 2) return Draws(argc - 2, argv + 2);
   if (command == "render" && argc > 3) return Render(argc - 2, argv + 2);
+  if (command == "bench") return Bench(argc - 2, argv + 2);
   if (command == "survey" && argc > 2) return Survey(argc - 2, argv + 2);
   if (command == "textures" && argc > 3) return Textures(argc - 2, argv + 2);
   if (command == "memory" && argc == 5) return Memory(argv + 2);
