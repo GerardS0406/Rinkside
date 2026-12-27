@@ -251,6 +251,9 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, Render
   limits_ = properties.limits;
   timestamp_period_ = properties.limits.timestampPeriod;
   vkGetPhysicalDeviceMemoryProperties(device_.physical, &memory_types_);
+  VkFormatProperties depth_format;
+  vkGetPhysicalDeviceFormatProperties(device_.physical, VK_FORMAT_R32_SFLOAT, &depth_format);
+  depth_blends_ = depth_format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
 
   constexpr VkShaderStageFlags kVertex = VK_SHADER_STAGE_VERTEX_BIT, kPixel = VK_SHADER_STAGE_FRAGMENT_BIT;
   const VkDescriptorSetLayoutBinding parameters[] = {
@@ -1329,8 +1332,9 @@ VkSampler Renderer::GetSampler(const uint32_t* fetch, uint32_t filters) {
   uint32_t aniso = pick(filters >> 6 & 7, 7, fetch[3] >> 25 & 7);
   // The player's filtering setting, for textures with mips.
   TextureDescription d;
-  if (settings.anisotropy >= 0 && mag == 1 && min == 1 && mip != 2 && d.Decode(reinterpret_cast<const uint32_t (&)[6]>(*fetch)) &&
-      d.last_level > d.first_level) aniso = uint32_t(settings.anisotropy);
+  const bool known = d.Decode(reinterpret_cast<const uint32_t (&)[6]>(*fetch));
+  if (settings.anisotropy >= 0 && mag == 1 && min == 1 && mip != 2 && known && d.last_level > d.first_level) aniso = uint32_t(settings.anisotropy);
+  if (settings.soft_shadows && depth_blends_ && mag != 1 && known && (d.format == 22 || d.format == 23)) mag = min = 1;
   if (aniso) mag = min = mip = 1;
   const uint32_t clamp = fetch[0] >> 10 & 0x1FF, border = fetch[5] & 3, bias = fetch[4] >> 12 & 0x3FF;
   const uint32_t first = mip == 2 ? 0 : fetch[4] >> 2 & 15, last = mip == 2 ? 0 : fetch[4] >> 6 & 15;
@@ -1490,8 +1494,11 @@ void Renderer::Refresh(Binding& binding) {
     else if (copy.frame + 1 >= frame_) Problem("copied picture sampled with another size or format");
   }
   if (!image) image = &GetTexture(fetch, d)->image;
-  if (!image->image || image->id == binding.bound) return;
+  // Both settings can change while playing.
+  const uint32_t filtering = uint32_t(settings.anisotropy & 0xFF) | uint32_t(settings.soft_shadows) << 8;
+  if (!image->image || (image->id == binding.bound && filtering == binding.filtering)) return;
   binding.bound = image->id;
+  binding.filtering = filtering;
   const VkImageViewType type = d.shape == TextureShape::kCube ? VK_IMAGE_VIEW_TYPE_CUBE : d.shape == TextureShape::k3D ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
   const HostFormat format = GetHostFormat(d.format);
   std::deque<std::pair<uint64_t, uint32_t>>& free = table_free_[int(binding.kind)];

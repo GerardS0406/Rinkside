@@ -52,6 +52,7 @@ struct RendererSettings {
   // Host pixels per console pixel in each direction, in halves: 2 is 720p, 3 is 1080p, 4 is 1440p, 6 is 4K. Set before
   // the first draw.
   uint32_t scale_halves = 2;
+  bool soft_shadows = false;  // Blends neighbouring depths of shadow maps where the game asks for single values.
   bool time_passes = false;  // Fills pass_seconds().
 };
 
@@ -186,6 +187,7 @@ class Renderer : public CommandReader::Sink {
     uint32_t index = 0;
     uint64_t checked = ~0ull;
     uint64_t bound = 0;
+    uint32_t filtering = 0;  // The settings its sampler was made with.
     VkImageView view = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
   };
@@ -302,6 +304,7 @@ class Renderer : public CommandReader::Sink {
   VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
   std::map<uint32_t, VkPipeline> depth_copies_;  // By sample count.
   VkPipeline present_pipeline_ = VK_NULL_HANDLE;
+  bool depth_blends_ = false;  // Whether the card can blend 32-bit float textures.
   float timestamp_period_ = 1;
   static constexpr uint32_t kMarks = 510;
   std::map<std::string, std::pair<double, uint32_t>> pass_seconds_;

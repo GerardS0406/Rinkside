@@ -36,6 +36,7 @@ REXCVAR_DECLARE(int32_t, anisotropic_override);
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(bool, draw_resolution_scale_1_5x);
 REXCVAR_DECLARE(std::string, readback_resolve);
+REXCVAR_DECLARE(bool, shadow_filter_linear);
 
 namespace nhl::graphics {
 namespace {
@@ -280,6 +281,7 @@ void DirectCommandProcessor::Main() {
     // Gear is painted once per match, so it must not miss a shader.
     renderer_->settings.wait_for_shaders = !REXCVAR_GET(async_shader_compilation);
     renderer_->settings.anisotropy = REXCVAR_GET(anisotropic_override);
+    renderer_->settings.soft_shadows = REXCVAR_GET(shadow_filter_linear);
     reader_->RunRing(primary_buffer_ptr_, primary_buffer_size_ / 4, read_ptr_index_, end);
     read_ptr_index_ = end;
     if (read_ptr_writeback_ptr_)

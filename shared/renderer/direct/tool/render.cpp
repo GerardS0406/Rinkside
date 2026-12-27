@@ -141,6 +141,7 @@ int Render(int argc, char** argv) {
     SetScale(renderer);
     // For debugging: DIRECT_TOOL_STOP=<draws> stops early, DIRECT_TOOL_COPIES saves every picture copied out as well.
     const char* stop = std::getenv("DIRECT_TOOL_STOP");
+    renderer.settings.soft_shadows = std::getenv("DIRECT_TOOL_SOFT_SHADOWS") != nullptr;
     renderer.settings.time_passes = std::getenv("DIRECT_TOOL_TIMES") != nullptr;
     Recording recording;
     recording.written = [&](uint32_t address, uint32_t size) { renderer.MemoryWritten(address, size); };

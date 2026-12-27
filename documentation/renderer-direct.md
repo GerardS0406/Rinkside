@@ -101,11 +101,11 @@ What is known to differ:
 - **Goal net.** The shipping renderer replaces the console's alpha to mask with a hard alpha test, so a distant net
   disappears. This one draws the console's pattern. References are made with `NHL_VK_NO_ATOC_FIX=1`, which turns the
   replacement off; the nets are then the same.
-- **Soft shadows.** RinkSide's option of that name (`shadow_filter_linear`, on by default) makes the shipping renderer
-  blend neighbouring depths of the shadow maps. This one follows the game, which asks for single values and does its own
-  softening. In match3 the option causes stripes on the player's sleeve and collar; this renderer has none. With the
-  option off, the pictures match (0.005), so references are made with `NHL_VK_SHADOW_FILTER=0`. The option has no effect
-  here.
+- **Soft shadows.** RinkSide's option of that name (`shadow_filter_linear`, on by default) blends neighbouring depths of
+  the shadow maps where the game asks for single values. Both renderers support it, and it can be switched while playing.
+  In match3 it causes stripes on the player's sleeve and collar, in both. References are made without it
+  (`NHL_VK_SHADOW_FILTER=0`); `DIRECT_TOOL_SOFT_SHADOWS=1` turns it on in the tool. With it on in both, match3 differs by
+  0.006. The advanced "Shadow softness" slider (`shadow_softness`) has no effect here.
 - Single pixels along edges.
 
 Easy to get wrong, found by comparing pictures: a clear in depth-only mode must leave colour alone; the sampler's level
