@@ -5,6 +5,7 @@
 
 namespace nhl::threes {
 bool Active();
+int Difficulty();
 bool HasCardArt(const std::string& stem);
 void Menu(std::string_view event);
 bool TakeText(std::string& text);

@@ -2,12 +2,14 @@
 // confirmed lineup and never write into the user's saved roster.
 #include "offline/threes/lineup.h"
 #include "shared/input/ps_buttons.h"
-#include <utility>
+#include "shared/input/pad_activity.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <mutex>
-#include <sstream>
 #include <optional>
+#include <sstream>
+#include <utility>
 #include <vector>
 
 namespace nhl::threes {
@@ -26,10 +28,31 @@ std::array<std::array<int, 6>, 2> confirmed{};
 std::mutex lineupMutex;
 std::atomic<bool> active{false};
 thread_local std::optional<std::string> reply;
-int cursor = 0, selected = -1;
+// Snapshot Side Select while it still exists. The intermission movie
+// has no side selector, and a controller number is not a team number.
+std::array<int, 4> sides{};
+std::array<std::array<uint32_t, 4>, 4> consumed{};
+struct Focus {
+  int card, marked = -1;
+  bool advance = false, ready = false;
+};
+std::array<Focus, 2> focus{};
+std::atomic<int> difficulty{1};
+int editor = 0;
+int rosterPad = -1;
+int cursor = 0;
+bool Human(int team) {
+  return std::find(sides.begin(), sides.end(), team) != sides.end();
+}
+void ResetInput() {
+  for (unsigned pad = 0; pad < sides.size(); ++pad)
+    for (unsigned b = 0; b < 4; ++b)
+      consumed[pad][b] = nhl::pad_activity::FacePresses(pad, b);
+  focus = {Focus{0}, Focus{6}};
+  rosterPad = -1;
+}
 std::array<bool, 12> dirty{};
 bool intermission = false;
-bool onAdvance = false;
 
 const Player* Find(const Team& t, int id) {
   for (const auto& p : t.roster)
@@ -125,10 +148,11 @@ std::string Card(int idx, char key) {
   if (key == 'c') return t.colour;
   if (key == 't') return t.logo;
   if (key == 'a') return t.logo.empty() ? t.abbreviation : "";
-  if (key == 'h')
-    return !onAdvance && idx == cursor ? "artAssets/rsfocus.swf"
-           : idx == selected           ? "artAssets/rsmarked.swf"
-                                       : "artAssets/rscard.swf";
+  const auto& f = focus[idx / 6];
+  if (key == 'h') {
+    if (Human(idx / 6) && !f.ready && !f.advance && idx == f.card) return "artAssets/rsfocus.swf";
+    return idx == f.marked ? "artAssets/rsmarked.swf" : "artAssets/rscard.swf";
+  }
   const auto* p = Find(t, t.picks[idx % 6]);
   if (!p) return "-";
   if (key == 'n') return p->name;
@@ -138,6 +162,8 @@ std::string Card(int idx, char key) {
   return p->photo;
 }
 } // namespace
+
+int Difficulty() { return difficulty.load(); }
 
 bool Active() { return active.load() && !nhl::online::InOnlineGame(); }
 
@@ -152,7 +178,16 @@ void Menu(std::string_view event) {
   if (!event.starts_with("RS3:")) return;
   event.remove_prefix(4);
   if (event == "advance") {
-    reply = onAdvance ? "yes" : "no";
+    reply = focus[editor].advance ? "yes" : "no";
+    return;
+  }
+  if (event == "level") {
+    reply = std::array{"ROOKIE", "PRO", "ALL-STAR", "SUPERSTAR"}[Difficulty()];
+    return;
+  }
+  if (event == "home" || event == "away") {
+    const int side = event == "away";
+    reply = !Human(side) ? "CPU" : focus[side].ready ? "READY" : "";
     return;
   }
   if (event == "optionsButton") {
@@ -177,14 +212,13 @@ void Menu(std::string_view event) {
   if (event == "break" || event == "new") {
     row = -1;
     candidates.clear();
-    onAdvance = false;
-    selected = -1;
+    ResetInput();
     dirty.fill(true);
   }
   if (event == "break" && Active()) {
     std::lock_guard lock(lineupMutex);
     intermission = true;
-    cursor = 0;
+    editor = Human(0) ? 0 : 1;
     for (int s : {0, 1})
       teams[s].picks = confirmed[s];
     return;
@@ -195,18 +229,14 @@ void Menu(std::string_view event) {
   }
   if (event == "new") {
     active = false;
-    cursor = 0;
+    sides.fill(2);
+    editor = 0;
     intermission = false;
     teams = {};
     return;
   }
   if (event == "list") {
     reply = row >= 0 ? "yes" : "no";
-    return;
-  }
-  if (row >= 0 && (event == "choose" || event == "up" || event == "down" || event == "left" || event == "right" ||
-                   event == "swap" || event == "cancel")) {
-    RosterInput(event);
     return;
   }
   if (event == "commit") {
@@ -219,49 +249,117 @@ void Menu(std::string_view event) {
     active = true;
     return;
   }
-  if (event == "swap" || (intermission && event == "choose")) {
-    if (onAdvance || cursor % 6 == 3) return;
-    dirty[cursor] = true;
-    if (selected >= 0) dirty[selected] = true;
-    if (selected < 0 || selected / 6 != cursor / 6)
-      selected = cursor;
-    else {
-      auto& picks = teams[cursor / 6].picks;
-      std::swap(picks[cursor % 6], picks[selected % 6]);
-      selected = -1;
+  if (event.starts_with("input ")) {
+    reply = "ignore";
+    event.remove_prefix(6);
+    if (event.size() < 3 || event[0] < '0' || event[0] > '3' || event[1] != ' ') return;
+    const int pad = event[0] - '0';
+    event.remove_prefix(2);
+    const int side = sides[pad];
+    // Ignore repeats even across a screen change (jersey -> cards -> roster).
+    const std::array<std::string_view, 4> actions{"choose", "cancel", "swap", "difficulty"};
+    const auto it = std::find(actions.begin(), actions.end(), event);
+    if (it != actions.end()) {
+      const unsigned button = unsigned(it - actions.begin());
+      const auto serial = nhl::pad_activity::FacePresses(pad, button);
+      if (std::exchange(consumed[pad][button], serial) == serial) return;
     }
-    return;
-  }
-  if (event == "choose" && !intermission) {
-    dirty[cursor] = true;
-    if (selected >= 0) dirty[selected] = true;
-    selected = -1;
-    OpenRoster();
-    return;
-  }
-  // Columns read bench, C/D, W/G, C/D, W/G, bench.
-  constexpr std::array<int, 12> grid{10, 6, 7, 0, 1, 4, 11, 8, 9, 2, 3, 5};
-  int cell = int(std::find(grid.begin(), grid.end(), cursor) - grid.begin());
-  if (event == "left" || event == "right" || event == "up" || event == "down") {
-    if (onAdvance) {
-      onAdvance = false;
-      if (event == "down") cell %= 6;
-    } else if (event == "down" && cell >= 6) {
-      onAdvance = true;
-      if (selected >= 0) dirty[selected] = true;
-      selected = -1;
+    if (row >= 0) {
+      if (pad != rosterPad || event == "start") return;
+      RosterInput(event);
+      if (row < 0) rosterPad = -1;
+      reply = "render";
+      return;
+    }
+    const bool spectator = !Human(0) && !Human(1);
+    if (side == 2 && !spectator) return;
+    if (spectator) {
+      if (event == "start") reply = "commit";
+      if (event == "cancel") reply = "back";
+      return;
+    }
+    editor = side;
+    auto& f = focus[side];
+    reply = "render";
+    if (event == "cancel") {
+      if (f.ready) { f.ready = false; dirty[f.card] = true; return; }
+      if (f.marked >= 0) { dirty[f.marked] = true; f.marked = -1; return; }
+      if (intermission && Human(1 - side)) {
+        std::lock_guard lock(lineupMutex);
+        teams[side].picks = confirmed[side];
+        dirty.fill(true);
+        event = "start";
+      } else {
+        reply = "back";
+        return;
+      }
+    }
+    if (f.ready) return;
+    cursor = f.card;
+    if (event == "start" || (event == "choose" && f.advance)) {
+      f.ready = true;
+      f.advance = false;
+      f.marked = -1;
+      dirty.fill(true);
+      if (!Human(1 - side) || focus[1 - side].ready) reply = "commit";
+      return;
+    }
+    if (event == "difficulty") {
+      if (!intermission && !focus[1 - side].ready) difficulty = (Difficulty() + 1) % 4;
+      return;
+    }
+    if (event == "swap" || (intermission && event == "choose")) {
+      if (f.advance || cursor % 6 == 3) return;
+      dirty[cursor] = true;
+      if (f.marked < 0) f.marked = cursor;
+      else {
+        dirty[f.marked] = true;
+        auto& picks = teams[side].picks;
+        std::swap(picks[cursor % 6], picks[f.marked % 6]);
+        f.marked = -1;
+      }
+      return;
+    }
+    if (event == "choose") {
+      dirty[cursor] = true;
+      if (f.marked >= 0) dirty[f.marked] = true;
+      f.marked = -1;
+      OpenRoster();
+      if (row >= 0) rosterPad = pad;
+      return;
+    }
+    // Bench is outside the two active columns on both sides.
+    constexpr int grid[2][6] = {{0, 1, 4, 2, 3, 5}, {10, 6, 7, 11, 8, 9}};
+    const auto& cells = grid[side];
+    int cell = int(std::find(cells, cells + 6, cursor) - cells);
+    if (f.advance) {
+      f.advance = false;
+      if (event == "down") cell %= 3;
+    } else if (event == "down" && cell >= 3) {
+      f.advance = true;
+      if (f.marked >= 0) dirty[f.marked] = true;
+      f.marked = -1;
     } else if (event == "up" || event == "down")
-      cell = (cell + 6) % 12;
+      cell = (cell + 3) % 6;
     else
-      cell = cell / 6 * 6 + (cell % 6 + (event == "left" ? 5 : 1)) % 6;
-    dirty[cursor] = dirty[grid[cell]] = true;
-    cursor = grid[cell];
+      cell = cell / 3 * 3 + (cell % 3 + (event == "left" ? 2 : 1)) % 3;
+    dirty[cursor] = dirty[cells[cell]] = true;
+    f.card = cells[cell];
     return;
   }
   std::istringstream input{std::string(event)};
   std::string op;
   int side;
   if (!(input >> op >> side)) return;
+  if (op == "side" && unsigned(side) < sides.size()) {
+    int team;
+    if (input >> team && unsigned(team) < 2) sides[side] = team;
+    return;
+  }
+  if (op == "skill" && unsigned(side) < 4) {
+    difficulty = side;
+    return;
+  }
   if (op.size() == 1 && side >= 0 && side < 18 && op[0] >= 'A' && op[0] <= 'Z') {
     reply = RosterText(side, op[0]);
     return;

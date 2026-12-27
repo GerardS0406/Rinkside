@@ -13,10 +13,14 @@
 #include <rex/logging.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "offline/threes/lineup.h"
+#include "shared/runtime/guest_memory.h"
 #include "online/client/match/match_rules.h"
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/diagnostics/trajectory_body.h"
 
+REX_EXTERN(__imp__sub_83619A68);
+REX_EXTERN(__imp__sub_8358C8C8);
 REX_EXTERN(__imp__sub_83481520);
 REX_EXTERN(__imp__sub_83486FD0);
 REX_EXTERN(__imp__sub_833DBA28);
@@ -82,6 +86,18 @@ void Resize(PPCContext& ctx, uint8_t* base, bool arcade) {
   resized = arcade;
 }
 constexpr uint32_t kSettings = 0x83C1D218;  // match-local, installed by 828AE490, freed by 8289F930
+// The style tables (8331BA24) index High Impact, Simulation and Hardcore
+// Simulation in that order. Offline only, use the picker skill (8331B890).
+// Online skill comes from the session. Never write either to the profile.
+void ApplyMatchRules(uint8_t* base) {
+  if (const uint32_t settings = REX_LOAD_U32(kSettings)) {
+    if (nhl::threes::Active()) REX_STORE_U32(settings, nhl::threes::Difficulty());
+    REX_STORE_U32(settings + 348, 0);  // High Impact
+    REX_STORE_U32(settings + 12, 0);   // 834877D8, offside
+    REX_STORE_U32(settings + 16, 0);   // 834874C0, icing
+  }
+}
+
 constexpr uint32_t kRules = 0x83C85EE0;
 constexpr uint32_t kGame = 0x83C87508;
 constexpr uint32_t kLastWhistle = 0x83C1D220 + 12;  // 83326280, 2 = goal
@@ -216,7 +232,109 @@ void LimitStride(PPCContext& ctx, uint8_t* base, uint32_t body, float maximum) {
   }
 }
 
+// A rebound can point inwards, so projecting just the endpoint is
+// insufficient. Bound the whole step near the boards to 15 m/s at 30 Hz.
+void ResolveSkater(PPCContext& ctx, uint8_t* base, uint32_t body) {
+  const bool atBoards = NearBoards(base, body);
+  ConstrainSkater(ctx, base, body);
+  if (atBoards) LimitStride(ctx, base, body, 0.50f);
+}
+
+bool OnIceSkater(uint8_t* base, uint32_t body) {
+  if (REX_LOAD_U32(body) != nhl::trajectory::kSkelVtable) return false;
+  const uint32_t player = REX_LOAD_U32(body + 0xC0);
+  if (!player || REX_LOAD_U8(player + kIndex) >= 40) return false;
+  const unsigned team = REX_LOAD_U8(player + kTeam);
+  if (team > 1) return false;
+  const uint32_t club = REX_LOAD_U32(kClubs + 4 * team);
+  for (int slot = 1; club && slot < 7; ++slot)
+    if (REX_LOAD_U32(club + 424 + 4 * slot) == player) return true;
+  return false;
+}
+
 }  // namespace
+
+// Both the collision job (8342CAE8) and animation update (83357F60)
+// publish a copy of the pose root through SetPosition. Waiting for AI0
+// leaves the pose outside the wall and feeds that error into recovery.
+extern "C" REX_FUNC(sub_8358C8C8) {
+  const uint32_t body = ctx.r3.u32;
+  __imp__sub_8358C8C8(ctx, base);
+  if (!resized) return;
+  const bool animation = ctx.lr == 0x83357F64;
+  if (!animation && ctx.lr != 0x8342CAEC) return;
+  if (!ReadPlayState(base).live() || Attempt(base) || !OnIceSkater(base, body)) return;
+
+  // Each caller copies translation from its root transform at +32.
+  // The remaining joints are local to it. Preserve height and rotation.
+  const uint32_t root = (animation ? ctx.r30.u32 : ctx.r31.u32) + 32;
+  ResolveSkater(ctx, base, body);
+  const float x = ReadFloat(base, body + 48), z = ReadFloat(base, body + 56);
+  if (x == ReadFloat(base, root) && z == ReadFloat(base, root + 8)) return;
+  WriteFloat(base, root, x);
+  WriteFloat(base, root + 8, z);
+
+  // 8342CCA4 derives the recovery velocity from the two trajectory samples.
+  // 83357F80 instead restores it from the animation cache immediately after
+  // this call. Give that restore the corrected displacement as well.
+  if (animation) {
+    const uint32_t velocity = REX_LOAD_U32(ctx.r31.u32 + 64) + 1408;
+    WriteFloat(base, velocity, x - ReadFloat(base, body + 64));
+    WriteFloat(base, velocity + 8, z - ReadFloat(base, body + 72));
+  }
+}
+
+// Playback can have a complete world-space pose queued before SetPosition
+// runs. Keep that pose inside the same boards too. As in Jailbreak, the
+// skinning job retains the matrix pointer, so use persistent guest storage
+// and return the original records to playback immediately after submission.
+extern "C" REX_FUNC(sub_83619A68) {
+  if (!nhl::online::ArcadeThrees() || !ReadPlayState(base).live())
+    return __imp__sub_83619A68(ctx, base);
+  const uint32_t service = REX_LOAD_U32(0x83B6DDE8);
+  if (!service) return __imp__sub_83619A68(ctx, base);
+
+  constexpr unsigned bones = 174, bytes = bones * 64;
+  static uint32_t scratch = 0;
+  std::array<uint32_t, 40> originals{};
+  for (unsigned id = 0; id < originals.size(); ++id) {
+    if (id % 20 >= 18) continue;
+    const uint32_t record = service + 10256 + 144 * id;
+    if (REX_LOAD_U32(record + 12) != 2) continue;
+    const uint32_t pose = REX_LOAD_U32(record + 128);
+    if (!pose) continue;
+
+    // Root, pelvis and both shoulders. Move the whole pose, stick included,
+    // by one translation so a leaning or falling skater stays articulated.
+    float tx = 0, tz = 0;
+    for (unsigned joint : {1u, 2u, 80u, 111u}) {
+      const uint32_t at = pose + 64 * joint + 48;
+      const float x = ReadFloat(base, at) + tx, z = ReadFloat(base, at + 8) + tz;
+      const float dx = x - std::clamp(x, -kSide, kSide), dz = z - std::clamp(z, -kEnd, kEnd);
+      const float radius = kCornerRadius - (joint == 1 ? 0.78f : 0.28f);
+      const float dist2 = dx * dx + dz * dz;
+      if (!(dist2 > radius * radius)) continue;
+      const float scale = radius / std::sqrt(dist2) - 1;
+      tx += dx * scale;
+      tz += dz * scale;
+    }
+    if (tx == 0 && tz == 0) continue;
+    if (!scratch) scratch = nhl::guest::GuestAlloc(bytes * originals.size());
+    if (!scratch) break;
+    const uint32_t copy = scratch + bytes * id;
+    std::memcpy(base + copy, base + pose, bytes);
+    for (unsigned joint = 1; joint < bones; ++joint) {
+      const uint32_t at = copy + 64 * joint + 48;
+      WriteFloat(base, at, ReadFloat(base, at) + tx);
+      WriteFloat(base, at + 8, ReadFloat(base, at + 8) + tz);
+    }
+    originals[id] = pose;
+    REX_STORE_U32(record + 128, copy);
+  }
+  __imp__sub_83619A68(ctx, base);
+  for (unsigned id = 0; id < originals.size(); ++id)
+    if (originals[id]) REX_STORE_U32(service + 10256 + 144 * id + 128, originals[id]);
+}
 
 namespace nhl::arcade {
 void ResolveBoardContact(PPCContext& ctx, uint8_t* base) {
@@ -236,13 +354,8 @@ void ResolveBoardContact(PPCContext& ctx, uint8_t* base) {
       if (!body || REX_LOAD_U32(body) != nhl::trajectory::kSkelVtable) continue;
       if (hold || start) {
         LimitStride(ctx, base, body, hold ? 0.f : 0.014f * age);
-      } else if (NearBoards(base, body)) {
-        // A board hit can leave a large inward correction even when the
-        // new endpoint is inside. Bound that single step to 15 m/s, above
-        // skating speed, before projecting against the rounded boards.
-        LimitStride(ctx, base, body, 0.50f);
       }
-      ConstrainSkater(ctx, base, body);
+      ResolveSkater(ctx, base, body);
     }
   }
 }
@@ -290,10 +403,7 @@ extern "C" REX_FUNC(sub_83486FD0) {
       REX_STORE_U32(kDraw + 52, 1);
       REX_STORE_U32(kDraw + 56, 2);
     }
-    if (const uint32_t settings = REX_LOAD_U32(kSettings)) {
-      REX_STORE_U32(settings + 12, 0);  // 834877D8, offside
-      REX_STORE_U32(settings + 16, 0);  // 834874C0, icing
-    }
+    ApplyMatchRules(base);
   }
   __imp__sub_83486FD0(ctx, base);
 }
@@ -372,6 +482,8 @@ extern "C" REX_FUNC(sub_833DBA28) {
   if (nhl::online::ArcadeThrees() && !Attempt(base)) {
     lastDrawPeriod = REX_LOAD_U32(kGame + 432);
     restart_team = last_team = -1;
+    if (const uint32_t st = REX_LOAD_U32(kSettings))
+      REXLOG_INFO("[arcade] style {} skill {}", REX_LOAD_U32(st + 348), REX_LOAD_U32(st));
     REXLOG_INFO("[arcade] opening faceoff for period {}", lastDrawPeriod);
   }
   __imp__sub_833DBA28(ctx, base);
@@ -496,6 +608,7 @@ extern "C" REX_FUNC(sub_83405FD0) {
   restart_team = -1;
   Resize(ctx, base, nhl::online::ArcadeThrees());
   if (!resized) return __imp__sub_83405FD0(ctx, base);
+  ApplyMatchRules(base);
   constexpr uint32_t nhl = 0x83AC8A9C, international = 0x83AC8AA0;
   const uint32_t normal = REX_LOAD_U32(nhl), wide = REX_LOAD_U32(international);
   REX_STORE_U32(nhl, std::bit_cast<uint32_t>(kWidth));

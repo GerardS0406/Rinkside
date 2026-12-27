@@ -775,7 +775,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83484AA0` | Call icing and start the stoppage. | called / referenced in code | shared/gameplay/hybrid_icing.cpp | sim (lockstep-sensitive) |
 | `83484E60` | Signal pending icing or a wave-off. | called / referenced in code | shared/gameplay/hybrid_icing.cpp | sim (lockstep-sensitive) |
 | `83485BD0` | Its caller (sub_83485BD0) ORs that into the penalty's flags, and the misconduct ejects the player: in EASHL a human who sat out a 5-minute major never came back and an AI took his place. | hooked: rig switch only (`NHL_TEST_GI_HUMAN`, shared/gameplay/goalie_interference.cpp) | online/match_rules.cpp | session setup |
-| `83486FD0` | Reset the rules and disable icing and offside for this match. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
+| `83486FD0` | Reset the Threes rules, enforce High Impact and disable icing and offside for this match. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `83487298` | Compare hybrid icing pickup ticks after goal-line crossing. | hooked | shared/gameplay/hybrid_icing.cpp | sim (lockstep-sensitive) |
 | `83488448` | sub_83488448(_, offender, victim, flags, type, info): sub_83485BD0 with nothing held; one caller, sub_83310E68, calls a held penalty after a goal. | hooked (log only) | shared/gameplay/goalie_interference.cpp | goal |
 | `834C57E0` | ContainerLib::Stack resize (r3 {count, capacity, records}, r4 capacity; 0x50-byte records): the collision engine's 256 contacts. | hooked | shared/runtime/contact_stack_guard.cpp | sim (lockstep-sensitive) |
@@ -804,6 +804,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83589CF0` | ... and offers him the fight (also the post-whistle shooter vs goalie case, reason 11, and a random one from sub_83589CF0); sub_83477BA8 a hit event: reasons 13 / 15, to the victim or (sub_833D8DF0) a teammate; ... | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `8358C4E8` | Both derive from the base built by sub_8358C4E8 (reset sub_8358C5C8, SetVelocity sub_8358CAC8): +0x00 vtable +0x10 serializer handle (sub_83580290 / sub_835802D8) +0x20 orientation quaternion +0x30 position x, y, z ... | named in comments only | online/trajectory_body.h | sim (lockstep-sensitive) |
 | `8358C5C8` | Both derive from the base built by sub_8358C4E8 (reset sub_8358C5C8, SetVelocity sub_8358CAC8): +0x00 vtable +0x10 serializer handle (sub_83580290 / sub_835802D8) +0x20 orientation quaternion +0x30 position x, y, z ... | named in comments only | online/trajectory_body.h | sim (lockstep-sensitive) |
+| `8358C8C8` | Set trajectory position. Threes keeps the physical pose and recovery velocity inside the smaller rink when called from 8342CAE8 and 83357F60. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `8358CAC8` | Both derive from the base built by sub_8358C4E8 (reset sub_8358C5C8, SetVelocity sub_8358CAC8): +0x00 vtable +0x10 serializer handle (sub_83580290 / sub_835802D8) +0x20 orientation quaternion +0x30 position x, y, z ... | named in comments only | online/trajectory_body.h | sim (lockstep-sensitive) |
 | `83596948` | sub_83596948 | named in comments only | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `83598950` | ...heading (prev/cur) +0x88 velocity heading +0x90 horizontal speed +0x94 object index CSkelTrajectory (ctor sub_83598950): +0xC0 the owning object (a heap pointer).... | named in comments only | online/trajectory_body.h | sim (lockstep-sensitive) |
@@ -862,6 +863,7 @@ The main table covers the existing penalty and scorebug hooks at `8331AB60` and 
 | `834D21C8` | Maps script names to presentation IDs. Entries 53 and 54 select the home and away bench celebrations (13 and 18). | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `834D3260` | Presentation script request. Threes selects the direct goal replay. At 0x834D4534 and 0x834D45AC, Jailbreak selects the bench script in r3, team in r4 and credited scorer in r5. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline and club Threes |
 | `834D4188` | Builds the goal presentation event. A deflection can select a defender for the reaction instead of the scorer. | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `83619A68` | Queue skinning matrices. When an on-ice Threes skater leans through a wall, submit a translated copy of the playback pose. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `8361CAE8` | Scene update after playback, before culling and the skinning jobs. Jailbreak temporarily supplies its cast’s poses and a render-thread camera here. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 
 ## Animation blend and scope checks

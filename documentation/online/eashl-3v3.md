@@ -61,6 +61,9 @@ menu and language pack together.
   The commentary filter applies only to the match and leaves saved volumes intact.
 - Offline and EASHL Arcade Threes start each period at 3:00 and count down in real time.
   The simulation uses 180 seconds per period and 30 ticks per second of live play.
+  Both use High Impact (style 0 at match settings +348). The rink builder sets it
+  before play and the rules reset reapplies it. The offline picker supplies the
+  skill at +0. Club skill still comes from the session. Neither changes the profile.
   The club match keeps club scoring. Metal and Vulkan display one referee
   and preserve the saved crew preference.
 - [Game Informer](https://gameinformer.com/games/nhl_18/b/playstation4/archive/2017/06/21/game-informer-nhl-18-preview.aspx)
@@ -88,8 +91,15 @@ The rink builder `83405FD0` updates board planes. The guest also caches half len
 lines in separate translation units at boot. `Resize` saves the original values for the match
 and restores them when `8289F930` releases the settings or the next regular game builds its rink.
 Rebuild the derived goal areas as well as the net anchor. A visible net alone does not move
-the area where the game checks a scoring play. The contact checks run before AI0 and after the simulation
-pass. They project both trajectory samples for the on-ice skaters onto the rounded
+the area where the game checks a scoring play.
+
+Both the physics job at 8342CAE8 and the animation update at 83357F60 publish the
+skater's position via 8358C8C8. Their pose roots hold world translation at +32
+(r31 and r30 respectively). Correct horizontal translation there as well as on
+the trajectory, before the former computes recovery speed and the latter restores
+it from the animation cache at [r31+64]+1408. The other joints are local.
+The same checks before AI0 and after the simulation pass handle ordinary skating.
+They project both trajectory samples for the on-ice skaters onto the rounded
 perimeter, allowing 78 cm at the sides and about 96 cm behind the net. They remove outward
 velocity while retaining motion along the boards. For steps that start within 1.5 m
 of a wall, cap displacement and horizontal speed at 0.50 m per tick to catch an
@@ -98,6 +108,12 @@ movement limits (835CF688) and puck visibility test (83658D50) all read their ow
 half-length values. In particular, the board intersection and offscreen indicator
 use 83D254D4, which must be 25.908 m while the short rink is loaded.
 The current on-ice slots are at team +424.
+
+The playback service also has its own pose for each player. Before 83619A68
+queues a skinning job, check the on-ice skate root, pelvis and shoulders against
+the rink. Translate all the world matrices together, preserving the stick, the
+skating pose and the original playback data. This step matters even when every
+simulation position is inside the boards.
 Restore the stick contact flag at 83C902AD along with the original dimensions. The title
 normally masks stick contact with the boards in 83412C40.
 
@@ -190,16 +206,23 @@ replay restores still need verification.
 ## Offline Threes
 
 Open **Play → Quick Modes → NHL Threes**. Choose sides, teams (including the PWHL)
-and uniforms as in Play Now. Move between both lineups and select a card to open
-that team's dressed roster. Players already assigned to a role or bench spot are
-unavailable. Goalies are listed separately. To exchange two skaters on the same team,
-use Swap on each. Move down from the bottom row to Advance, or press Start / Options
-to confirm both lineups. Back returns to uniforms.
+and uniforms as in Play Now. Side Select assigns controllers to teams. Each side has its
+own cursor, including at intermission. A neutral pad cannot edit a team and CPU lineups
+are locked. With both sides on CPU, Start accepts the defaults and Back returns to uniforms.
+
+Select a card, release the button and press it again to choose from the dressed roster.
+Only the pad that opened the roster can operate it. Players already assigned to a role
+or bench spot are unavailable. Goalies are listed separately. To exchange two skaters
+on your team, use Swap on each. Y / Triangle changes the difficulty until a team is ready.
+The regular Play Now settings popup and pause menu settings are unavailable in Threes.
 Button prompts use the active controller art.
 
+Move down from the bottom row to Advance, or press Start / Options. Each human team
+must be ready. Back clears a selection or ready state before returning to uniforms.
 At a period break choose **Change Players**, then select two skaters to swap.
-Resume applies the new lineup. Discard & Resume keeps the previous lineup. Only
-the five original skaters are eligible and the chosen goalie stays in net. During play the game keeps the same unit.
+Only the five original skaters are eligible and the chosen goalie stays in net.
+Discard & Resume drops your own changes. In a two-team game the other side still
+needs to confirm. During play the game keeps the same unit.
 The period menu temporarily routes Start to the lineup handler so a swap is
 confirmed before the game unpauses. It restores the old Start lock on exit.
 
@@ -215,7 +238,9 @@ the 624-byte player records when the match loads, since the game can reorder eac
 The guest reads at 833CCE18 and 833FAE30 apply the active skaters even after a stoppage.
 The offline selection is independent of EASHL matchmaking and the saved roster.
 
-For a native check, pick a backup goalie and change a starting skater on both sides.
+For a native check, assign a controller to each side. Hold Select on a starter,
+try the other controller while the list is open, then release and press again to pick.
+Change a goalie, ready just one side and verify the other side can still edit its unit.
 Compare the `[threes]` starters with the team records and the opening lineup.
 With `NHL_TEST_EVENTS=160:end`, advance through intermission, swap a reserve for
 the centre and verify the next contested draw has the new centre and the same goalie.

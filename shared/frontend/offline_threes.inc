@@ -236,6 +236,13 @@ void ThreesScreen(Script& a, bool pause) {
     a.Reg(2).S("rsInList").Op({K::kFalse, K::kSetMember});
     a.Bind(redraw);
   }
+  for (auto name : {"homeStatus", "awayStatus", "level"}) {
+    if (pause && std::string_view(name) == "level") continue;
+    a.Reg(3).Mem(name).S("text");
+    a.S(std::string("RS3:") + (name[0] == 'h' ? "home" : name[0] == 'a' ? "away" : "level")).Op({0x26});
+    CoopAllowed(a);
+    a.Op({K::kSetMember});
+  }
   a.S("RS3:advance").Op({0x26});
   CoopAllowed(a);
   a.S("yes").Op({K::kEquals}).Set(5);
@@ -252,41 +259,33 @@ void ThreesScreen(Script& a, bool pause) {
 
   a.Reg(2).S("rsInput");
   fn = a.Begin({"key", "controller"}, 8);
-  const auto close = a.Label();
+  const auto close = a.Label(), back = a.Label(), done = a.Label();
   for (auto [key, action] : {std::pair{"UI_LEFT", "left"},
                              {"UI_RIGHT", "right"},
                              {"UI_UP", "up"},
                              {"UI_DOWN", "down"},
                              {"ADVANCE", "choose"},
-                             {"OPTION_LEFT", "swap"}}) {
+                             {"OPTION_LEFT", "swap"},
+                             {"OPTION_TOP", "difficulty"},
+                             {"START", "start"},
+                             {"BACK", "cancel"}}) {
     const auto next = a.Label();
     a.Reg(3).Reg(2).Mem("INPUTCODE").Mem(key).Op({K::kEquals, K::kNot});
     a.Branch(K::kIf, next);
-    if (std::string_view(action) == "choose") {
-      a.Reg(2).Mem("rsCanvas").Mem("advanceHot").Mem("_visible");
+    a.S("RS3:input ").Reg(4).Op({K::kAdd}).S(std::string(" ") + action).Op({K::kAdd, 0x26});
+    CoopAllowed(a);
+    a.Set(6);
+    for (auto result : {"commit", "back"}) {
+      a.Reg(6).S(result).Op({K::kEquals});
       a.Branch(K::kIf, close);
     }
-    a.S(std::string("RS3:") + action).Op({0x26});
-    a.Int(0).Reg(2).CallAnyPop("rsRender").Op({K::kTrue, K::kReturn});
+    a.Reg(6).S("render").Op({K::kEquals, K::kNot});
+    a.Branch(K::kIf, done);
+    a.Int(0).Reg(2).CallAnyPop("rsRender");
+    a.Branch(K::kJump, done);
     a.Bind(next);
   }
-  if (!pause) {
-    const auto normal = a.Label(), handled = a.Label();
-    a.Reg(2).Mem("rsInList").Op({K::kNot});
-    a.Branch(K::kIf, normal);
-    a.Reg(3).Reg(2).Mem("INPUTCODE").Mem("BACK").Op({K::kEquals, K::kNot});
-    a.Branch(K::kIf, handled);
-    a.S("RS3:cancel").Op({0x26});
-    a.Int(0).Reg(2).CallAnyPop("rsRender");
-    a.Bind(handled);
-    a.Op({K::kTrue, K::kReturn});
-    a.Bind(normal);
-  }
-  const auto done = a.Label(), back = a.Label();
-  a.Reg(3).Reg(2).Mem("INPUTCODE").Mem("START").Op({K::kEquals});
-  a.Branch(K::kIf, close);
-  a.Reg(3).Reg(2).Mem("INPUTCODE").Mem("BACK").Op({K::kEquals, K::kNot});
-  a.Branch(K::kIf, done);
+  a.Branch(K::kJump, done);
   a.Bind(close);
   a.Int(0).Reg(2).Mem("rsCanvas").CallAnyPop("removeMovieClip");
   a.Reg(2).Mem("rsOwner").Set(5);
@@ -298,16 +297,24 @@ void ThreesScreen(Script& a, bool pause) {
   else
     a.Reg(5).Mem("localEventHandlerJersey");
   a.Int(1).Reg(2).Mem("EA_ZONE").Mem("gEH").CallAnyPop("setLocalEventHandler");
-  a.Reg(3).Reg(2).Mem("INPUTCODE").Mem("BACK").Op({K::kEquals});
+  a.Reg(6).S("back").Op({K::kEquals});
   a.Branch(K::kIf, back);
   a.S("RS3:commit").Op({0x26});
-  if (!pause) a.Int(0).Reg(5).CallAnyPop("rsConfirm");
+  if (!pause) {
+    // Keep jersey validation and uniform writes. Skip Play Now's settings
+    // popup (and its Edit Lines route) for this one confirmation only.
+    a.Reg(2).Mem("showFlowPopup").Set(7);
+    a.Reg(2).S("showFlowPopup").Reg(2).Mem("goToGame").Op({K::kSetMember});
+    a.Int(0).Reg(5).CallAnyPop("rsConfirm");
+    a.Reg(2).S("showFlowPopup").Reg(7).Op({K::kSetMember});
+  }
   a.Bind(back);
   if (pause) a.S("Resume").Int(1).Reg(5).CallAnyPop("rsCb0");
   for (auto key : {"rsCanvas", "rsOwner"})
     a.Reg(2).S(key).Op({K::kUndefined, K::kSetMember});
   a.Op({K::kTrue, K::kReturn});
   a.Bind(done);
+  a.Op({K::kTrue, K::kReturn});
   a.End(fn);
   a.Op({K::kSetMember});
 
@@ -324,8 +331,18 @@ void ThreesScreen(Script& a, bool pause) {
   a.Reg(2).S("rsCanvas").Reg(7).Op({K::kSetMember});
   a.S("artAssets/rsboard.swf");
   ThreesImage(a, 7, "base", 1, -5, -3, 504, 284);
-  LobbyField(a, 7, "hdr", 2, 377, 37, 750, 33, 0xffffff,
+  LobbyField(a, 7, "hdr", 2, 377, 27, 750, 33, 0xffffff,
              pause ? "NHL THREES    /    CHANGE PLAYERS" : "NHL THREES    /    SELECT PLAYERS");
+  LobbyField(a, 7, "homeStatus", 60, 961, 50, 116, 20, 0x7cdfff, " ");
+  LobbyField(a, 7, "awayStatus", 61, 226, 50, 116, 20, 0x7cdfff, " ");
+  if (!pause) {
+    LobbyField(a, 7, "rules", 62, 382, 89, 360, 17, 0x7cdfff, "3:00    /    HIGH IMPACT    /");
+    a.S("RS3:button y").Op({0x26});
+    CoopAllowed(a);
+    ThreesImage(a, 7, "difficultyButton", 63, 628, 86, 10);
+    LobbyField(a, 7, "skill", 64, 663, 89, 121, 17, 0x7cdfff, "DIFFICULTY");
+    LobbyField(a, 7, "level", 65, 785, 89, 164, 17, 0xffffff, " ");
+  }
   LobbyField(a, 7, "vs", 3, 613, 320, 79, 39, 0xffffff, "VS");
   a.Int(0).Reg(2).Mem("gESPNTicker").CallAnyPop("clearHelpIcons");
   a.Int(0).Reg(2).Mem("gESPNTicker").CallAnyPop("HideHelp");
@@ -414,10 +431,15 @@ void ThreesPause(Script& a) {
   a.Bind(loop);
   a.Reg(6).Reg(5).Mem("length").Op({K::kLess, K::kNot});
   a.Branch(K::kIf, insert);
-  a.Reg(5).Reg(6).Op({K::kGetMember}).Mem("name").S("TeamManagement").Op({K::kEquals, K::kNot});
-  a.Branch(K::kIf, next);
+  auto remove = a.Label();
+  for (auto item : {"TeamManagement", "Settings"}) {
+    a.Reg(5).Reg(6).Op({K::kGetMember}).Mem("name").S(item).Op({K::kEquals});
+    a.Branch(K::kIf, remove);
+  }
+  a.Branch(K::kJump, next);
+  a.Bind(remove);
   a.Int(1).Reg(6).Int(2).Reg(5).CallAnyPop("splice");
-  a.Branch(K::kJump, insert);
+  a.Branch(K::kJump, loop);
   a.Bind(next);
   a.Reg(6).Op({K::kIncrement}).Set(6);
   a.Branch(K::kJump, loop);
@@ -455,6 +477,13 @@ Bytes WithThreesPicker(const Bytes& original) {
     a.Reg(3).S("confirmedAdvanceFromJersey");
     const auto fn = a.Begin({}, 14);
     a.S("RS3:new").Op({0x26});
+    for (int pad = 0; pad < 4; ++pad) {
+      a.S("RS3:side " + std::to_string(pad) + " ");
+      a.Int(pad).Int(1).Reg(2).Mem("EA_ZONE").Mem("ssm").CallAny("getControllerSide").Op({K::kAdd, 0x26});
+    }
+    a.S("RS3:skill ").Reg(2).Mem("Settings").Mem("eSetting").Mem("SKILL_LEVEL");
+    a.Reg(2).Mem("Settings").Mem("eCategory").Mem("QUICK").Int(2).Reg(2).Mem("ION_Settings")
+        .CallAny("GetCurrentSettingValue").Op({K::kAdd, 0x26});
     for (int side : {0, 1}) {
       a.Int(side).Int(1).Reg(2).Mem("ION_GameSetup").CallAny("GetTeam").Set(4);
       const auto msg = [&](const char* verb) { a.S(std::string("RS3:") + verb + " " + std::to_string(side) + " "); };

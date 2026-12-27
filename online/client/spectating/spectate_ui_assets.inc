@@ -315,7 +315,17 @@ private:
   };
   Script &Op1(uint8_t op, const std::string &s) {
     const uint32_t i = Index(s);
-    if (i >= 256) throw std::runtime_error("Apt constant pool too large");
+    // Named instructions have a one-byte operand. Large menus (notably
+    // offline pause with Threes) need PushConstW and the stack form instead.
+    if (i >= 256) {
+      switch (op) {
+        case 0xAE: return S(s).Op({0x1C});  // GetVariable
+        case 0xAF: return S(s).Op({kGetMember});
+        case 0xB3: return CallAny(s);
+        case 0xB2: return CallAnyPop(s);
+        default: throw std::runtime_error("Unknown Apt named instruction");
+      }
+    }
     (*this)({op, uint8_t(i)});
     return *this;
   }
