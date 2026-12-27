@@ -206,7 +206,7 @@ Renderer::Image Renderer::MakeImage(VkFormat format, uint32_t width, uint32_t he
 }
 
 Renderer::Image Renderer::MakeScaled(VkFormat format, uint32_t width, uint32_t height, uint32_t samples, VkImageUsageFlags usage) {
-  Image image = MakeImage(format, uint32_t(Px(int32_t(width) + 1)), uint32_t(Px(int32_t(height) + 1)), 1, 1, 1, samples, usage, false, false);
+  Image image = MakeImage(format, (width * settings.scale_halves + 1) >> 1, (height * settings.scale_halves + 1) >> 1, 1, 1, 1, samples, usage, false, false);
   image.width = width;
   image.height = height;
   return image;
@@ -232,7 +232,7 @@ void Renderer::Destroy(Image& image) {
 }
 
 Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, RendererHost host, const std::vector<uint8_t>& pipelines)
-    : device_(device), compiler_(std::move(compiler)), host_(std::move(host)), page_version_(kPages, 1), page_stale_(kPages, 1),
+    : device_(device), compiler_(std::move(compiler)), host_(std::move(host)), page_version_(kPages, 1), page_stale_(kPages, 1), page_heat_(kPages, 0), page_round_(kPages, 0),
       page_frame_(kPages, ~0ull), page_staging_(kPages) {
   limits_ = {};
   if (!LoadVulkanFunctions(device_.functions, device_.instance, device_.device)) {
@@ -504,6 +504,7 @@ void Renderer::BeginFrame() {
 void Renderer::DropUnused() {
   if (frame_ < kUnusedFrames) return;
   const uint64_t oldest = frame_ - kUnusedFrames;
+  std::fill(std::begin(recent_bindings_), std::end(recent_bindings_), nullptr);
   // Bindings first: each use of one is a use of its texture as well.
   std::erase_if(bindings_, [&](auto& entry) {
     Binding& binding = *entry.second;
@@ -653,14 +654,14 @@ void Renderer::MemoryWritten(uint32_t address, uint32_t size) {
   if (!size) return;
   ++version_;
   const uint32_t last = std::min(address + size - 1, kMemoryMask) >> kPageBits;
-  for (uint32_t page = address >> kPageBits; page <= last; ++page) page_version_[page] = version_, page_stale_[page] = 1;
+  for (uint32_t page = address >> kPageBits; page <= last; ++page) page_version_[page] = version_, page_stale_[page] |= !page_stale_[page];
 }
 
 uint64_t Renderer::Version(uint32_t address, uint32_t size) const {
   if (!size) return 0;
   uint64_t version = 0;
   const uint32_t last = std::min(address + size - 1, kMemoryMask) >> kPageBits;
-  for (uint32_t page = address >> kPageBits; page <= last; ++page) version = std::max(version, page_version_[page]);
+  for (uint32_t page = address >> kPageBits; page <= last; ++page) version = std::max(version, page_stale_[page] == 2 ? round_version_ : page_version_[page]);
   return version;
 }
 
@@ -671,12 +672,22 @@ void Renderer::UseMemory(uint32_t address, uint32_t size) {
   constexpr uint32_t kPage = 1u << kPageBits;
   for (uint32_t page = address >> kPageBits, watched = page; page <= last; ++page) {
     if (!page_stale_[page]) continue;
+    if (page_stale_[page] == 2) {
+      if (page_round_[page] == round_) continue;
+      page_round_[page] = round_;
+      // Now and then, see whether it still changes that often.
+      if ((frame_ + page) % 1024 == 0) page_stale_[page] = 1, page_heat_[page] = 0;
+    } else if (host_.watch && page_frame_[page] != frame_) {
+      page_heat_[page] = page_frame_[page] + 1 == frame_ ? uint8_t(page_heat_[page] + 1) : 0;
+      if (page_heat_[page] >= 16) page_stale_[page] = 2, page_round_[page] = round_;
+    }
+    const bool hot = page_stale_[page] == 2;
     // Watch before reading, in runs since each call is slow. Pages in between may be watched again, at no cost.
-    if (host_.watch && page >= watched) {
-      for (watched = page + 1; watched <= last && page_stale_[watched];) ++watched;
+    if (host_.watch && !hot && page >= watched) {
+      for (watched = page + 1; watched <= last && page_stale_[watched] == 1;) ++watched;
       host_.watch(page << kPageBits, (watched - page) << kPageBits, false);
     }
-    page_stale_[page] = 0;
+    if (!hot) page_stale_[page] = 0;
     const uint8_t* from = guest_ + (size_t(page) << kPageBits);
     if (page_frame_[page] == frame_) {  // Already on its way this frame: replace it there.
       if (std::memcmp(page_staging_[page], from, kPage)) ++counts_.page_conflicts;
@@ -990,6 +1001,9 @@ void Renderer::CopyOut(const CommandReader& state) {
   if (copy->swapped != bool(info >> 24 & 1)) copy->swapped = info >> 24 & 1, ++copy_generation_;
   copy->frame = frame_;
   if (const uint32_t bytes = ((pitch + 31) & ~31u) * ((rows + 31) & ~31u) * 4; host_.watch && (!copy->is_watched || Version(start, bytes) > copy->watched)) {
+    // From now on a write means that the picture is gone.
+    for (uint32_t page = start >> kPageBits; page <= std::min(start + bytes - 1, kMemoryMask) >> kPageBits; ++page)
+      if (page_stale_[page] == 2) page_stale_[page] = 1, page_heat_[page] = 0, page_version_[page] = version_;
     host_.watch(start, bytes, true);
     copy->is_watched = true;
     copy->watched = version_;
@@ -1343,6 +1357,16 @@ Renderer::Texture* Renderer::GetTexture(const uint32_t* fetch, const TextureDesc
         if (description.mip_address) TextureRange(description, std::max(description.first_level, 1u), description.last_level, address, size), host_.watch(address, size, false);
       }
       texture->version = version;
+      // Often only something else in the same page was written.
+      uint64_t contents = 0;
+      if (host_.watch && texture->changes < 4) {
+        contents = 1;
+        if (description.base_address) TextureRange(description, 0, 0, address, size), contents = HashWords(reinterpret_cast<const uint32_t*>(guest_ + address), size / 4, contents);
+        if (description.mip_address) TextureRange(description, std::max(description.first_level, 1u), description.last_level, address, size), contents = HashWords(reinterpret_cast<const uint32_t*>(guest_ + address), size / 4, contents);
+        if (contents == texture->contents) return texture->changes = 0, texture.get();
+      }
+      ++texture->changes;
+      texture->contents = contents;
       Upload(*texture);
     }
   }
@@ -1464,12 +1488,15 @@ Renderer::Binding& Renderer::GetBinding(const uint32_t* fetch, const TextureUse&
   std::array<uint32_t, 7> key;
   std::memcpy(key.data(), fetch, 24);
   key[6] = uint32_t(use.mag_filter) | uint32_t(use.min_filter) << 2 | uint32_t(use.mip_filter) << 4 | uint32_t(use.aniso_filter) << 6 | uint32_t(use.kind) << 16;
+  Binding*& recent = recent_bindings_[use.slot & 31 | uint32_t(use.mag_filter & 1) << 5];
+  if (recent && recent->key == key) return *recent;
   std::unique_ptr<Binding>& binding = bindings_[key];
   if (!binding) {
     binding = std::make_unique<Binding>();
     binding->key = key;
     binding->kind = use.kind;
   }
+  recent = binding.get();
   return *binding;
 }
 

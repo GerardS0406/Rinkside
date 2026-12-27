@@ -36,7 +36,19 @@ bool Compare(uint32_t function, uint32_t value, uint32_t reference) {
 
 uint64_t HashWords(const uint32_t* words, size_t count, uint64_t seed) {
   uint64_t h = seed ^ (count * 0x9E3779B97F4A7C15ull);
-  for (size_t i = 0; i < count; ++i) {
+  size_t i = 0;
+  if (count >= 16) {  // Shaders: four independent sums, which a processor works on at the same time.
+    uint64_t lanes[4] = {h, h ^ 0x9E3779B97F4A7C15ull, h ^ 0xC2B2AE3D27D4EB4Full, h ^ 0x165667B19E3779F9ull};
+    for (; i + 8 <= count; i += 8)
+      for (int k = 0; k < 4; ++k) {
+        uint64_t v;
+        std::memcpy(&v, words + i + k * 2, 8);
+        lanes[k] = (lanes[k] ^ v) * 0xFF51AFD7ED558CCDull;
+        lanes[k] ^= lanes[k] >> 29;
+      }
+    for (uint64_t lane : lanes) h = (h ^ lane) * 0xFF51AFD7ED558CCDull, h ^= h >> 32;
+  }
+  for (; i < count; ++i) {
     h = (h ^ words[i]) * 0xFF51AFD7ED558CCDull;
     h ^= h >> 32;
   }

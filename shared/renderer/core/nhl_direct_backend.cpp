@@ -166,6 +166,7 @@ class DirectCommandProcessor final : public rex::graphics::CommandProcessor, pub
   void Stop();
   void ForgetMemory() { if (renderer_) renderer_->MemoryWritten(0, nhl::direct::kMemorySize); }
   void CollectWrites() {
+    renderer_->NewCommands();
     watch_->Collect([&](uint32_t address, uint32_t size) { renderer_->MemoryWritten(address, size); });
   }
   void OnSwap();

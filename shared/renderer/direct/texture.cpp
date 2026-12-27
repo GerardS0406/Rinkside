@@ -167,6 +167,35 @@ uint32_t UnpackedBytes(const TextureDescription& t, const TextureLevel& level) {
   return level.width * level.height * level.depth * GetTextureFormat(t.format).block_bytes;
 }
 
+// 16 bytes with the byte order of the PC.
+static inline void Swap16Bytes(uint8_t* to, const uint8_t* from, uint32_t endian) {
+  uint32_t w[4];
+  std::memcpy(w, from, 16);
+  switch (endian) {
+    case 1: for (uint32_t& v : w) v = ((v << 8) & 0xFF00FF00) | ((v >> 8) & 0x00FF00FF); break;
+    case 2: for (uint32_t& v : w) v = (v << 24) | ((v << 8) & 0xFF0000) | ((v >> 8) & 0xFF00) | (v >> 24); break;
+    case 3: for (uint32_t& v : w) v = (v << 16) | (v >> 16); break;
+  }
+  std::memcpy(to, w, 16);
+}
+
+// Whole tiled pictures: the common case, and some change every frame. Offsets repeat for every 8 blocks.
+template <uint32_t kEndian>
+static bool UnpackTiled(const uint8_t* base, uint64_t available, const TextureLevel& level, uint32_t shift, uint8_t* out) {
+  const uint32_t run = 16u >> shift, runs = 8 / run;
+  for (uint32_t y = 0; y < level.height; ++y) {
+    uint32_t step[8];
+    const uint32_t row = TiledOffset2D(0, y, level.row_blocks, shift);
+    for (uint32_t i = 0; i < runs; ++i) step[i] = TiledOffset2D(i * run, y, level.row_blocks, shift) - row;
+    for (uint32_t x = 0; x < level.width; x += 8) {
+      const uint32_t at = TiledOffset2D(x, y, level.row_blocks, shift);
+      if (uint64_t(at) + step[runs - 1] + 16 > available) return false;
+      for (uint32_t i = 0; i < runs; ++i, out += 16) Swap16Bytes(out, base + at + step[i], kEndian);
+    }
+  }
+  return true;
+}
+
 bool UnpackTexture(const TextureDescription& t, const TextureLevel& level, uint32_t layer, const uint8_t* memory, uint8_t* out) {
   const uint32_t bytes = GetTextureFormat(t.format).block_bytes, shift = Log2Floor(bytes);
   const uint64_t start = level.address + uint64_t(level.layer_bytes) * layer;
@@ -174,6 +203,14 @@ bool UnpackTexture(const TextureDescription& t, const TextureLevel& level, uint3
   const uint8_t* const base = memory + start;
   const uint64_t available = kMemorySize - start;
   const bool is_3d = t.shape == TextureShape::k3D;
+  if (t.tiled && !is_3d && shift && !level.x && !level.y && !(level.width & 7)) {
+    switch (t.endian) {
+      case 0: return UnpackTiled<0>(base, available, level, shift, out);
+      case 1: return UnpackTiled<1>(base, available, level, shift, out);
+      case 2: return UnpackTiled<2>(base, available, level, shift, out);
+      default: return UnpackTiled<3>(base, available, level, shift, out);
+    }
+  }
   // Up to 16 bytes (or 8 blocks) that are neighbours in the image are also neighbours in memory.
   const uint32_t run = t.tiled ? std::min(8u, 16u >> shift) : level.row_blocks;
   const uint32_t run_bytes = run * bytes;

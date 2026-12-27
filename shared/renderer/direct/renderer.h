@@ -72,6 +72,8 @@ class Renderer : public CommandReader::Sink {
   void Swap(uint32_t address, uint32_t width, uint32_t height) override;
   // Guest memory changed. Everything counts as changed at the start.
   void MemoryWritten(uint32_t address, uint32_t size);
+  // Call before new commands are read: the game may have written to memory that is not watched.
+  void NewCommands() { ++round_, round_version_ = ++version_; }
 
   // Draws the last shown picture into an image of the host, which is then ready for sampling in pixel shaders. Belongs to
   // the frame Submit sends. `used` tells whether the image has been drawn to before.
@@ -165,6 +167,8 @@ class Renderer : public CommandReader::Sink {
     Image image;
     uint64_t version = 0;
     uint64_t checked = ~0ull;
+    uint64_t contents = 0;    // Hash of the guest memory it was made from, 0 when not known.
+    uint32_t changes = 0;     // Uploads in a row with other contents.
   };
   // A texture constant with the filters one shader wants.
   struct Binding {
@@ -271,7 +275,12 @@ class Renderer : public CommandReader::Sink {
   // Copy of guest memory on the GPU.
   Memory gpu_guest_;
   std::vector<uint64_t> page_version_;
+  // 0 our copy is right, 1 written since, 2 written nearly every frame. The last kind is not watched, since each caught
+  // write is slow, but copied again whenever new commands arrive.
   std::vector<uint8_t> page_stale_;
+  std::vector<uint8_t> page_heat_;     // Frames in a row that had to copy it.
+  std::vector<uint64_t> page_round_;   // For kind 2: `round_` of the last copy.
+  uint64_t round_ = 1, round_version_ = 1;
   std::vector<uint64_t> page_frame_;
   std::vector<uint8_t*> page_staging_;
   std::vector<VkBufferCopy> page_copies_;
@@ -305,6 +314,7 @@ class Renderer : public CommandReader::Sink {
   std::atomic<uint32_t> pending_{0};
   std::unordered_map<std::array<uint32_t, 6>, std::unique_ptr<Texture>, KeyHash> textures_;
   std::unordered_map<std::array<uint32_t, 7>, std::unique_ptr<Binding>, KeyHash> bindings_;
+  Binding* recent_bindings_[64] = {};  // By texture constant: mostly the same as for the last draw.
   std::unordered_map<uint64_t, VkSampler> samplers_;
   std::unordered_map<std::array<uint32_t, 4>, Indices, KeyHash> indices_;
   Memory index_heap_;
