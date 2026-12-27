@@ -1,0 +1,174 @@
+#include "trace.h"
+
+#include <cstdio>
+#include <cstring>
+
+#include "command_reader.h"
+
+namespace nhl::direct {
+
+bool SnappyUnpack(const uint8_t* in, size_t in_size, uint8_t* out, size_t out_size) {
+  const uint8_t* const in_end = in + in_size;
+  uint64_t length = 0;
+  for (int shift = 0;; shift += 7) {
+    if (in == in_end || shift > 28) return false;
+    const uint8_t b = *in++;
+    length |= uint64_t(b & 0x7F) << shift;
+    if (!(b & 0x80)) break;
+  }
+  if (length != out_size) return false;
+  size_t at = 0;
+  while (in != in_end) {
+    const uint8_t tag = *in++;
+    uint32_t size, distance;
+    if ((tag & 3) == 0) {
+      size = tag >> 2;
+      if (size >= 60) {
+        const uint32_t extra = size - 59;
+        if (size_t(in_end - in) < extra) return false;
+        size = 0;
+        for (uint32_t i = 0; i < extra; ++i) size |= uint32_t(in[i]) << (8 * i);
+        in += extra;
+      }
+      const uint64_t bytes = uint64_t(size) + 1;
+      if (bytes > size_t(in_end - in) || bytes > out_size - at) return false;
+      std::memcpy(out + at, in, bytes);
+      in += bytes;
+      at += bytes;
+      continue;
+    }
+    if ((tag & 3) == 1) {
+      if (in == in_end) return false;
+      size = ((tag >> 2) & 7) + 4;
+      distance = (uint32_t(tag >> 5) << 8) | *in++;
+    } else {
+      const uint32_t bytes = (tag & 3) == 2 ? 2 : 4;
+      if (size_t(in_end - in) < bytes) return false;
+      size = (tag >> 2) + 1;
+      distance = 0;
+      for (uint32_t i = 0; i < bytes; ++i) distance |= uint32_t(in[i]) << (8 * i);
+      in += bytes;
+    }
+    if (!distance || distance > at || size > out_size - at) return false;
+    // The source may overlap the output (a repeated pattern), so copy byte by byte.
+    for (uint32_t i = 0; i < size; ++i, ++at) out[at] = out[at - distance];
+  }
+  return at == out_size;
+}
+
+bool Trace::Fail(const char* what, size_t offset) {
+  char text[160];
+  std::snprintf(text, sizeof(text), "%s at file offset %zu", what, offset);
+  error_ = text;
+  return false;
+}
+
+bool Trace::Load(const std::string& path) {
+  FILE* file = std::fopen(path.c_str(), "rb");
+  if (!file) return Fail("cannot open the recording", 0);
+  std::fseek(file, 0, SEEK_END);
+  data_.resize(size_t(_ftelli64(file)));
+  std::fseek(file, 0, SEEK_SET);
+  const bool read = std::fread(data_.data(), 1, data_.size(), file) == data_.size();
+  std::fclose(file);
+  if (!read) return Fail("cannot read the recording", 0);
+  uint32_t version = 0;
+  if (data_.size() >= 4) std::memcpy(&version, data_.data(), 4);
+  return data_.size() >= 48 && version == 1 ? true : Fail("not a version 1 recording", 0);
+}
+
+bool Trace::Play(uint8_t* memory, const TraceHandler& handler) {
+  enum : uint32_t {
+    kPrimaryStart, kPrimaryEnd, kIndirectStart, kIndirectEnd, kPacketStart, kPacketEnd,
+    kMemoryRead, kMemoryWrite, kEdram, kEvent, kRegisters, kGamma,
+  };
+  size_t at = 48;
+  uint32_t head[6];
+  // Reads the fields after the type, false when the file ends early.
+  auto fields = [&](uint32_t count) {
+    if (data_.size() - at < 4 + 4 * size_t(count)) return false;
+    std::memcpy(head, data_.data() + at + 4, 4 * size_t(count));
+    at += 4 + 4 * size_t(count);
+    return true;
+  };
+  auto unpack = [&](uint32_t encoding, uint32_t packed, uint8_t* out, uint32_t size) {
+    if (data_.size() - at < packed) return false;
+    const uint8_t* in = data_.data() + at;
+    at += packed;
+    if (encoding == 1) return SnappyUnpack(in, packed, out, size);
+    if (encoding != 0 || packed != size) return false;
+    std::memcpy(out, in, size);
+    return true;
+  };
+  // An indirect buffer packet holds other packets. They were flattened when recorded, so the outer one is dropped.
+  std::vector<uint32_t> packet;
+  std::vector<uint32_t> values;
+  bool pending = false;
+  while (at < data_.size()) {
+    const size_t start = at;
+    if (data_.size() - at < 4) return Fail("cut off", start);
+    uint32_t type;
+    std::memcpy(&type, data_.data() + at, 4);
+    switch (type) {
+      case kPrimaryStart:
+      case kIndirectStart:
+        if (!fields(2) || (data_.size() - at) / 4 < head[1]) return Fail("cut off buffer", start);
+        at += size_t(head[1]) * 4;
+        break;
+      case kPrimaryEnd:
+      case kIndirectEnd:
+        fields(0);
+        break;
+      case kPacketStart: {
+        if (!fields(2) || (data_.size() - at) / 4 < head[1]) return Fail("cut off packet", start);
+        packet.resize(head[1]);
+        std::memcpy(packet.data(), data_.data() + at, size_t(head[1]) * 4);
+        at += size_t(head[1]) * 4;
+        pending = true;
+      } break;
+      case kPacketEnd:
+        fields(0);
+        if (pending && !handler.packet(packet.data(), uint32_t(packet.size())))
+          return Fail("packet rejected", start);
+        pending = false;
+        break;
+      case kMemoryRead: {
+        if (!fields(4)) return Fail("cut off memory", start);
+        const uint32_t base = head[0] & kMemoryMask, size = head[3];
+        if (size > kMemorySize - base) return Fail("memory outside guest RAM", start);
+        if (!unpack(head[1], head[2], memory + base, size)) return Fail("damaged memory", start);
+      } break;
+      case kMemoryWrite:
+        // The command reader does the same write itself.
+        if (!fields(4) || data_.size() - at < head[2]) return Fail("cut off memory", start);
+        at += head[2];
+        break;
+      case kEdram:
+        // Render target contents from before the recording. The first frame is drawn without them.
+        if (!fields(2) || data_.size() - at < head[1]) return Fail("cut off EDRAM", start);
+        at += head[1];
+        break;
+      case kEvent:
+        if (!fields(1)) return Fail("cut off event", start);
+        if (head[0] == 0) handler.swap();
+        break;
+      case kRegisters:
+        if (!fields(5)) return Fail("cut off registers", start);
+        if (head[0] > kRegisterCount || head[1] > kRegisterCount - head[0]) return Fail("bad registers", start);
+        values.resize(head[1]);
+        if (!unpack(head[3], head[4], reinterpret_cast<uint8_t*>(values.data()), head[1] * 4))
+          return Fail("damaged registers", start);
+        handler.registers(head[0], values.data(), uint32_t(values.size()));
+        break;
+      case kGamma:
+        if (!fields(3) || data_.size() - at < head[2]) return Fail("cut off gamma ramp", start);
+        at += head[2];
+        break;
+      default:
+        return Fail("unknown record", start);
+    }
+  }
+  return true;
+}
+
+}  // namespace nhl::direct

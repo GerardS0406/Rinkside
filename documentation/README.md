@@ -76,6 +76,7 @@ symbols with a quick grep before relying on them.
 | [online/spectate-and-drop-in.md](online/spectate-and-drop-in.md) | What a player gets: Spectate and Drop In from the launcher, F1 and the game, the spectator's menu, what can't be watched |
 | [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
 | [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `shared/gpu/` hooks |
+| [renderer-direct.md](renderer-direct.md) | Our own renderer without ReXGlue code (in development, not used by the game): command reader, shader converter, texture unpacker, test tool |
 | [servers/blaze.md](servers/blaze.md) | C# Blaze server: sign-in, matchmaking, games, reports, clubs, slots, redirector, observers |
 | [servers/blaze-rust-port.md](servers/blaze-rust-port.md) | Blaze in Rust: inventory of what the server answers, TDF codec and framing, black-box harness, C# baseline, crate plan and phases |
 | [servers/zamboni.md](servers/zamboni.md) | Hub for the Zamboni projects: relay (ZamboniDedicated), provider, synth |
