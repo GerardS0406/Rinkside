@@ -4,7 +4,7 @@ Our own renderer for the game's graphics commands. It contains no ReXGlue code a
 headers. The game still runs on ReXGlue, and the shipping renderer is still the one in
 [renderer.md](renderer.md); nothing here is used by the game yet.
 
-It has three parts plus a command line tool that runs them on graphics recordings (`.xtr` files, see
+It has four parts plus a command line tool that runs them on graphics recordings (`.xtr` files, see
 `NHL_CAPTURE_TRIGGER` in [renderer.md](renderer.md)):
 
 | Part | Files | Job |
@@ -12,6 +12,7 @@ It has three parts plus a command line tool that runs them on graphics recording
 | Command reader | `command_reader.*` | Reads the Xbox 360 GPU command packets and keeps the register state for each draw |
 | Shader converter | `shader_converter.*` | Turns the console's shader programs into Vulkan GLSL |
 | Texture unpacker | `texture.*` | Turns the console's tiled, byte-swapped textures into plain images |
+| Renderer | `renderer.*` | Draws with Vulkan 1.3: targets, copies, clears, pipelines, texture and vertex uploads |
 | Recording reader | `trace.*` | Reads `.xtr` files, only for the tool |
 
 The hardware is documented by its public descriptions and by the comments in the ReXGlue SDK. We take facts from
@@ -73,12 +74,40 @@ Written down before the code:
 
 ## State
 
-Done and checked on four recordings (menu and three match scenes): all three parts. Not started: drawing. That needs
-render targets and copies out of them, pipelines and the draw state, texture upload and caching, index buffers, and
-waiting for registers when it reads live commands instead of a recording.
+Draws whole frames of four recordings (menu and three match scenes) without validation messages. It is not used by
+the game yet. That still needs: waits, interrupts and indirect buffers in the command reader, tracking of guest memory
+changes, copies back to guest memory for the few textures the CPU reads, showing the picture, higher resolutions, and
+shaders compiled ahead of time.
 
-Not covered by any check yet, because it needs pictures: texture sampling in shaders (offsets, level of detail, cube
-directions, signed and gamma components), the pixel position register, alpha test, and the final position transform.
+Average picture difference from the shipping renderer, of 255: menu 0.000, match1 0.024, match2 0.032, match3 0.073.
+What is known to differ:
+
+- **Goal net.** The shipping renderer replaces the console's alpha to mask with a hard alpha test, so a distant net
+  disappears. This one draws the console's pattern. References are made with `NHL_VK_NO_ATOC_FIX=1`, which turns the
+  replacement off; the nets are then the same.
+- **Shadow edges close up (match3).** The shipping renderer shows stripes where this one is smooth. The cause is not
+  known. It is not the depth offset, the sample that is copied, or filtering of the shadow map: changing any of them
+  makes the difference larger.
+- Single pixels along edges.
+
+Easy to get wrong, found by comparing pictures: a clear in depth-only mode must leave colour alone; the sampler's level
+bias is part of the answer when a shader asks for the level, and must be taken out there; the console's first of two
+samples is Vulkan's second; with several samples, inputs are taken at the centroid when the register says so.
+
+### Speed
+
+Processor and GPU time for one run of a recording (2 swaps, 2 to 3 scenes), RTX 4090, 720p, with the cost of reading the
+recording taken out:
+
+| Recording | Graphics thread, shipping | Direct | Whole process, shipping | Direct | GPU, shipping | Direct |
+|---|---|---|---|---|---|---|
+| match1 | 10.8 ms | 4.7 ms | 18.9 ms | 4.8 ms | 14.1 ms | 1.7 ms |
+| match2 | 8.1 ms | 2.7 ms | 18.8 ms | 2.7 ms | | |
+| match3 | 7.4 ms | 3.4 ms | 16.3 ms | 3.4 ms | 11.5 ms | 2.3 ms |
+
+A replay is harder on the shipping renderer than the game is: recorded memory arrives between draws and makes it
+upload and split passes. In a live match it needs 2.2 to 2.8 ms on the graphics thread and 1.8 ms on the GPU per frame,
+so expect a smaller gain in the game. GPU time is the busy share Windows reports, times the length of a run.
 
 ## Tool
 
@@ -92,6 +121,10 @@ direct_tool shaders <output folder> <recording.xtr>...
 direct_tool results <recording.xtr> <shader reference>
 direct_tool textures <output folder> <recording.xtr> [texture reference]
 direct_tool memory <recording.xtr> <draw> <file>
+direct_tool survey <recording.xtr>
+direct_tool render <recording.xtr> <picture.png> [repeats] [shader folder] [no-validation]
+direct_tool bench <recording.xtr> <shader folder> <seconds> [read]
+python shared/renderer/direct/tool/compare.py <reference.png> <picture.png> <difference.png> [allowed average]
 ```
 
 `shared/renderer/direct/tool/check.sh <direct_tool> <recordings> <references> <output>` runs all checks on all
@@ -111,11 +144,20 @@ Every check ends with a line starting with `PASS` or `FAIL`, and returns 0 or 1.
   through the SDK's layout functions. Pictures the GPU draws itself are left out: what memory holds for them depends
   on when the shipping renderer copies them back. It also lists mips that look unlike the level above. The few it
   finds are mostly 1x1 levels and are like that in the game's files.
+- `render` draws the recording, with the validation layer unless told otherwise (set `VK_LAYER_PATH` to the SDK's `Bin`),
+  and saves what the last swap shows. For debugging: `DIRECT_TOOL_STOP=<draws>` stops early, `DIRECT_TOOL_COPIES=1` also
+  saves every copied picture, `DIRECT_TOOL_SKIP=<pixel shader hash>` leaves out the draws with that shader.
+- `compare.py` (needs Pillow and numpy) compares two pictures and saves both next to their difference.
+- `survey` lists the passes, copies and state a recording uses; `DIRECT_TOOL_DRAW=<n>` prints one draw's shaders,
+  constants and textures.
+- `bench` prints processor time per run. With `read` it only reads the recording, to subtract that. The game prints the
+  same numbers with `NHL_REPLAY_BENCH=<runs>`, and its reading cost with `NHL_REPLAY_LOAD_ONLY=1` added.
 - `memory` saves guest memory and registers at one draw, for looking into a difference.
 
 To make reference files, replay the same recording in the game with `NHL_REPLAY_XTR=<recording.xtr>`,
 `--async_shader_compilation=false`, and `NHL_DRAW_REFERENCE=<file>`,
-`NHL_SHADER_REFERENCE=<file>` or `NHL_TEXTURE_REFERENCE=<file>`.
+`NHL_SHADER_REFERENCE=<file>` or `NHL_TEXTURE_REFERENCE=<file>`. For the reference picture (`<name>.png`) add
+`NHL_VK_NO_ATOC_FIX=1` and take the `replay_frame.png` it writes.
 
 ### The SDK's interpreter has bugs
 
