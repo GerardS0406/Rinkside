@@ -30,6 +30,7 @@ struct RendererDevice {
   uint32_t queue_family;
   // Submits to a queue of that family. Whoever owns the queue may have to lock it first.
   std::function<VkResult(const VkSubmitInfo&, VkFence)> submit;
+  bool no_fast_memory = false;  // For tests: as if no memory of the card could be written to directly.
 };
 
 // What the renderer needs to know from, and tell, the running game. All optional: a recording has none of it.
@@ -51,6 +52,7 @@ struct RendererSettings {
   // Host pixels per console pixel in each direction, in halves: 2 is 720p, 3 is 1080p, 4 is 1440p, 6 is 4K. Set before
   // the first draw.
   uint32_t scale_halves = 2;
+  bool time_passes = false;  // Fills pass_seconds().
 };
 
 class Renderer : public CommandReader::Sink {
@@ -94,6 +96,8 @@ class Renderer : public CommandReader::Sink {
   // Things the renderer cannot do (yet) that the game asked for, with how often.
   const std::map<std::string, uint32_t>& problems() const { return problems_; }
   const Counts& counts() const { return counts_; }
+  // GPU time of each kind of pass and copy, by description, and how many there were.
+  const std::map<std::string, std::pair<double, uint32_t>>& pass_seconds() const { return pass_seconds_; }
 
  private:
   static constexpr uint32_t kFrames = 3, kPageBits = 12, kPages = kMemorySize >> kPageBits, kTableSize = 16384;
@@ -127,7 +131,8 @@ class Renderer : public CommandReader::Sink {
     Ring parameters, staging;
     std::vector<VkDescriptorSet> sets;  // One per parameter block.
     VkDescriptorPool small_pool = VK_NULL_HANDLE;  // For copies and presenting.
-    VkQueryPool times = VK_NULL_HANDLE;
+    VkQueryPool times = VK_NULL_HANDLE;  // Start, end, then one for each entry of marks.
+    std::vector<std::string> marks;
     std::vector<Image> dead_images;
     std::vector<VkImageView> dead_views;
   };
@@ -298,6 +303,9 @@ class Renderer : public CommandReader::Sink {
   std::map<uint32_t, VkPipeline> depth_copies_;  // By sample count.
   VkPipeline present_pipeline_ = VK_NULL_HANDLE;
   float timestamp_period_ = 1;
+  static constexpr uint32_t kMarks = 510;
+  std::map<std::string, std::pair<double, uint32_t>> pass_seconds_;
+  void Mark(const char* what, const TargetKey* key, uint32_t height);
 
   std::map<TargetKey, std::unique_ptr<Target>> targets_;
   std::map<std::pair<uint32_t, bool>, TargetKey> last_writer_;  // By base and kind.

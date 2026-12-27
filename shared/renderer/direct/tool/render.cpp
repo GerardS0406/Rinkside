@@ -83,6 +83,7 @@ struct Device {
     if (vkCreateDevice(renderer.physical, &create, nullptr, &renderer.device) != VK_SUCCESS) return false;
     vkGetDeviceQueue(renderer.device, 0, 0, &queue);
     renderer.functions = vkGetInstanceProcAddr;
+    renderer.no_fast_memory = std::getenv("DIRECT_TOOL_NO_FAST_MEMORY") != nullptr;
     renderer.instance = instance;
     renderer.submit = [this](const VkSubmitInfo& info, VkFence fence) { return vkQueueSubmit(queue, 1, &info, fence); };
     return true;
@@ -140,6 +141,7 @@ int Render(int argc, char** argv) {
     SetScale(renderer);
     // For debugging: DIRECT_TOOL_STOP=<draws> stops early, DIRECT_TOOL_COPIES saves every picture copied out as well.
     const char* stop = std::getenv("DIRECT_TOOL_STOP");
+    renderer.settings.time_passes = std::getenv("DIRECT_TOOL_TIMES") != nullptr;
     Recording recording;
     recording.written = [&](uint32_t address, uint32_t size) { renderer.MemoryWritten(address, size); };
     for (int i = 0; ok && i < repeats; ++i) {
@@ -170,6 +172,8 @@ int Render(int argc, char** argv) {
       std::printf("%s %s (%u times)\n", note ? "    " : "FAIL", text.c_str(), count);
       ok &= note;
     }
+    for (auto& [what, time] : renderer.pass_seconds())
+      std::printf("GPU %7.3f ms per run, %3.0f times: %s\n", time.first * 1000 / (repeats + 1), double(time.second) / (repeats + 1), what.c_str());
     std::printf("per frame: %.0f draws, %.0f skipped, %.0f passes, %.0f copies, %.1f MB parameters, %.2f MB uploads. In all %llu pipelines, "
                 "%llu texture uploads, %llu index conversions\n", double(c.draws) / c.frames, double(c.skipped) / c.frames, double(c.passes) / c.frames,
                 double(c.copies) / c.frames, c.parameter_bytes / 1e6 / c.frames, c.upload_bytes / 1e6 / c.frames, (unsigned long long)c.pipelines,

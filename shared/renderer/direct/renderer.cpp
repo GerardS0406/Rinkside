@@ -166,13 +166,19 @@ Renderer::Memory Renderer::MakeBuffer(VkDeviceSize size, VkBufferUsageFlags usag
   constexpr VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   uint32_t type = ~0u;
   if (!host) type = MemoryType(needs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-  else if (fast) type = MemoryType(needs.memoryTypeBits, kHost | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-  if (host && type == ~0u) type = MemoryType(needs.memoryTypeBits, kHost, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-  if (type == ~0u) type = MemoryType(needs.memoryTypeBits, host ? kHost : 0);
+  else if (fast && !device_.no_fast_memory) type = MemoryType(needs.memoryTypeBits, kHost | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
   VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
   allocate.allocationSize = needs.size;
   allocate.memoryTypeIndex = type;
-  if (!Check(vkAllocateMemory(device_.device, &allocate, nullptr, &m.memory), "allocate buffer")) return m;
+  // Many cards have only 256 MB of their own memory that the processor can write to, shared by all programs. When it is
+  // full, normal memory does as well.
+  if (type == ~0u || vkAllocateMemory(device_.device, &allocate, nullptr, &m.memory) != VK_SUCCESS) {
+    m.memory = VK_NULL_HANDLE;
+    type = host ? MemoryType(needs.memoryTypeBits, kHost, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) : ~0u;
+    if (type == ~0u) type = MemoryType(needs.memoryTypeBits, host ? kHost : 0);
+    allocate.memoryTypeIndex = type;
+    if (!Check(vkAllocateMemory(device_.device, &allocate, nullptr, &m.memory), "allocate buffer")) return m;
+  }
   vkBindBufferMemory(device_.device, m.buffer, m.memory, 0);
   if (host) vkMapMemory(device_.device, m.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&m.data));
   return m;
@@ -339,7 +345,7 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, Render
     Check(vkCreateDescriptorPool(device_.device, &pool, nullptr, &frame.small_pool), "small descriptor pool");
     VkQueryPoolCreateInfo times{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     times.queryType = VK_QUERY_TYPE_TIMESTAMP;
-    times.queryCount = 2;
+    times.queryCount = 2 + kMarks;
     Check(vkCreateQueryPool(device_.device, &times, nullptr, &frame.times), "timer");
   }
   gpu_guest_ = MakeBuffer(kMemorySize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, false);
@@ -472,6 +478,18 @@ void Renderer::BeginFrame() {
     uint64_t times[2];
     if (vkGetQueryPoolResults(device_.device, now_->times, 0, 2, sizeof(times), times, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
       counts_.gpu_seconds += double(times[1] - times[0]) * timestamp_period_ * 1e-9;
+    if (!now_->marks.empty()) {
+      std::vector<uint64_t> at(now_->marks.size() + 1);
+      vkGetQueryPoolResults(device_.device, now_->times, 2, uint32_t(now_->marks.size()), now_->marks.size() * 8, at.data(), 8, VK_QUERY_RESULT_64_BIT);
+      at.back() = times[1];
+      auto add = [&](const std::string& what, uint64_t ticks) {
+        auto& [seconds, count] = pass_seconds_[what];
+        seconds += double(ticks) * timestamp_period_ * 1e-9, ++count;
+      };
+      add("uploads", at[0] - times[0]);
+      for (size_t i = 0; i < now_->marks.size(); ++i) add(now_->marks[i], at[i + 1] - at[i]);
+      now_->marks.clear();
+    }
   }
   if (index_used_ > kIndexHeapSize / 4 * 3) {
     WaitForGpu();
@@ -494,7 +512,7 @@ void Renderer::BeginFrame() {
   begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   vkBeginCommandBuffer(now_->uploads, &begin);
   vkBeginCommandBuffer(now_->commands, &begin);
-  vkCmdResetQueryPool(now_->uploads, now_->times, 0, 2);
+  vkCmdResetQueryPool(now_->uploads, now_->times, 0, 2 + kMarks);
   vkCmdWriteTimestamp(now_->uploads, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, now_->times, 0);
   bound_ = {};
   if (frame_ % 256 == 255) DropUnused();
@@ -753,6 +771,15 @@ Renderer::Target& Renderer::GetTarget(const TargetKey& key, uint32_t height) {
   return *target;
 }
 
+// What follows is counted under this description, until the next one.
+void Renderer::Mark(const char* what, const TargetKey* key, uint32_t height) {
+  if (!settings.time_passes || now_->marks.size() >= kMarks) return;
+  vkCmdWriteTimestamp(now_->commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, now_->times, 2 + uint32_t(now_->marks.size()));
+  std::string text = what;
+  if (key) text += " " + std::to_string(key->pitch) + "x" + std::to_string(height) + " samples " + std::to_string(key->samples) + " at " + std::to_string(key->base);
+  now_->marks.push_back(std::move(text));
+}
+
 void Renderer::EndPass() {
   if (!in_pass_) return;
   vkCmdEndRendering(now_->commands);
@@ -770,6 +797,7 @@ void Renderer::BeginPass(const TargetKey* color, const TargetKey* depth, uint32_
       pass_color_ = color ? &GetTarget(*color, height) : nullptr;
       height = std::max(pass_depth_ ? pass_depth_->image.height : 0, pass_color_ ? pass_color_->image.height : 0);
     }
+    Mark(color ? "draw colour" : "draw depth", color ? color : depth, height);
     VkRenderingAttachmentInfo attachments[2];
     Target* const pass[2] = {pass_color_, pass_depth_};
     for (int i = 0; i < 2; ++i) {
@@ -968,6 +996,7 @@ void Renderer::CopyOut(const CommandReader& state) {
   BeginPass(depth ? nullptr : &key, depth ? &key : nullptr, uint32_t(r.bottom));
   EndPass();
   Target& target = *targets_[key];
+  Mark(depth ? "copy depth" : "copy colour", &key, height);
 
   // The address of the right half of the screen lies inside the picture that starts with the left half.
   const uint32_t address = state.Register(reg::kCopyAddress) & kMemoryMask & ~0xFFFu;
