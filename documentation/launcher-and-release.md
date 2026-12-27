@@ -26,6 +26,13 @@ See the [Mac handoff](macos-release.md) for protected inputs and the two
 opt-in switches. The main Release workflow publishes Windows even when
 both Mac switches are off.
 
+On macOS, **Report a problem** picks the most recently modified `nhllegacy_<number>.log`
+from `~/Library/Application Support/RinkSide Mac/logs` and the signed-in player's
+`RinkSide Mac/Online/<lowercase sign-up ID>/logs`. The Swift helper sets the game
+root for each session. The launcher can locate these files after a restart and
+skips other players' online profiles. If neither folder has a game log, the
+report still includes the launcher history.
+
 ## Where is ...
 
 | Concept or task | File and symbol |

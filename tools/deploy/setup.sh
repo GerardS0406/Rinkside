@@ -533,7 +533,7 @@ $site {
 }
 
 # GM Connected: the game asks for its leagues over plain HTTP on port 80 of the server's
-# address, with an empty Host (Xbox Live's gateway took it there): any host on port 80 that
+# address, with its IP as Host (empty on older clients): any host on port 80 that
 # is not the site above.
 :80 {
 	handle /nhl16_hm/* {
