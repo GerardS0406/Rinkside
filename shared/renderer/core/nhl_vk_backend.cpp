@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -295,6 +296,78 @@ void WriteShaderReference(const rex::graphics::RegisterFile& regs, const rex::me
   }
 }
 
+// Test aid: hashes every level of every texture constant the first time it appears, block by block with the SDK's
+// layout functions, for tools that check another texture unpacker.
+void WriteTextureReference(const rex::graphics::RegisterFile& regs, const uint8_t* memory) {
+  using namespace nhl::direct;
+  namespace xe = rex::graphics::xenos;
+  namespace tex = rex::graphics::texture_util;
+  static FILE* const file = [] {
+    const char* path = std::getenv("NHL_TEXTURE_REFERENCE");
+    return path ? std::fopen(path, "wb") : nullptr;
+  }();
+  if (!file) return;
+  static uint32_t next_draw = 0;
+  static std::set<std::array<uint32_t, 6>> seen;
+  constexpr uint64_t kMemory = 512ull << 20;
+  const uint32_t draw = next_draw++;
+  for (uint32_t slot = 0; slot < 32; ++slot) {
+    std::array<uint32_t, 6> words;
+    std::memcpy(words.data(), &regs.values[0x4800 + slot * 6], sizeof(words));
+    if ((words[0] & 1) || !(words[0] | words[1]) || !seen.insert(words).second) continue;
+    xe::xe_gpu_texture_fetch_t fetch;
+    std::memcpy(&fetch, words.data(), sizeof(fetch));
+    uint32_t width, height, depth, base_page, mip_page, first, last;
+    tex::GetSubresourcesFromFetchConstant(fetch, &width, &height, &depth, &base_page, &mip_page, &first, &last);
+    if (!base_page && !mip_page) continue;
+    ++width, ++height, ++depth;
+    const auto* info = rex::graphics::FormatInfo::Get(fetch.format);
+    const uint32_t bytes = info->bytes_per_block();
+    if (!bytes || (bytes & (bytes - 1))) continue;
+    const uint32_t shift = rex::log2_floor(bytes);
+    const bool is_3d = fetch.dimension == xe::DataDimension::k3D;
+    const auto layout = tex::GetGuestTextureLayout(fetch.dimension, fetch.pitch, width, height, depth, fetch.tiled,
+                                                   fetch.format, fetch.packed_mips, base_page != 0, last);
+    for (uint32_t level = first; level <= last; ++level) {
+      const uint32_t stored = std::min(level, layout.packed_level);
+      const auto& place = level ? layout.mips[stored] : layout.base;
+      uint32_t px = 0, py = 0, pz = 0;
+      if (fetch.packed_mips) tex::GetPackedMipOffset(width, height, is_3d ? depth : 1, fetch.format, level, px, py, pz);
+      if (!is_3d) pz = 0;
+      const uint32_t blocks_x = (std::max(width >> level, 1u) + info->block_width - 1) / info->block_width;
+      const uint32_t blocks_y = (std::max(height >> level, 1u) + info->block_height - 1) / info->block_height;
+      const uint32_t blocks_z = is_3d ? std::max(depth >> level, 1u) : 1;
+      for (uint32_t layer = 0; layer < layout.array_size; ++layer) {
+        const uint64_t start = uint64_t(level ? mip_page : base_page) * 4096 +
+                               (level ? layout.mip_offsets_bytes[stored] : 0) +
+                               uint64_t(place.array_slice_stride_bytes) * layer;
+        ReferenceTexture r{kReferenceMagic, draw, slot, {}, level, layer, blocks_x * blocks_y * blocks_z * bytes, kReferenceHashStart};
+        std::memcpy(r.fetch, words.data(), sizeof(r.fetch));
+        for (uint32_t z = 0; z < blocks_z && r.bytes; ++z)
+          for (uint32_t y = 0; y < blocks_y && r.bytes; ++y)
+            for (uint32_t x = 0; x < blocks_x; ++x) {
+              const uint32_t row = place.row_pitch_bytes / bytes;
+              const uint64_t at =
+                  start + (!fetch.tiled ? uint64_t((pz + z) * place.z_slice_stride_block_rows + py + y) * place.row_pitch_bytes +
+                                              (px + x) * bytes
+                           : is_3d ? uint64_t(tex::GetTiledOffset3D(px + x, py + y, pz + z, row, place.z_slice_stride_block_rows, shift))
+                                   : uint64_t(tex::GetTiledOffset2D(px + x, py + y, row, shift)));
+              if (at + std::max(bytes, 4u) > kMemory) {
+                r.bytes = 0;
+                break;
+              }
+              uint32_t block[4];
+              std::memcpy(block, memory + (at & ~3ull), std::max(bytes, 4u));
+              for (uint32_t i = 0; i < std::max(bytes, 4u) / 4; ++i) block[i] = xe::GpuSwap(block[i], fetch.endianness);
+              r.hash = ReferenceHash(r.hash, reinterpret_cast<const uint8_t*>(block) + (at & 3), bytes);
+            }
+        std::fwrite(&r, sizeof(r), 1, file);
+      }
+    }
+    std::fflush(file);
+  }
+}
+
 }  // namespace
 
 bool NhlVkCommandProcessor::IssueDraw(
@@ -312,6 +385,8 @@ bool NhlVkCommandProcessor::IssueDraw(
                        active_vertex_shader(), active_pixel_shader());
   if (register_file_ && memory_)
     WriteShaderReference(*register_file_, *memory_, active_vertex_shader(), active_pixel_shader());
+  if (register_file_ && memory_)
+    WriteTextureReference(*register_file_, memory_->TranslatePhysical<const uint8_t*>(0));
   // A draw with no indices draws nothing (shared/performance/perf_mode.cpp hides crowd draws
   // this way); skip the shader and pipeline work. Copies keep their path.
   if (index_count == 0 && register_file_ &&

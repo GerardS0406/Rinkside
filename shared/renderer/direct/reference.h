@@ -47,6 +47,24 @@ inline void ReferenceInputs(uint32_t stage, uint32_t draw, uint32_t run, float (
   if (stage == 0) registers[0][0] = float(run);
 }
 
+// NHL_TEXTURE_REFERENCE=<file>: one record per level and layer of every texture constant, at the first draw it
+// appears in.
+struct ReferenceTexture {
+  uint32_t magic;
+  uint32_t draw;
+  uint32_t slot;
+  uint32_t fetch[6];
+  uint32_t level, layer;
+  uint32_t bytes;  // 0 when the level reaches outside guest memory.
+  uint64_t hash;   // Of the unpacked blocks: rows without padding, little-endian.
+};
+
+inline uint64_t ReferenceHash(uint64_t hash, const void* data, uint32_t bytes) {
+  for (uint32_t i = 0; i < bytes; ++i) hash = (hash ^ static_cast<const uint8_t*>(data)[i]) * 0x100000001B3ull;
+  return hash;
+}
+inline constexpr uint64_t kReferenceHashStart = 0xCBF29CE484222325ull;
+
 inline uint32_t ReferenceCheck(const uint32_t* words, uint32_t count) {
   uint32_t sum = 0;
   for (uint32_t i = 0; i < count; ++i) sum += words[i] * (2 * i + 1);
