@@ -670,7 +670,7 @@ constexpr char kCopyDepth[] = R"(#version 460
 layout(set = 0, binding = 0) uniform sampler2D%s source;
 layout(push_constant) uniform Offset { ivec2 offset; } push;
 layout(location = 0) out float depth;
-void main() { depth = texelFetch(source, ivec2(gl_FragCoord.xy) + push.offset, 0).x; }
+void main() { depth = texelFetch(source, ivec2(gl_FragCoord.xy) + push.offset, %d).x; }
 )";
 }  // namespace
 
@@ -763,6 +763,8 @@ void Renderer::CopyOut(const CommandReader& state) {
     if (!pipeline) {
       std::string text = kCopyDepth, error;
       text.replace(text.find("%s"), 2, samples == 1 ? "" : "MS");
+      // The console's first of two samples is Vulkan's second.
+      text.replace(text.find("%d"), 2, samples == 2 ? "1" : "0");
       VkPipelineShaderStageCreateInfo stages[2];
       for (int i = 0; i < 2; ++i) {
         const std::vector<uint32_t> spirv = compiler_(i ? text : kCopyVertex, i, error);
@@ -875,7 +877,7 @@ void Renderer::CopyOut(const CommandReader& state) {
 // Shaders and pipelines.
 
 Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptions& options) {
-  const std::array<uint64_t, 2> key{code.hash, uint64_t(code.stage) | uint64_t(uint8_t(options.pixel_position_register)) << 8 | uint64_t(options.extra_outputs) << 32};
+  const std::array<uint64_t, 2> key{code.hash, uint64_t(code.stage) | uint64_t(uint8_t(options.pixel_position_register)) << 8 | uint64_t(options.alpha_to_mask_samples) << 16 | uint64_t(options.extra_outputs | options.centroid_inputs) << 32};
   std::unique_ptr<Shader>& shader = shaders_[key];
   if (shader) return shader.get();
   shader = std::make_unique<Shader>();
@@ -897,7 +899,7 @@ Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptio
   return shader.get();
 }
 
-// Key: vertex shader, pixel shader, blend control, write mask | alpha to coverage | has colour, samples, primitive class.
+// Key: vertex shader, pixel shader, blend control, write mask | has colour, samples, primitive class.
 VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel) {
   VkPipeline& pipeline = pipelines_[key];
   if (pipeline) return pipeline;
@@ -919,7 +921,6 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
   raster.lineWidth = 1;
   VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
   multisample.rasterizationSamples = VkSampleCountFlagBits(key[4]);
-  multisample.alphaToCoverageEnable = key[3] >> 4 & 1;
   VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
   VkPipelineColorBlendAttachmentState blend{};
   const uint32_t control = key[2];
@@ -975,8 +976,14 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
 
 VkSampler Renderer::GetSampler(const uint32_t* fetch, uint32_t filters) {
   auto pick = [&](uint32_t wanted, uint32_t keep, uint32_t own) { return wanted == keep ? own : wanted; };
-  const uint32_t mag = pick(filters & 3, 3, fetch[3] >> 19 & 3), min = pick(filters >> 2 & 3, 3, fetch[3] >> 21 & 3);
-  const uint32_t mip = pick(filters >> 4 & 3, 3, fetch[3] >> 23 & 3), aniso = pick(filters >> 6 & 7, 7, fetch[3] >> 25 & 7);
+  uint32_t mag = pick(filters & 3, 3, fetch[3] >> 19 & 3), min = pick(filters >> 2 & 3, 3, fetch[3] >> 21 & 3);
+  uint32_t mip = pick(filters >> 4 & 3, 3, fetch[3] >> 23 & 3);
+  uint32_t aniso = pick(filters >> 6 & 7, 7, fetch[3] >> 25 & 7);
+  // The player's filtering setting, for textures with mips.
+  TextureDescription d;
+  if (settings.anisotropy >= 0 && mag == 1 && min == 1 && mip != 2 && d.Decode(reinterpret_cast<const uint32_t (&)[6]>(*fetch)) &&
+      d.last_level > d.first_level) aniso = uint32_t(settings.anisotropy);
+  if (aniso) mag = min = mip = 1;
   const uint32_t clamp = fetch[0] >> 10 & 0x1FF, border = fetch[5] & 3, bias = fetch[4] >> 12 & 0x3FF;
   const uint32_t first = mip == 2 ? 0 : fetch[4] >> 2 & 15, last = mip == 2 ? 0 : fetch[4] >> 6 & 15;
   const uint64_t key = uint64_t(mag | min << 2 | mip << 4 | aniso << 6 | clamp << 9 | border << 18 | first << 20 | last << 24) | uint64_t(bias) << 32;
@@ -1088,7 +1095,7 @@ void Renderer::Refresh(Binding& binding) {
     }
     signs |= sign << (2 * i);
   }
-  binding.parameters = {1.0f / float(d.width), 1.0f / float(d.height), std::exp2(float(d.exponent)), signs | binding.index << 8};
+  binding.parameters = {1.0f / float(d.width), 1.0f / float(d.height), std::exp2(float(d.exponent)), signs | binding.index << 8 | (fetch[4] >> 12 & 0x3FF) << 22};
 
   Image* image = nullptr;
   bool swapped = false;
@@ -1112,7 +1119,7 @@ void Renderer::Refresh(Binding& binding) {
   uint32_t& used = table_used_[int(binding.kind)];
   if (used >= slots[int(binding.kind)]) return Problem("texture table full");
   binding.index = used++;
-  binding.parameters.signs_and_index = signs | binding.index << 8;
+  binding.parameters.signs_index_bias = signs | binding.index << 8 | (fetch[4] >> 12 & 0x3FF) << 22;
   const VkDescriptorImageInfo info{GetSampler(fetch, binding.key[6]), binding.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
   write.dstSet = table_;
@@ -1227,6 +1234,12 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
   // Shaders.
   ConvertOptions pixel_options;
   if (pixel_code && r[reg::kProgramControl] >> 18 & 1) pixel_options.pixel_position_register = int(r[reg::kContextMisc] >> 8 & 0xFF);
+  if (pixel_code && r[0x2202] >> 4 & 1) pixel_options.alpha_to_mask_samples = samples;
+  // Bits 2 and 3 of the misc register: 0 centroid only, 1 centre only, 2 per interpolator.
+  if (pixel_code && samples > 1) {
+    const uint32_t control = r[reg::kContextMisc] >> 2 & 3;
+    pixel_options.centroid_inputs = control == 0 ? 0xFFFF : control == 2 ? ~r[0x2182] >> 16 & 0xFFFF : 0;
+  }
   Shader* pixel = pixel_code ? GetShader(*pixel_code, pixel_options) : nullptr;
   ConvertOptions vertex_options;
   if (pixel) vertex_options.extra_outputs = pixel->converted.inputs;
@@ -1235,7 +1248,7 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
 
   const uint32_t color_control = r[0x2202], line = topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
   const VkPipeline pipeline = GetPipeline({vertex->id, pixel ? pixel->id : 0, mask ? r[0x2201] & 0x1FFF1FFF : 0x00010001,
-                                           mask | (color_control >> 4 & 1) << 4 | uint32_t(pass_color_ != nullptr) << 5, samples, line}, vertex, pixel);
+                                           mask | uint32_t(pass_color_ != nullptr) << 5, samples, line}, vertex, pixel);
   if (!pipeline) return;
   VkCommandBuffer commands = now_->commands;
   if (bound_.pipeline != pipeline) vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, bound_.pipeline = pipeline);
@@ -1338,7 +1351,7 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
   const struct {
     float scale[4];
     uint32_t function, reference, unused[2];
-  } alpha = {{1, 1, 1, 1}, color_control >> 3 & 1 ? color_control & 7 : 7, r[0x210E], {}};
+  } alpha = {{1, 1, 1, 1}, color_control >> 3 & 1 ? color_control & 7 : 7, r[0x210E], {color_control >> 24, 0}};
   std::memcpy(slice.data + head, &alpha, sizeof(alpha));
   Shader* const stages[2] = {vertex, pixel};
   const VkDeviceSize starts[2] = {head + tail, head + tail + up(vertex_bytes)};

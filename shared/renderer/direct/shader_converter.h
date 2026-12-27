@@ -24,6 +24,10 @@ struct ConvertOptions {
   int pixel_position_register = -1;
   // Vertex shaders: interpolators the pixel shader reads. Those the shader does not write are output as 0.
   uint32_t extra_outputs = 0;
+  // Pixel shaders: interpolators taken inside the triangle even when the pixel's centre is outside.
+  uint32_t centroid_inputs = 0;
+  // Pixel shaders: samples per pixel if alpha decides which samples are drawn ("alpha to mask"), else 0.
+  uint32_t alpha_to_mask_samples = 0;
   // Build a compute shader that runs the same program on given registers and stores its results, for checking.
   // Textures read as 0.
   bool test = false;
@@ -32,7 +36,8 @@ struct ConvertOptions {
 // Per texture values the shader needs next to the image.
 struct TextureParameters {
   float inverse_width, inverse_height, scale;
-  uint32_t signs_and_index;  // 2 bits per output component, then from bit 8 the index in the texture table.
+  // 2 bits per output component, from bit 8 the index in the texture table, from bit 22 the sampler's level bias in 1/32.
+  uint32_t signs_index_bias;
 };
 
 struct ConvertedShader {

@@ -108,6 +108,7 @@ float Linear(float g) {
   else if (v >= 64.0) { v = v * 2.0 - 64.0; s = 2.0; }
   return (v + trunc(v * s / 1024.0)) / 1023.0;
 }
+float Bias(vec4 info) { return float(bitfieldExtract(floatBitsToInt(info.w), 22, 10)) / 32.0; }
 vec4 Texel(vec4 v, vec4 info) {
   uint signs = floatBitsToUint(info.w) & 0xFFu;
   if (signs != 0u) {
@@ -683,7 +684,8 @@ class Converter {
     const bool computed = Bits(w[1], 28, 1) && !vertex_, from_register = Bits(w[1], 29, 1);
     if (opcode == 17) {
       if (vertex_) return Fail("computed level of detail in a vertex shader");
-      Line(Format("f = vec4(textureQueryLod(t%zu, ", slot) + at + ").y);");
+      // The sampler's bias is in the answer, and would be added again when the shader samples with it.
+      Line(Format("f = vec4(textureQueryLod(t%zu, ", slot) + at + Format(").y - Bias(p.texture_info[%zu]));", slot));
       StoreFetch(w);
       return;
     }
@@ -837,7 +839,7 @@ class Converter {
     for (int i = 0; i < 3; ++i)
       if (kinds[i]) g += Format("layout(set = 1, binding = %d) uniform %s textures%d[];\n", i, kSampler[i], i);
     for (size_t i = 0; i < out_.textures.size(); ++i)
-      g += Format("#define t%zu textures%d[floatBitsToUint(p.texture_info[%zu].w) >> 8]\n", i, int(out_.textures[i].kind), i);
+      g += Format("#define t%zu textures%d[floatBitsToUint(p.texture_info[%zu].w) >> 8 & 0x3FFFu]\n", i, int(out_.textures[i].kind), i);
     std::string names;  // Everything that can end up in a result.
     auto global = [&](const std::string& name, const char* value) {
       g += "vec4 " + name + value + ";\n";
@@ -896,7 +898,7 @@ class Converter {
     const int position = options_.pixel_position_register;
     if (position >= 0) out_.inputs &= ~(1u << position);
     for (uint32_t i = 0; i < 16; ++i) {
-      if (out_.inputs >> i & 1) g += Format("layout(location = %u) in vec4 in%u;\n", i, i);
+      if (out_.inputs >> i & 1) g += Format("layout(location = %u) %sin vec4 in%u;\n", i, options_.centroid_inputs >> i & 1 ? "centroid " : "", i);
       if (out_.outputs >> i & 1) g += Format("layout(location = %u) out vec4 color%u;\n", i, i);
     }
     g += "void main() {\n";
@@ -915,6 +917,19 @@ class Converter {
            "    case 2u: keep = o0.w == reference; break;\n    case 3u: keep = o0.w <= reference; break;\n"
            "    case 4u: keep = o0.w > reference; break;\n    case 5u: keep = o0.w != reference; break;\n"
            "    case 6u: keep = o0.w >= reference; break;\n  }\n  if (!keep) demote;\n";
+    if (options_.alpha_to_mask_samples && out_.outputs & 1) {
+      // The console compares alpha with a threshold per sample, moved by a 2 by 2 pixel pattern from the register.
+      // Its samples have other numbers than Vulkan's.
+      g += "  uvec2 cell = uvec2(gl_FragCoord.xy) & 1u;\n"
+           "  float shift = float(pixel.alpha_test.z >> ((cell.x | cell.y << 1u) * 2u) & 3u);\n";
+      if (options_.alpha_to_mask_samples == 4)
+        g += "  bvec4 on = greaterThanEqual(vec4(o0.w), vec4(0.75, 0.5, 0.25, 1.0) - shift / 16.0);\n"
+             "  gl_SampleMask[0] = int(on.x) | int(on.y) << 1 | int(on.z) << 2 | int(on.w) << 3;\n";
+      else if (options_.alpha_to_mask_samples == 2)
+        g += "  gl_SampleMask[0] = int(o0.w >= 1.0 - shift / 8.0) | int(o0.w >= 0.5 - shift / 8.0) << 1;\n";
+      else
+        g += "  gl_SampleMask[0] = int(o0.w >= 1.0 - shift / 4.0);\n";
+    }
     for (uint32_t i = 0; i < 4; ++i)
       if (out_.outputs >> i & 1) g += Format("  color%u = o%u * pixel.color_scale[%u];\n", i, i, i);
     if (out_.writes_depth) g += "  gl_FragDepth = depth.x;\n";

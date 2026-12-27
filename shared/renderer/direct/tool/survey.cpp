@@ -88,6 +88,7 @@ struct Sink : CommandReader::Sink {
       ConvertOptions options;
       if (stage && s.Register(0x2180) >> 18 & 1) options.pixel_position_register = int(s.Register(0x2181) >> 8 & 255);
       const ConvertedShader shader = ConvertShader(*code, options);
+      std::printf("  color control %08X alpha ref %08X blend %08X depth %08X mask %X raster %08X\n", s.Register(0x2202), s.Register(0x210E), s.Register(0x2201), s.Register(0x2200), s.Register(0x2104), s.Register(0x2205));
       std::printf("draw %u stage %u shader %016llX constants from %u to %u\n", index, stage, (unsigned long long)code->hash,
                   s.Register(0x2307 + stage) & 0x1FF, s.Register(0x2307 + stage) >> 12 & 0x1FF);
       for (const TextureUse& use : shader.textures) {

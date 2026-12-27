@@ -116,6 +116,10 @@ struct Watch : CommandReader::Sink {
   bool ok = false;
   Watch(Renderer& to, uint32_t count) : renderer(to), left(count) {}
   void Draw(const CommandReader& state, const DrawCommand& draw) override {
+    // DIRECT_TOOL_SKIP=<pixel shader hash> leaves out its draws, to find what draws a thing.
+    static const char* skip = std::getenv("DIRECT_TOOL_SKIP");
+    const ShaderCode* pixel = skip ? state.shader(ShaderStage::kPixel) : nullptr;
+    if (pixel && pixel->hash == std::strtoull(skip, nullptr, 16)) return;
     if (left && left--) renderer.Draw(state, draw);
   }
   void Swap(uint32_t address, uint32_t w, uint32_t h) override {

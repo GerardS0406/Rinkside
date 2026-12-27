@@ -27,8 +27,13 @@ struct RendererDevice {
 // GLSL to SPIR-V. Empty on failure.
 using ShaderCompiler = std::function<std::vector<uint32_t>(const std::string& glsl, bool pixel, std::string& error)>;
 
+struct RendererSettings {
+  int anisotropy = 5;  // For textures with mips: 0 off, 1 to 5 for 1x to 16x, -1 as the game asks.
+};
+
 class Renderer : public CommandReader::Sink {
  public:
+  RendererSettings settings;
   struct Counts {
     uint64_t draws = 0, skipped = 0, passes = 0, copies = 0, pipelines = 0, texture_uploads = 0, upload_bytes = 0,
              parameter_bytes = 0, index_conversions = 0, frames = 0, merged = 0;
