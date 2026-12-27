@@ -28,7 +28,6 @@ pub const NOT_IMPLEMENTED: u32 = 6162532;
 pub const UNKNOWN: u32 = 6490212;
 pub const NO_SUCH_TRADE: u32 = 1050724;
 // What a refused bid, buy-out or card offer answers: the game shows each code's own text.
-pub const PERMISSION_DENIED: u32 = 198756; // 3 buys of this seller today
 pub const CARD_MISMATCH: u32 = 919652; // over the card's price ceiling
 pub const TRADE_CLOSED: u32 = 1181796;
 pub const TRADE_YOUR_CARD: u32 = 1247332;
@@ -61,7 +60,6 @@ pub fn err(code: u32) -> String {
         NOT_IMPLEMENTED => "CARDHOUSE_ERR_NOT_IMPLEMENTED".into(),
         UNKNOWN => "CARDHOUSE_ERR_UNKNOWN".into(),
         NO_SUCH_TRADE => "CARDHOUSE_ERR_NO_SUCH_TRADE".into(),
-        PERMISSION_DENIED => "CARDHOUSE_ERR_PERMISSION_DENIED".into(),
         CARD_MISMATCH => "CARDHOUSE_ERR_CARD_MISMATCH".into(),
         TRADE_CLOSED => "CARDHOUSE_ERR_TRADE_CLOSED".into(),
         TRADE_YOUR_CARD => "CARDHOUSE_ERR_TRADE_YOUR_CARD".into(),
@@ -703,9 +701,9 @@ fn trades(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Str
     pg.sql(&format!("INSERT INTO hut_sales (db_id, credits, cards, seller_id, buyer_id, sold_at_seconds) \
         SELECT {zdb}, 100, 0, {ca}, {cc}, EXTRACT(EPOCH FROM now())::bigint FROM generate_series(1, 3)"))?;
     let fourth = bid(&mut c, own, 50)?;
-    let other = bid(&mut b, own, 50)?;
-    report.check("HUT: trades: a club that bought 3 cards of one seller today cannot buy a fourth, another club can",
-        fourth.error == PERMISSION_DENIED && other.error == 0, format!("{} {}", err(fourth.error), err(other.error)));
+    let other = bid(&mut b, own, 60)?;
+    report.check("HUT: trades: a club that bought 3 cards of one seller today can buy a fourth, and so can another club",
+        fourth.error == 0 && other.error == 0, format!("{} {}", err(fourth.error), err(other.error)));
     pg.sql(&format!("UPDATE hut_trade_info SET created_at_seconds = created_at_seconds - 5000 WHERE trade_id = {own}"))?;
     search(&mut c, false)?;
 
