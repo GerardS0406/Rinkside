@@ -256,6 +256,11 @@ impl Game {
         self.attr("ClubRules").is_some_and(|r| !r.is_empty() && r != "abstain")
     }
 
+    /// An EASHL club's practice: it has Club Rules on like a match, but is no result.
+    pub fn is_practice(&self) -> bool {
+        !matches!(self.attr("ClubIDPractice"), None | Some("" | "0"))
+    }
+
     pub fn is_ultimate_team(&self) -> bool {
         self.attr("OSDK_gameMode") == Some("6")
     }

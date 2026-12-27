@@ -472,6 +472,8 @@ share of the 100 and the 50: the time played against three periods of the lobby'
 It also counts as a game and a win in their record (the player card, and the EASHL tracker at the position they
 played, `post`). Stored in `eashl_walkovers`, which the stats' query adds. Goals and other stats stay as they are, and so
 do the leavers' record and a club's. Nothing after a forfeit vote (that match does send a report) or when the relay failed.
+A club practice (`ClubIDPractice`, `Game::is_practice`) gives none of this, and a report from one is answered but not
+stored (Rust port): it has `ClubRules=1` like a match, so club mates could collect wins and XP from it.
 
 ## Reports, results, forfeits, trust
 
