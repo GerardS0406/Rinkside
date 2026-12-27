@@ -357,6 +357,42 @@ pub fn club_formats(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Resu
     Ok(())
 }
 
+/// An EASHL practice search (mode 3, ClubRules 1) names its club in ClubIDPractice. How it could fail:
+/// one player alone waits forever, or gets a broken or a second game; a club mate who searches later
+/// gets a game of their own; a practice takes another club's player or a Drop-In's; a Drop-In search
+/// alone (no club, or club "0") gets a game too; the game has 2 places as the search asks (the relay
+/// never starts such a game for one player).
+pub fn practices(report: &Report, core: SocketAddr) -> Result<(), String> {
+    let practice = |club: Option<&str>| {
+        let rule = |name: &str, value: &str| Struct::new().with("NAME", name).with("THLD", "").with("VALU", client::strings(&[value]));
+        let mut rules = vec![rule("OSDK_gameMode", "3"), rule("OSDK_rosterVersion", "practice"), rule("ClubRules", "1")];
+        rules.extend(club.map(|c| rule("ClubIDPractice", c)));
+        Struct::new()
+            .with("CRIT", Struct::new().with("RLST", client::structs(rules)).with("SIZE", Struct::new().with("PCAP", 2u16).with("PMIN", 2u16).with("THLD", "")))
+            .with("GNAM", "").with("GSET", 2u32).with("GVER", PROTOCOL).with("PMAX", 2u16).with("NTOP", 0u8)
+    };
+    let setup = |c: &mut Client, wait: Duration| c.wait_note("GameManager.NotifyGameSetup", wait, |_| true).as_ref().map_or(-1, game_id);
+    let mut all = Vec::new();
+    for i in 0..5 {
+        all.push(sign(core, &format!("user_pr{i}"), 3701 + i)?);
+    }
+    let [a, mate, other, lobby, zero] = &mut all[..] else { unreachable!() };
+    let errors = [search(lobby, &practice(None))?, search(a, &practice(Some("81")))?];
+    let made = a.wait_note("GameManager.NotifyGameSetup", 14 * S, |_| true);
+    let alone = made.as_ref().map_or(-1, game_id);
+    let places: i128 = made.as_ref().and_then(|n| n.strukt("GAME")).and_then(|g| g.list("CAP")).unwrap_or(&[]).iter().filter_map(Value::as_int).sum();
+    report.check("practice search: one player gets a game, of 4 places", errors == [0; 2] && alone > 0 && places == 4, format!("{errors:?} game {alone}, {places} places"));
+    // Two passes of the queue: a Drop-In search alone waits, and no second game is made.
+    let (drop_in, again) = (setup(lobby, 11 * S), setup(a, S));
+    report.check("practice search: a Drop-In search alone gets no game, nor the player a second one", drop_in == -1 && again == -1, format!("Drop-In {drop_in}, second {again}"));
+    let errors = [search(mate, &practice(Some("81")))?, search(other, &practice(Some("82")))?, search(zero, &practice(Some("0")))?];
+    let (m, o, z, d) = (setup(mate, 12 * S), setup(other, 14 * S), setup(zero, 12 * S), setup(lobby, 12 * S));
+    report.check("practice search: a club mate who searches later joins the practice", errors[0] == 0 && m == alone, format!("{} game {m}", error_name(errors[0])));
+    report.check("practice search: another club's player gets their own", errors[1] == 0 && o > 0 && o != alone, format!("{} game {o}", error_name(errors[1])));
+    report.check("practice search: club 0 is a Drop-In: it meets the other one", errors[2] == 0 && z > 0 && z == d && ![alone, o].contains(&z), format!("{} games {z} {d}", error_name(errors[2])));
+    Ok(())
+}
+
 /// A list update naming `gid` among its games (`removed`: among the games that left it).
 fn lists_game(n: &Struct, list: i128, gid: i128, removed: bool) -> bool {
     if n.int("GLID") != Some(list) {
