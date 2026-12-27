@@ -4,6 +4,7 @@
 #include "shared/input/menu_kbm.h"
 #include "shared/frontend/branding.h"
 #include "shared/performance/frame_pacing.h"
+#include <rex/graphics/pipeline/shader/interpreter.h>
 #include <rex/graphics/pipeline/shader/shader.h>
 #include "shared/diagnostics/cp_prof.h"
 #include "shared/performance/perf_mode.h"
@@ -22,6 +23,7 @@
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -246,6 +248,53 @@ void WriteDrawReference(const rex::graphics::RegisterFile& regs, uint32_t primit
   std::fflush(file);
 }
 
+// Test aid: runs the draw's shaders on the CPU and writes the results, for tools that check another shader converter.
+// Textures read as 0. Each shader is run the first, fifth and 25th time it is used.
+void WriteShaderReference(const rex::graphics::RegisterFile& regs, const rex::memory::Memory& memory,
+                          const rex::graphics::Shader* vertex, const rex::graphics::Shader* pixel) {
+  using namespace nhl::direct;
+  static FILE* const file = [] {
+    const char* path = std::getenv("NHL_SHADER_REFERENCE");
+    return path ? std::fopen(path, "wb") : nullptr;
+  }();
+  if (!file) return;
+  static uint32_t next_draw = 0;
+  static std::unordered_map<const void*, uint32_t> uses;
+  const uint32_t draw = next_draw++;
+  for (const rex::graphics::Shader* shader : {vertex, pixel}) {
+    if (!shader) continue;
+    const uint32_t use = ++uses[shader];
+    if (use != 1 && use != 5 && use != 25) continue;
+    static ReferenceShader r;
+    struct Sink : rex::graphics::ShaderInterpreter::ExportSink {
+      float (*out)[4];
+      void Export(rex::graphics::ucode::ExportRegister target, const float* value, uint32_t mask) override {
+        const uint32_t index = uint32_t(target);
+        const uint32_t slot = index < 16 ? index : index == 61 || index == 62 ? 16 : index == 63 ? 17 : 99;
+        for (uint32_t i = 0; slot != 99 && i < 4; ++i)
+          if (mask >> i & 1) out[slot][i] = value[i];
+      }
+    } sink;
+    r.magic = kReferenceMagic;
+    r.draw = draw;
+    r.stage = shader == pixel;
+    r.check = ReferenceCheck(shader->ucode_dwords(), uint32_t(shader->ucode_dword_count()));
+    std::memset(r.outputs, 0, sizeof(r.outputs));
+    rex::graphics::ShaderInterpreter interpreter(regs, memory);
+    interpreter.SetExportSink(&sink);
+    interpreter.SetShader(shader->type(), shader->ucode_dwords());
+    for (uint32_t run = 0; run < kReferenceRuns; ++run) {
+      float registers[64][4];
+      ReferenceInputs(r.stage, draw, run, registers);
+      std::memcpy(interpreter.temp_registers(), registers, sizeof(registers));
+      sink.out = r.outputs[run];
+      interpreter.Execute();
+    }
+    std::fwrite(&r, sizeof(r), 1, file);
+    std::fflush(file);
+  }
+}
+
 }  // namespace
 
 bool NhlVkCommandProcessor::IssueDraw(
@@ -261,6 +310,8 @@ bool NhlVkCommandProcessor::IssueDraw(
   if (register_file_)
     WriteDrawReference(*register_file_, uint32_t(primitive_type), index_count, index_buffer_info != nullptr,
                        active_vertex_shader(), active_pixel_shader());
+  if (register_file_ && memory_)
+    WriteShaderReference(*register_file_, *memory_, active_vertex_shader(), active_pixel_shader());
   // A draw with no indices draws nothing (shared/performance/perf_mode.cpp hides crowd draws
   // this way); skip the shader and pipeline work. Copies keep their path.
   if (index_count == 0 && register_file_ &&

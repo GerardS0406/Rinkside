@@ -22,6 +22,31 @@ struct ReferenceDraw {
   uint32_t constants[kReferenceConstantCount];
 };
 
+// NHL_SHADER_REFERENCE=<file>: results of running a shader on the CPU at some draws, one record per run.
+inline constexpr uint32_t kReferenceRuns = 32, kReferenceOutputs = 18;
+
+struct ReferenceShader {
+  uint32_t magic;
+  uint32_t draw;   // Counted over all draws, from 0.
+  uint32_t stage;  // 0 vertex, 1 pixel.
+  uint32_t check;  // ReferenceCheck of the code.
+  // Outputs 0 to 15, position (or depth), point size and flags.
+  float outputs[kReferenceRuns][kReferenceOutputs][4];
+};
+
+// Input registers for one run. Vertex shaders get only the vertex index, like on the console. Pixel shaders get
+// values between -2 and 2 with some exact zeros and ones.
+inline void ReferenceInputs(uint32_t stage, uint32_t draw, uint32_t run, float (&registers)[64][4]) {
+  uint32_t seed = draw * 7919 + run * 104729 + 1;
+  for (auto& r : registers)
+    for (float& value : r) {
+      seed = seed * 1664525 + 1013904223;
+      const uint32_t v = seed >> 16;
+      value = stage == 0 ? 0.0f : v % 11 == 0 ? 0.0f : v % 13 == 0 ? 1.0f : float(v & 0xFFF) / 1024.0f - 2.0f;
+    }
+  if (stage == 0) registers[0][0] = float(run);
+}
+
 inline uint32_t ReferenceCheck(const uint32_t* words, uint32_t count) {
   uint32_t sum = 0;
   for (uint32_t i = 0; i < count; ++i) sum += words[i] * (2 * i + 1);
