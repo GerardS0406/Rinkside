@@ -130,6 +130,8 @@ ReXGlue headers and the renderer.
   drawn meanwhile, and waits just before it is handed over, so none is lost. Waiting after the hand-over, as the
   shipping renderer does, was about 20% slower when the two were switched every quarter second in a match. More
   swapchain images and `NHL_PRESENT_AHEAD=2` do not help; the second loses frames.
+- **Sending work.** The window's thread also holds the GPU queue during that time. Work is therefore sent from the SDK's
+  submission thread. Sent directly, each frame waited 0.9 ms (up to 3 ms on a slow card) for the queue.
 - **Log.** `idle_ms` is time without commands from the game, `present_wait_ms` time waiting for the window. `[nhl-vk-fps]` has the same fields for both renderers. `[nhl-direct] per frame` counts draws, uploads and
   caught writes once a second.
 

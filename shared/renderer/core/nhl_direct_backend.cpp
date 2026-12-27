@@ -217,9 +217,17 @@ bool DirectCommandProcessor::Start() {
   device.physical = device_->physical_device();
   device.device = device_->device();
   device.queue_family = device_->queue_family_graphics_compute();
+  // On the SDK's submission thread, which keeps the order: the window's thread holds the queue while Windows shows a frame.
   device.submit = [this](const VkSubmitInfo& info, VkFence fence) {
-    const auto queue = device_->AcquireQueue(device_->queue_family_graphics_compute(), 0);
-    return device_->functions().vkQueueSubmit(queue.queue(), 1, &info, fence);
+    device_->EnqueueSubmission([device = device_, fence, commands = std::vector(info.pCommandBuffers, info.pCommandBuffers + info.commandBufferCount)] {
+      VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+      submit.commandBufferCount = uint32_t(commands.size());
+      submit.pCommandBuffers = commands.data();
+      const auto queue = device->AcquireQueue(device->queue_family_graphics_compute(), 0);
+      if (device->functions().vkQueueSubmit(queue.queue(), 1, &submit, fence) != VK_SUCCESS)
+        rex::ui::Presenter::FatalErrorHostGpuLossCallback(true, false);  // Its fence would never signal.
+    });
+    return VK_SUCCESS;
   };
   nhl::direct::RendererHost host;
   host.watch = [this](uint32_t address, uint32_t size, bool copy) { watch_->Watch(address, size, copy); };
@@ -243,6 +251,7 @@ void DirectCommandProcessor::Stop() {
   if (const std::vector<uint8_t> data = renderer_->SavePipelines(); !data.empty())
     std::ofstream(pipelines_file_, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
   reader_.reset();
+  device_->DrainSubmissions();
   renderer_.reset();
   watch_.reset();
 }
