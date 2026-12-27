@@ -17,6 +17,10 @@ struct TraceHandler {
   // Values in host byte order.
   std::function<void(uint32_t first, const uint32_t* values, uint32_t count)> registers;
   std::function<void()> swap;
+  // Optional. Recorded memory that differs from what was there before.
+  std::function<void(uint32_t address, uint32_t size)> written;
+  // Optional. The display's 256 entry colour table, 10 bits each: blue lowest.
+  std::function<void(const uint32_t* table)> gamma;
 };
 
 class Trace {

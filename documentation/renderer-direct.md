@@ -55,6 +55,22 @@ Written before the code. The check that catches each failure is in the last colu
 | Size read past the end of memory | Crash | Bounds are checked before unpacking |
 | Format not handled | Missing texture | Unknown formats make the tool fail |
 
+### Drawing
+
+Written down before the code:
+
+| Failure | Result | Check |
+|---|---|---|
+| A state the renderer does not know (format, primitive, copy mode, several colours) | Something missing or wrong | It is counted and named; any makes `render` fail |
+| Wrong Vulkan use | Works here, breaks on another card | `render` runs with the validation layer; any message makes it fail |
+| Contents of console video memory reused under another layout | Garbage or leftovers from an older pass | Reported when a pass starts on contents another layout wrote and no clear covers it |
+| Clear applied to the wrong place or time | Old frame shines through | Picture compared with the shipping renderer's |
+| Texture or vertices changed after a draw already used them | Draw shows the later data | Same picture check, on the last of several frames |
+| Copy to a texture not found when sampled | Reads stale guest memory | `render` counts samples of a copied address that did not use the copy |
+| Both screen halves drawn in one go although their draws differ | Objects missing in one half | Picture must be identical with and without it |
+| Wrong viewport, half pixel, culling, depth or blending | Shifted or missing objects | Picture check |
+| Runs out of ring or table space | Crash or wrong draws after a while | `render` repeats the recording many times |
+
 ## State
 
 Done and checked on four recordings (menu and three match scenes): all three parts. Not started: drawing. That needs

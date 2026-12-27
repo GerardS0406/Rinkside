@@ -1,0 +1,19 @@
+"""compare.py <reference.png> <picture.png> <difference.png>: how much two pictures differ. Needs Pillow and numpy.
+
+Writes both pictures and the difference (times 8) side by side.
+"""
+import sys
+
+import numpy as np
+from PIL import Image
+
+want = np.asarray(Image.open(sys.argv[1]).convert("RGB")).astype(int)
+have = np.asarray(Image.open(sys.argv[2]).convert("RGB")).astype(int)
+if want.shape != have.shape:
+    sys.exit(f"FAIL sizes differ: {want.shape} {have.shape}")
+difference = np.abs(want - have)
+worst = difference.max(axis=2)
+Image.fromarray(np.concatenate([want, have, np.minimum(difference * 8, 255)], axis=1).astype(np.uint8)).save(sys.argv[3])
+far = 100 * (worst > 16).mean()
+print(f"average {difference.mean():.3f} of 255, {100 * (worst > 0).mean():.2f}% of pixels differ, "
+      f"{100 * (worst > 4).mean():.2f}% by more than 4, {far:.3f}% by more than 16, most {worst.max()}")

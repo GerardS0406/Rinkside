@@ -4,7 +4,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
+#include <vector>
 
 #include "../command_reader.h"
 #include "../trace.h"
@@ -22,9 +24,19 @@ struct Recording {
     memory = owned.get();
   }
 
+  std::function<void(uint32_t address, uint32_t size)> written;
+  std::vector<uint32_t> gamma;
+
   bool Play(const char* path, nhl::direct::CommandReader::Sink* sink) {
+    nhl::direct::Trace trace;
+    if (!trace.Load(path)) return std::printf("FAIL %s: %s\n", path, trace.error().c_str()), false;
+    return Play(trace, sink);
+  }
+  bool Play(nhl::direct::Trace& trace, nhl::direct::CommandReader::Sink* sink) {
     nhl::direct::CommandReader reader(memory, sink);
     nhl::direct::TraceHandler handler;
+    handler.written = written;
+    handler.gamma = [&](const uint32_t* table) { gamma.assign(table, table + 256); };
     handler.packet = [&](const uint32_t* packet, uint32_t count) {
       ++packets;
       const auto start = std::chrono::steady_clock::now();
@@ -34,9 +46,8 @@ struct Recording {
     };
     handler.registers = [&](uint32_t first, const uint32_t* v, uint32_t n) { reader.SetRegisters(first, v, n); };
     handler.swap = [] {};
-    nhl::direct::Trace trace;
-    if (!trace.Load(path) || !trace.Play(memory, handler)) {
-      std::printf("FAIL %s: %s\n", path, trace.error().c_str());
+    if (!trace.Play(memory, handler)) {
+      std::printf("FAIL %s\n", trace.error().c_str());
       return false;
     }
     for (auto [opcode, n] : reader.unknown()) std::printf("FAIL unknown packet 0x%02X, %u times\n", opcode, n);

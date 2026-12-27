@@ -103,6 +103,12 @@ bool Trace::Play(uint8_t* memory, const TraceHandler& handler) {
   // An indirect buffer packet holds other packets. They were flattened when recorded, so the outer one is dropped.
   std::vector<uint32_t> packet;
   std::vector<uint32_t> values;
+  std::vector<uint8_t> bytes;
+  auto store = [&](uint32_t address, const void* data, uint32_t size) {
+    if (!size || !std::memcmp(memory + address, data, size)) return;
+    std::memcpy(memory + address, data, size);
+    if (handler.written) handler.written(address, size);
+  };
   bool pending = false;
   while (at < data_.size()) {
     const size_t start = at;
@@ -127,7 +133,7 @@ bool Trace::Play(uint8_t* memory, const TraceHandler& handler) {
         // Packets were in guest memory too, and draws can read vertices that sit between the commands.
         const uint32_t base = head[0] & kMemoryMask;
         if (packet.size() * 4 > kMemorySize - base) return Fail("packet outside guest RAM", start);
-        std::memcpy(memory + base, packet.data(), packet.size() * 4);
+        store(base, packet.data(), uint32_t(packet.size() * 4));
         pending = true;
       } break;
       case kPacketEnd:
@@ -140,7 +146,9 @@ bool Trace::Play(uint8_t* memory, const TraceHandler& handler) {
         if (!fields(4)) return Fail("cut off memory", start);
         const uint32_t base = head[0] & kMemoryMask, size = head[3];
         if (size > kMemorySize - base) return Fail("memory outside guest RAM", start);
-        if (!unpack(head[1], head[2], memory + base, size)) return Fail("damaged memory", start);
+        bytes.resize(size);
+        if (!unpack(head[1], head[2], bytes.data(), size)) return Fail("damaged memory", start);
+        store(base, bytes.data(), size);
       } break;
       case kMemoryWrite:
         // The command reader does the same write itself.
@@ -166,7 +174,9 @@ bool Trace::Play(uint8_t* memory, const TraceHandler& handler) {
         break;
       case kGamma:
         if (!fields(3) || data_.size() - at < head[2]) return Fail("cut off gamma ramp", start);
-        at += head[2];
+        bytes.resize(256 * 4 + 3 * 128 * 4);
+        if (!unpack(head[1], head[2], bytes.data(), uint32_t(bytes.size()))) return Fail("damaged gamma ramp", start);
+        if (handler.gamma) handler.gamma(reinterpret_cast<const uint32_t*>(bytes.data()));
         break;
       default:
         return Fail("unknown record", start);

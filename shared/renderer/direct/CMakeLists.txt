@@ -12,7 +12,7 @@ target_compile_definitions(nhl_direct PUBLIC _CRT_SECURE_NO_WARNINGS)
 # The tool compiles and runs shaders, so it needs the Vulkan SDK. Its bin folder must be on PATH.
 find_package(Vulkan REQUIRED)
 get_filename_component(VULKAN_LIBRARY_FOLDER "${Vulkan_LIBRARY}" DIRECTORY)
-add_executable(direct_tool tool/main.cpp tool/compile.cpp tool/gpu.cpp tool/shader_results.cpp tool/shaders.cpp tool/textures.cpp)
+add_executable(direct_tool renderer.cpp tool/main.cpp tool/compile.cpp tool/gpu.cpp tool/render.cpp tool/shader_results.cpp tool/shaders.cpp tool/survey.cpp tool/textures.cpp)
 target_compile_options(direct_tool PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_compile_definitions(direct_tool PRIVATE SPIRV_TOOLS_SHAREDLIB)
 target_link_directories(direct_tool PRIVATE "${VULKAN_LIBRARY_FOLDER}")

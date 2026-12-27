@@ -1,0 +1,184 @@
+// render <recording> <picture> [repeats] [shader folder] [no-validation]: draws the recording and saves the last frame.
+#include "../renderer.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+
+#include "compile.h"
+#include "png.h"
+#include "recording.h"
+
+using namespace nhl::direct;
+
+namespace {
+
+std::map<std::string, uint32_t> g_messages;
+
+VKAPI_ATTR VkBool32 VKAPI_CALL OnMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
+                                         const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
+  if (g_messages.size() < 40) ++g_messages[std::string(data->pMessage).substr(0, 700)];
+  return VK_FALSE;
+}
+
+struct Device {
+  VkInstance instance = VK_NULL_HANDLE;
+  RendererDevice renderer{};
+
+  bool Start(bool validation) {
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.apiVersion = VK_API_VERSION_1_3;
+    VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    info.pApplicationInfo = &app;
+    const char* layer = "VK_LAYER_KHRONOS_validation";
+    const char* debug = "VK_EXT_debug_utils";
+    VkDebugUtilsMessengerCreateInfoEXT messenger{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    messenger.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    messenger.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+    messenger.pfnUserCallback = OnMessage;
+    if (validation) {
+      info.enabledLayerCount = info.enabledExtensionCount = 1;
+      info.ppEnabledLayerNames = &layer;
+      info.ppEnabledExtensionNames = &debug;
+      info.pNext = &messenger;
+    }
+    if (vkCreateInstance(&info, nullptr, &instance) != VK_SUCCESS) return false;
+    if (validation) {
+      VkDebugUtilsMessengerEXT handle;
+      reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"))(instance, &messenger, nullptr, &handle);
+    }
+    uint32_t count = 0;
+    vkEnumeratePhysicalDevices(instance, &count, nullptr);
+    std::vector<VkPhysicalDevice> devices(count);
+    vkEnumeratePhysicalDevices(instance, &count, devices.data());
+    for (VkPhysicalDevice device : devices) {
+      VkPhysicalDeviceProperties properties;
+      vkGetPhysicalDeviceProperties(device, &properties);
+      if (!renderer.physical || properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) renderer.physical = device;
+    }
+    if (!renderer.physical) return false;
+    VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    v13.dynamicRendering = v13.shaderDemoteToHelperInvocation = v13.synchronization2 = VK_TRUE;
+    VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13};
+    v12.runtimeDescriptorArray = v12.descriptorBindingPartiallyBound = v12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    v12.descriptorBindingUpdateUnusedWhilePending = v12.samplerMirrorClampToEdge = VK_TRUE;
+    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v12};
+    features.features.samplerAnisotropy = features.features.textureCompressionBC = VK_TRUE;
+    features.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+    const float priority = 1;
+    VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    queue.queueCount = 1;
+    queue.pQueuePriorities = &priority;
+    const char* push = "VK_KHR_push_descriptor";
+    VkDeviceCreateInfo create{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &features};
+    create.queueCreateInfoCount = 1;
+    create.pQueueCreateInfos = &queue;
+    create.enabledExtensionCount = 1;
+    create.ppEnabledExtensionNames = &push;
+    if (vkCreateDevice(renderer.physical, &create, nullptr, &renderer.device) != VK_SUCCESS) return false;
+    vkGetDeviceQueue(renderer.device, 0, 0, &renderer.queue);
+    return true;
+  }
+  ~Device() {
+    if (renderer.device) vkDestroyDevice(renderer.device, nullptr);
+  }
+};
+
+// Compiled shaders are kept in a folder, since compiling takes far longer than drawing.
+std::vector<uint32_t> Compile(const std::string& folder, const std::string& glsl, bool pixel, std::string& error) {
+  uint64_t hash = pixel ? 1 : 2;
+  for (unsigned char c : glsl) hash = (hash ^ c) * 0x100000001B3ull;
+  char name[32];
+  std::snprintf(name, sizeof(name), "%016llX.spv", (unsigned long long)hash);
+  const std::filesystem::path path = std::filesystem::path(folder) / name;
+  std::vector<uint32_t> spirv;
+  if (std::ifstream in(path, std::ios::binary | std::ios::ate); in) {
+    spirv.resize(size_t(in.tellg()) / 4);
+    in.seekg(0);
+    in.read(reinterpret_cast<char*>(spirv.data()), std::streamsize(spirv.size() * 4));
+    return spirv;
+  }
+  spirv = CompileGlsl(glsl, pixel ? GlslStage::kPixel : GlslStage::kVertex, error);
+  if (!spirv.empty()) std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(spirv.data()), std::streamsize(spirv.size() * 4));
+  return spirv;
+}
+
+// Saves what is on screen at every swap. Can leave out all draws from a given one on, to look at a frame half way.
+struct Watch : CommandReader::Sink {
+  Renderer& renderer;
+  uint32_t left;
+  std::vector<uint32_t> picture;
+  uint32_t width = 0, height = 0;
+  bool ok = false;
+  Watch(Renderer& to, uint32_t count) : renderer(to), left(count) {}
+  void Draw(const CommandReader& state, const DrawCommand& draw) override {
+    if (left && left--) renderer.Draw(state, draw);
+  }
+  void Swap(uint32_t address, uint32_t w, uint32_t h) override {
+    renderer.Swap(address, w, h);
+    ok = renderer.ReadPicture(picture, width, height);
+  }
+};
+
+}  // namespace
+
+int Render(int argc, char** argv) {
+  const int repeats = argc > 2 ? std::atoi(argv[2]) : 1;
+  const std::string folder = argc > 3 ? argv[3] : "shaders";
+  const bool validation = argc <= 4 || std::strcmp(argv[4], "no-validation");
+  std::filesystem::create_directories(folder);
+  Trace trace;
+  if (!trace.Load(argv[0])) return std::printf("FAIL %s\n", trace.error().c_str()), 1;
+  Device device;
+  if (!device.Start(validation)) return std::printf("FAIL no Vulkan 1.3 device\n"), 1;
+  bool ok = true;
+  std::vector<double> times;
+  {
+    Renderer renderer(device.renderer, [&](const std::string& glsl, bool pixel, std::string& error) { return Compile(folder, glsl, pixel, error); });
+    // For debugging: DIRECT_TOOL_STOP=<draws> stops early, DIRECT_TOOL_COPIES saves every picture copied out as well.
+    const char* stop = std::getenv("DIRECT_TOOL_STOP");
+    Recording recording;
+    recording.written = [&](uint32_t address, uint32_t size) { renderer.MemoryWritten(address, size); };
+    for (int i = 0; ok && i < repeats; ++i) {
+      const uint64_t frames = renderer.counts().frames;
+      const auto start = std::chrono::steady_clock::now();
+      ok = recording.Play(trace, &renderer) && renderer.ok();
+      times.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * 1000 / double(std::max<uint64_t>(renderer.counts().frames - frames, 1)));
+    }
+    const Renderer::Counts c = renderer.counts();
+    // Once more for the picture. The last frame of a recording is often drawn but not shown.
+    Watch watch(renderer, stop ? uint32_t(std::atoi(stop)) : ~0u);
+    ok = ok && recording.Play(trace, &watch);
+    if (watch.ok) WritePng(argv[1], watch.width, watch.height, watch.picture);
+    else std::printf("FAIL no picture\n"), ok = false;
+    std::vector<uint32_t> picture;
+    uint32_t width = 0, height = 0;
+    if (std::getenv("DIRECT_TOOL_COPIES"))
+      for (uint32_t address : renderer.CopiedAddresses()) {
+        char name[32];
+        std::snprintf(name, sizeof(name), ".%08X.png", address);
+        if (renderer.ReadPicture(picture, width, height, address)) {
+          for (uint32_t& pixel : picture) pixel |= 0xFF000000;
+          WritePng(argv[1] + std::string(name), width, height, picture);
+        }
+      }
+    for (auto& [text, count] : renderer.problems()) {
+      const bool note = !text.compare(0, 5, "note:");
+      std::printf("%s %s (%u times)\n", note ? "    " : "FAIL", text.c_str(), count);
+      ok &= note;
+    }
+    std::printf("per frame: %.0f draws, %.0f skipped, %.0f passes, %.0f copies, %.1f MB parameters, %.2f MB uploads. In all %llu pipelines, "
+                "%llu texture uploads, %llu index conversions\n", double(c.draws) / c.frames, double(c.skipped) / c.frames, double(c.passes) / c.frames,
+                double(c.copies) / c.frames, c.parameter_bytes / 1e6 / c.frames, c.upload_bytes / 1e6 / c.frames, (unsigned long long)c.pipelines,
+                (unsigned long long)c.texture_uploads, (unsigned long long)c.index_conversions);
+  }
+  for (auto& [text, count] : g_messages) std::printf("FAIL validation, %u times: %s\n", count, text.c_str());
+  ok &= g_messages.empty();
+  std::sort(times.begin(), times.end());
+  std::printf("%s %.3f ms per frame with the reading of the recording (middle of %zu runs)\n", ok ? "PASS" : "FAIL", times.empty() ? 0.0 : times[times.size() / 2], times.size());
+  return ok ? 0 : 1;
+}

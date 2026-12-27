@@ -109,7 +109,7 @@ float Linear(float g) {
   return (v + trunc(v * s / 1024.0)) / 1023.0;
 }
 vec4 Texel(vec4 v, vec4 info) {
-  uint signs = floatBitsToUint(info.w);
+  uint signs = floatBitsToUint(info.w) & 0xFFu;
   if (signs != 0u) {
     for (int i = 0; i < 4; ++i) {
       uint s = (signs >> (2 * i)) & 3u;
@@ -829,10 +829,15 @@ class Converter {
       if (!out_.constants.empty()) g += Format("  vec4 c[%zu];\n", out_.constants.size());
       g += "} p;\n";
     }
-    for (size_t i = 0; i < out_.textures.size(); ++i) {
-      static constexpr const char* kSampler[] = {"sampler2D", "sampler3D", "samplerCube"};
-      g += Format("layout(set = 1, binding = %zu) uniform %s t%zu;\n", i + stage * 32, kSampler[int(out_.textures[i].kind)], i);
-    }
+    // One table per kind holds every texture; the parameters say which entry to use.
+    bool kinds[3] = {};
+    for (const TextureUse& use : out_.textures) kinds[int(use.kind)] = true;
+    if (kinds[0] || kinds[1] || kinds[2]) g += "#extension GL_EXT_nonuniform_qualifier : require\n";
+    static constexpr const char* kSampler[] = {"sampler2D", "sampler3D", "samplerCube"};
+    for (int i = 0; i < 3; ++i)
+      if (kinds[i]) g += Format("layout(set = 1, binding = %d) uniform %s textures%d[];\n", i, kSampler[i], i);
+    for (size_t i = 0; i < out_.textures.size(); ++i)
+      g += Format("#define t%zu textures%d[floatBitsToUint(p.texture_info[%zu].w) >> 8]\n", i, int(out_.textures[i].kind), i);
     std::string names;  // Everything that can end up in a result.
     auto global = [&](const std::string& name, const char* value) {
       g += "vec4 " + name + value + ";\n";

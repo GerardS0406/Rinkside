@@ -32,7 +32,7 @@ struct ConvertOptions {
 // Per texture values the shader needs next to the image.
 struct TextureParameters {
   float inverse_width, inverse_height, scale;
-  uint32_t signs;  // 2 bits per output component.
+  uint32_t signs_and_index;  // 2 bits per output component, then from bit 8 the index in the texture table.
 };
 
 struct ConvertedShader {
