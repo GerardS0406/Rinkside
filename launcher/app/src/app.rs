@@ -235,6 +235,9 @@ pub struct App {
     banners_at: Option<Instant>,
     banner_redeem: Job<HttpResult>,
     banner_equip: Job<HttpResult>,
+    /// The colours for the player's name (/api/name-colors), asked for with the banners.
+    name_colors: Job<HttpResult>,
+    name_color_equip: Job<HttpResult>,
     friends: Job<HttpResult>,
     friend_action: Job<HttpResult>,
     /// Join on the Lobbies page (POST /api/join): the game takes it, started first if need be.
@@ -396,6 +399,8 @@ impl App {
             banners_at: None,
             banner_redeem: Job::default(),
             banner_equip: Job::default(),
+            name_colors: Job::default(),
+            name_color_equip: Job::default(),
             friends: Job::default(),
             friend_action: Job::default(),
             join_action: Job::default(),
@@ -2384,6 +2389,13 @@ impl App {
                     self.view.banner_equipping = id;
                 }
             }
+            "equip_name_color" => {
+                let id = text("id");
+                let work = self.api("POST", "/api/name-colors".into(), Some(json!({"id": id})));
+                if self.name_color_equip.run(work) {
+                    self.view.name_color_equipping = id;
+                }
+            }
             "open_leaderboard" => {
                 let default = self.cfg.server.trim_end_matches('/') == rinkside_core::config::DEFAULT_SERVER;
                 open_url(if default { rinkside_core::config::WEBSITE } else { &self.cfg.server });
@@ -2864,6 +2876,7 @@ impl App {
             self.banners_for = self.cfg.token.clone();
             self.banners_at = None;
             self.view.banners = Value::Null;
+            self.view.name_colors = Value::Null;
             self.view.banners_failed = false;
             self.view.banner_won.clear();
         }
@@ -2901,8 +2914,29 @@ impl App {
             }
             self.banners_at = None;
         }
+        if let Some(r) = self.name_color_equip.take() {
+            if r.token != self.cfg.token {
+                // the last account's
+            } else if r.ok() {
+                if self.view.name_colors.is_object() {
+                    self.view.name_colors["equipped"] = json!(r.str("equipped"));
+                }
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+            self.banners_at = None;
+        }
+        if let Some(r) = self.name_colors.take() {
+            // Kept when a request fails; one from before an equip would undo what is shown.
+            if r.token == self.cfg.token && r.ok() && !self.name_color_equip.busy() && self.banners_at.is_some() {
+                self.view.name_colors = r.body;
+            }
+        }
+        if !self.name_color_equip.busy() {
+            self.view.name_color_equipping.clear();
+        }
         // An answer from before a redeem or an equip would undo what is shown: dropped, and asked for again.
-        let changing = self.banner_redeem.busy() || self.banner_equip.busy();
+        let changing = self.banner_redeem.busy() || self.banner_equip.busy() || self.name_color_equip.busy();
         if let Some(r) = self.banners.take() {
             if r.token == self.cfg.token && !changing && self.banners_at.is_some() {
                 self.view.banners_failed = !r.ok();
@@ -2917,6 +2951,8 @@ impl App {
             // fresh: with the game that just ended.
             let work = self.api("GET", "/api/card-backgrounds?fresh=1".into(), None);
             self.banners.run(work);
+            let work = self.api("GET", "/api/name-colors".into(), None);
+            self.name_colors.run(work);
             self.banners_at = Some(Instant::now());
         }
         self.view.banners_busy = self.banners.busy();
@@ -3637,6 +3673,16 @@ fn demo(v: &mut View) {
     backgrounds.extend(random.iter().enumerate().map(|(i, id)| bg(id, "random", 1, (i < 3) as i32)));
     v.banners = json!({"equipped": "beam_me_up", "line": true, "backgrounds": backgrounds,
         "redeem": {"games": 23, "every": 5, "earned": 4, "used": 3, "available": 1, "next_in": 2, "left": 37}});
+    let color = |id: &str, name: &str, color: i32, glow: Option<i32>, how: &str, unlocked: bool| {
+        json!({"id": id, "name": name, "color": color, "glow": glow, "how": how, "unlocked": unlocked})
+    };
+    v.name_colors = json!({"equipped": "gold", "colors": [
+        color("auto", "Automatic", 0xB87400, Some(0xFFC52E), "Your best: leaderboard place, role, then rank", true),
+        color("gold", "Gold", 0xB87400, Some(0xFFC52E), "While you're 1st on a leaderboard", true),
+        color("bronze", "Bronze", 0xA6441A, Some(0xFF9455), "While you're 3rd on a leaderboard", false),
+        color("all_star", "All-Star", 0x6330B5, Some(0x6330B5), "While you're All-Star in ranked (from 1300 rating)", false),
+        color("rank", "Starter", 0x0643A3, None, "Your rank's, and changes with it", true),
+        color("rookie", "Rookie", 0x2B2F36, None, "While you're Rookie in ranked", false)]});
     v.friends_loaded = true;
     v.incoming = vec!["sens_army".into()];
     v.incoming_requests = 1;

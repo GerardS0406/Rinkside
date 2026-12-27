@@ -31,6 +31,7 @@ See [../existing-docs-map.md](../existing-docs-map.md).
 | Append a whole new ActionScript block to a movie | `AptFile` + `Script` + `StateMovie` in `online/client/spectating/spectate_ui_assets.inc` |
 | Shorten a menu wait | `shared/frontend/menu_speed_assets.inc` `PrepareMenuSpeedAssets` (`NHL_MENU_SPEED=0` disables) |
 | Co-op Play a Friend (Versus session room, LEFT/RIGHT side switch) | `online/client/lobby/coop_versus_assets.inc` `PrepareCoopVersusAssets` (documentation/online/client-online.md 5.1) |
+| HUT: Logos and Jerseys tabs in My Collection; Home Jersey, Away Jersey, Logos, Arena and Equip Best Team in My Team | `online/client/hut/hut_collection_assets.inc`, `hut_lineup_assets.inc` `PrepareHutGearAssets` (documentation/servers/zamboni-hut.md, Gear tabs) |
 | Add / change a localised text (menus, `ltxt("KEY")`) | `tools/content/spectate_texts.py` `TEXTS`; other text edits are functions in `tools/content/roster_default.py` (`write_names`) |
 | See which tools write text DBs | `tools/content/roster_default.py` `write_names`, `build_in_place` |
 | Replace EA logos in menus / arenas | `kSlots`, `kArenaSlots`, `Paint`, `Redraw`, `PatchArenaTextures` in `shared/frontend/branding_assets.cpp`; art in `shared/assets/branding/` |
@@ -136,8 +137,9 @@ in `online/client/spectating/spectate_ui_assets.inc` document the layout the cod
 
 Facts that bite: operands of branches / StoreRegister / PushString-like ops are aligned in absolute position, so
 moving code by a non-multiple of 4 breaks it; `CallNamedFunction` (`B1`) left no result in this game and crashed
-at boot (`tools/re/check_spectate_assets.py` rejects it; the scripts use `CallFn` = push name + `3D`); a
-function's args and name pointers may lie past the end of the enclosing body (`apt_disasm` reads them from
+at boot (`tools/re/check_spectate_assets.py` rejects it; the scripts use `CallFn` = push name + `3D`);
+`CallNamedMethod` (`B3`, `B2`) on one of the game's native functions (`ltxt`, `ION_MyClub`'s) is a call to address 0 and
+ends the game (`Script::CallAny` = push name + `52` works on both kinds); a function's args and name pointers may lie past the end of the enclosing body (`apt_disasm` reads them from
 `self.full`).
 
 ### 1.4 Localisation databases (`fe/loc/nhl_*.db`)
@@ -274,7 +276,7 @@ Also written by `main` (not in `PATCHES`): `MATCHMAKING_ICON` (a file copy for t
 
 ### 3.3 Side select, custom library and carousel details
 
-`patch_side_select` (`SIDE_SELECT`) applies, in order, these seven functions (`auto_ready_team` counts as two changes, so the patch reports 8) to entry `"0"` (and `"1"` for constants):
+`patch_side_select` (`SIDE_SELECT`) applies, in order, these eight functions (`auto_ready_team` counts as two changes, so the patch reports 9) to entry `"0"` (and `"1"` for constants):
 
 1. `auto_ready_team`: the first statement of `OnTimerUpdate` (a `_Trace` call, `SIDE_SELECT_TRACE`) becomes
    `this.OnUpdateHeadset(secondsRemaining)`; `OnUpdateHeadset` (Xbox voice headset callback, never called on RinkSide;
@@ -294,6 +296,7 @@ Also written by `main` (not in `PATCHES`): `MATCHMAKING_ICON` (a file copy for t
 7. `crossed_out_rows` (`SIDE_SELECT_ROW_LABEL`, `SIDE_SELECT_CROSS_SLOT 0x266`, pool 732): positions nobody may take
    in a 3 on 3 lobby show "  x" (U+00D7) and are dimmed (`_alpha` 35); the cross string reuses the constant
    `" / mHaveMinPracticeUsersInSession: "` (`set_string`).
+8. `solo_practice`: see "Club practice with one player" below.
 
 `patch_custom_library`: `three_on_three_positions` rewrites `IsPositionAvailableByCache` (region at file offset
 `0x14DD8`, `CL_POSITIONS`, constant pool base `CL_POOL 3648`): NHLOTPUser positions are C 0, RW 1, LW 2, RD 3, LD 4, G 5;
@@ -323,6 +326,18 @@ each name up in the function's own constant pool and checks the CRC-32 of the by
   C 1, RW 2, LW 3, RD 4, LD 5, G 6, nobody's `position ^ 1` may be taken. Both wings or both D shows
   `TXT_CLUBS_3V3_LINEUP` and no search starts; what passes is C, one D, one wing and G, 4 at most.
 - Challenges (a named club) and practice never check it and stay 5 on 5.
+
+Club practice with one player: the game had three minimums of 2.
+
+- Dressing room, Start Practice: `OnlineClubsStrategy.GetPracticeTypeMinPlayers`, the custom library's table for n vs n
+  and 6 vs 6 (`one_player_practice`, `SOLO_PRACTICE_MIN_PLAYERS`, now 1 and 1).
+- Side select: `NHLSideSelectScreen.MIN_USERS_FOR_PRACTICE` (now 1): with fewer it left the session after 3 s ("Clubs
+  practice session does not meet the minimum number of users, killing session").
+- The arbitrator: `NHLOTPSession.MIN_TOTAL_USERS_IN_GROUP`, 2: with fewer a ready player is ignored. Unranked Team Play
+  has the same class, so the side select sets it on entry (`SIDE_SELECT_PRACTICE_ENTRY`, over four traces): 1 when
+  `mIsClubPractice`, else 2.
+
+The server's part is in [blaze.md](../servers/blaze.md) (Practice alone).
 
 Carousel: `CAROUSEL_ALPHA_HEADER` / `_BODY_START` / `_SIZE` locate `_SetAlphaArraysValues`; `carousel_alphas()` returns the
 assembly list shown in the module comment (`n < 2`, `n < 3`, `n < 5`, `n < 7` branches).
@@ -381,7 +396,7 @@ new or changed ones, so the roster pack carries only the new text), and re-reads
 Headers: `shared/frontend/branding.h` (`StartWelcomeFetch`, `PrepareAssets`, `PatchArenaTextures`, `OntoOutdoorIce`),
 `online/client/spectating/spectate_ui_assets.h` (`SpectateState`, `PrepareSpectateAssets`, `SpectateStateMovie`).
 `branding_assets.cpp` is 2500+ lines; the two `.inc` files are `#include`d inside its anonymous namespace
-(`spectate_ui_assets.inc`, `menu_speed_assets.inc`, `coop_versus_assets.inc`) and share its helpers.
+(`spectate_ui_assets.inc`, `menu_speed_assets.inc`, `coop_versus_assets.inc`, `hut_collection_assets.inc`, `hut_lineup_assets.inc`) and share its helpers.
 
 ### 5.1 Entry points and call order
 
@@ -406,7 +421,7 @@ Headers: `shared/frontend/branding.h` (`StartWelcomeFetch`, `PrepareAssets`, `Pa
 `Generate(root, cache)` order (each step has its own try/catch; a failure logs a warning and keeps the stock file. Title, boot movie, logo pass,
 rank card, team select and autosave failures also make `complete` false so no stamp is written; `PrepareSpectateAssets` and
 `PrepareMenuSpeedAssets` catch their own errors and never affect `complete`): title overlays -> boot movie -> `RedrawMenuLogos` (all `kSlots`) -> `PrepareSpectateAssets` ->
-`PrepareMenuSpeedAssets` -> `PrepareCoopVersusAssets` (customlibrary + framework, catches its own errors) -> `WriteRankIcons` + `WithRankCard` -> `WriteMarkMovie` + `WithWelcomeScreen` -> team select -> autosave notice. The spectate and
+`PrepareMenuSpeedAssets` -> `PrepareCoopVersusAssets` (customlibrary + framework, catches its own errors) -> `PrepareHutGearAssets` (sa1_stickeralbum; cardsmain + hutlineupsscreen, catches its own errors) -> `WriteRankIcons` + `WithRankCard` -> `WriteMarkMovie` + `WithWelcomeScreen` -> team select -> autosave notice. The spectate and
 menu-speed steps run after the logo pass because the scorebugs' emblems were redrawn into generated copies.
 
 ### 5.2 Shared building blocks

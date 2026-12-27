@@ -39,6 +39,7 @@
 #include "shared/renderer/core/nhl_input_gate.h"
 #include "online/client/ui/nhl_lobby_pictures.h"
 #include "shared/renderer/core/nhl_present_pacing.h"
+#include "online/client/ui/nhl_name_colors.h"
 #include "online/client/ui/nhl_scorer_backgrounds.h"
 #include "online/client/ui/nhl_level_badge.h"
 #include "online/client/ui/nhl_scorer_banner.h"
@@ -577,8 +578,6 @@ void NhlEnhancementsDialog::FeedKeys(ImGuiIO& io, bool ours) {
       if (key(ImGuiKey_Enter,VK_RETURN) || key(ImGuiKey_KeypadEnter,VK_RETURN)) b |= kPadA;
       if (key(ImGuiKey_I,'I')) b |= X_INPUT_GAMEPAD_LEFT_THUMB;
       if (key(ImGuiKey_H,'H')) b |= kPadBack;
-      if (key(ImGuiKey_PageUp,VK_PRIOR)) triggers |= 1;
-      if (key(ImGuiKey_PageDown,VK_NEXT)) triggers |= 2;
     }
     if (key(ImGuiKey_Space, VK_SPACE)) b |= X_INPUT_GAMEPAD_A;
     if (key(ImGuiKey_Escape, VK_ESCAPE) || key(ImGuiKey_Backspace, VK_BACK)) b |= X_INPUT_GAMEPAD_B;
@@ -586,6 +585,8 @@ void NhlEnhancementsDialog::FeedKeys(ImGuiIO& io, bool ours) {
     if (key(ImGuiKey_Y, 'Y')) b |= X_INPUT_GAMEPAD_Y;
     if (key(ImGuiKey_Q, 'Q')) b |= X_INPUT_GAMEPAD_LEFT_SHOULDER;
     if (key(ImGuiKey_E, 'E')) b |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
+    if (key(ImGuiKey_1, '1') || key(ImGuiKey_PageUp, VK_PRIOR)) triggers |= 1;
+    if (key(ImGuiKey_3, '3') || key(ImGuiKey_PageDown, VK_NEXT)) triggers |= 2;
     if (!g_menu_enter.load() && key(ImGuiKey_Tab, VK_TAB)) b |= kPadStart;
     // PRESS START takes any key (not modifiers, so Alt+Tab is safe, nor F-keys: F1 is this menu).
     if (nhl::menu_kbm::OnTitle() || nhl::menu_kbm::TitleOverlay() || nhl::menu_kbm::AwaitingPress())
@@ -2625,6 +2626,8 @@ void NhlEnhancementsDialog::DrawProfileTab() {  const rinkside::Palette& pal = r
     }
     ImGui::Dummy(ImVec2(avail, h));
   }
+
+  nhl::ui::name_colors::Draw(pr.username, g_menu_bold);
 
   // Your goal card: preview, browse, equip (unlockable backgrounds).
   scorer_card_picker::Draw(imgui_drawer(), pr.username, x0, avail);

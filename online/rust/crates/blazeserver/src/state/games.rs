@@ -257,6 +257,11 @@ impl Game {
         self.attr("ClubRules").is_some_and(|r| !r.is_empty() && r != "abstain")
     }
 
+    /// An EASHL club's practice: it has Club Rules on like a match, but is no result.
+    pub fn is_practice(&self) -> bool {
+        !matches!(self.attr("ClubIDPractice"), None | Some("" | "0"))
+    }
+
     pub fn is_ultimate_team(&self) -> bool {
         self.attr("OSDK_gameMode") == Some("6")
     }
@@ -268,6 +273,8 @@ pub struct Queued {
     pub req: StartMatchmakingRequest,
     /// A group's other members who follow the searcher in (playgroups: none until they are ported).
     pub companions: Vec<Arc<Player>>,
+    /// A practice search a queue pass found alone.
+    pub alone: bool,
 }
 
 impl Queued {
@@ -335,7 +342,7 @@ impl Gm {
         self.last_session = self.last_session.wrapping_add(1);
         let id = player.id();
         self.queue.retain(|q| q.player.id() != id);
-        self.queue.push(Queued { player, session: self.last_session, req, companions });
+        self.queue.push(Queued { player, session: self.last_session, req, companions, alone: false });
         self.last_session
     }
 

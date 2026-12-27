@@ -104,6 +104,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     online/client/match/period_length.cpp
     online/client/match/roster_sync.cpp
     online/client/match/private_roster.cpp
+    online/client/match/solo_practice.cpp
     online/client/match/team_play_lines.cpp
     online/client/match/three_on_three.cpp
     online/client/match/tuner_check.cpp

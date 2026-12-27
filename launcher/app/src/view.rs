@@ -206,6 +206,13 @@ pub struct View {
     pub banner_won: String,
     pub banners_won: i32,
 
+    // --- Profile: name colours ---
+    /// /api/name-colors as the server sent it ({equipped, colors}; null before the first answer or
+    /// from a server without them: the section is hidden).
+    pub name_colors: serde_json::Value,
+    /// The one being put on.
+    pub name_color_equipping: String,
+
     // --- Friends ---
     pub friends: Vec<Friend>,
     pub incoming: Vec<String>,

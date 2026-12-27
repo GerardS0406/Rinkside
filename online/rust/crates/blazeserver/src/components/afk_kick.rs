@@ -36,7 +36,7 @@ enum Kind {
 }
 
 fn kind(g: &Game, player: i64) -> Option<Kind> {
-    if observers::league(g) || !matches!(g.attr("ClubIDPractice"), None | Some("" | "0")) {
+    if observers::league(g) || g.is_practice() {
         return None;
     }
     Some(match g.attr("OSDK_gameMode") {

@@ -1217,6 +1217,35 @@ def crossed_out_rows(script, const):
     return bytes(out), const
 
 
+# EASHL practice with one player. Three minimums of 2 stopped it: the dressing room's Start Practice (the
+# practice types' minimums, SOLO_PRACTICE_MIN_PLAYERS), the side select's MIN_USERS_FOR_PRACTICE (fewer:
+# the session is left after a few seconds) and NHLOTPSession.MIN_TOTAL_USERS_IN_GROUP (fewer: the
+# arbitrator ignores a ready player). Team Play lobbies share the last one, so the side select sets it on
+# entry, 1 for a club practice and 2 for the rest, where it traced four of its own values.
+SIDE_SELECT_MAIN_POOL = 0x334C
+SIDE_SELECT_PRACTICE_ENTRY = (0x3677, 0x4B, 0x11ce175d)
+SIDE_SELECT_MIN_PRACTICE = 0xA107  # r1.MIN_USERS_FOR_PRACTICE = 2
+
+
+def solo_practice(script, const):
+    """(script, constant file) of the side select that one player's club practice gets through."""
+    c = ClubCode(script, const, SIDE_SELECT_MAIN_POOL, (("Prace type = ", "MIN_TOTAL_USERS_IN_GROUP"),))
+    this, root = push_reg(1), push_reg(3)
+    is_practice = this + c.member("mIsClubPractice")
+    at, size, check = SIDE_SELECT_PRACTICE_ENTRY
+    c.replace(at, size, [
+        this + c.text("mIsClubPractice") + c.call(root + c.member("ION_OnlineSession"), "GetClubPracticeType") +
+        root + c.member("OnlineSession", "ePracticeType", "INVALID_PRACTICE") + EQUALS + NOT + SET_MEMBER,
+        c.var("game", "screens", "online", "gamesetup", "otp", "NHLOTPSession") + c.text("MIN_TOTAL_USERS_IN_GROUP"),
+        is_practice, ("if", "practice"), push_byte(2), ("jump", "set"),
+        ("label", "practice"), b"\x5a", ("label", "set"), SET_MEMBER], check)
+    at = SIDE_SELECT_MIN_PRACTICE
+    if c.script[at + 4:at + 7] != b"\xb5\x02\x4f":
+        raise ValueError("the side select's MIN_USERS_FOR_PRACTICE was not found (unexpected game version?)")
+    c.script[at + 5] = 1
+    return bytes(c.script), c.const
+
+
 def patch_side_select(raw):
     script, count = auto_ready_team(entry_data(raw, "0"))
     script = invites_in_ranked(script)
@@ -1225,9 +1254,10 @@ def patch_side_select(raw):
     script = always_clear_left_row(script)
     script = first_allowed_free_row(script)
     script, const = crossed_out_rows(script, entry_data(raw, "1"))
+    script, const = solo_practice(script, const)
     out, how = replace_entry(raw, "0", script)
     out, how_const = replace_entry(out, "1", const)
-    return out, count + 6, f"{how}, constants {how_const}"
+    return out, count + 7, f"{how}, constants {how_const}"
 
 
 # Team Play's session classes (game.screens.online.gamesetup.otp: Team Play's and the ranked
@@ -1281,6 +1311,19 @@ CL_POSITIONS = (0x14DD8, bytes.fromhex(
 CL_ALLOW_MULTIPLE = bytes.fromhex("b90459b902a21752b502b901af0aa218527349")  # ...AllowMultiplePositionUsers(...) == true
 CL_POSITION_NAMES = ((0x27, "::RequestLockTeam_Async!!!", "IsSelectPlayNowOnBoot"),
                      (0x2F, "::RequestUnlockTeam_Async!!!", "ION_GameSetup"))
+
+
+# The practice types' minimum players, [2, 2] (n vs n, 6 vs 6), pushed as an array: [1, 1] (see
+# SIDE_SELECT_MAIN_POOL).
+SOLO_PRACTICE_MIN_PLAYERS = (0x4EAB, bytes.fromhex("b502b502b502424f"), bytes.fromhex("b501b501b502424f"))
+
+
+def one_player_practice(script):
+    """The custom library whose practice types need one player."""
+    at, old, new = SOLO_PRACTICE_MIN_PLAYERS
+    if script[at:at + len(old)] != old:
+        raise ValueError("the practice types' minimum players were not found (unexpected game version?)")
+    return script[:at] + new + script[at + len(new):]
 
 
 def three_on_three_positions(script, const):
@@ -1559,7 +1602,7 @@ def patch_club_dressing_room(raw):
 
 
 def patch_custom_library(raw):
-    script = no_minimum_users(entry_data(raw, "0"))
+    script = one_player_practice(no_minimum_users(entry_data(raw, "0")))
     # The arbitrator the game runs is this library's copy of NHLRankedOTPArbitrator (the side
     # select script has the same class, patched alike).
     script = teams_ready_without_players(script, entry_data(raw, "1"))
@@ -1567,7 +1610,7 @@ def patch_custom_library(raw):
     script, const = club_format_options(script, const)
     out, how = replace_entry(raw, "0", script)
     out, how_const = replace_entry(out, "1", const)
-    return out, len(MIN_USERS_IS_RANKED) + 4, f"{how}, constants {how_const}"
+    return out, len(MIN_USERS_IS_RANKED) + 5, f"{how}, constants {how_const}"
 
 
 def patch_club_campus_menu(raw):
