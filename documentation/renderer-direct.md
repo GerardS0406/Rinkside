@@ -95,15 +95,17 @@ Written down before the code:
 Draws whole frames of four recordings (menu and three match scenes), and runs in the game with
 `NHL_DIRECT_RENDERER=1`. Tested on one card (RTX 4090, Windows). Not tested: Linux, the Steam Deck, AMD and Intel.
 
-Average picture difference from the shipping renderer, of 255: menu 0.000, match1 0.024, match2 0.032, match3 0.073.
+Average picture difference from the shipping renderer, of 255: menu 0.000, match1 0.024, match2 0.032, match3 0.005.
 What is known to differ:
 
 - **Goal net.** The shipping renderer replaces the console's alpha to mask with a hard alpha test, so a distant net
   disappears. This one draws the console's pattern. References are made with `NHL_VK_NO_ATOC_FIX=1`, which turns the
   replacement off; the nets are then the same.
-- **Shadow edges close up (match3).** The shipping renderer shows stripes where this one is smooth. The cause is not
-  known. It is not the depth offset, the sample that is copied, or filtering of the shadow map: changing any of them
-  makes the difference larger.
+- **Soft shadows.** RinkSide's option of that name (`shadow_filter_linear`, on by default) makes the shipping renderer
+  blend neighbouring depths of the shadow maps. This one follows the game, which asks for single values and does its own
+  softening. In match3 the option causes stripes on the player's sleeve and collar; this renderer has none. With the
+  option off, the pictures match (0.005), so references are made with `NHL_VK_SHADOW_FILTER=0`. The option has no effect
+  here.
 - Single pixels along edges.
 
 Easy to get wrong, found by comparing pictures: a clear in depth-only mode must leave colour alone; the sampler's level
@@ -143,9 +145,21 @@ recording taken out:
 | match2 | 8.1 ms | 2.7 ms | 18.8 ms | 2.7 ms | | |
 | match3 | 7.4 ms | 3.4 ms | 16.3 ms | 3.4 ms | 11.5 ms | 2.3 ms |
 
+In a live match (the same seeded match, computer against computer, seven seconds of uncapped play per run, RTX 4090,
+means of five runs of each renderer at 720p and two at the other resolutions):
+
+| Resolution | Fps, shipping | Direct | Graphics thread per frame, shipping | Direct | Whole process per frame, shipping | Direct |
+|---|---|---|---|---|---|---|
+| 720p | 321 | 462 | 2.11 ms | 1.35 ms | 11.4 ms | 9.0 ms |
+| 1080p | 253 | 382 | 2.32 ms | 1.34 ms | 13.8 ms | 9.1 ms |
+| 1440p | 181 | 377 | 2.34 ms | 1.23 ms | 18.2 ms | 8.9 ms |
+| 4K | not possible | 341 | | 1.37 ms | | 9.5 ms |
+
+The shipping renderer stops at 1440p (`NHL_VK_SS_ALLOW_UNSAFE`).
+
 A replay is harder on the shipping renderer than the game is: recorded memory arrives between draws and makes it
 upload and split passes. In a live match it needs 2.2 to 2.8 ms on the graphics thread and 1.8 ms on the GPU per frame,
-so expect a smaller gain in the game. GPU time is the busy share Windows reports, times the length of a run.
+so the gain in the game is smaller. GPU time is the busy share Windows reports, times the length of a run.
 
 ## Tool
 
@@ -196,7 +210,7 @@ Every check ends with a line starting with `PASS` or `FAIL`, and returns 0 or 1.
 To make reference files, replay the same recording in the game with `NHL_REPLAY_XTR=<recording.xtr>`,
 `--async_shader_compilation=false`, and `NHL_DRAW_REFERENCE=<file>`,
 `NHL_SHADER_REFERENCE=<file>` or `NHL_TEXTURE_REFERENCE=<file>`. For the reference picture (`<name>.png`) add
-`NHL_VK_NO_ATOC_FIX=1` and take the `replay_frame.png` it writes.
+`NHL_VK_NO_ATOC_FIX=1` and `NHL_VK_SHADOW_FILTER=0`, and take the `replay_frame.png` it writes.
 
 ### The SDK's interpreter has bugs
 
