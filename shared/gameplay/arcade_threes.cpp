@@ -103,6 +103,7 @@ constexpr uint32_t kGame = 0x83C87508;
 constexpr uint32_t kLastWhistle = 0x83C1D220 + 12;  // 83326280, 2 = goal
 constexpr uint32_t kPuck = 0x83C1D274;
 constexpr uint32_t kTeam = 48, kIndex = 57;
+constexpr uint32_t kPlayers = 0x83C1D318;  // indexed by playback object ID
 constexpr uint32_t kClubs = 0x83C1D26C;
 constexpr uint32_t kDraw = kGame + 12;
 // +432 is the period ID. Penalty shots temporarily replace it with a
@@ -171,11 +172,49 @@ constexpr float kCornerRadius = 8.5344f;  // 28 ft
 constexpr float kSide = kWidth / 2 - kCornerRadius;
 constexpr float kEnd = kLength / 2 - kCornerRadius;
 
-bool NearBoards(uint8_t* base, uint32_t body) {
-  const float x = std::max(0.f, std::abs(ReadFloat(base, body + 64)) - kSide);
-  const float z = std::max(0.f, std::abs(ReadFloat(base, body + 72)) - kEnd);
-  constexpr float edge = kCornerRadius - 1.5f;
-  return x * x + z * z > edge * edge;
+float ContactRadius(float dz) {
+  return kCornerRadius - (0.78f + 0.20f * std::min(1.f, std::abs(dz) / kCornerRadius));
+}
+
+// A pin can release several successive animation samples towards centre.
+// Measure from the previous contact, not the proposed endpoint. Bound just
+// the separating component so a skater can still carry speed along the wall.
+struct BoardRelease {
+  static constexpr float kRange = 5.f;
+  float nx = 0, nz = 0, clearance = kCornerRadius, maxStep = 0;
+
+  BoardRelease(uint8_t* base, uint32_t body) {
+    const float x = ReadFloat(base, body + 64), z = ReadFloat(base, body + 72);
+    const float dx = x - std::clamp(x, -kSide, kSide), dz = z - std::clamp(z, -kEnd, kEnd);
+    const float d2 = dx * dx + dz * dz;
+    constexpr float edge = kCornerRadius - kRange;
+    if (d2 <= edge * edge) return;
+    const float distance = std::sqrt(d2);
+    nx = dx / distance;
+    nz = dz / distance;
+    clearance = kCornerRadius - distance;
+    // v² = v0² + 2as, in metres per 30 Hz tick. Allow a small bounce
+    // (2.4 m/s) and a full skating stride as the player leaves the wall.
+    const float gap = std::max(0.f, ContactRadius(dz) - distance);
+    maxStep = std::sqrt(0.08f * 0.08f + 2.f * 0.014f * gap);
+  }
+
+  bool Limit(uint8_t* base, uint32_t addr, float originX = 0, float originZ = 0) const {
+    const float vx = ReadFloat(base, addr), vz = ReadFloat(base, addr + 8);
+    const float excess = (originX - vx) * nx + (originZ - vz) * nz - maxStep;
+    if (!(excess > 0)) return false;
+    WriteFloat(base, addr, vx + nx * excess);
+    WriteFloat(base, addr + 8, vz + nz * excess);
+    return true;
+  }
+};
+
+// SetVelocity also recomputes horizontal speed and heading.
+void RefreshVelocity(PPCContext& ctx, uint8_t* base, uint32_t body) {
+  PPCContext scratch = ctx;
+  scratch.r3.u64 = body;
+  scratch.r4.u64 = body + nhl::trajectory::kVelocity;
+  sub_8358CAC8(scratch, base);
 }
 
 // The skater's contact radius includes room to lean. Project both animation
@@ -186,7 +225,7 @@ void ConstrainSkater(PPCContext& ctx, uint8_t* base, uint32_t body) {
     const uint32_t pos = body + offset;
     const float x = ReadFloat(base, pos), z = ReadFloat(base, pos + 8);
     const float dx = x - std::clamp(x, -kSide, kSide), dz = z - std::clamp(z, -kEnd, kEnd);
-    const float limit = kCornerRadius - (0.78f + 0.20f * std::min(1.f, std::abs(dz) / kCornerRadius));
+    const float limit = ContactRadius(dz);
     const float squared = dx * dx + dz * dz;
     if (!(squared > limit * limit)) continue;
     const float distance = std::sqrt(squared);
@@ -201,10 +240,7 @@ void ConstrainSkater(PPCContext& ctx, uint8_t* base, uint32_t body) {
     if (outward <= 0) continue;
     WriteFloat(base, vel, vx - nx * outward);
     WriteFloat(base, vel + 8, vz - nz * outward);
-    PPCContext scratch = ctx;
-    scratch.r3.u64 = body;
-    scratch.r4.u64 = vel;
-    sub_8358CAC8(scratch, base);
+    RefreshVelocity(ctx, base, body);
   }
 }
 // The draw holds the formation before the skating jobs run. Discard
@@ -217,10 +253,7 @@ void LimitStride(PPCContext& ctx, uint8_t* base, uint32_t body, float maximum) {
     const float ratio = maximum / std::sqrt(speed2);
     WriteFloat(base, body + 80, vx * ratio);
     WriteFloat(base, body + 88, vz * ratio);
-    PPCContext scratch = ctx;
-    scratch.r3.u64 = body;
-    scratch.r4.u64 = body + 80;
-    sub_8358CAC8(scratch, base);
+    RefreshVelocity(ctx, base, body);
   }
   const float x = ReadFloat(base, body + 64), z = ReadFloat(base, body + 72);
   const float dx = ReadFloat(base, body + 48) - x, dz = ReadFloat(base, body + 56) - z;
@@ -232,12 +265,16 @@ void LimitStride(PPCContext& ctx, uint8_t* base, uint32_t body, float maximum) {
   }
 }
 
-// A rebound can point inwards, so projecting just the endpoint is
-// insufficient. Bound the whole step near the boards to 15 m/s at 30 Hz.
-void ResolveSkater(PPCContext& ctx, uint8_t* base, uint32_t body) {
-  const bool atBoards = NearBoards(base, body);
+void ResolveSkater(PPCContext& ctx, uint8_t* base, uint32_t body, uint32_t animationVelocity = 0) {
+  const BoardRelease release(base, body);
+  if (release.clearance < BoardRelease::kRange) {
+    release.Limit(base, body + 48, ReadFloat(base, body + 64), ReadFloat(base, body + 72));
+    if (release.Limit(base, body + 80)) RefreshVelocity(ctx, base, body);
+    // A stale velocity can be restored even when the pose didn't move.
+    if (animationVelocity) release.Limit(base, animationVelocity);
+  }
   ConstrainSkater(ctx, base, body);
-  if (atBoards) LimitStride(ctx, base, body, 0.50f);
+  if (release.clearance < 1.5f) LimitStride(ctx, base, body, 0.50f);
 }
 
 bool OnIceSkater(uint8_t* base, uint32_t body) {
@@ -250,6 +287,27 @@ bool OnIceSkater(uint8_t* base, uint32_t body) {
   for (int slot = 1; club && slot < 7; ++slot)
     if (REX_LOAD_U32(club + 424 + 4 * slot) == player) return true;
   return false;
+}
+
+// Playback can already have the uncorrected release queued. During separation
+// keep its root between the two physical samples along the normal. Leave the
+// interpolation along the wall and the relative bone transforms alone.
+void AlignRelease(uint8_t* base, unsigned id, uint32_t root, float& tx, float& tz) {
+  const uint32_t player = REX_LOAD_U32(kPlayers + 4 * id);
+  const uint32_t body = player ? REX_LOAD_U32(player + 32) : 0;
+  if (!body || !OnIceSkater(base, body)) return;
+  const BoardRelease wall(base, body);
+  if (wall.clearance >= BoardRelease::kRange) return;
+  auto separation = [&](uint32_t pos) {
+    return (ReadFloat(base, body + 64) - ReadFloat(base, pos)) * wall.nx +
+           (ReadFloat(base, body + 72) - ReadFloat(base, pos + 8)) * wall.nz;
+  };
+  const float step = separation(body + 48);
+  if (step < 0) return;
+  const float visual = separation(root);
+  const float excess = visual - std::clamp(visual, -0.02f, step + 0.02f);
+  tx = excess * wall.nx;
+  tz = excess * wall.nz;
 }
 
 }  // namespace
@@ -268,7 +326,8 @@ extern "C" REX_FUNC(sub_8358C8C8) {
   // Each caller copies translation from its root transform at +32.
   // The remaining joints are local to it. Preserve height and rotation.
   const uint32_t root = (animation ? ctx.r30.u32 : ctx.r31.u32) + 32;
-  ResolveSkater(ctx, base, body);
+  const uint32_t animationVelocity = animation ? REX_LOAD_U32(ctx.r31.u32 + 64) + 1408 : 0;
+  ResolveSkater(ctx, base, body, animationVelocity);
   const float x = ReadFloat(base, body + 48), z = ReadFloat(base, body + 56);
   if (x == ReadFloat(base, root) && z == ReadFloat(base, root + 8)) return;
   WriteFloat(base, root, x);
@@ -277,10 +336,9 @@ extern "C" REX_FUNC(sub_8358C8C8) {
   // 8342CCA4 derives the recovery velocity from the two trajectory samples.
   // 83357F80 instead restores it from the animation cache immediately after
   // this call. Give that restore the corrected displacement as well.
-  if (animation) {
-    const uint32_t velocity = REX_LOAD_U32(ctx.r31.u32 + 64) + 1408;
-    WriteFloat(base, velocity, x - ReadFloat(base, body + 64));
-    WriteFloat(base, velocity + 8, z - ReadFloat(base, body + 72));
+  if (animationVelocity) {
+    WriteFloat(base, animationVelocity, x - ReadFloat(base, body + 64));
+    WriteFloat(base, animationVelocity + 8, z - ReadFloat(base, body + 72));
   }
 }
 
@@ -307,6 +365,7 @@ extern "C" REX_FUNC(sub_83619A68) {
     // Root, pelvis and both shoulders. Move the whole pose, stick included,
     // by one translation so a leaning or falling skater stays articulated.
     float tx = 0, tz = 0;
+    if (!Attempt(base)) AlignRelease(base, id, pose + 64 + 48, tx, tz);
     for (unsigned joint : {1u, 2u, 80u, 111u}) {
       const uint32_t at = pose + 64 * joint + 48;
       const float x = ReadFloat(base, at) + tx, z = ReadFloat(base, at + 8) + tz;

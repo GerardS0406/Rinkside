@@ -101,17 +101,28 @@ it from the animation cache at [r31+64]+1408. The other joints are local.
 The same checks before AI0 and after the simulation pass handle ordinary skating.
 They project both trajectory samples for the on-ice skaters onto the rounded
 perimeter, allowing 78 cm at the sides and about 96 cm behind the net. They remove outward
-velocity while retaining motion along the boards. For steps that start within 1.5 m
-of a wall, cap displacement and horizontal speed at 0.50 m per tick to catch an
-inward correction that would land inside the rink. The corner builder (8359E7F0),
+velocity while retaining motion along the boards. The 0.50 m total stride limit
+within 1.5 m of the wall still permits two successive recovery steps to move a player
+a metre in 1/15 s. For this reason `BoardRelease` also bounds the component away
+from the boards. Use the previous trajectory sample to get the normal and distance
+from the rounded contact surface. At contact, permit 0.08 m of separation per
+30 Hz tick. Increase that speed with distance using 0.014 m/tick², the acceleration
+used on possession restarts. At 5 m from the wall a full stride is available.
+Apply the same bound to position, velocity and the pending animation velocity
+restore, even if the position needed no correction. This uses no host-side history.
+
+The corner builder (8359E7F0),
 movement limits (835CF688) and puck visibility test (83658D50) all read their own
 half-length values. In particular, the board intersection and offscreen indicator
 use 83D254D4, which must be 25.908 m while the short rink is loaded.
 The current on-ice slots are at team +424.
 
 The playback service also has its own pose for each player. Before 83619A68
-queues a skinning job, check the on-ice skate root, pelvis and shoulders against
-the rink. Translate all the world matrices together, preserving the stick, the
+queues a skinning job, match each live skater to the player table at 83C1D318.
+On a release, keep the visual root between the two corrected trajectory samples
+along the wall normal, with 2 cm of tolerance for interpolation. The rendering
+pass only reads simulation state. Check the root, pelvis and shoulders against
+the rink next. Translate all the world matrices together, preserving the stick, the
 skating pose and the original playback data. This step matters even when every
 simulation position is inside the boards.
 Restore the stick contact flag at 83C902AD along with the original dimensions. The title
@@ -175,7 +186,11 @@ With `NHL_3V3_TRACE=1`, compare complete units after a goal and a long shift.
 Skate into the corners and behind both nets while carrying the puck and during contact.
 Pan along both benches. Check the first and last occupied seats against the glass and
 the middle seats against the bench plank, including after a restart.
-Check that skaters turn along the boards and can skate away without a sudden inward jump.
+Pin a skater along the bench wall and in a corner, then release with the stick neutral
+and again while skating parallel to the boards. Check the next half second for a
+sudden jump toward the slot, including after leaving the first 1.5 m. Compare the
+trajectory at +48 against +64 and watch the visible skater through the release.
+Check that skaters can turn and build speed away from the boards.
 Watch a loose puck behind the near net. The native indicator should appear as the
 boards conceal it and fade once the puck is visible. Score at each end, watch one
 replay through and skip another. Check for 3:00 at the first and second draws,
