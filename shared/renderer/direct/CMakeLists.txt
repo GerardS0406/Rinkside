@@ -5,14 +5,14 @@ project(nhl_direct_renderer CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_library(nhl_direct STATIC command_reader.cpp shader_converter.cpp trace.cpp)
+add_library(nhl_direct STATIC command_reader.cpp shader_converter.cpp texture.cpp trace.cpp)
 target_compile_options(nhl_direct PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_compile_definitions(nhl_direct PUBLIC _CRT_SECURE_NO_WARNINGS)
 
 # The tool compiles and runs shaders, so it needs the Vulkan SDK. Its bin folder must be on PATH.
 find_package(Vulkan REQUIRED)
 get_filename_component(VULKAN_LIBRARY_FOLDER "${Vulkan_LIBRARY}" DIRECTORY)
-add_executable(direct_tool tool/main.cpp tool/compile.cpp tool/gpu.cpp tool/shader_results.cpp tool/shaders.cpp)
+add_executable(direct_tool tool/main.cpp tool/compile.cpp tool/gpu.cpp tool/shader_results.cpp tool/shaders.cpp tool/textures.cpp)
 target_compile_options(direct_tool PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_compile_definitions(direct_tool PRIVATE SPIRV_TOOLS_SHAREDLIB)
 target_link_directories(direct_tool PRIVATE "${VULKAN_LIBRARY_FOLDER}")

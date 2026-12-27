@@ -55,6 +55,15 @@ Written before the code. The check that catches each failure is in the last colu
 | Size read past the end of memory | Crash | Bounds are checked before unpacking |
 | Format not handled | Missing texture | Unknown formats make the tool fail |
 
+## State
+
+Done and checked on four recordings (menu and three match scenes): all three parts. Not started: drawing. That needs
+render targets and copies out of them, pipelines and the draw state, texture upload and caching, index buffers, and
+waiting for registers when it reads live commands instead of a recording.
+
+Not covered by any check yet, because it needs pictures: texture sampling in shaders (offsets, level of detail, cube
+directions, signed and gamma components), the pixel position register, alpha test, and the final position transform.
+
 ## Tool
 
 Needs the Vulkan SDK, with its `Bin` folder on `PATH`.
@@ -65,8 +74,12 @@ cmake --build out/dr/tool
 direct_tool draws <recording.xtr> [reference]
 direct_tool shaders <output folder> <recording.xtr>...
 direct_tool results <recording.xtr> <shader reference>
+direct_tool textures <output folder> <recording.xtr> [texture reference]
 direct_tool memory <recording.xtr> <draw> <file>
 ```
+
+`shared/renderer/direct/tool/check.sh <direct_tool> <recordings> <references> <output>` runs all checks on all
+recordings and writes `report.txt`.
 
 Every check ends with a line starting with `PASS` or `FAIL`, and returns 0 or 1.
 
@@ -77,10 +90,16 @@ Every check ends with a line starting with `PASS` or `FAIL`, and returns 0 or 1.
 - `results` runs the converted shaders on the GPU with the inputs of the reference file and compares every output.
   Textures read as 0 on both sides, so this covers arithmetic, constants, control flow and vertex formats, not
   sampling, screen-space derivatives or the final position transform.
+- `textures` unpacks every texture the draws sample and writes contact sheets (PNG) to the output folder. With a
+  reference file it compares every mip level and cube face of every texture constant with the same blocks read
+  through the SDK's layout functions. Pictures the GPU draws itself are left out: what memory holds for them depends
+  on when the shipping renderer copies them back. It also lists mips that look unlike the level above. The few it
+  finds are mostly 1x1 levels and are like that in the game's files.
 - `memory` saves guest memory and registers at one draw, for looking into a difference.
 
 To make reference files, replay the same recording in the game with `NHL_REPLAY_XTR=<recording.xtr>`,
-`--async_shader_compilation=false`, and `NHL_DRAW_REFERENCE=<file>` or `NHL_SHADER_REFERENCE=<file>`.
+`--async_shader_compilation=false`, and `NHL_DRAW_REFERENCE=<file>`,
+`NHL_SHADER_REFERENCE=<file>` or `NHL_TEXTURE_REFERENCE=<file>`.
 
 ### The SDK's interpreter has bugs
 

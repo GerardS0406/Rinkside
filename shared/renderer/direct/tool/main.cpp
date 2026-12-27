@@ -14,6 +14,7 @@ using namespace nhl::direct;
 
 int Shaders(int argc, char** argv);
 int ShaderResults(int argc, char** argv);
+int Textures(int argc, char** argv);
 
 namespace {
 
@@ -101,12 +102,14 @@ int Memory(char** argv) {
 int main(int argc, char** argv) {
   const std::string command = argc > 1 ? argv[1] : "";
   if (command == "draws" && argc > 2) return Draws(argc - 2, argv + 2);
+  if (command == "textures" && argc > 3) return Textures(argc - 2, argv + 2);
   if (command == "memory" && argc == 5) return Memory(argv + 2);
   if (command == "shaders" && argc > 3) return Shaders(argc - 2, argv + 2);
   if (command == "results" && argc > 3) return ShaderResults(argc - 2, argv + 2);
   std::printf("usage: direct_tool draws <recording.xtr> [reference file]\n"
               "       direct_tool shaders <output folder> <recording.xtr>...\n"
               "       direct_tool results <recording.xtr> <shader reference file>\n"
+              "       direct_tool textures <output folder> <recording.xtr> [texture reference file]\n"
               "       direct_tool memory <recording.xtr> <draw> <file>\n");
   return 2;
 }

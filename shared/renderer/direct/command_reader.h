@@ -17,7 +17,7 @@ inline constexpr uint32_t kScratchMask = 0x01DC, kScratchAddress = 0x01DD, kScra
 inline constexpr uint32_t kEventInitiator = 0x21F9, kIndexBase = 0x21FA, kIndexSize = 0x21FB, kDrawInitiator = 0x21FC;
 inline constexpr uint32_t kProgramControl = 0x2180, kContextMisc = 0x2181;
 inline constexpr uint32_t kModeControl = 0x2208, kVizQuery = 0x2293, kVertexConstants = 0x2307, kPixelConstants = 0x2308;
-inline constexpr uint32_t kSampleCountAddress = 0x2325;
+inline constexpr uint32_t kCopyAddress = 0x2319;
 inline constexpr uint32_t kContext = 0x2000, kFloatConstants = 0x4000, kFetchConstants = 0x4800;
 inline constexpr uint32_t kBoolConstants = 0x4900, kLoopConstants = 0x4908;
 }  // namespace reg
