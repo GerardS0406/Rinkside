@@ -1,5 +1,7 @@
 #include "shared/renderer/core/nhl_vk_backend.h"
 #include "shared/renderer/core/nhl_present_pacing.h"
+#include "shared/renderer/core/frame_log.h"
+#include "shared/renderer/core/nhl_direct_backend.h"
 #include "shared/diagnostics/menu_probe.h"
 #include "shared/input/menu_kbm.h"
 #include "shared/frontend/branding.h"
@@ -46,18 +48,6 @@
 extern "C" __declspec(dllimport) short __stdcall GetAsyncKeyState(int v_key);
 
 namespace {
-// CPU time this thread has used, in ms (kernel + user). IssueSwap runs on the
-// command processor thread, so per-frame deltas are its CPU cost per frame:
-// the number that matters on slower CPUs once frame pacing caps the fps.
-double ThreadCpuMs() {
-  FILETIME creation, exit, kernel, user;
-  if (!GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user)) return 0.0;
-  auto ticks = [](const FILETIME& t) {
-    return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime;
-  };
-  return double(ticks(kernel) + ticks(user)) / 10000.0;
-}
-
 // Menu probe (shared/diagnostics/menu_probe.h): hashes of the frame's draws, command processor thread
 // only. Consts covers every float shader constant, verts the first 512 bytes of each vertex
 // buffer bound (Apt writes transformed vertices), layout what is drawn (index counts and
@@ -115,6 +105,7 @@ NhlVkPerfSnapshot g_perf;
 std::atomic<uint64_t> g_swap_count{0};
 }  // namespace
 
+uint64_t CountSwap() { return g_swap_count.fetch_add(1, std::memory_order_relaxed) + 1; }
 uint64_t VkSwapCount() { return g_swap_count.load(std::memory_order_relaxed); }
 
 // --- Present back-pressure (shared/renderer/core/nhl_present_pacing.h) -------------
@@ -188,6 +179,7 @@ std::string NhlVkGraphicsSystem::name() const {
 
 std::unique_ptr<rex::graphics::CommandProcessor>
 NhlVkGraphicsSystem::CreateCommandProcessor() {
+  if (auto direct = CreateDirectCommandProcessor(this, kernel_state())) return direct;
   // Mirror the D3D12 subclass: `this` is the VulkanGraphicsSystem the base CP ctor
   // expects; kernel_state() is the public GraphicsSystem accessor populated before
   // the command processor is created.
@@ -597,7 +589,7 @@ void NhlVkCommandProcessor::PollHotkeyCapture() {
         EndTracing();
         std::error_code ec;
         std::filesystem::remove(trigger.file, ec);
-        REXLOG_INFO("[nhl-cap] trigger capture END (frame {})", frames_total_);
+        REXLOG_INFO("[nhl-cap] trigger capture END (frame {})", frame_log_.frames());
       }
     } else if (++trigger.poll % 16 == 0) {
       std::ifstream in(trigger.file);
@@ -613,7 +605,7 @@ void NhlVkCommandProcessor::PollHotkeyCapture() {
         }
         trigger.frames_left = frames;
         REXLOG_INFO("[nhl-cap] trigger capture BEGIN -> {} ({} frames, frame {})", dir, frames,
-                    frames_total_);
+                    frame_log_.frames());
       }
     }
   }
@@ -661,53 +653,15 @@ void NhlVkCommandProcessor::PollHotkeyCapture() {
     BeginTracing(path);  // streaming starts on the next primary-buffer execute
     hotkey_capturing_ = true;
     REXLOG_INFO("[nhl-cap] F9 capture BEGIN -> {}/ (frame {})", path.string(),
-                frames_total_);
+                frame_log_.frames());
   } else {
     EndTracing();
     hotkey_capturing_ = false;
     REXLOG_INFO("[nhl-cap] F9 capture END (frame {}) -> gpu_trace/scene_{:02}/",
-                frames_total_, hotkey_capture_index_);
+                frame_log_.frames(), hotkey_capture_index_);
     ++hotkey_capture_index_;
   }
 }
-
-namespace {
-// NHL_FRAME_CSV=<file>: one line per frame (index, ms since the first frame,
-// frame time, draws), for finding periodic stutter that the per-second
-// summary hides. Lines are buffered and written once a second.
-struct FrameCsv {
-  std::FILE* file = nullptr;
-  std::string buf;
-  std::chrono::steady_clock::time_point origin;
-  FrameCsv() {
-    const char* path = std::getenv("NHL_FRAME_CSV");
-    if (!path || !*path) return;
-    file = std::fopen(path, "w");
-    if (!file) return;
-    std::fputs("frame,t_ms,frame_ms,draws\n", file);
-    buf.reserve(64 * 1024);
-    origin = std::chrono::steady_clock::now();
-  }
-  void add(uint64_t frame, std::chrono::steady_clock::time_point now, double ms,
-           uint32_t draws) {
-    char line[96];
-    const double t = std::chrono::duration<double, std::milli>(now - origin).count();
-    const int n = std::snprintf(line, sizeof(line), "%llu,%.3f,%.3f,%u\n",
-                                static_cast<unsigned long long>(frame), t, ms, draws);
-    if (n > 0) buf.append(line, size_t(n));
-  }
-  void flush() {
-    if (!file || buf.empty()) return;
-    std::fwrite(buf.data(), 1, buf.size(), file);
-    std::fflush(file);
-    buf.clear();
-  }
-};
-FrameCsv& frame_csv() {
-  static FrameCsv csv;
-  return csv;
-}
-}  // namespace
 
 void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
                                       uint32_t frontbuffer_width,
@@ -715,7 +669,7 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   // Counted before the frame is handed to the presenter: the UI thread marks a paint
   // as this swap by the count, and a count behind the image would leave
   // WaitForPresenter waiting for a frame already on screen.
-  const uint64_t swap = g_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
+  const uint64_t swap = CountSwap();
   nhl::menu_kbm::PresentArena(arena_frame_);
   arena_frame_ = arena_camera_ = arena_lit_ = false;
   if (!nhl::menu_kbm::ArenaRequested()) arena_started_ = {};
@@ -751,10 +705,7 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   alpha_to_mask_draws_ = 0;
   blend_draws_ = 0;
   skipped_draws_ = 0;
-  window_draws_ += draws_this_frame_;
   draws_this_frame_ = 0;
-  ++window_frames_;
-  ++frames_total_;
   // Latch the local choice between frames so the native and replacement
   // draws never disagree. Discard stale match bindings and replay samples
   // on disable, keeping the GPU scratch allocation alive for pending draws.
@@ -771,61 +722,7 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   // nhl_present_pacing.h) before it starts building the next frame.
   WaitForPresenter(swap);
 
-  if (!started_) {
-    started_ = true;
-    window_start_ = now;
-    last_swap_ = now;
-    window_frames_ = 0;
-    window_draws_ = 0;
-    return;
-  }
-
-  // Single long frames (stutter) vanish in the 1 s average; log each one.
-  const double swap_ms = std::chrono::duration<double, std::milli>(now - last_swap_).count();
-  last_swap_ = now;
-  window_max_ms_ = std::max(window_max_ms_, swap_ms);
-  window_frame_ms_.push_back(float(swap_ms));
-  FrameCsv& csv = frame_csv();
-  if (csv.file) csv.add(frames_total_, now, swap_ms, last_frame_draws_);
-  if (swap_ms >= 50.0) {
-    REXLOG_INFO("[nhl-vk-hitch] frame_ms={:.1f} draws={} frames_total={}", swap_ms,
-                last_frame_draws_, frames_total_);
-  }
-
-  const double elapsed = std::chrono::duration<double>(now - window_start_).count();
-  if (elapsed >= 1.0 && window_frames_ > 0) {
-    const double fps = window_frames_ / elapsed;
-    const double frame_ms = 1000.0 * elapsed / double(window_frames_);
-    const double avg_draws = double(window_draws_) / double(window_frames_);
-    // Frame-time spread for pacing work: median, 99th percentile, and "jank"
-    // frames (over 1.5x the median - a visible stutter even at a high average).
-    double p50 = 0.0, p99 = 0.0;
-    uint32_t jank = 0;
-    if (!window_frame_ms_.empty()) {
-      std::vector<float>& t = window_frame_ms_;
-      const size_t mid = t.size() / 2;
-      std::nth_element(t.begin(), t.begin() + mid, t.end());
-      p50 = t[mid];
-      const size_t hi = std::min(t.size() - 1, size_t(double(t.size()) * 0.99));
-      std::nth_element(t.begin(), t.begin() + hi, t.end());
-      p99 = t[hi];
-      for (float ms : t) jank += ms > 1.5 * p50 ? 1u : 0u;
-    }
-    static double cp_cpu_last = ThreadCpuMs();
-    const double cp_cpu_now = ThreadCpuMs();
-    const double cp_cpu_ms = (cp_cpu_now - cp_cpu_last) / double(window_frames_);
-    cp_cpu_last = cp_cpu_now;
-    REXLOG_INFO(
-        "[nhl-vk-fps] fps={:.1f} frame_ms={:.2f} max_ms={:.1f} draws/frame={:.0f} "
-        "(last_frame_draws={}) frames_total={} p50_ms={:.2f} p99_ms={:.2f} jank={} "
-        "cp_cpu_ms={:.3f}",
-        fps, frame_ms, window_max_ms_, avg_draws, last_frame_draws_, frames_total_, p50, p99,
-        jank, cp_cpu_ms);
-    window_max_ms_ = 0.0;
-    window_frame_ms_.clear();
-    csv.flush();
-    // Publish for the enhancements overlay's perf HUD.
-    PublishVkPerf(NhlVkPerfSnapshot{fps, frame_ms, avg_draws, frames_total_, true});
+  if (frame_log_.Add(now, last_frame_draws_)) {
     bool diag_log = false;
     if (const char *diag = std::getenv("NHL_VK_DIAG_FILE")) {
       std::ifstream df(diag);
@@ -880,9 +777,6 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
     }
     for (uint32_t i = 0; i < inv_count_; ++i) inv_[i] = TexDrawState{};
     inv_count_ = 0;
-    window_start_ = now;
-    window_frames_ = 0;
-    window_draws_ = 0;
   }
 }
 

@@ -215,6 +215,7 @@ class Renderer : public CommandReader::Sink {
   void BeginFrame();
   void WaitForGpu();
   void DropUnused();
+  void SetTable(uint32_t kind, uint32_t index, VkSampler sampler, VkImageView view);
 
   void UseMemory(uint32_t address, uint32_t size);
   uint64_t Version(uint32_t address, uint32_t size) const;
@@ -300,6 +301,7 @@ class Renderer : public CommandReader::Sink {
   VkDeviceSize index_used_ = 0;
   Memory quads_;
   uint32_t table_used_[3] = {};
+  Image blank_[3];
   std::deque<std::pair<uint64_t, uint32_t>> table_free_[3];  // Frame given back, slot.
   uint64_t image_ids_ = 0;
   uint64_t copy_generation_ = 0;

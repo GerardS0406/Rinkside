@@ -324,11 +324,11 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, Render
     frame.commands = made[1];
     VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     Check(vkCreateFence(device_.device, &fence, nullptr, &frame.fence), "fence");
-    const VkDescriptorPoolSize small[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSmallSets}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSmallSets}};
+    const VkDescriptorPoolSize few[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSmallSets}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSmallSets}};
     pool.flags = 0;
     pool.maxSets = kSmallSets;
     pool.poolSizeCount = 2;
-    pool.pPoolSizes = small;
+    pool.pPoolSizes = few;
     Check(vkCreateDescriptorPool(device_.device, &pool, nullptr, &frame.small_pool), "small descriptor pool");
     VkQueryPoolCreateInfo times{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     times.queryType = VK_QUERY_TYPE_TIMESTAMP;
@@ -343,6 +343,22 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, Render
       const uint32_t corners[6] = {i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3};
       std::memcpy(quads_.data + i * 24, corners, 24);
     }
+  // Entry 0 of each table is for draws without a usable texture, so it must always exist.
+  BeginFrame();
+  for (uint32_t kind = 0; kind < 3; ++kind) {
+    const bool is_3d = TextureKind(kind) == TextureKind::k3D, cube = TextureKind(kind) == TextureKind::kCube;
+    Image& image = blank_[kind] = MakeImage(kColorFormat, 1, 1, 1, cube ? 6 : 1, 1, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, is_3d, cube);
+    image.view = MakeView(image, cube ? VK_IMAGE_VIEW_TYPE_CUBE : is_3d ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, {});
+    Barrier(now_->uploads, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const VkClearColorValue black{};
+    const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, cube ? 6u : 1u};
+    vkCmdClearColorImage(now_->uploads, image.image, image.layout, &black, 1, &all);
+    Barrier(now_->uploads, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    static const uint32_t kNoFetch[6] = {};
+    SetTable(kind, 0, GetSampler(kNoFetch, 0), image.view);
+    table_used_[kind] = 1;
+  }
+  Submit();
   // Leaves most of the processor to the game.
   for (uint32_t i = 0; i < std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u); ++i) workers_.emplace_back([this] { Work(); });
 }
@@ -372,6 +388,7 @@ Renderer::~Renderer() {
     vkDestroyQueryPool(d, frame.times, nullptr);
     vkDestroyCommandPool(d, frame.pool, nullptr);
   }
+  for (Image& image : blank_) Destroy(image);
   for (auto& [key, target] : targets_) Destroy(target->image);
   for (auto& [key, copy] : copies_) Destroy(copy->image);
   for (auto& [key, texture] : textures_) Destroy(texture->image);
@@ -422,7 +439,7 @@ Renderer::Slice Renderer::Take(Ring& ring, VkDeviceSize size, VkDeviceSize align
     const VkDescriptorBufferInfo memory{gpu_guest_.buffer, 0, VK_WHOLE_SIZE};
     // The largest block: 96 fetches, 32 textures, bools, loops and 256 constants.
     const VkDescriptorBufferInfo block{ring.blocks.back().buffer, 0, std::min<VkDeviceSize>(limits_.maxUniformBufferRange, 16384)};
-    const VkDescriptorBufferInfo small{ring.blocks.back().buffer, 0, 64};
+    const VkDescriptorBufferInfo few{ring.blocks.back().buffer, 0, 64};
     VkWriteDescriptorSet writes[5];
     for (uint32_t i = 0; i < 5; ++i) {
       writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -430,7 +447,7 @@ Renderer::Slice Renderer::Take(Ring& ring, VkDeviceSize size, VkDeviceSize align
       writes[i].dstBinding = i;
       writes[i].descriptorCount = 1;
       writes[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-      writes[i].pBufferInfo = i == 0 ? &memory : i == 2 || i == 3 ? &block : &small;
+      writes[i].pBufferInfo = i == 0 ? &memory : i == 2 || i == 3 ? &block : &few;
     }
     vkUpdateDescriptorSets(device_.device, 5, writes, 0, nullptr);
   }
@@ -586,10 +603,11 @@ void main() {
     std::memcpy(values.data, gamma.data(), 1024);
     const VkDescriptorSet set = TakeSmallSet(shown_->image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, &values, 1024);
     vkCmdBindDescriptorSets(now_->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, copy_pipeline_layout_, 0, 1, &set, 0, nullptr);
+    // The console's screen reads blue where textures hold red.
     const struct {
       float scale[2];
       uint32_t swapped, unused;
-    } push{{1.0f / float(shown_->image.width), 1.0f / float(shown_->image.height)}, shown_->swapped, 0};
+    } push{{1.0f / float(shown_->image.width), 1.0f / float(shown_->image.height)}, !shown_->swapped, 0};
     vkCmdPushConstants(now_->commands, copy_pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, &push);
     vkCmdDraw(now_->commands, 3, 1, 0, 0);
   }
@@ -924,7 +942,7 @@ void Renderer::CopyOut(const CommandReader& state) {
   if (select != (depth || samples == 1 ? 0u : samples == 2 ? 4u : 6u)) Problem("copy with sample choice " + std::to_string(select));
 
   const Rect r = RectangleFrom(state, 2, nullptr);
-  const uint32_t width = uint32_t(r.right - r.left), height = uint32_t(r.bottom - r.top);
+  uint32_t width = uint32_t(r.right - r.left), height = uint32_t(r.bottom - r.top);
   if (r.left >= r.right || r.top >= r.bottom) return Problem("empty copy");
 
   // A clear may still be waiting for its pass.
@@ -972,7 +990,11 @@ void Renderer::CopyOut(const CommandReader& state) {
   copy->version = version_;
   ++counts_.copies;
 
-  if (left + width > pitch || top + height > rows) return Problem("copy larger than its texture");
+  if (left + width > pitch || top + height > rows)
+    Problem("copy of " + std::to_string(width) + "x" + std::to_string(height) + " to " + std::to_string(left) + "," + std::to_string(top) + " of a " +
+            std::to_string(pitch) + "x" + std::to_string(rows) + " texture");
+  width = std::min(width, pitch - left);
+  height = std::min(height, rows - top);
   if (!depth) {
     Barrier(now_->commands, target.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     Barrier(now_->commands, copy->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -1333,6 +1355,18 @@ void Renderer::Upload(Texture& texture) {
   Barrier(now_->uploads, texture.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
+void Renderer::SetTable(uint32_t kind, uint32_t index, VkSampler sampler, VkImageView view) {
+  const VkDescriptorImageInfo info{sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  write.dstSet = table_;
+  write.dstBinding = kind;
+  write.dstArrayElement = index;
+  write.descriptorCount = 1;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  write.pImageInfo = &info;
+  vkUpdateDescriptorSets(device_.device, 1, &write, 0, nullptr);
+}
+
 // Finds the image a binding samples now, and puts it in the table if it changed.
 void Renderer::Refresh(Binding& binding) {
   binding.checked = frame_ << 16 | (copy_generation_ & 0xFFFF);
@@ -1389,19 +1423,15 @@ void Renderer::Refresh(Binding& binding) {
   } else if (used < slots[int(binding.kind)]) {
     binding.index = used++;
   } else {
+    vkDestroyImageView(device_.device, binding.view, nullptr);
     binding.view = VK_NULL_HANDLE;
+    binding.index = 0;
+    binding.bound = 0;
+    binding.parameters.signs_index_bias = 0;
     return Problem("texture table full");
   }
   binding.parameters.signs_index_bias = signs | binding.index << 8 | (fetch[4] >> 12 & 0x3FF) << 22;
-  const VkDescriptorImageInfo info{GetSampler(fetch, binding.key[6]), binding.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-  VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  write.dstSet = table_;
-  write.dstBinding = uint32_t(binding.kind);
-  write.dstArrayElement = binding.index;
-  write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  write.pImageInfo = &info;
-  vkUpdateDescriptorSets(device_.device, 1, &write, 0, nullptr);
+  SetTable(uint32_t(binding.kind), binding.index, GetSampler(fetch, binding.key[6]), binding.view);
 }
 
 Renderer::Binding& Renderer::GetBinding(const uint32_t* fetch, const TextureUse& use) {

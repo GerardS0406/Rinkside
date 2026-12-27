@@ -4,13 +4,12 @@
 #include <windows.h>
 
 #include "../renderer.h"
+#include "../shader_store.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <map>
 
 #include "compile.h"
@@ -93,23 +92,8 @@ struct Device {
   }
 };
 
-// Compiled shaders are kept in a folder, since compiling takes far longer than drawing.
-std::vector<uint32_t> Compile(const std::string& folder, const std::string& glsl, bool pixel, std::string& error) {
-  uint64_t hash = pixel ? 1 : 2;
-  for (unsigned char c : glsl) hash = (hash ^ c) * 0x100000001B3ull;
-  char name[32];
-  std::snprintf(name, sizeof(name), "%016llX.spv", (unsigned long long)hash);
-  const std::filesystem::path path = std::filesystem::path(folder) / name;
-  std::vector<uint32_t> spirv;
-  if (std::ifstream in(path, std::ios::binary | std::ios::ate); in) {
-    spirv.resize(size_t(in.tellg()) / 4);
-    in.seekg(0);
-    in.read(reinterpret_cast<char*>(spirv.data()), std::streamsize(spirv.size() * 4));
-    return spirv;
-  }
-  spirv = CompileGlsl(glsl, pixel ? GlslStage::kPixel : GlslStage::kVertex, error);
-  if (!spirv.empty()) std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(spirv.data()), std::streamsize(spirv.size() * 4));
-  return spirv;
+std::vector<uint32_t> CompileStage(const std::string& glsl, bool pixel, std::string& error) {
+  return CompileGlsl(glsl, pixel ? GlslStage::kPixel : GlslStage::kVertex, error);
 }
 
 // Saves what is on screen at every swap. Can leave out all draws from a given one on, to look at a frame half way.
@@ -139,7 +123,7 @@ int Render(int argc, char** argv) {
   const int repeats = argc > 2 ? std::atoi(argv[2]) : 1;
   const std::string folder = argc > 3 ? argv[3] : "shaders";
   const bool validation = argc <= 4 || std::strcmp(argv[4], "no-validation");
-  std::filesystem::create_directories(folder);
+  const ShaderStore store(folder, CompileStage);
   Trace trace;
   if (!trace.Load(argv[0])) return std::printf("FAIL %s\n", trace.error().c_str()), 1;
   Device device;
@@ -147,7 +131,7 @@ int Render(int argc, char** argv) {
   bool ok = true;
   std::vector<double> times;
   {
-    Renderer renderer(device.renderer, [&](const std::string& glsl, bool pixel, std::string& error) { return Compile(folder, glsl, pixel, error); });
+    Renderer renderer(device.renderer, [&](const std::string& glsl, bool pixel, std::string& error) { return store.Get(glsl, pixel, error); });
     // For debugging: DIRECT_TOOL_STOP=<draws> stops early, DIRECT_TOOL_COPIES saves every picture copied out as well.
     const char* stop = std::getenv("DIRECT_TOOL_STOP");
     Recording recording;
@@ -200,11 +184,11 @@ int Bench(int argc, char** argv) {
   if (!trace.Load(argv[0])) return std::printf("FAIL %s\n", trace.error().c_str()), 1;
   Device device;
   if (!device.Start(false)) return std::printf("FAIL no Vulkan 1.3 device\n"), 1;
-  const std::string folder = argv[1];
+  const ShaderStore store(argv[1], CompileStage);
   const double seconds = std::atof(argv[2]);
   const bool read_only = argc > 3;
   trace.benchmark = true;
-  Renderer renderer(device.renderer, [&](const std::string& glsl, bool pixel, std::string& error) { return Compile(folder, glsl, pixel, error); });
+  Renderer renderer(device.renderer, [&](const std::string& glsl, bool pixel, std::string& error) { return store.Get(glsl, pixel, error); });
   Recording recording;
   uint64_t swaps = 0;
   auto play = [&] {
