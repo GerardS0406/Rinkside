@@ -1,4 +1,4 @@
-//! Equip Best Team (My Team > the Line Assistant button; online/client/hut/hut_gear_assets.inc): the active squad gets the
+//! Equip Best Team (My Team > the Line Assistant button; online/client/hut/hut_lineup_assets.inc): the active squad gets the
 //! club's best players and head coach. The game asks with a collection search of its own type (EQUIP_BEST), then loads the
 //! squad and builds the lines itself (ION_FantasyTeam.BuildLines / ImproveChemistry), which orders them. Jerseys, logo and
 //! arena are not the squad's and stay.

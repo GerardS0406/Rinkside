@@ -1348,6 +1348,14 @@ fn equip_best(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(),
     let states = |pg: &Pg| pg.sql(&format!("SELECT string_agg(state_id::text, ',' ORDER BY card_id) FROM hut_cards WHERE user_id = {id} AND sub_type IN (11, 13)"));
     let before = states(pg)?;
 
+    // Another club's cards, all better than ours: never ours to dress.
+    let theirs: Vec<i64> = pg.sql(&format!("WITH i AS (INSERT INTO hut_cards (user_id, attributes, state_id, db_id, formation_id, free, \
+        career_remaining, injury_games, injury_type, morale, owners, preferred_position_id, discard_price, rare_flag, rating, salary_cap, \
+        list_stats, sub_type, date_issued, team_id, list_training_cards, uses_remaining, deck_type) \
+        SELECT {id} + 1, '{{}}', 1, CASE WHEN k = 7 THEN {} ELSE 20000 + k END, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 99, 0, '{{}}', k, 0, 0, '{{}}', 99, 7 \
+        FROM unnest(ARRAY[0, 1, 2, 3, 4, 5, 7]) k RETURNING card_id) SELECT card_id FROM i", most.0))?
+        .split_whitespace().filter_map(|x| x.parse().ok()).collect();
+
     let worst = [kinds[0][5], kinds[5][2]];
     let sq = squad_save(&mut c, 0, "Best", 1, &[1], &worst)?;
     let r = search(&mut c, 900, 0)?;
@@ -1364,6 +1372,11 @@ fn equip_best(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(),
     report.check("HUT: equip best: nobody twice, no second card of a player, nobody up for trade; who cannot play is no better than a reserve",
         set(&full).len() == full.len() && !full.contains(&twin) && !full.contains(&out[2]) && out[..2].iter().all(|o| !places[..20].contains(o)),
         format!("twin {twin} out {out:?} places {places:?}"));
+    report.check("HUT: equip best: only the club's own cards, never another club's better ones",
+        theirs.len() == 7 && !full.is_empty() && full.iter().chain([&manager]).all(|p| !theirs.contains(p))
+            && n(pg, &format!("SELECT count(*) FROM hut_squad_info s, unnest(s.players || s.manager) p JOIN hut_cards h ON h.card_id = p \
+                WHERE s.user_id = {id} AND s.active AND h.user_id <> {id}")) == 0,
+        format!("theirs {theirs:?} places {places:?} manager {manager}"));
     report.check("HUT: equip best: the coach with the highest boosts; jerseys and logo keep their state", manager == coach && states(pg)? == before,
         format!("manager {manager} want {coach} (weak {weak_coach}), states {before}"));
 
