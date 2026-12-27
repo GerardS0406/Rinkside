@@ -39,13 +39,13 @@ Club practice and club challenges are always 5 vs 5. Logs: `[club-format] dressi
 
 In **EASHL Seasons → Play Game → Room Captain’s Options → Format**, select **Arcade Threes**.
 The club uses its created pros and the existing three-skater lineup with a goalie. Unoccupied positions
-use the usual club AI. Only a joined club game with mode 5 and `Skaters=3A` enables these rules.
+use the usual club AI. Online, only a joined club game with mode 5 and `Skaters=3A` enables these rules.
 The Team Play and Drop-In menus have no arcade setting. Deploy the client, server and rebuilt
 menu and language pack together.
 
 - The opening unit stays on the ice. Both teams use the game's no-line-change
   fatigue model, including faster energy recovery at low effort.
-- The opening faceoff is the only contested draw. At later restarts both teams line up on their own
+- Each period begins with a contested centre draw. At other restarts both teams line up on their own
   side of centre. The defender starts six metres back and the forwards start wide, 1.5 metres
   from the boards. The lineup waits one second for the camera with the clock stopped.
   The conceding side gets the puck after a goal. Other stoppages transfer
@@ -88,6 +88,11 @@ velocity while retaining motion along the boards. The current on-ice slots are a
 Restore the stick contact flag at 83C902AD along with the original dimensions. The title
 normally masks stick contact with the boards in 83412C40.
 
+The follow presets handled by `8343B6D0` store the two end limits in feet.
+The Threes camera stops 15 ft sooner in each direction. Its target stays unchanged
+in the middle and the preset still controls the pan, angle and zoom. Test both ends
+with `NHL_CAM_PROBE=1` and check the logged limits as the puck moves behind the nets.
+
 The bench position helper `83582C90` supplies the seat to the initial placement
 (`83591970`), live updates (`835A3020`) and animation (`8332F850`). In Arcade Threes,
 move its returned X coordinate by the same side inset as the bench mesh. Keep the
@@ -105,6 +110,10 @@ The user’s team settings stay intact.
 A delayed penalty lives in the guest rules at offsets 67–68 and 80–84. Whistle `83481038` routes
 it through `83485F90`, whose own reason 4 whistle must pass through once.
 
+Both offline and club Threes compare the period ID at game state +432 with the last period
+that completed a centre draw (833DBA28). A penalty shot temporarily changes this field, so
+skip it when tracking the opener. On a new rink, clear the remembered period.
+
 The simulation hooks live in `shared/gameplay/arcade_threes.cpp`. The existing placement
 hook in `online/client/spectating/c1_capture.cpp` runs the restart before the referee can
 receive the puck. Keep the phase-1 checkpoint and set both puck positions via `833B7428`.
@@ -118,7 +127,7 @@ Run the Blaze conformance club searches to check separation, capacity and legacy
 `tools/e2e/club_3v3.ps1 -Format Arcade` with the usual rig paths to exercise two dressing rooms
 and compare their game records. Add `-Lineup` to test propagation of the captain’s format and duplicate
 wing rejection. For a visual check enable Four officials, watch the opening draw, score on each
-side, freeze the puck and play through intermission. Expect a single referee, one opening draw,
+side, freeze the puck and play through intermission. Expect a single referee, one opening draw per period,
 then wide restarts with the defender in possession. Check that no ad rectangles cover the ice,
 that both nets sit inside the end boards and that shots crossing either line score. Force a
 whistle during advantage with `NHL_TEST_WHISTLE_MINOR=1` and `NHL_TEST_WHISTLE=96`.
@@ -146,6 +155,40 @@ sat 0.671 m apart and kept their positions after each side scored.
 
 A two-client club game through the menus, intermission, all four penalty types and
 replay restores still need verification.
+
+## Offline Threes
+
+Open **Play → Quick Modes → NHL Threes**. Choose sides, teams (including the PWHL)
+and uniforms as in Play Now. Move between both lineups and select a card to open
+that team's dressed roster. Players already assigned to a role or bench spot are
+unavailable. Goalies are listed separately. To exchange two skaters on the same team,
+use Swap on each. Move down from the bottom row to Advance, or press Start / Options
+to confirm both lineups. Back returns to uniforms.
+Button prompts use the active controller art.
+
+At a period break choose **Change Players**, then select two skaters to swap.
+Resume applies the new lineup. Discard & Resume keeps the previous lineup. Only
+the five original skaters are eligible and the chosen goalie stays in net. During play the game keeps the same unit.
+The period menu temporarily routes Start to the lineup handler so a swap is
+confirmed before the game unpauses. It restores the old Start lock on exit.
+
+Native Metal checks covered a backup goalie, an NHL and PWHL matchup, two
+in-period goal restarts, and changes or cancellations at intermission. A three-period
+run logged draws for periods 0, 1 and 2. Missing face or logo art falls back to a
+silhouette or abbreviation. Team uniform textures still require the local art pack.
+
+`shared/frontend/offline_threes.inc` builds the native Apt screen and its artwork in
+the frontend cache. The team picker supplies player IDs, team colours and portraits.
+`offline/threes/lineup.inc` stores the two selections for this match. Resolve IDs against
+the 624-byte player records when the match loads, since the game can reorder each team.
+The guest reads at 833CCE18 and 833FAE30 apply the active skaters even after a stoppage.
+The offline selection is independent of EASHL matchmaking and the saved roster.
+
+For a native check, pick a backup goalie and change a starting skater on both sides.
+Compare the `[threes]` starters with the team records and the opening lineup.
+With `NHL_TEST_EVENTS=160:end`, advance through intermission, swap a reserve for
+the centre and verify the next contested draw has the new centre and the same goalie.
+Repeat with a PWHL club. Check that ordinary Play Now has its usual lineup options.
 
 ## The parts
 

@@ -1,11 +1,12 @@
-// Arcade Threes is a club match. The room chooses the search, but only the joined
-// game's replicated format selects these rules on the simulation thread.
+// EASHL uses the joined game's replicated club format. Offline Threes
+// activates these rules once both lineups are confirmed.
 #include "shared/gameplay/arcade_threes.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include <rex/hook.h>
@@ -84,7 +85,12 @@ constexpr uint32_t kPuck = 0x83C1D274;
 constexpr uint32_t kTeam = 48, kIndex = 57;
 constexpr uint32_t kClubs = 0x83C1D26C;
 constexpr uint32_t kDraw = kGame + 12;
-bool opening = true;
+// +432 is the period ID. Penalty shots temporarily replace it with a
+// special value, so only a completed regular draw consumes an opener.
+uint32_t lastDrawPeriod = ~0u;
+bool PeriodOpener(uint8_t* base) {
+  return REX_LOAD_U32(kGame + 432) != lastDrawPeriod;
+}
 int restart_team = -1;
 int last_team = -1;
 
@@ -220,7 +226,7 @@ extern "C" REX_FUNC(sub_83481520) {
 // including its hybrid icing path. This is the match's copy, not the profile.
 extern "C" REX_FUNC(sub_83486FD0) {
   if (nhl::online::ArcadeThrees()) {
-    if (!opening && !Attempt(base)) {
+    if (!Attempt(base)) {
       // Centre indices into the horizontal and longitudinal spot tables.
       REX_STORE_U32(kDraw + 52, 1);
       REX_STORE_U32(kDraw + 56, 2);
@@ -277,7 +283,7 @@ extern "C" REX_FUNC(sub_833CFBE0) {
     REX_STORE_U32(pos + 8, std::bit_cast<uint32_t>(-attack * (25.2349f - kEndInset)));
     return;
   }
-  if (opening) return;
+  if (PeriodOpener(base)) return;
   const bool defence = player == Slot(base, team, 1) || player == Slot(base, team, 2);
   const bool centre = player == Slot(base, team, 4);
   const bool wing = player == Slot(base, team, 3);
@@ -288,11 +294,12 @@ extern "C" REX_FUNC(sub_833CFBE0) {
   REX_STORE_U32(pos + 8, std::bit_cast<uint32_t>(-attack * (defence ? 6.f : 1.5f)));
 }
 
-// Only the opener goes through the referee drop and centre contest.
+// One referee drop and centre contest at the start of each period.
 extern "C" REX_FUNC(sub_833DBA28) {
   if (nhl::online::ArcadeThrees() && !Attempt(base)) {
-    opening = false;
-    REXLOG_INFO("[arcade] opening faceoff");
+    lastDrawPeriod = REX_LOAD_U32(kGame + 432);
+    restart_team = last_team = -1;
+    REXLOG_INFO("[arcade] opening faceoff for period {}", lastDrawPeriod);
   }
   __imp__sub_833DBA28(ctx, base);
 }
@@ -320,7 +327,7 @@ static void PlaceFormation(PPCContext& ctx, uint8_t* base, uint32_t draw) {
 // to the official (8330C108), queue his drop, or lock the centres together.
 // Preserve the phase-1 checkpoint used by the relay and spectator restore.
 bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
-  if (!nhl::online::ArcadeThrees() || opening || Attempt(base)) return false;
+  if (!nhl::online::ArcadeThrees() || Attempt(base) || PeriodOpener(base)) return false;
   const uint32_t draw = ctx.r3.u32;
   if (draw != kDraw) return false;
   const uint32_t phase = REX_LOAD_U32(draw + 60);
@@ -407,7 +414,7 @@ extern "C" REX_FUNC(sub_8289F930) {
 // The rink builder derives board planes, rounded corners and AI limits from
 // the selected preset. Restore the width presets immediately after the build.
 extern "C" REX_FUNC(sub_83405FD0) {
-  opening = true;
+  lastDrawPeriod = ~0u;
   last_team = -1;
   restart_team = -1;
   Resize(ctx, base, nhl::online::ArcadeThrees());
@@ -421,6 +428,37 @@ extern "C" REX_FUNC(sub_83405FD0) {
   REX_STORE_U32(international, wide);
   REXLOG_INFO("[arcade] rink width {} m length {} m goal line {} m", std::bit_cast<float>(REX_LOAD_U32(0x83AC8A28)),
               2 * std::bit_cast<float>(REX_LOAD_U32(0x83C84984)), std::bit_cast<float>(REX_LOAD_U32(0x83C97D40)));
+}
+
+// The follow camera clamps its target before smoothing it and computing
+// the eye and angles. Presets have independent, sometimes reversed, limits
+// in feet. Keep their original distance from each end wall. The caller's
+// output is in metres and the camera handles mirroring for the next period.
+REX_EXTERN(__imp__sub_8343B6D0);
+extern "C" REX_FUNC(sub_8343B6D0) {
+  const uint32_t preset = ctx.r4.u32;
+  __imp__sub_8343B6D0(ctx, base);
+  if (!nhl::online::ArcadeThrees()) return;
+  const auto read = [&](uint32_t p) { return std::bit_cast<float>(REX_LOAD_U32(p)); };
+  const float a = read(preset + 24) * 0.3048f, b = read(preset + 28) * 0.3048f;
+  const float lower = std::min(a, b) + kEndInset, upper = std::max(a, b) - kEndInset;
+  if (!(lower < 0.f && upper > 0.f)) return;
+  const uint32_t z = ctx.r3.u32 + 8;
+  const float original = read(z);
+  const float target = std::clamp(original, lower, upper);
+  REX_STORE_U32(z, std::bit_cast<uint32_t>(target));
+  static const bool trace = [] {
+    const char* value = std::getenv("NHL_CAM_PROBE");
+    return value && *value && *value != '0';
+  }();
+  if (trace) {
+    static thread_local int last = -2;
+    const int edge = original < lower ? -1 : original > upper ? 1 : 0;
+    if (edge != last)
+      REXLOG_INFO("[cam-probe] Threes limits {:.2f}..{:.2f}, target {:.2f} -> {:.2f}",
+                  lower, upper, original, target);
+    last = edge;
+  }
 }
 
 // 83591970 places the bench and 835A3020 updates it during play. Both

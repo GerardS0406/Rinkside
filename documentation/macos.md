@@ -566,6 +566,18 @@ The script prints the directory under `out/` containing the log, PPM frames and
 isolated profile. To check another installation or app, pass `--game` or `--app`.
 The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.
 
+For visual checks, run `out/macos/RinkSide.app/Contents/MacOS/RinkSide`
+with an absolute `RINKSIDE_GAME` and a disposable `RINKSIDE_PROFILE` under
+`out/`. The launcher sets the refresh clock, Metal resolve and presentation
+defaults, resource paths and working directory before starting the engine.
+Launching `nhllegacy` directly with uncapped timing can produce single-frame
+changes in jersey brightness on the benches during the opening camera shot.
+Check the same shot and live play in both Play Now and NHL Threes using the
+launcher before attributing a difference to the rink. With default display
+settings look for `MetalPresenter: display sync on, upscaling system`.
+`REX_SCREENSHOT` writes `guest_output_<frame>.ppm` into the working directory.
+Keep raw frames in the disposable profile and remove them after inspection.
+
 Run `python3 tools/e2e/macos_graphics.py` with the same optional paths for
 five isolated offline boots. It checks system fit in a window and fullscreen,
 the render target, Metal presentation options and submitted frame caps,

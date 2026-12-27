@@ -698,6 +698,7 @@ Bytes WithDirectLobby(const Bytes &original) {
   RunOnce(a, false, 4, [&] {
     a.Reg(2).Mem(pending).Set(3);
     a.Reg(2).S(pending).Op({K::kUndefined,K::kSetMember});
+    AddOfflineThrees(a);
     a.Reg(3).S("rsOriginalEvent").Reg(3).Mem("handleEvent").Op({K::kSetMember});
     a.Reg(3).S("handleEvent");
     const auto fn = a.Begin({"keyCode"},12);

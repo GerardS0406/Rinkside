@@ -448,8 +448,11 @@ try {
             if ($arcade) {
                 foreach ($n in 1..2) {
                     $log = LogText $n
-                    $drops = [regex]::Matches($log, "\[arcade\] opening faceoff").Count
-                    Verdict "Player$n had one opening faceoff" ($drops -eq 1) "$drops draws"
+                    $drops = [regex]::Matches($log, "\[arcade\] opening faceoff for period (\d+)")
+                    $periods = @($drops | ForEach-Object { $_.Groups[1].Value })
+                    $distinct = @($periods | Select-Object -Unique)
+                    $regulation = ($periods -join ',') -match '^0,1,2(,|$)'
+                    Verdict "Player$n had one faceoff per period" ($regulation -and $periods.Count -eq $distinct.Count) "period IDs $($periods -join ', ')"
                     $restarts = [regex]::Matches($log, "\[arcade\] restart team (\d) player (\d+) owner (\d+)")
                     $wrong = @($restarts | Where-Object { $_.Groups[2].Value -ne $_.Groups[3].Value })
                     Verdict "Player$n restarted with possession" ($restarts.Count -gt 0 -and !$wrong.Count) "$($restarts.Count) restarts"

@@ -41,7 +41,9 @@ public:
       throw std::runtime_error("Apt movie entries missing");
     d_ = Unpack(entries_[data_].bytes);
     c_ = Unpack(entries_[consts_].bytes);
-    if (d_.size() < 16 || std::memcmp(d_.data(), "Apt Data:1:7", 12) != 0)
+    // Play Now (1:8) uses the same root frame and constant-table layout.
+    if (d_.size() < 16 || (std::memcmp(d_.data(), "Apt Data:1:7", 12) != 0 &&
+                           std::memcmp(d_.data(), "Apt Data:1:8", 12) != 0))
       throw std::runtime_error("unsupported Apt movie version");
     if (c_.size() < 32 || std::memcmp(c_.data(), "Apt constant file", 17) != 0 ||
         Word(c_, 28) != 32 || 32 + size_t(Word(c_, 24)) * 8 > c_.size())
@@ -898,6 +900,9 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 //     cbDynamic().name: names are filled in gMenuLoadedCb) by splice, or last.
 //     done: _global.gMenuLoadedCb(<menu>);   // the stock frame's last step, moved here: its
 //   })(this);                                // own call is repointed to a name nothing defines
+#ifndef NHL_OFFLINE_ONLY
+void ThreesPause(Script &a);
+#endif
 Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
   AptFile file(original);
   Require(file, {menu, "arrRootMenu", "MenuCallback", "cbDynamic", "Resume", "gMenuLoadedCb"}, menu);
@@ -1174,6 +1179,9 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       a.Reg(7).Int(1).Reg(5).CallPop("push");
       a.Bind(placed);
     }
+#ifndef NHL_OFFLINE_ONLY
+    if (std::string_view(menu) == "objOfflinePauseMenu") ThreesPause(a);
+#endif
     a.Bind(done);
     // The stock frame's own last step, moved here (see RepointPool above): the menu builds its
     // rows now, with the items added above. Also when the block skipped (no menu, or patched).

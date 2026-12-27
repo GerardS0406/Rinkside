@@ -17,6 +17,8 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/network/online.h"
 
+#include "offline/threes/lineup.inc"
+
 namespace {
 
 enum class Session { Standard, Three, Arcade };
@@ -29,20 +31,20 @@ bool Forced() {
 
 // Played on the outdoor rink: every 3 on 3 game but a club match (OSDK_gameMode 5), which stays in
 // the arena a 5 on 5 club match has.
-bool Outdoors() { return nhl::online::ThreeOnThree() && nhl::online::OnlineGameMode() != 5; }
+bool Outdoors() { return !nhl::threes::Active() && nhl::online::ThreeOnThree() && nhl::online::OnlineGameMode() != 5; }
 
 }  // namespace
 
 namespace nhl::online {
 
-bool ThreeOnThree() { return Forced() || g_session.load(std::memory_order_relaxed) != Session::Standard; }
+bool ThreeOnThree() { return nhl::threes::Active() || Forced() || g_session.load(std::memory_order_relaxed) != Session::Standard; }
 
 bool ThreeOnThreeOutdoorIce() {
   static const bool off = [] { const char *v = std::getenv("NHL_3V3_OUTDOOR_ICE"); return v && *v == '0'; }();
   return !off && Outdoors();
 }
 
-bool ArcadeThrees() { return g_session.load(std::memory_order_relaxed) == Session::Arcade; }
+bool ArcadeThrees() { return nhl::threes::Active() || g_session.load(std::memory_order_relaxed) == Session::Arcade; }
 
 void SetThreeOnThreeSession(bool on, bool arcade) {
   const Session next = arcade ? Session::Arcade : on ? Session::Three : Session::Standard;
@@ -66,7 +68,7 @@ REX_EXTERN(__imp__sub_832F0240);
 extern "C" REX_FUNC(sub_832F0240) {
   // Each room query pairs with one synchronous read on this Apt thread.
   std::string text;
-  if (nhl::online::TakeRoomText(text)) {
+  if (nhl::threes::TakeText(text) || nhl::online::TakeRoomText(text)) {
     // The Apt string constructor copies the bytes before returning.
     ctx.r1.u32 -= 256;
     const uint32_t addr = ctx.r1.u32 + 128;

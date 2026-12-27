@@ -44,6 +44,7 @@
 #include "online/client/match/match_rules.h"
 #include "online/client/match/team_play_lines.h"
 #include "shared/gameplay/skater_state.h"
+#include "offline/threes/lineup.h"
 #include "offline/pwhl/pwhl.h"
 
 using nhl::skaters::kPenaltyBox;
@@ -432,6 +433,11 @@ void LinesForNewHuman(PPCContext& ctx, uint8_t* base, int team) {
 extern "C" REX_FUNC(sub_833CCE18) {
   const int team = ctx.r3.s32, line = ctx.r4.s32, slot = ctx.r5.s32;
   if ((team != 0 && team != 1) || slot < 1 || slot > 5) return __imp__sub_833CCE18(ctx, base);
+  if (nhl::threes::Active()) {
+    const int player = nhl::threes::Skater(base, team, slot);
+    ctx.r3.u64 = uint64_t(int64_t(player < 0 ? -1 : player + team * 20));
+    return;
+  }
   if (!WholeGame() && (nhl::online::LobbySessionClubRules() != 1 || Skaters(ctx, base, team) >= 5))
     return __imp__sub_833CCE18(ctx, base);
   const PPCContext saved = ctx;
@@ -575,6 +581,10 @@ extern "C" REX_FUNC(sub_833FAE30) {
     PPCContext scratch = ctx;
     SetBoxStrength(scratch, base, "lineup line");
     PPCRegister* const reg[6] = {nullptr, &ctx.r8, &ctx.r9, &ctx.r5, &ctx.r6, &ctx.r7};  // by slot
+    if (nhl::threes::Active()) {
+      for (int s = 1; s <= 5; ++s) reg[s]->s64 = nhl::threes::Skater(base, team, s);
+      return __imp__sub_833FAE30(ctx, base);
+    }
     int asked[6] = {-1, -1, -1, -1, -1, -1}, players[6] = {-1, -1, -1, -1, -1, -1};
     for (int s = 1; s <= 5; ++s) {
       const int index = int8_t(reg[s]->u8);

@@ -7,6 +7,7 @@
 #include "online/client/profile/name_tags.h"
 #endif
 #include "online/client/spectating/spectate_ui_assets.h"
+#include "offline/threes/lineup.h"
 #include "offline/franchise/live_start.h"
 #include <cstdlib>
 #include <algorithm>
@@ -685,6 +686,7 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 #ifndef NHL_OFFLINE_ONLY
 #include "shared/frontend/welcome_screen_assets.inc"
 
+#include "shared/frontend/offline_threes.inc"
 #include "online/client/lobby/lobby_menu_assets.inc"
 #endif
 
@@ -933,6 +935,9 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     }
     const std::filesystem::path menu = "fe/ion/game/menus/mainmenuitems.big";
     try {
+      const std::filesystem::path pick = "fe/ion/game/screens/playnow/01_selectteams08.big";
+      ThreesArtwork(root,cache);
+      Write(cache / pick, WithThreesPicker(Source(root, pick)));
       Write(cache / menu, WithDirectLobby(Source(root, menu)));
       REXLOG_INFO("[branding] direct Lobby action installed");
     } catch (const std::exception &e) {
@@ -1240,6 +1245,27 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
 #ifndef NHL_OFFLINE_ONLY
 #include "shared/input/ps_button_art.inc"
 
+namespace {
+void WriteThreesButtons(const Bytes& logo, const std::filesystem::path& cache) {
+  Write(cache / "rsoptions.big", LogoMovie(logo, kPsArtResource + kOptions));
+  for (const auto& b : kPsButtons) {
+    if (b.w != 22 || b.h != 22) continue;
+    Write(cache / (std::string("rsps") + b.stem + ".big"), LogoMovie(logo, kPsArtResource + b.art));
+    auto entries = Parse(logo);
+    for (auto& entry : entries) {
+      if (entry.marker || entry.name != "2") continue;
+      auto texture = Unpack(entry.bytes);
+      const auto layout = Describe(texture);
+      auto img = XboxFace(*b.stem, layout.w);
+      Encode(texture, layout, img, 0, 0, layout.w, layout.h);
+      EncodeMips(texture, layout, img, 0, 0, layout.w, layout.h);
+      entry.bytes = std::move(texture);
+    }
+    Write(cache / (std::string("rsxb") + b.stem + ".big"), Repack(logo, entries));
+  }
+}
+} // namespace
+
 #include "shared/frontend/menu_images.inc"
 
 std::shared_ptr<const std::vector<uint8_t>> ControllerButton(const std::vector<uint8_t> &big,
@@ -1511,3 +1537,18 @@ std::shared_ptr<const std::vector<uint8_t>> IcePartnerLogo(const std::vector<uin
   }
 }
 } // namespace nhl::branding
+
+// Roster and portrait packs are independently installable. An uninstalled
+// movie would otherwise leave a completely empty card in the Apt player.
+bool nhl::threes::HasCardArt(const std::string& stem) {
+  const std::string path = "fe/ion/artassets/" + stem + ".big";
+  if (nhl::mods::Find(path)) return true;
+  std::error_code ec;
+#ifdef __APPLE__
+  if (const auto* roster = std::getenv("RINKSIDE_ROSTER_ROOT"); roster && *roster &&
+      std::filesystem::is_regular_file(std::filesystem::path(roster) / path, ec)) return true;
+#endif
+  const auto& root = nhl::branding::g_menu_root;
+  return std::filesystem::is_regular_file(root.parent_path() / "_mods" / path, ec) ||
+         std::filesystem::is_regular_file(root / path, ec);
+}
