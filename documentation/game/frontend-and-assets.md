@@ -173,7 +173,7 @@ Runs before the window/GPU exist. In order:
 | `NHL_VK_READBACK_MAX_LEN` | size gate for readback, default `3000000` bytes (set with `_putenv_s` if unset; read by the SDK) |
 | `NHL_AUDIO_MAXQFRAMES` | `audio_maxqframes`, default 16 on this path (SDK clamps 4-64) |
 | `NHL_VK_WINDOW=<w>x<h>` | window size override for test rigs (>= 320x180) |
-| `NHL_VK_FULLSCREEN` | 0 windowed, 1 borderless, 2 exclusive fullscreen |
+| `NHL_VK_FULLSCREEN` | 0 windowed, 1 borderless, 2 exclusive fullscreen (only possible when chosen at startup) |
 | `NHL_VK_MONITOR` | monitor index |
 | `NHL_VK_SS` | supersampling scale (capped at 2; `NHL_VK_SS_ALLOW_UNSAFE=1` lifts the cap to 4, "do NOT ship") |
 | `NHL_VK_SHADOW_FILTER`, `NHL_VK_SHADOW_BLUR` | shadow bilinear filter on/off, blur passes 0-4 |

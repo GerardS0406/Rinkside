@@ -165,6 +165,17 @@ means of five runs of each renderer at 720p and two at the other resolutions):
 
 The shipping renderer stops at 1440p (`NHL_VK_SS_ALLOW_UNSAFE`).
 
+All of the tables here except the next one were measured before the SDK patch `exclusive-only-if-allowed`
+([build-and-sdk.md](build-and-sdk.md)), which removed a wait in the NVIDIA driver from every frame. The
+same match in borderless at 1440p, before and after it:
+
+| Renderer | Fps before | After |
+|---|---|---|
+| Direct (three runs each) | 373 | 663 |
+| Shipping (two runs each) | 156 | 266 |
+
+Exclusive fullscreen still has the wait (about 350 fps with the direct renderer).
+
 On slower hardware, imitated on the same PC (one match each, so differences under about 15% mean nothing). The card was
 held at 510 MHz and half memory speed with `nvidia-smi -lgc 510,510 -lmc 5001`, which leaves about a quarter of its
 speed. A real GTX 1070 is somewhat slower than that, and a Steam Deck's GPU has about a tenth of the slowed card's power:
@@ -233,7 +244,7 @@ Every check ends with a line starting with `PASS` or `FAIL`, and returns 0 or 1.
 - `compare.py` (needs Pillow and numpy) compares two pictures and saves both next to their difference.
 - `survey` lists the passes, copies and state a recording uses; `DIRECT_TOOL_DRAW=<n>` prints one draw's shaders,
   constants and textures.
-- `bench` prints processor time per run. With `read` it only reads the recording, to subtract that. The game prints the
+- `bench` prints processor time per run, and how long the driver took to accept the submissions. With `read` it only reads the recording, to subtract that. The game prints the
   same numbers with `NHL_REPLAY_BENCH=<runs>`, and its reading cost with `NHL_REPLAY_LOAD_ONLY=1` added.
 - `memory` saves guest memory and registers at one draw, for looking into a difference.
 
