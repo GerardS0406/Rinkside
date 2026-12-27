@@ -606,6 +606,8 @@ Behaviours by feature:
   page scrolls but not when their own list scrolls (app.js `Select`; `.menu` has
   `overscroll-behavior: contain`).
   Re-read every 2 s because the F1 menu edits the same file. Takes effect on next game start.
+- Profile > Name color (`equip_name_color {id}`): the colors for the player's name from `/api/name-colors`, asked for with the
+  banners; hidden when the server has none (servers/matchserver.md, Name colors).
 - Profile > Banners (`refresh_banners`, `redeem_banner`, `equip_banner {id}`): the player card backgrounds, from
   `/api/card-backgrounds?fresh=1` every 45 s while the page is up and right after the game closes. Every 5 EASHL games
   earn a random one: Redeem spins a reel until the server answers and stops on the one it gave (no reel with reduced

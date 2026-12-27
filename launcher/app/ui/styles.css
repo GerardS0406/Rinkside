@@ -658,6 +658,24 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .swap { animation: swap .4s var(--ease); }
 @keyframes swap { from { opacity: 0; transform: translateX(10px); } }
 
+/* --- Name colours ---------------------------------------------------------- */
+
+.nc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 22px 16px; margin-top: 20px; }
+.nc-card { display: grid; align-content: start; gap: 2px; text-align: left; border-radius: var(--r-m); }
+/* The ice, in both themes: the colours are made to read on it. */
+.nc-ice {
+  display: grid; place-items: center; height: 64px; margin-bottom: 6px; padding: 0 12px; border-radius: var(--r-s); overflow: hidden;
+  background: #eef3f7; color: var(--nc); font-size: 20px; font-weight: 800; white-space: nowrap;
+}
+.nc-ice.glow { text-shadow: 0 0 6px var(--nc-glow), 0 0 14px var(--nc-glow); }
+.nc-card b { font-size: 14px; font-weight: 700; }
+.nc-note { font-size: 12px; color: var(--ink-3); }
+.nc-card:not(.locked):not(.on):hover .nc-note { color: var(--ink); }
+.nc-card.on .nc-ice { box-shadow: 0 0 0 2px var(--ground), 0 0 0 5px var(--blue); }
+.nc-card.on .nc-note { color: var(--blue); font-weight: 700; }
+.nc-card.locked .nc-ice { opacity: .4; }
+.nc-card.locked b { color: var(--ink-2); }
+
 /* --- Banners --------------------------------------------------------------- */
 
 #bnLoading { margin-top: 14px; }
