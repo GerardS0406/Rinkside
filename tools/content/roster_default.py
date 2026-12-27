@@ -267,7 +267,6 @@ def server_error_texts(text):
 # again.". These are the reasons RinkSide's servers give (online/rust/crates/blazeserver/src/hut/trade.rs
 # insert_offer, HutTradeManager.InsertOffer), in English for every language.
 HUT_TRADE_ERRORS = {
-    "CARDS_CB_ERR_PERMISSON_DENIED": "You have bought 3 items from this team in the last 24 hours. Please wait, or buy from another team.",
     "CARDS_CB_ERR_CARD_MISMATCH": "Your offer is more than this item can be sold for. Please offer fewer Coins.",
     "CARDS_CB_ERR_TRADE_YOUR_CARD": "This is your own auction. You cannot bid on it.",
     "CARDS_CB_ERR_TRADE_CARD_ALREADY_OFFERED": "An item in your offer is already up for trade. Please remove it and try again.",
