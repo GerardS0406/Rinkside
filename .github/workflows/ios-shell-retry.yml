@@ -1,0 +1,49 @@
+name: iOS shell retry watchdog
+
+# Hosted macOS capacity occasionally cancels the shell job before GitHub even
+# creates a runner.  This workflow runs on Linux and retries only that exact
+# no-step cancellation, at most twice.  It never retries a real compiler or
+# bundle-contract failure.
+on:
+  workflow_run:
+    workflows: ["iOS shell smoke"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry-no-runner-cancellation:
+    if: >-
+      github.event.workflow_run.conclusion == 'cancelled' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify this was a pre-step macOS cancellation
+        id: cancelled
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100")"
+          eligible="$(jq '[.jobs[] | select(
+            .name == "compile-installer" and
+            .conclusion == "cancelled" and
+            ((.steps // []) | length == 0)
+          )] | length' <<<"${jobs}")"
+          if [[ "${eligible}" == "1" ]]; then
+            echo 'retry=true' >> "${GITHUB_OUTPUT}"
+          else
+            echo 'retry=false' >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Re-run the cancelled macOS job
+        if: steps.cancelled.outputs.retry == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          gh api --method POST \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/rerun"
