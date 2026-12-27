@@ -272,6 +272,8 @@ pub struct Queued {
     pub req: StartMatchmakingRequest,
     /// A group's other members who follow the searcher in (playgroups: none until they are ported).
     pub companions: Vec<Arc<Player>>,
+    /// A practice search a queue pass found alone.
+    pub alone: bool,
 }
 
 impl Queued {
@@ -339,7 +341,7 @@ impl Gm {
         self.last_session = self.last_session.wrapping_add(1);
         let id = player.id();
         self.queue.retain(|q| q.player.id() != id);
-        self.queue.push(Queued { player, session: self.last_session, req, companions });
+        self.queue.push(Queued { player, session: self.last_session, req, companions, alone: false });
         self.last_session
     }
 

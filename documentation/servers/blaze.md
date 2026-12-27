@@ -298,6 +298,18 @@ between the two joins), who then got GAME_FULL.
 A search whose game cannot be made or joined (`SendToMatchMakingGame`, `JoinOpenGame` throwing) is told
 `SESSION_TERMINATED` (`SearchFailed`) unless its player got into the game; a rule named twice, unnamed or without a
 value is skipped when the game's attributes are built (`ToStringDictionary`).
+
+**Practice alone (Rust only).** A practice search with nobody of its club beside it in the queue gets a game of its
+own at the second 5 s pass that finds it alone (`match: <name> practices alone`). The side select locks a practice
+about 5 s after it is made, so a game at the first pass could split club mates who started together. A search that
+comes before the lock joins it as an open game; a later one gets its own. A practice has 4 places at least
+(`PRACTICE_PLACES`): it asks for one per player, and the relay takes a game of 2 for a head-to-head match, which it
+does not start with one player ("You have lost your connection to the other player(s)") and ends when either leaves.
+The C# server still waits for a second player. The game's own minimums of 2 are lifted by the menu patches
+([ui-scripts-and-assets.md](../re/ui-scripts-and-assets.md), Club practice with one player), and the match needs the
+game's `online/client/match/solo_practice.cpp`, so the server and the game go out before the roster pack that carries
+the menus. Tests: the Blaze harness's "practice searches",
+`tools/e2e/club_3v3.ps1 -Practice 1`.
 `CancelMatchmakingAsync` removes the search and sends `SESSION_TERMINATED`; with no search queued (already matched,
 drained or refused) it answers `GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID`. `TopologyFor`: Dedicated if the search
 asked `CLIENT_SERVER_DEDICATED` with capacity > 2, or `OnGameServer` (`VersusOnGameServer` and any OSDK game mode),
