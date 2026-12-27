@@ -124,6 +124,10 @@ bool Trace::Play(uint8_t* memory, const TraceHandler& handler) {
         packet.resize(head[1]);
         std::memcpy(packet.data(), data_.data() + at, size_t(head[1]) * 4);
         at += size_t(head[1]) * 4;
+        // Packets were in guest memory too, and draws can read vertices that sit between the commands.
+        const uint32_t base = head[0] & kMemoryMask;
+        if (packet.size() * 4 > kMemorySize - base) return Fail("packet outside guest RAM", start);
+        std::memcpy(memory + base, packet.data(), packet.size() * 4);
         pending = true;
       } break;
       case kPacketEnd:
