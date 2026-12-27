@@ -1,18 +1,36 @@
-//! Lifetime playtime on this PC: `<config dir>/playtime.json` (`{"seconds": N}`),
-//! counted from each game session the launcher starts. Local only: nothing is
-//! sent to the server.
+//! Lifetime playtime on this PC: `<config dir>/playtime.json`, counted from each
+//! game session the launcher starts. Local only: nothing is sent to the server.
+//!
+//! `{"seconds": N, "sessions": [{"ended": <unix seconds>, "seconds": <duration>}]}`:
+//! `seconds` is the lifetime total, `sessions` keeps the last 30 days so the Play
+//! page can show the last two weeks. A file with only `seconds` (older launcher)
+//! keeps its total and has no recent detail.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
 use crate::launcher_log;
 
-/// Lifetime playtime on this PC, in whole seconds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How long finished sessions are kept for the last-two-weeks total.
+const KEEP: u64 = 30 * 24 * 3600;
+/// The window the Play page's "Last two weeks" sums.
+const RECENT: u64 = 14 * 24 * 3600;
+
+/// One finished game session: when it ended (Unix seconds) and how long it ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub ended: u64,
+    pub seconds: u64,
+}
+
+/// Lifetime playtime on this PC, in whole seconds, and the recent sessions kept
+/// for the last-two-weeks total.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Playtime {
     pub seconds: u64,
+    pub sessions: Vec<Session>,
 }
 
 /// `<config dir>/playtime.json`.
@@ -20,50 +38,77 @@ pub fn path() -> PathBuf {
     crate::paths::config_dir().join("playtime.json")
 }
 
+/// Unix seconds of `t` (0 before the epoch).
+fn unix_secs(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 impl Playtime {
-    /// Reads the saved total. A missing, unreadable or corrupt file is 0: a stat
-    /// must never stop the launcher.
+    /// Reads the saved total and sessions. A missing, unreadable or corrupt file is
+    /// 0 with no sessions: a stat must never stop the launcher. A file with only
+    /// `seconds` (no `sessions`) keeps its total and has no recent detail.
     pub fn load(path: &Path) -> Self {
-        let seconds = std::fs::read_to_string(path)
+        let Some(v) = std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok())
-            .and_then(|v| v.get("seconds")?.as_u64())
-            .unwrap_or(0);
-        Self { seconds }
+        else {
+            return Self::default();
+        };
+        let seconds = v.get("seconds").and_then(Value::as_u64).unwrap_or(0);
+        let sessions = v
+            .get("sessions")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|s| {
+                        let ended = s.get("ended")?.as_u64()?;
+                        let seconds = s.get("seconds")?.as_u64()?;
+                        (seconds > 0).then_some(Session { ended, seconds })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { seconds, sessions }
     }
 
-    /// Writes the total atomically (beside the file and renamed over it), creating
-    /// the folder if needed. Errors are ignored, like the settings' save.
+    /// Writes the total and sessions atomically (beside the file and renamed over
+    /// it), creating the folder if needed. Errors are ignored, like the settings' save.
     pub fn save(&self, path: &Path) {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(text) = serde_json::to_string(&serde_json::json!({ "seconds": self.seconds })) {
+        let sessions: Vec<Value> = self.sessions.iter().map(|s| serde_json::json!({"ended": s.ended, "seconds": s.seconds})).collect();
+        if let Ok(text) = serde_json::to_string(&serde_json::json!({ "seconds": self.seconds, "sessions": sessions })) {
             let _ = crate::config::write_private(path, text.as_bytes());
         }
     }
 
-    /// Adds a session's duration (whole seconds; saturates at u64::MAX).
-    pub fn add(&mut self, ran: Duration) {
-        self.seconds = self.seconds.saturating_add(ran.as_secs());
+    /// Adds a finished session of `ran` at `now`: whole seconds to the total and a
+    /// session entry for the last-two-weeks total; sessions older than 30 days are
+    /// dropped. Saturates at u64::MAX.
+    pub fn add(&mut self, ran: Duration, now: SystemTime) {
+        let secs = ran.as_secs();
+        self.seconds = self.seconds.saturating_add(secs);
+        let now = unix_secs(now);
+        self.sessions.retain(|s| s.ended.saturating_add(KEEP) > now);
+        if secs > 0 {
+            self.sessions.push(Session { ended: now, seconds: secs });
+        }
+    }
+
+    /// Seconds played in the last two weeks (14 days up to `now`), from the kept sessions.
+    pub fn recent_seconds(&self, now: SystemTime) -> u64 {
+        let now = unix_secs(now);
+        self.sessions
+            .iter()
+            .filter(|s| s.ended.saturating_add(RECENT) > now)
+            .fold(0u64, |sum, s| sum.saturating_add(s.seconds))
     }
 }
 
-/// How a total reads on the Play page: "42 s", "12 m", "123 h 45 m" ("2 h" when
-/// the minutes are 0).
-pub fn format(seconds: u64) -> String {
-    if seconds < 60 {
-        format!("{seconds} s")
-    } else if seconds < 3600 {
-        format!("{} m", seconds / 60)
-    } else {
-        let (h, m) = (seconds / 3600, seconds % 3600 / 60);
-        if m == 0 {
-            format!("{h} h")
-        } else {
-            format!("{h} h {m} m")
-        }
-    }
+/// How a playtime total reads on the Play page: "30.2 hrs", "107.5 hrs".
+pub fn format_hours(seconds: u64) -> String {
+    format!("{:.1} hrs", seconds as f64 / 3600.0)
 }
 
 /// The seconds a finished session adds: None for a Windows startup failure (the
@@ -87,29 +132,28 @@ mod tests {
         dir
     }
 
+    fn at(unix: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(unix)
+    }
+
     #[test]
-    fn format_reads_seconds_minutes_and_hours() {
-        assert_eq!(format(0), "0 s");
-        assert_eq!(format(1), "1 s");
-        assert_eq!(format(42), "42 s");
-        assert_eq!(format(59), "59 s");
-        assert_eq!(format(60), "1 m");
-        assert_eq!(format(61), "1 m");
-        assert_eq!(format(3599), "59 m");
-        assert_eq!(format(3600), "1 h");
-        assert_eq!(format(3601), "1 h");
-        assert_eq!(format(3660), "1 h 1 m");
-        assert_eq!(format(7380), "2 h 3 m");
-        assert_eq!(format(360000), "100 h");
-        assert_eq!(format(445_500), "123 h 45 m");
-        assert_eq!(format(u64::MAX), "5124095576030431 h");
+    fn format_hours_reads_one_decimal() {
+        assert_eq!(format_hours(0), "0.0 hrs");
+        assert_eq!(format_hours(59), "0.0 hrs");
+        assert_eq!(format_hours(179), "0.0 hrs");
+        assert_eq!(format_hours(180), "0.1 hrs");
+        assert_eq!(format_hours(3600), "1.0 hrs");
+        assert_eq!(format_hours(108_720), "30.2 hrs");
+        assert_eq!(format_hours(387_000), "107.5 hrs");
+        assert_eq!(format_hours(360_000), "100.0 hrs");
+        assert!(format_hours(u64::MAX).ends_with(" hrs"));
     }
 
     #[test]
     fn load_missing_or_bad_files_is_zero() {
         let dir = temp_dir("load");
         let p = dir.join("playtime.json");
-        assert_eq!(Playtime::load(&p), Playtime { seconds: 0 });
+        assert_eq!(Playtime::load(&p), Playtime::default());
         for bad in [
             "",
             "not json",
@@ -126,21 +170,23 @@ mod tests {
             r#"{"seconds": 18446744073709551616}"#,
         ] {
             std::fs::write(&p, bad).unwrap();
-            assert_eq!(Playtime::load(&p).seconds, 0, "{bad}");
+            assert_eq!(Playtime::load(&p), Playtime::default(), "{bad}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn load_reads_seconds_and_ignores_other_fields() {
+    fn load_reads_seconds_and_sessions_and_ignores_bad_entries() {
         let dir = temp_dir("fields");
         let p = dir.join("playtime.json");
         std::fs::write(&p, r#"{"seconds": 123456}"#).unwrap();
-        assert_eq!(Playtime::load(&p).seconds, 123456);
-        std::fs::write(&p, r#"{"seconds": 7, "sessions": 3, "last_played": "2026-12-26"}"#).unwrap();
-        assert_eq!(Playtime::load(&p).seconds, 7);
-        std::fs::write(&p, "\u{feff}{\"seconds\": 42}").unwrap();
-        assert_eq!(Playtime::load(&p).seconds, 42);
+        assert_eq!(Playtime::load(&p), Playtime { seconds: 123456, sessions: Vec::new() });
+        std::fs::write(&p, r#"{"seconds": 7, "sessions": [{"ended": 1000, "seconds": 60}, {"ended": 2000, "seconds": 0}, {"ended": 3000}, {"seconds": 5}, {"ended": -1, "seconds": 5}, {"ended": 1.5, "seconds": 5}, {"ended": 4000, "seconds": "5"}, "x", 7], "extra": true}"#).unwrap();
+        assert_eq!(Playtime::load(&p), Playtime { seconds: 7, sessions: vec![Session { ended: 1000, seconds: 60 }] });
+        std::fs::write(&p, r#"{"seconds": 7, "sessions": "oops"}"#).unwrap();
+        assert_eq!(Playtime::load(&p), Playtime { seconds: 7, sessions: Vec::new() });
+        std::fs::write(&p, "\u{feff}{\"seconds\": 42, \"sessions\": [{\"ended\": 10, \"seconds\": 3}]}").unwrap();
+        assert_eq!(Playtime::load(&p), Playtime { seconds: 42, sessions: vec![Session { ended: 10, seconds: 3 }] });
         std::fs::write(&p, r#"{"seconds": 18446744073709551615}"#).unwrap();
         assert_eq!(Playtime::load(&p).seconds, u64::MAX);
         let _ = std::fs::remove_dir_all(&dir);
@@ -150,13 +196,13 @@ mod tests {
     fn save_and_load_round_trip() {
         let dir = temp_dir("save");
         let p = dir.join("nested").join("playtime.json");
-        let pt = Playtime { seconds: 445_500 };
+        let pt = Playtime { seconds: 387_000, sessions: vec![Session { ended: 1_798_000_000, seconds: 108_720 }] };
         pt.save(&p);
         assert_eq!(Playtime::load(&p), pt);
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"seconds":445500}"#);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"seconds":387000,"sessions":[{"ended":1798000000,"seconds":108720}]}"#);
         assert!(!dir.join("nested").join("playtime.json.tmp").exists(), "no temp file left");
-        Playtime { seconds: 1 }.save(&p);
-        assert_eq!(Playtime::load(&p).seconds, 1);
+        Playtime { seconds: 1, sessions: Vec::new() }.save(&p);
+        assert_eq!(Playtime::load(&p), Playtime { seconds: 1, sessions: Vec::new() });
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -165,7 +211,7 @@ mod tests {
         let dir = temp_dir("unwritable");
         let file = dir.join("not-a-folder");
         std::fs::write(&file, "x").unwrap();
-        Playtime { seconds: 5 }.save(&file.join("playtime.json"));
+        Playtime { seconds: 5, sessions: Vec::new() }.save(&file.join("playtime.json"));
         assert!(!file.join("playtime.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -173,14 +219,56 @@ mod tests {
     #[test]
     fn add_accumulates_whole_seconds_and_saturates() {
         let mut pt = Playtime::default();
-        pt.add(Duration::from_secs(90));
-        pt.add(Duration::from_millis(1900));
+        pt.add(Duration::from_secs(90), at(1_000));
+        pt.add(Duration::from_millis(1900), at(2_000));
         assert_eq!(pt.seconds, 91);
-        pt.add(Duration::from_millis(999));
+        assert_eq!(pt.sessions, vec![Session { ended: 1_000, seconds: 90 }, Session { ended: 2_000, seconds: 1 }]);
+        pt.add(Duration::from_millis(999), at(3_000));
         assert_eq!(pt.seconds, 91);
-        let mut full = Playtime { seconds: u64::MAX - 1 };
-        full.add(Duration::from_secs(10));
+        assert_eq!(pt.sessions.len(), 2, "a sub-second session adds nothing");
+        let mut full = Playtime { seconds: u64::MAX - 1, sessions: Vec::new() };
+        full.add(Duration::from_secs(10), at(4_000));
         assert_eq!(full.seconds, u64::MAX);
+    }
+
+    #[test]
+    fn add_keeps_thirty_days_of_sessions() {
+        let now = 2_000_000_000u64;
+        let mut pt = Playtime {
+            seconds: 500,
+            sessions: vec![
+                Session { ended: now - KEEP, seconds: 100 },     // exactly 30 days: dropped
+                Session { ended: now - KEEP + 1, seconds: 200 }, // kept
+                Session { ended: now - 10, seconds: 300 },
+            ],
+        };
+        pt.add(Duration::from_secs(60), at(now));
+        assert_eq!(pt.seconds, 560);
+        assert_eq!(pt.sessions, vec![Session { ended: now - KEEP + 1, seconds: 200 }, Session { ended: now - 10, seconds: 300 }, Session { ended: now, seconds: 60 }]);
+    }
+
+    #[test]
+    fn recent_seconds_sums_the_last_two_weeks() {
+        let now = 2_000_000_000u64;
+        let pt = Playtime {
+            seconds: 999_999,
+            sessions: vec![
+                Session { ended: now - RECENT, seconds: 1000 },     // exactly 14 days: not counted
+                Session { ended: now - RECENT + 1, seconds: 2000 }, // counted
+                Session { ended: now - 86_400, seconds: 3000 },     // counted
+                Session { ended: now, seconds: 4000 },              // counted
+                Session { ended: now + 100, seconds: 5000 },        // clock behind: still counted
+            ],
+        };
+        assert_eq!(pt.recent_seconds(at(now)), 14_000);
+        // A file with only a total (older launcher) has no window detail.
+        assert_eq!(Playtime { seconds: 387_000, sessions: Vec::new() }.recent_seconds(at(now)), 0);
+        // Saturates instead of overflowing.
+        let huge = Playtime {
+            seconds: u64::MAX,
+            sessions: vec![Session { ended: now, seconds: u64::MAX }, Session { ended: now, seconds: u64::MAX }],
+        };
+        assert_eq!(huge.recent_seconds(at(now)), u64::MAX);
     }
 
     #[test]

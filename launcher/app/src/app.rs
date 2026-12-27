@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
@@ -341,6 +341,7 @@ impl App {
             page = tab;
         }
         let playtime = playtime::Playtime::load(&playtime::path());
+        let recent = playtime.recent_seconds(SystemTime::now());
         let view = View {
             page,
             friends_open: true,
@@ -360,7 +361,9 @@ impl App {
             upscale_names: App::upscale_names(EFFECTS[0]),
             has_password: true,
             playtime_secs: playtime.seconds,
-            playtime_text: playtime::format(playtime.seconds),
+            playtime_recent_secs: recent,
+            playtime_text: playtime::format_hours(playtime.seconds),
+            playtime_recent_text: playtime::format_hours(recent),
             ..View::default()
         };
         Self {
@@ -1687,7 +1690,7 @@ impl App {
         let Some(status) = self.game.as_mut().and_then(|c| c.try_wait().ok().flatten()) else { return };
         let ran = self.game_started.take().map(|t| t.elapsed()).unwrap_or_default();
         if let Some(secs) = playtime::session_seconds(ran, status.code()) {
-            self.playtime.add(Duration::from_secs(secs));
+            self.playtime.add(Duration::from_secs(secs), SystemTime::now());
             self.playtime.save(&playtime::path());
         }
         let Some(code) = status.code() else {
@@ -1724,7 +1727,7 @@ impl App {
     /// closing and the game keeps running without it.
     pub fn flush_playtime(&mut self) {
         if let Some(t) = self.game_started.take() {
-            self.playtime.add(t.elapsed());
+            self.playtime.add(t.elapsed(), SystemTime::now());
             self.playtime.save(&playtime::path());
         }
     }
@@ -2669,7 +2672,9 @@ impl App {
         self.view.game_running = self.game_running();
         let live = self.game_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
         self.view.playtime_secs = self.playtime.seconds.saturating_add(live);
-        self.view.playtime_text = playtime::format(self.view.playtime_secs);
+        self.view.playtime_recent_secs = self.playtime.recent_seconds(SystemTime::now()).saturating_add(live);
+        self.view.playtime_text = playtime::format_hours(self.view.playtime_secs);
+        self.view.playtime_recent_text = playtime::format_hours(self.view.playtime_recent_secs);
         self.view.launch_busy = self.busy_with_game_files();
         self.view.launch_offline = self.launch.busy() && !self.launch_online;
         self.view.server_host = rinkside_core::config::shown_host(&self.cfg.server);
@@ -3510,8 +3515,10 @@ fn demo(v: &mut View) {
         };
         v.music_preview_label = "Heroes (not in the game yet)".into();
     }
-    v.playtime_secs = 445_500;
-    v.playtime_text = playtime::format(v.playtime_secs);
+    v.playtime_secs = 387_000;
+    v.playtime_recent_secs = 108_720;
+    v.playtime_text = playtime::format_hours(v.playtime_secs);
+    v.playtime_recent_text = playtime::format_hours(v.playtime_recent_secs);
     let row = |id: &str, name: &str, version: &str, author: &str, files: i32, tags: &[&str], on: bool, rosters: bool| ModRow {
         id: id.into(),
         name: name.into(),
