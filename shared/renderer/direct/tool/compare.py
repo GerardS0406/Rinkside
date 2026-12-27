@@ -1,4 +1,4 @@
-"""compare.py <reference.png> <picture.png> <difference.png>: how much two pictures differ. Needs Pillow and numpy.
+"""compare.py <reference.png> <picture.png> <difference.png> [allowed average]: how much two pictures differ. Needs Pillow and numpy.
 
 Writes both pictures and the difference (times 8) side by side.
 """
@@ -17,3 +17,8 @@ Image.fromarray(np.concatenate([want, have, np.minimum(difference * 8, 255)], ax
 far = 100 * (worst > 16).mean()
 print(f"average {difference.mean():.3f} of 255, {100 * (worst > 0).mean():.2f}% of pixels differ, "
       f"{100 * (worst > 4).mean():.2f}% by more than 4, {far:.3f}% by more than 16, most {worst.max()}")
+if len(sys.argv) > 4:  # The largest average difference that passes.
+    average = difference.mean()
+    good = average <= float(sys.argv[4])
+    print(f"{'PASS' if good else 'FAIL'} average difference {average:.3f} of 255, allowed {float(sys.argv[4])}")
+    sys.exit(0 if good else 1)
