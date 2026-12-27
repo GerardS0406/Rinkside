@@ -46,6 +46,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | Sign-in country step wait | `online/client/profile/sign_in.cpp` `sub_82E6DF78`, `SignInStarted` |
 | Which Blaze game / mode are we in (EASHL?, relay?, 3v3?) | `online/client/match/match_rules.cpp` `UpdateMatchRules`, `EashlRules`, `EashlFights`, `TeamPlayGame`, `LobbySession` |
 | No game misconduct for majors (EASHL) | `match_rules.cpp` `sub_83481650` |
+| EASHL practice with one player: the match's link to the relay | `solo_practice.cpp` `sub_83140A60`, `sub_82E63798`; `match_rules.cpp` `ClubPractice` |
 | OTP Club Rules byte forcing per lobby session | `match_rules.cpp` `SetOwnClubRules`, `sub_8313A340`, `sub_8313A320`, `sub_831408C0` |
 | Create Game Session rows: Ejections, Skaters, Club Rules default (its row reads "Use EASHL Player": `tools/content/roster_default.py` `RENAMED_TEXTS`) | `online/client/lobby/session_settings.cpp` |
 | Each human starts at the position they picked (lobby sessions) | `online/client/lobby/lobby_positions.cpp` `OnAptTrace`, `Place`, `sub_8313D6F0` |

@@ -32,6 +32,8 @@ int OnlineGameMode();
 // An online match where a player away from the controller loses (online/client/match/afk_kick.h): any but
 // a GM Connected league's game, a club practice and a Versus game against a friend (or with one).
 bool AfkRules();
+// An EASHL club practice (the game's ClubIDPractice names the club).
+bool ClubPractice();
 // Co-op Play a Friend: an Online Versus game reached through a friend invite, where both friends may take
 // one side against the CPU (online/client/lobby/coop_versus_assets.inc; the front end asks through
 // ION_GameSetup.IsSelectPlayNowOnBoot, online/client/match/three_on_three.cpp). NHL_COOP_VERSUS=0: off.
