@@ -514,10 +514,10 @@ ReplayStats BenchmarkReplay(gfx::GraphicsSystem& graphics_system,
     // NHL_REPLAY_LOAD_ONLY=1 to take out the cost of reading the recording.
     const CpuTimes cpu = ReadCpuTimes();
     g_bench = nullptr;
-    const double frames = std::max(1.0, double(stats.frames) * (iterations - std::min(warmup, iterations - 1)));
-    std::fprintf(stderr, "[nhl-bench] per frame ms: packets=%.3f thread cpu=%.3f process cpu=%.3f wall=%.3f (%u frames per run)\n",
-                 clock.packets_ms / frames, (cpu.thread - cpu_start.thread) / frames, (cpu.process - cpu_start.process) / frames,
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - warm_start).count() / frames,
+    const double runs = iterations - std::min(warmup, iterations - 1);
+    std::fprintf(stderr, "[nhl-bench] per run ms: packets=%.3f thread cpu=%.3f process cpu=%.3f wall=%.3f (%u swaps per run)\n",
+                 clock.packets_ms / runs, (cpu.thread - cpu_start.thread) / runs, (cpu.process - cpu_start.process) / runs,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - warm_start).count() / runs,
                  uint32_t(stats.frames));
     done.set_value();
   });

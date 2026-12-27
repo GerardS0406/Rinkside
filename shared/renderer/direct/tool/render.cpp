@@ -230,13 +230,14 @@ int Bench(int argc, char** argv) {
   const double waited = renderer.counts().waited;
   const auto start = std::chrono::steady_clock::now();
   auto elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
-  while (elapsed() < seconds)
+  int plays = 0;
+  for (; elapsed() < seconds; ++plays)
     if (!play()) return 1;
   read(thread_end, process_end);
-  const double wall = elapsed(), frames = double(std::max<uint64_t>((read_only ? swaps : renderer.counts().frames) - first, 1));
-  std::printf("per frame ms: packets=%.3f thread cpu=%.3f process cpu=%.3f wall=%.3f gpu wait=%.3f (%.0f frames)\n",
-              (trace.packet_seconds - (renderer.counts().waited - waited)) * 1000 / frames, (thread_end - thread) / frames,
-              (process_end - process) / frames, wall * 1000 / frames,
-              (renderer.counts().waited - waited) * 1000 / frames, frames);
+  // Per run of the whole recording: swaps are not a fair unit, since programs count a leading or trailing one differently.
+  const double wall = elapsed(), n = std::max(plays, 1), frames = double((read_only ? swaps : renderer.counts().frames) - first) / n;
+  std::printf("per run ms: packets=%.3f thread cpu=%.3f process cpu=%.3f wall=%.3f gpu wait=%.3f (%d runs, %.2f swaps per run)\n",
+              (trace.packet_seconds - (renderer.counts().waited - waited)) * 1000 / n, (thread_end - thread) / n,
+              (process_end - process) / n, wall * 1000 / n, (renderer.counts().waited - waited) * 1000 / n, plays, frames);
   return 0;
 }
