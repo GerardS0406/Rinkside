@@ -41,6 +41,7 @@
 #include "online/client/diagnostics/probe.h"
 #include "online/client/network/online.h"
 #include "online/client/netplay/sim_pass.h"
+#include "online/client/match/match_rules.h"
 #include "online/client/match/team_play_lines.h"
 #include "shared/gameplay/skater_state.h"
 #include "offline/pwhl/pwhl.h"
@@ -695,7 +696,8 @@ extern "C" REX_FUNC(sub_833C25B8) {
     SetBoxStrength(ctx, base, "lines");
     ctx = saved;
     const int32_t asked = ctx.r4.s32;
-    const int32_t line = asked >= 0 && asked <= 3 ? asked : 0;
+    // Arcade plays its opening unit for the whole game, even after a whistle.
+    const int32_t line = !nhl::online::ArcadeThrees() && asked >= 0 && asked <= 3 ? asked : 0;
     REX_STORE_U32(ctx.r5.u32, uint32_t(line));
     REX_STORE_U32(ctx.r6.u32, uint32_t(line));
     ctx.r3.u64 = 1;

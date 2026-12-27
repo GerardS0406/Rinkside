@@ -31,8 +31,8 @@ constexpr uint32_t kBodyOffset = 0x20;     // object: u32 trajectory body
 // The game state (sub_8335EC80 writes it from the game time): +426 i16 the seconds left in the period.
 constexpr uint32_t kGameState = 0x83C87508;
 constexpr uint32_t kClockLeft = kGameState + 426;
-// The rink's length runs along z: the goalies stand at z = +-26.4, the goal lines are at +-27.1 m.
-constexpr float kGoalLine = 27.13f;
+// Match the live goal plane, including the shorter Arcade Threes rink.
+constexpr uint32_t kGoalLine = 0x83C97D40;
 
 enum class Op { kGoalHome, kGoalAway, kGoalUser, kEnd, kLog, kReentry, kMinor, kMinorCenter, kPenaltyWhistle };
 struct Event {
@@ -115,7 +115,7 @@ bool PlaceShot(uint8_t* base, int team, bool reentry = false) {
   // A re-entry starts just outside the blue line with attackers still deep.
   // Let the rules engine decide the warning, whistle and tag-up normally.
   const float x = reentry ? 9.f : (g[0] > 0 ? -0.6f : 0.6f);
-  const float z = sign * (reentry ? 6.f : kGoalLine - 0.25f);
+  const float z = sign * (reentry ? 6.f : F(base, kGoalLine) - 0.25f);
   SetF(base, prev + 0, x);
   SetF(base, prev + 4, 0.4f);
   SetF(base, prev + 8, z - sign * 0.3f);

@@ -3,26 +3,77 @@
 #include "shared/gameplay/arcade_threes.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
-#include <utility>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/match/match_rules.h"
+#include "online/client/netplay/sim_pass.h"
+#include "online/client/diagnostics/trajectory_body.h"
 
 REX_EXTERN(__imp__sub_83481520);
 REX_EXTERN(__imp__sub_83486FD0);
 REX_EXTERN(__imp__sub_833DBA28);
 REX_EXTERN(__imp__sub_83405FD0);
+REX_EXTERN(__imp__sub_8289F930);
 REX_EXTERN(__imp__sub_833CFBE0);
 REX_EXTERN(__imp__sub_83481038);
+REX_EXTERN(__imp__sub_83409958);
+REX_EXTERN(__imp__sub_83514D50);
 
 namespace {
-constexpr float kWidth = 22.86f;  // 75 feet, keep the regulation goal lines and corner radius
+// 170 by 75 feet. Move both nets and boards 15 feet toward centre.
+constexpr float kWidth = 22.86f;
+constexpr float kLength = 51.816f;
+constexpr float kEndInset = (60.96f - kLength) / 2;
+
+// The guest statically initializes separate copies of the end plane and goal
+// line per translation unit (e.g. 8384B830 and 8384B870). The live rink
+// builder alone doesn't update the copies read by physics, AI and officials.
+constexpr uint32_t kEnds[] = {
+    0x83BB871C, 0x83BE0010, 0x83BE0014, 0x83C1E964, 0x83C308D0, 0x83C624B8, 0x83C70F84,
+    0x83C72958, 0x83C85BB8, 0x83C8A16C, 0x83C92818, 0x83C95324, 0x83CB5860};
+constexpr uint32_t kGoals[] = {
+    0x83BC42D0, 0x83BEEE78, 0x83C21854, 0x83C2F30C, 0x83C41F34, 0x83C6C3DC,
+    0x83C77AA8, 0x83C826F4, 0x83C8801C, 0x83C8F28C, 0x83C9323C, 0x83C97D40,
+    0x83CA9E84, 0x83CB3EA0, 0x83CB953C, 0x83CC211C, 0x83CC6AB4, 0x83CCE838,
+    0x83CD341C, 0x83CDC754, 0x83CEF324, 0x83CF4C14, 0x83CF8494, 0x83D25028};
+constexpr uint32_t kLengthPreset = 0x83AC8AA4;
+std::array<uint32_t, std::size(kEnds) + std::size(kGoals) + 1> saved{};
+// 8383D818 initializes gDisableStickBoards. 83412C40 uses the live byte
+// to mask out stick contact with the boards, independently of body contact.
+constexpr uint32_t kDisableStickBoards = 0x83C90290 + 29;
+uint8_t saved_stick_setting = 0;
+bool resized = false;
+
+void Resize(PPCContext& ctx, uint8_t* base, bool arcade) {
+  if (resized == arcade) return;
+  size_t i = 0;
+  auto set = [&](uint32_t addr, float distance) {
+    if (arcade) saved[i] = REX_LOAD_U32(addr);
+    REX_STORE_U32(addr, arcade ? std::bit_cast<uint32_t>(distance) : saved[i]);
+    ++i;
+  };
+  if (arcade) saved_stick_setting = REX_LOAD_U8(kDisableStickBoards);
+  REX_STORE_U8(kDisableStickBoards, arcade ? 0 : saved_stick_setting);
+  set(kLengthPreset, kLength);
+  for (auto addr : kEnds) set(addr, kLength / 2);
+  for (auto addr : kGoals) set(addr, 27.1526f - kEndInset);
+  // Rebuild the rectangles around the goal mouth, the net anchor (used
+  // by 83510DB8) and goalie target from the new lines. These initializers
+  // write only their own caches. The net's local vertices stay unchanged.
+  PPCContext scratch = ctx;
+  for (auto init : {sub_83833650, sub_83833678, sub_838336A0, sub_838336D0, sub_838336E8,
+                    sub_83833700, sub_83833728, sub_838337C8, sub_838337E8, sub_83833818,
+                    sub_8389FC60, sub_8389FC80, sub_838CC810})
+    init(scratch, base);
+  resized = arcade;
+}
 constexpr uint32_t kSettings = 0x83C1D218;  // match-local, installed by 828AE490, freed by 8289F930
 constexpr uint32_t kRules = 0x83C85EE0;
 constexpr uint32_t kGame = 0x83C87508;
@@ -62,7 +113,73 @@ bool Allowed(int type) {
 }
 }  // namespace
 
+// The team line-change query also controls the fatigue model. 83386B98
+// passes the fixed-line flag to both energy drain (8350BD80) and recovery
+// (8350B960), including the native no-line-change multiplier while resting.
+extern "C" REX_FUNC(sub_83514D50) {
+  if (nhl::online::ArcadeThrees()) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  __imp__sub_83514D50(ctx, base);
+}
+
+// Match the native fixed-line path in 833A91C0. Suppress the change
+// decision itself, before the outgoing skater starts toward the bench.
+extern "C" REX_FUNC(sub_83409958) {
+  if (!nhl::online::ArcadeThrees()) __imp__sub_83409958(ctx, base);
+}
+
 namespace nhl::arcade {
+// Player contact can push a skater past the rounded boards after the
+// guest's skating step. Resolve the penetration before AI reads the next
+// trajectory. Keep motion along the wall, including on the curved ends.
+void ResolveBoardContact(PPCContext& ctx, uint8_t* base) {
+  if (!resized || !ReadPlayState(base).live() || Attempt(base)) return;
+  constexpr float radius = 8.5344f;  // guest corner radius, 28 feet
+  constexpr float side = kWidth / 2 - radius, end = kLength / 2 - radius;
+  auto read = [&](uint32_t addr) { return std::bit_cast<float>(REX_LOAD_U32(addr)); };
+  auto write = [&](uint32_t addr, float f) { REX_STORE_U32(addr, std::bit_cast<uint32_t>(f)); };
+  for (int team = 0; team < 2; ++team) {
+    const uint32_t club = REX_LOAD_U32(kClubs + 4 * team);
+    // Use the on-ice slots, including after a penalty shot.
+    for (int slot = 1; club && slot < 7; ++slot) {
+      const uint32_t player = REX_LOAD_U32(club + 424 + 4 * slot);
+      const uint32_t body = player ? REX_LOAD_U32(player + 32) : 0;
+      if (!body || REX_LOAD_U32(body) != nhl::trajectory::kSkelVtable) continue;
+      const uint32_t pos = body + nhl::trajectory::kPosition;
+      const float x = read(pos), z = read(pos + 8);
+      const float dx = x - std::clamp(x, -side, side), dz = z - std::clamp(z, -end, end);
+      // Allow for the reach of the upper body and stick. Behind the net
+      // the skater has less room to turn before hitting the end glass.
+      const float limit = radius - (0.78f + 0.20f * std::min(1.f, std::abs(dz) / radius));
+      const float squared = dx * dx + dz * dz;
+      if (!(squared > limit * limit)) continue;
+      const float distance = std::sqrt(squared);
+      const float nx = dx / distance, nz = dz / distance;
+      const float push = distance - limit;
+      write(pos, x - nx * push);
+      write(pos + 8, z - nz * push);
+      // Avoid an apparent rebound from the interpolator's previous sample.
+      const float previous = (read(pos + 16) - x) * nx + (read(pos + 24) - z) * nz + push;
+      if (previous > 0) {
+        write(pos + 16, read(pos + 16) - nx * previous);
+        write(pos + 24, read(pos + 24) - nz * previous);
+      }
+      const uint32_t vel = body + nhl::trajectory::kVelocity;
+      const float outward = read(vel) * nx + read(vel + 8) * nz;
+      if (outward <= 0) continue;
+      write(vel, read(vel) - nx * outward);
+      write(vel + 8, read(vel + 8) - nz * outward);
+      // Refresh speed and heading as well as the velocity vector.
+      PPCContext scratch = ctx;
+      scratch.r3.u64 = body;
+      scratch.r4.u64 = vel;
+      sub_8358CAC8(scratch, base);
+    }
+  }
+}
+
 void Goal(uint8_t* base, uint32_t scorer) {
   const int team = REX_LOAD_U8(scorer + kTeam);
   if (team < 2) restart_team = 1 - team;
@@ -87,8 +204,7 @@ void Penalty(PPCContext& ctx, uint8_t* base) {
   REXLOG_INFO("[arcade] penalty {} on team {}, shot for player {}", ctx.r7.s32, team, unsigned(REX_LOAD_U8(shooter + kIndex)));
   __imp__sub_83481520(ctx, base);
   // 83488C00 normally ends a breakaway after one second outside the
-  // scoring area. A stick foul can happen anywhere. Keep advantage until
-  // 83487140 sees the offending team touch it (or play otherwise stops).
+  // scoring area. Keep advantage until a touch (83487140) or whistle.
   REX_STORE_U32(kRules + 72, 0x7FFFFFFF);
 }
 }  // namespace nhl::arcade
@@ -123,6 +239,19 @@ extern "C" REX_FUNC(sub_83481038) {
       const uint32_t owner = REX_LOAD_U32(puck + 180);
       if (owner < 40) last_team = owner / 20;
     }
+    // Any whistle ends advantage. 83485F90 emits its own reason 4
+    // whistle. Let that single call through without awarding twice.
+    if (ctx.r4.u32 != 4 && REX_LOAD_U8(kRules + 68) && !Attempt(base)) {
+      const uint32_t offender = REX_LOAD_U32(kRules + 80), shooter = REX_LOAD_U32(kRules + 84);
+      const int type = REX_LOAD_U8(kRules + 67);
+      if (offender && shooter && Allowed(type)) {
+        REXLOG_INFO("[arcade] whistle {} ends advantage for penalty {}", ctx.r4.u32, type);
+        ctx.r4.u64 = offender;
+        ctx.r5.u64 = shooter;
+        ctx.r6.u64 = type;
+        return sub_83485F90(ctx, base);
+      }
+    }
   }
   __imp__sub_83481038(ctx, base);
 }
@@ -132,7 +261,7 @@ extern "C" REX_FUNC(sub_83481038) {
 extern "C" REX_FUNC(sub_833CFBE0) {
   const uint32_t draw = ctx.r3.u32, player = ctx.r4.u32, pos = ctx.r5.u32;
   __imp__sub_833CFBE0(ctx, base);
-  if (!nhl::online::ArcadeThrees() || opening || draw != kDraw || Attempt(base)) return;
+  if (!nhl::online::ArcadeThrees() || draw != kDraw || Attempt(base)) return;
   const int team = REX_LOAD_U8(player + kTeam);
   if (team > 1) return;
   const uint32_t club = REX_LOAD_U32(kClubs + 4 * team);
@@ -140,15 +269,13 @@ extern "C" REX_FUNC(sub_833CFBE0) {
   const float attack = std::bit_cast<float>(REX_LOAD_U32(club + 196));
   if (std::abs(attack) != 1.f) return;
   if (player == Slot(base, team, 0)) {
-    // Skipping a goal cut-in can leave the goalie on the dot until this
-    // placement. Use the regular centre-draw crease depth in that case.
-    const float depth = std::bit_cast<float>(REX_LOAD_U32(pos + 8));
-    if (-attack * depth < 20.f) {
-      REX_STORE_U32(pos, 0);
-      REX_STORE_U32(pos + 8, std::bit_cast<uint32_t>(-attack * 25.2349f));
-    }
+    // Centre draws use a fixed formation, even when the goal planes move.
+    // Start in front of the new net on the opener and after every whistle.
+    REX_STORE_U32(pos, 0);
+    REX_STORE_U32(pos + 8, std::bit_cast<uint32_t>(-attack * (25.2349f - kEndInset)));
     return;
   }
+  if (opening) return;
   const bool defence = player == Slot(base, team, 1) || player == Slot(base, team, 2);
   const bool centre = player == Slot(base, team, 4);
   const bool wing = player == Slot(base, team, 3);
@@ -166,6 +293,25 @@ extern "C" REX_FUNC(sub_833DBA28) {
     REXLOG_INFO("[arcade] opening faceoff");
   }
   __imp__sub_833DBA28(ctx, base);
+}
+
+// The draw animation advances every tick, even while the clock is stopped.
+// Hold the same skating pose and zero its trajectory through the camera cut.
+static void PlaceFormation(PPCContext& ctx, uint8_t* base, uint32_t draw) {
+  for (int side = 0; side < 2; ++side) {
+    for (int slot = 0; slot <= 5; ++slot) {
+      if (const uint32_t skater = Slot(base, side, slot)) {
+        if (slot) {
+          REX_STORE_U32(skater + 144, 0);
+          ctx.r3.u64 = skater;
+          sub_835CD258(ctx, base);
+        }
+        ctx.r3.u64 = draw;
+        ctx.r4.u64 = skater;
+        sub_833CFFF8(ctx, base);
+      }
+    }
+  }
 }
 
 // Run from the existing 833DEAE0 hook, before the guest can hand the puck
@@ -186,12 +332,29 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
   }
   const uint32_t puck = REX_LOAD_U32(kPuck);
   if (!puck) return false;
-  const int conceding = std::exchange(restart_team, -1);
   const int other = last_team < 0 ? 0 : 1 - last_team;
-  const int team = conceding >= 0 && REX_LOAD_U32(kLastWhistle) == 2 ? conceding : other;
+  const int team = restart_team >= 0 && REX_LOAD_U32(kLastWhistle) == 2 ? restart_team : other;
   const uint32_t player = Skater(base, team, true);
   if (!player) return false;
-  last_team = team;
+  if (phase == 2) {
+    // One second of simulation time for the camera cut. Phase two and
+    // the draw timestamp travel in the guest checkpoint with the lineup.
+    // 8335EF88 drains a skipped draw synchronously without advancing time.
+    const bool drain = uint32_t(ctx.lr) == 0x8335EFAC;
+    PlaceFormation(ctx, base, draw);
+    if (!drain && REX_LOAD_U32(kGame + 168) - REX_LOAD_U32(draw + 36) < 30) return true;
+    restart_team = -1;
+    last_team = team;
+    ctx.r3.u64 = 0;
+    sub_8337DC88(ctx, base);
+    ctx.r3.u64 = draw;
+    sub_833CDC10(ctx, base);
+    ctx.r3.u64 = player;
+    sub_83312A48(ctx, base);
+    REXLOG_INFO("[arcade] restart team {} player {} owner {}", team, unsigned(REX_LOAD_U8(player + kIndex)),
+                REX_LOAD_U32(puck + 180));
+    return true;
+  }
   // Reset the rules and line state even when presentation skipped to
   // a later phase. The normal setup also sends a centre matchup event
   // and moves the referee to the dot. Neither belongs on a free start.
@@ -211,26 +374,11 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
     ctx.f2.f64 = 7.f;
     sub_833B7428(ctx, base);
   }
-  for (int side = 0; side < 2; ++side) {
-    for (int slot = 0; slot <= 5; ++slot) {
-      if (const uint32_t skater = Slot(base, side, slot)) {
-        ctx.r3.u64 = draw;
-        ctx.r4.u64 = skater;
-        sub_833CFFF8(ctx, base);
-      }
-    }
-  }
+  PlaceFormation(ctx, base, draw);
   for (int side = 0; side < 2; ++side) {
     ctx.r3.u64 = REX_LOAD_U32(kClubs + side * 4);
     sub_8339DE28(ctx, base);
   }
-  ctx.r3.u64 = 0;
-  sub_8337DC88(ctx, base);
-  ctx.r3.u64 = draw;
-  // Native free play releases every skater from the faceoff state and
-  // resets their actions. GAME_ON alone leaves the players locked.
-  sub_833CDC10(ctx, base);
-
   // Set current and previous position and clear velocity before pickup.
   // An ownership change alone leaves the physical puck at centre.
   const uint32_t body = REX_LOAD_U32(player + 32);
@@ -241,20 +389,27 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
   sub_833B7428(ctx, base);
   REX_STORE_U8(puck + 240, 0);
   REX_STORE_U32(puck + 44, 0);
-  ctx.r3.u64 = player;
-  sub_83312A48(ctx, base);
-  REXLOG_INFO("[arcade] restart team {} player {} owner {}", team, unsigned(REX_LOAD_U8(player + kIndex)),
-              REX_LOAD_U32(puck + 180));
+  REX_STORE_U32(draw + 60, 2);
+  REX_STORE_U32(draw + 36, REX_LOAD_U32(kGame + 168));
+  REXLOG_INFO("[arcade] formation ready for team {}", team);
   return true;
 }
 
+// Restore even if the online session was cleared before the match destructor.
+extern "C" REX_FUNC(sub_8289F930) {
+  const bool match = REX_LOAD_U32(ctx.r3.u32 + 64) != 0;
+  __imp__sub_8289F930(ctx, base);
+  if (match) Resize(ctx, base, false);
+}
+
 // The rink builder derives board planes, rounded corners and AI limits from
-// the selected preset. Restore the input constants immediately after the build.
+// the selected preset. Restore the width presets immediately after the build.
 extern "C" REX_FUNC(sub_83405FD0) {
   opening = true;
   last_team = -1;
   restart_team = -1;
-  if (!nhl::online::ArcadeThrees()) return __imp__sub_83405FD0(ctx, base);
+  Resize(ctx, base, nhl::online::ArcadeThrees());
+  if (!resized) return __imp__sub_83405FD0(ctx, base);
   constexpr uint32_t nhl = 0x83AC8A9C, international = 0x83AC8AA0;
   const uint32_t normal = REX_LOAD_U32(nhl), wide = REX_LOAD_U32(international);
   REX_STORE_U32(nhl, std::bit_cast<uint32_t>(kWidth));
@@ -262,13 +417,14 @@ extern "C" REX_FUNC(sub_83405FD0) {
   __imp__sub_83405FD0(ctx, base);
   REX_STORE_U32(nhl, normal);
   REX_STORE_U32(international, wide);
-  REXLOG_INFO("[arcade] rink width {} m", std::bit_cast<float>(REX_LOAD_U32(0x83AC8A28)));
+  REXLOG_INFO("[arcade] rink width {} m length {} m goal line {} m", std::bit_cast<float>(REX_LOAD_U32(0x83AC8A28)),
+              2 * std::bit_cast<float>(REX_LOAD_U32(0x83C84984)), std::bit_cast<float>(REX_LOAD_U32(0x83C97D40)));
 }
 
 // Transform the in-memory copy of the venue's RW4 geometry. Positions
 // are big-endian float3 in centimetres, with Z across the ice. Carry the
 // corners in with the boards and taper the displacement out into the stands.
-bool nhl::arcade::NarrowRink(std::vector<uint8_t>& bytes, bool ice) {
+bool nhl::arcade::ResizeVenue(std::vector<uint8_t>& bytes, bool ice) {
   if (bytes.size() < 72 || std::memcmp(bytes.data(), "\x89RW4xb2\0", 8)) return false;
   const auto word = [&](size_t p) {
     return (uint32_t(bytes[p]) << 24) | (uint32_t(bytes[p+1]) << 16) |
@@ -291,16 +447,32 @@ bool nhl::arcade::NarrowRink(std::vector<uint8_t>& bytes, bool ice) {
     const size_t start = data + word(entry-24), size = word(entry-16);
     if (start > bytes.size() || size > bytes.size()-start || count > size/stride) continue;
     for (size_t j = 0; j < count; ++j) {
-      const size_t p = start + stride*j + 8;
-      const float z = std::bit_cast<float>(word(p)), y = std::bit_cast<float>(word(p-4));
-      const float distance = std::abs(z);
-      if (!std::isfinite(z) || !std::isfinite(y) || distance > 1900 || y > 550) continue;
-      // Leave the separate centre logo and ad quads in place.
-      if (ice && count <= 6 && distance < 1050) continue;
-      constexpr float inset = (25.908f - kWidth) * 50;
-      const float fade = std::min({1.f, distance / 442, (1900 - distance) / 450, (550 - y) / 200});
-      const uint32_t value = std::bit_cast<uint32_t>(z - std::copysign(inset * fade, z));
-      for (int b = 0; b < 4; ++b) bytes[p+b] = uint8_t(value >> (24 - 8*b));
+      const size_t p = start + stride*j;
+      const auto put = [&](size_t offset, float f) {
+        const uint32_t value = std::bit_cast<uint32_t>(f);
+        for (int b = 0; b < 4; ++b) bytes[p+offset+b] = uint8_t(value >> (24 - 8*b));
+      };
+      const float x = std::bit_cast<float>(word(p)), y = std::bit_cast<float>(word(p+4));
+      const float z = std::bit_cast<float>(word(p+8));
+      if (!(std::abs(x) < 4000 && std::abs(z) < 1900 && y < 550 && y > -1000)) continue;
+      // Translate each corner as a unit, tapering outside the glass.
+      const float fade = std::min({1.f, (1900 - std::abs(z)) / 450, (4000 - std::abs(x)) / 750, (550 - y) / 200});
+      const float nx = x - kEndInset * 100 * fade * std::clamp(x / 2194.56f, -1.f, 1.f);
+      const float nz = z - (25.908f - kWidth) * 50 * fade * std::clamp(z / 442.f, -1.f, 1.f);
+      put(0, nx);
+      put(8, nz);
+      // The lines, centre logo and ads occupy separate pieces of the
+      // surface. Map every print layer to the same sheet and preserve the
+      // two intervening reflection and lightmap coordinate sets.
+      if (ice && (stride == 36 || stride == 44 || stride == 52)) {
+        const float u = std::clamp(0.5f - nx / (kLength * 100), 0.001f, 0.999f);
+        const float v = std::clamp(0.5f - nz / (kWidth * 100), 0.001f, 0.999f);
+        for (size_t layer : {12u, 36u, 44u}) {
+          if (layer >= stride) break;
+          put(layer, v);
+          put(layer + 4, u);
+        }
+      }
       changed = true;
     }
   }

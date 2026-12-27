@@ -110,6 +110,8 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesyste
   if (folder == "icesurface") {
     auto name = path.filename().string();
     SDL_strlwr(name.data());
+    if (nhl::online::ArcadeThrees() && name.starts_with("ice_lines_"))
+      if (auto data = nhl::branding::ThreesIce(bytes)) return data;
     if (nhl::online::GmcIce() && name.starts_with("ice_hotspot_")) {
       // Both halves of the rink, including the French variant of the ad.
       const unsigned id = nhl::online::GmcIceLogoId();
@@ -138,8 +140,8 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesyste
   if (folder == "stadium" && nhl::online::ArcadeThrees()) {
     const auto name = path.filename().string();
     const bool ice = name.starts_with("ice_");
-    if ((ice || name.starts_with("stadium_")) && nhl::arcade::NarrowRink(bytes, ice)) {
-      if (auto data = nhl::branding::PatchArenaTextures(bytes)) return data;
+    if ((ice || name.starts_with("stadium_")) && nhl::arcade::ResizeVenue(bytes, ice)) {
+      if (auto data = nhl::branding::PatchArenaTextures(bytes, nullptr, true)) return data;
       return std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
     }
   }

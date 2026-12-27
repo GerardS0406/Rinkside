@@ -257,6 +257,7 @@ try {
     # Three tries: a goalie can stop all of one try's shots, and 0-0 means a long overtime.
     if ($ToEnd) { $env:NHL_TEST_EVENTS = "600:goal:home;900:goal:home;1200:goal:home;1500:end" }
     $env:NHL_APT_TRACE = "1"
+    if ($arcade) { $env:NHL_3V3_TRACE = "1" }
     $env:NHL_FAST_BOOT = "4"
     $env:NHL_LOG_ASSET_OPENS = "1"
     $env:NHL_TEST_LIGHT = "1"
@@ -415,7 +416,17 @@ try {
             $expected = if ($short) { $choice } else { "5 on 5" }
             Verdict "Player$n searched for $expected" (([regex]::Matches($log, "\[club-format\] club search: (\S+ on \S+|Arcade Threes)") | Select-Object -Last 1).Groups[1].Value -eq $expected)
             Verdict "Player$n received the right rink" (($log -match "\[arcade\] rink width 22\.86 m") -eq $arcade)
+            Verdict "Player$n loaded the Threes print only in arcade" (($log -match "\[arcade\] Threes ice \d+x\d+") -eq $arcade)
             if ($arcade) {
+                # Compare complete units only. Penalty shots temporarily clear most slots.
+                foreach ($team in 0..1) {
+                    $units = @([regex]::Matches($log, "team $team \(3\): ice ([0-9 -]+) box") |
+                        ForEach-Object { ($_.Groups[1].Value -split " " | Where-Object { $_ -match "^\d+$" } | Sort-Object) -join " " } |
+                        Where-Object { ($_ -split " ").Count -eq 4 } | Sort-Object -Unique)
+                    Verdict "Player$n team $team kept its opening unit" ($units.Count -eq 1) ($units -join " / ")
+                }
+                Verdict "Player$n loaded unbranded boards" ($log -match "\[arcade\] plain boards")
+                Verdict "Player$n has the shortened end boards and goal lines" ($log -match "length 51\.816 m goal line 22\.5806 m")
                 foreach ($mesh in "stadium", "ice") { Verdict "Player$n loaded the smaller $mesh" ($log -match "\[arcade\] adjusted $mesh geometry") }
             }
             Verdict "Player$n has the right strength" (($log -match "\[3v3\] session: 3 skaters a side") -eq $short) (($log -split "`n" | Where-Object { $_ -match "\[3v3\]|\[match-rules\] game" } | ForEach-Object { ($_ -replace '^.*?(\[3v3\]|\[match-rules\])', '$1').Trim() }) -join " / ")

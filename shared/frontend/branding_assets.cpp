@@ -1164,7 +1164,7 @@ void PrepareAssets(const std::filesystem::path &root,
   }
 }
 std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector<uint8_t> &rx2,
-                                                               unsigned *redrawn) {
+                                                               unsigned *redrawn, bool plain_boards) {
   if (redrawn)
     *redrawn = 0;
   try {
@@ -1187,11 +1187,16 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
         if (!out)
           out = std::make_shared<std::vector<uint8_t>>(rx2);
         img = Decode(*out, layout);
-        PaintBoardStrip(img, art);
+        if (plain_boards) {
+          CleanBoardStrip(img);
+          REXLOG_INFO("[arcade] plain boards");
+        } else {
+          PaintBoardStrip(img, art);
+        }
         Encode(*out, layout, img, 0, 0, layout.w, layout.h);
         EncodeMips(*out, layout, img, 0, 0, layout.w, layout.h);
         if (redrawn)
-          *redrawn += unsigned(1 + std::size(kBoardLogoTiles) + std::size(kBoardPartnerTiles));
+          *redrawn += plain_boards ? 1u : unsigned(1 + std::size(kBoardLogoTiles) + std::size(kBoardPartnerTiles));
         continue;
       }
       if (std::find(std::begin(kBoardTrims), std::end(kBoardTrims), hash) !=
@@ -1321,6 +1326,53 @@ std::shared_ptr<const std::vector<uint8_t>> ControllerButton(const std::vector<u
 }
 
 #endif
+std::shared_ptr<const std::vector<uint8_t>> ThreesIce(const std::vector<uint8_t> &rx2) {
+  try {
+    auto out = std::make_shared<Bytes>(rx2);
+    for (const auto &layout : Rx2Rasters(rx2)) {
+      if (!layout.size) continue;
+      // The guest atlas is portrait. Keep its long axis along the rink to
+      // give the print the full 2048 texels from end to end.
+      const unsigned w = layout.h, h = layout.w;
+#ifndef __APPLE__
+      const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+      if (FAILED(com) && com != RPC_E_CHANGED_MODE) throw std::runtime_error("COM unavailable");
+      struct Release { HRESULT hr; ~Release() { if (SUCCEEDED(hr)) CoUninitialize(); } } release{com};
+#endif
+      Image print = Art(10247).Draw(w, h, false);
+      Image img{h, w, Bytes(size_t(w) * h * 4)};
+      for (unsigned y = 0; y < h; ++y) {
+        // The centre stripe changes from cyan to orange at the dot.
+        const float t = float(y) / h;
+        const float color[] = {40 + 215 * std::clamp(6*t - 2.5f, 0.f, 1.f),
+                               220 - 115 * std::max(0.f, 2*t - 1), 245 - 215 * std::clamp(6*t - 2.5f, 0.f, 1.f)};
+        for (unsigned x = 0; x < w; ++x) {
+          const auto *src = print.at(x, y);
+          auto *dst = img.at(y, x);
+          // Keep the small RinkSide mark silver and lift the darkest ink
+          // so the puck remains visible across the centre badge.
+          const bool mark = y > h * 0.33f && y < h * 0.41f && x > w * 0.423f && x < w * 0.455f;
+          for (unsigned c = 0; c < 3; ++c) {
+            float ink = mark ? std::max({src[0], src[1], src[2]}) : src[c];
+            ink = std::max(ink, 40.f + ink * 0.70f);
+            if (x >= w / 2 - w / 440 && x < w / 2 + w / 440)
+              ink = 0.25f * ink + 0.75f * color[c];
+            dst[c] = uint8_t(ink);
+          }
+          dst[3] = 255;
+        }
+      }
+      Encode(*out, layout, img, 0, 0, h, w);
+      EncodeMips(*out, layout, img, 0, 0, h, w);
+      REXLOG_INFO("[arcade] Threes ice {}x{}", w, h);
+    }
+    return out;
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[arcade] ice texture kept: {}", e.what());
+    return nullptr;
+  }
+}
+
 std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uint8_t> &rx2) {
   // The ice white of the ice decals' see-through texels (ice_hotspot_*, centerlogo_*).
   constexpr uint8_t kIce[3] = {231, 233, 231};

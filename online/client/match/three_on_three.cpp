@@ -145,6 +145,12 @@ constexpr uint32_t kFirstAdSlot = 3, kLastAdSlot = 18;
 
 REX_EXTERN(__imp__sub_8369D298);
 extern "C" REX_FUNC(sub_8369D298) {
+  // Slot zero is the full ice print. Use it for all Threes pieces, before
+  // looking up the team logo, centre line or any sponsor overrides.
+  if (nhl::online::ArcadeThrees()) {
+    ctx.r3.u64 = 0;
+    return __imp__sub_8369D298(ctx, base);
+  }
   const uint32_t game = REX_LOAD_U32(kGame);
   const uint32_t look = game ? REX_LOAD_U32(game + 124) : 0;
   if (!look) {

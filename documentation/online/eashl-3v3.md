@@ -43,46 +43,89 @@ use the usual club AI. Only a joined club game with mode 5 and `Skaters=3A` enab
 The Team Play and Drop-In menus have no arcade setting. Deploy the client, server and rebuilt
 menu and language pack together.
 
+- The opening unit stays on the ice. Both teams use the game's no-line-change
+  fatigue model, including faster energy recovery at low effort.
 - The opening faceoff is the only contested draw. At later restarts both teams line up on their own
   side of centre. The defender starts six metres back and the forwards start wide, 1.5 metres
-  from the boards. The conceding side gets the puck after a goal. Other stoppages transfer
+  from the boards. The lineup waits one second for the camera with the clock stopped.
+  The conceding side gets the puck after a goal. Other stoppages transfer
   possession to the team opposite the last owner, with alternating restarts if there was no owner.
 - Tripping, hooking, slashing and delay of game use the native delayed penalty shot.
-  A touch by the offending team ends the advantage. Where play is already dead the shot can
-  proceed directly. The fouled skater shoots, with the opposing centre as fallback for delay of game.
+  A touch by the offending team or any whistle ends the advantage and awards the pending shot.
+  The fouled skater shoots, with the opposing centre as fallback for delay of game.
   Contact penalties, fights, offside and icing are disabled. No skater goes to the box.
-- Club scoring and five-minute periods remain in effect. The arena has a 75 by 200 ft sheet.
-  The narrower width is a RinkSide choice. The rink builder and in-memory venue geometry change
-  together. Metal and Vulkan display the original referee and preserve the saved crew preference.
+- Club scoring and five-minute periods remain in effect. Metal and Vulkan display one referee
+  and preserve the saved crew preference.
+- [Game Informer](https://gameinformer.com/games/nhl_18/b/playstation4/archive/2017/06/21/game-informer-nhl-18-preview.aspx)
+  reports 75% of regulation size. RinkSide interprets this as the rectangular area and uses
+  **170 × 75 ft** (51.816 × 22.86 m). The exact NHL 18 lengths are unconfirmed.
+  The boards, goal line, net and goalie move 15 ft inward at each end.
+- The print in `shared/assets/branding/threes-ice.png` adapts the supplied rink references
+  with the RinkSide emblem. The client adds the stripe and loads the print as `ice_lines_*`.
+  Each part of the ice, including ads and the club logo, uses slot zero and continuous texture
+  coordinates. The portrait atlas puts its 2,048 texels along the length of the sheet. Use
+  the plain dasher strip without sponsor tiles. Keep both overrides out of the branding cache.
 - [Operation Sports](https://www.operationsports.com/nhl-18s-threes-mode-fun-return-arcade-hockey/)
   describes the smaller sheet, simplified rules, shots and optional scoring variants in NHL 18.
   [EGM](https://egmnow.com/nhl-18-review/) describes possession after goals.
   This club format omits the coin toss, target scores and MoneyPucks.
 
+The rink builder `83405FD0` updates board planes. The guest also caches half lengths and goal
+lines in separate translation units at boot. `Resize` saves the original values for the match
+and restores them when `8289F930` releases the settings or the next regular game builds its rink.
+Rebuild the derived goal areas as well as the net anchor. A visible net alone does not move
+the area where the game checks a scoring play. During live play the AI0 hook checks each
+team’s current on-ice slots after player collisions. It projects skaters onto the rounded
+perimeter, allowing 78 cm at the sides and about 96 cm behind the net. It removes outward
+velocity while retaining motion along the boards. The current on-ice slots are at team +424.
+Restore the stick contact flag at 83C902AD along with the original dimensions. The title
+normally masks stick contact with the boards in 83412C40.
+
+Use line zero at 833C25B8 even after a whistle. Skip the change decision at 83409958
+before skaters head to the bench. For both teams the query at 83514D50 returns false.
+This selects the native fixed-line branches in 83386B98 for energy loss (8350BD80)
+and recovery (8350B960). The latter uses gNoLineChangeEnergyIncScale at 8350BCA4.
+The user’s team settings stay intact.
+
+A delayed penalty lives in the guest rules at offsets 67–68 and 80–84. Whistle `83481038` routes
+it through `83485F90`, whose own reason 4 whistle must pass through once.
+
 The simulation hooks live in `shared/gameplay/arcade_threes.cpp`. The existing placement
 hook in `online/client/spectating/c1_capture.cpp` runs the restart before the referee can
-receive the puck. Keep the phase-1 checkpoint, release both teams with `833CDC10` and set
-both puck positions via `833B7428` before pickup. Confirm that the defender can immediately
-skate or pass and the other players can move, even when a replay is skipped.
-Run the Blaze conformance
-club searches to check separation, capacity and legacy searches. Use
+receive the puck. Keep the phase-1 checkpoint and set both puck positions via `833B7428`.
+Hold in phase 2 for 30 simulation ticks. Reset each skater's draw state and trajectory
+throughout the hold so neither centre moves into a faceoff stance at the boards. The
+synchronous skip loop at 8335EF88 has no ticks, so release immediately there. Release both teams via
+`833CDC10` and give the puck to the defender. Check that all skaters can move when released
+even when a replay is skipped.
+
+Run the Blaze conformance club searches to check separation, capacity and legacy searches. Use
 `tools/e2e/club_3v3.ps1 -Format Arcade` with the usual rig paths to exercise two dressing rooms
 and compare their game records. Add `-Lineup` to test propagation of the captain’s format and duplicate
 wing rejection. For a visual check enable Four officials, watch the opening draw, score on each
 side, freeze the puck and play through intermission. Expect a single referee, one opening draw,
-then wide restarts with the defender in possession. Verify the crew returns in the next regular match.
+then wide restarts with the defender in possession. Check that no ad rectangles cover the ice,
+that both nets sit inside the end boards and that shots crossing either line score. Force a
+whistle during advantage with `NHL_TEST_WHISTLE_MINOR=1` and `NHL_TEST_WHISTLE=96`.
+With `NHL_3V3_TRACE=1`, compare complete units after a goal and a long shift.
+Skate into the corners and behind both nets while carrying the puck and during contact.
+Check that skaters turn along the boards and can skate away without a sudden inward jump.
+Verify that the normal sheet, ads and crew return in the next regular match.
 
 #### Verification scope
 
 The local Rust conformance run passed 16 club-search checks, including distinct queues,
 eight seats, the four-member party limit and ordinary Team Play pairing. A diagnostic
 Apple Silicon build exercised the rules in an offline exhibition with three skaters per side,
-a virtual controller and scripted goals and delay of game. One contested drop and three
-completed restarts were recorded. Each restart put both goalies in their creases, the
-defenders at ±6 m and the wide skaters at ±9.93 m across the rink. The puck stayed with
-the intended defender through the first 15 live ticks. The referee handled the opening
-drop and the penalty-shot setup. A two-client club game through the menus, intermission,
-all four penalty types and replay restores still need verification.
+a virtual controller and scripted goals and delay of game. The scoring run recorded one
+contested drop and five restarts. Each hold lasted 30 simulation ticks. Each restart
+put both goalies in front of their nets, the defenders at ±6 m and the wide skaters
+at ±9.93 m across the rink. The puck stayed with the intended defender through the first 15 live ticks. A reason 7 whistle awarded one
+pending penalty shot while the fouled team still held the puck. Both teams returned
+to their opening units after the attempt. All six skaters used the fixed-line energy path.
+
+A two-client club game through the menus, intermission, all four penalty types and
+replay restores still need verification.
 
 ## The parts
 

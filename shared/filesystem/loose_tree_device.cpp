@@ -408,6 +408,13 @@ class LooseTreeEntry final : public fs::Entry {
       }
     }
 #endif
+    if (nhl::online::ArcadeThrees() && StartsWithCi(path(), "rendering\\icesurface\\ice_lines_") &&
+        EndsWithCi(name_, ".rx2")) {
+      if (auto data = nhl::branding::ThreesIce(ReadFile(host_))) {
+        *out_file = new MemFile(desired_access, this, data);
+        return X_STATUS_SUCCESS;
+      }
+    }
     // GM Connected's ice (online/client/gm-connected/gmc_ice.cpp): while GM Connected is open, the Stanley Cup
     // Playoffs ice ad (ice_hotspot_<0|1>_5, and its French version 6) holds the GM Connected logo.
     if (nhl::online::GmcIce() && StartsWithCi(path(), "rendering\\icesurface\\") && IsGmcIceLogo(name_)) {
@@ -487,8 +494,8 @@ class LooseTreeEntry final : public fs::Entry {
     if (nhl::online::ArcadeThrees() && StartsWithCi(path(), "rendering\\stadium\\") &&
         EndsWithCi(name_, ".rx2") && (StartsWithCi(name_, "ice_") || StartsWithCi(name_, "stadium_"))) {
       auto raw = ReadFile(host_);
-      if (nhl::arcade::NarrowRink(raw, StartsWithCi(name_, "ice_"))) {
-        auto data = nhl::branding::PatchArenaTextures(raw);
+      if (nhl::arcade::ResizeVenue(raw, StartsWithCi(name_, "ice_"))) {
+        auto data = nhl::branding::PatchArenaTextures(raw, nullptr, true);
         if (!data) data = std::make_shared<const std::vector<uint8_t>>(std::move(raw));
         *out_file = new MemFile(desired_access, this, data);
         return X_STATUS_SUCCESS;

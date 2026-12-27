@@ -25,7 +25,9 @@ void PrepareAssets(const std::filesystem::path &compiled_root,
 // none of them (or cannot be patched, which is logged). *redrawn counts the
 // replaced logos.
 std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector<uint8_t> &rx2,
-                                                               unsigned *redrawn = nullptr);
+                                                               unsigned *redrawn = nullptr, bool plain_boards = false);
+// The full Arcade Threes ice print replaces the lines atlas.
+std::shared_ptr<const std::vector<uint8_t>> ThreesIce(const std::vector<uint8_t> &rx2);
 // An ice decal .rx2 (rendering/icesurface ad or centre-ice texture) laid onto the ice: every
 // texel made opaque, its colour blended over the ice white where it was see-through, base
 // level and mips. For the 3 on 3 outdoor rink (online/client/match/three_on_three.cpp), whose
