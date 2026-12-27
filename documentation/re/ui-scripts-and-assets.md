@@ -31,7 +31,7 @@ See [../existing-docs-map.md](../existing-docs-map.md).
 | Append a whole new ActionScript block to a movie | `AptFile` + `Script` + `StateMovie` in `online/client/spectating/spectate_ui_assets.inc` |
 | Shorten a menu wait | `shared/frontend/menu_speed_assets.inc` `PrepareMenuSpeedAssets` (`NHL_MENU_SPEED=0` disables) |
 | Co-op Play a Friend (Versus session room, LEFT/RIGHT side switch) | `online/client/lobby/coop_versus_assets.inc` `PrepareCoopVersusAssets` (documentation/online/client-online.md 5.1) |
-| HUT: Logos and Jerseys tabs in My Collection; Jerseys, Logo, Arena and Equip Best Team in My Team | `online/client/hut/hut_collection_assets.inc`, `hut_lineup_assets.inc` `PrepareHutGearAssets` (documentation/servers/zamboni-hut.md, Gear tabs) |
+| HUT: Logos and Jerseys tabs in My Collection; Home Jersey, Away Jersey, Logos, Arena and Equip Best Team in My Team | `online/client/hut/hut_collection_assets.inc`, `hut_lineup_assets.inc` `PrepareHutGearAssets` (documentation/servers/zamboni-hut.md, Gear tabs) |
 | Add / change a localised text (menus, `ltxt("KEY")`) | `tools/content/spectate_texts.py` `TEXTS`; other text edits are functions in `tools/content/roster_default.py` (`write_names`) |
 | See which tools write text DBs | `tools/content/roster_default.py` `write_names`, `build_in_place` |
 | Replace EA logos in menus / arenas | `kSlots`, `kArenaSlots`, `Paint`, `Redraw`, `PatchArenaTextures` in `shared/frontend/branding_assets.cpp`; art in `shared/assets/branding/` |
@@ -137,8 +137,9 @@ in `online/client/spectating/spectate_ui_assets.inc` document the layout the cod
 
 Facts that bite: operands of branches / StoreRegister / PushString-like ops are aligned in absolute position, so
 moving code by a non-multiple of 4 breaks it; `CallNamedFunction` (`B1`) left no result in this game and crashed
-at boot (`tools/re/check_spectate_assets.py` rejects it; the scripts use `CallFn` = push name + `3D`); a
-function's args and name pointers may lie past the end of the enclosing body (`apt_disasm` reads them from
+at boot (`tools/re/check_spectate_assets.py` rejects it; the scripts use `CallFn` = push name + `3D`);
+`CallNamedMethod` (`B3`, `B2`) on one of the game's native functions (`ltxt`, `ION_MyClub`'s) is a call to address 0 and
+ends the game (`Script::CallAny` = push name + `52` works on both kinds); a function's args and name pointers may lie past the end of the enclosing body (`apt_disasm` reads them from
 `self.full`).
 
 ### 1.4 Localisation databases (`fe/loc/nhl_*.db`)

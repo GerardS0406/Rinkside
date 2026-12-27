@@ -385,16 +385,18 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   on team id, so in C# a card whose team is not in `fcc_leagues` is never returned; ordered by
   rating descending. The client sends its own league and team (Bakersfield `LEAG` 1 `TEAM` 33), so `fcc_leagues` must
   hold the game's leagues: the NHL 12 table it had filed 73 teams elsewhere, and their search came back empty.
-- **Gear tabs** (Rust only): My Collection has a Logos and a Jerseys tab after its own ones, My Team has Jerseys (home and
-  away), Logo and Arena after Head Coach. The scripts are added at launch: `online/client/hut/hut_collection_assets.inc` opens a tab
-  as the game's Arenas tab with card search 101 or 102; `online/client/hut/hut_lineup_assets.inc` asks for the active cards
+- **Gear tabs** (Rust only): My Collection has a Logos and a Jerseys tab after its own ones, My Team has Home Jersey,
+  Away Jersey, Logos and Arena after Head Coach (one page each: the lines' small slots only draw player cards). The scripts are added at launch: `online/client/hut/hut_collection_assets.inc` opens a tab
+  as the game's Arenas tab with card search 101 or 102, and writes its
+  cover (`myclubsfacecards_101.big`, `_102.big`: the Trophies cover with our emblem; without the file My Collection hangs); `online/client/hut/hut_lineup_assets.inc` asks for the active cards
   (search 0, state 255), shows them, and equips with `activateCard` (803). Searches 101, 102 and 103 include cards of teams that
   are in no league (`LEFT JOIN fcc_leagues`).
-- **Equip Best Team** (Rust `hut/best.rs`; My Team, LT, where Line Assistant was): the game's Line Assistant only orders the 30
+- **Equip Best Team** (Rust `hut/best.rs`; My Team, LB, where Line Assistant was): the game's Line Assistant only orders the 30
   players already in the squad. Now the game first sends card search 900. The server fills the active squad from the whole
   collection: 12 forwards, 6 defensemen, 2 goalies and 10 reserves by rating, one card of a player, those without contracts
   or injured last, none that is up for trade, and the head coach whose boosts add up to the most. The game then loads the
-  squad and its own Line Assistant orders the lines. Jerseys, logo and arena stay. Check: `rinkside-blaze-harness hutcards`.
+  squad and its own Line Assistant orders the lines. Jerseys, logo and arena stay. Only cards the club owns, in its collection or squad, are considered. The
+  salary cap of some tournaments is not. Check: `rinkside-blaze-harness hutcards`; in the game `tools/e2e/hut_gear_tabs.ps1`.
 - **Game end** (`PlayGameAsync`): trophies only for tournaments present in `tournaments.yml`; a second cup
   increments `mUsesRemaining` of the existing trophy card.
 - **Account reset** (`HutManager.HardDelete(userId)`): one transaction, refuses if the user has active trades

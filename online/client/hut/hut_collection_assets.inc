@@ -40,7 +40,7 @@ Bytes WithGearCollection(const Bytes &original) {
     a.Var("mCategories").Reg(index).Op({K::kGetMember});
   };
   const auto on_summary = [&] {
-    a.Int(0).Var("mcCollectionDock").Call("getCurrentLevel");
+    a.Int(0).Var("mcCollectionDock").CallAny("getCurrentLevel");
     a.Reg(2).Mem("MyClub").Mem("eSections").Mem("SECTION_SUMMARY").Op({K::kEquals});
   };
   a.S(kMarker).Op({K::kPop});
@@ -50,16 +50,16 @@ Bytes WithGearCollection(const Bytes &original) {
     a.Reg(3).Int(1).CallFn("rsInit0").Op({K::kPop});
     for (const auto &[id, name] : {std::pair{kGearLogos, kLogosText}, std::pair{kGearJerseys, kJerseysText}}) {
       a.S("CATEGORY_ID").Int(id).S("NAME").S(name).Int(2).Op({K::kInitObject});
-      a.Int(1).Var("mCategories").CallPop("push");
+      a.Int(1).Var("mCategories").CallAnyPop("push");
     }
   });
 
   WrapTimeline(a, "_storeStatistics", "rsStore0", {"level"}, 6, [&] {
-    a.Int(0).Var("mCategories").Call("pop").Set(4);
-    a.Int(0).Var("mCategories").Call("pop").Set(5);
+    a.Int(0).Var("mCategories").CallAny("pop").Set(4);
+    a.Int(0).Var("mCategories").CallAny("pop").Set(5);
     a.Reg(3).Int(1).CallFn("rsStore0").Op({K::kPop});
-    a.Reg(5).Int(1).Var("mCategories").CallPop("push");
-    a.Reg(4).Int(1).Var("mCategories").CallPop("push");
+    a.Reg(5).Int(1).Var("mCategories").CallAnyPop("push");
+    a.Reg(4).Int(1).Var("mCategories").CallAnyPop("push");
   });
 
   WrapTimeline(a, "_updateStatistics", "rsStats0", {}, 5, [&] {
@@ -76,10 +76,10 @@ Bytes WithGearCollection(const Bytes &original) {
     a.Branch(K::kIf, out);
     a.S("TITLE");
     category(3);
-    a.Mem("NAME").Int(1).Reg(2).Call("ltxt");
+    a.Mem("NAME").Int(1).Reg(2).CallAny("ltxt");
     for (const char *list : {"LEFT_DESCRIPTIONS", "LEFT_DATA", "RIGHT_DESCRIPTIONS", "RIGHT_DATA"})
       a.S(list).S("").Int(1).Op({K::kInitArray});
-    a.Int(5).Op({K::kInitObject}).Int(1).Var("mcStats").CallPop("showOverallStats");
+    a.Int(5).Op({K::kInitObject}).Int(1).Var("mcStats").CallAnyPop("showOverallStats");
     a.Bind(out);
   });
 
@@ -134,4 +134,32 @@ Bytes WithGearCollection(const Bytes &original) {
   // Frame 0, where the functions are: initGUI_2 (frame 3) calls initData.
   file.AddAction(0, at, a.Build());
   return file.Finish();
+}
+
+// A tab's cover, fe/ion/artassets/cards/myclubsfacecards/myclubsfacecards_<category>.big: the Trophies cover with our emblem
+// (its dark backing hides the cup). The screen waits for every cover: a tab without one hangs My Collection.
+Bytes GearCover(const Bytes &trophies, unsigned resource) {
+  const Art art(resource);
+  auto entries = Parse(trophies);
+  auto entry = std::find_if(entries.begin(), entries.end(), [](const Entry &e) { return e.name == "2" && !e.marker; });
+  if (entry == entries.end()) throw std::runtime_error("HUT cover texture missing");
+  Bytes texture = Unpack(entry->bytes);
+  const Layout layout = Describe(texture);
+  if (layout.w != 256 || layout.h != 256 || layout.mips) throw std::runtime_error("unexpected HUT cover texture");
+  Image img = Decode(texture, layout);
+  constexpr unsigned x = 16, y = 28, w = 128, h = 176;
+  Over(img, art.Draw(w, h, false), x, y);
+  Encode(texture, layout, img, x, y, x + w, y + h);
+  entry->bytes = std::move(texture);
+  return Repack(trophies, entries);
+}
+void WriteGearCovers(const std::filesystem::path &root, const std::filesystem::path &cache) {
+#ifndef __APPLE__
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  if (FAILED(com) && com != RPC_E_CHANGED_MODE) throw std::runtime_error("COM unavailable");
+#endif
+  const std::filesystem::path folder = "fe/ion/artassets/cards/myclubsfacecards";
+  const Bytes trophies = Source(root, folder / "myclubsfacecards_16.big");
+  for (const auto &[id, resource] : {std::pair{kGearLogos, 10245u}, std::pair{kGearJerseys, 10246u}})
+    Write(cache / folder / ("myclubsfacecards_" + std::to_string(id) + ".big"), GearCover(trophies, resource));
 }
