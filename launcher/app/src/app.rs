@@ -1788,6 +1788,12 @@ impl App {
     }
 
     /// The newest game log, for "Report a problem".
+    #[cfg(target_os = "macos")]
+    fn newest_game_log(&self) -> Option<PathBuf> {
+        rinkside_core::macos::newest_game_log(&self.cfg)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn newest_game_log(&self) -> Option<PathBuf> {
         std::fs::read_dir(self.install_path().join("logs"))
             .ok()?
