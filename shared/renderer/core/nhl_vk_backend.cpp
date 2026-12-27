@@ -422,7 +422,46 @@ bool NhlVkCommandProcessor::IssueDraw(
       primitive_type, index_count, index_buffer_info, major_mode_explicit);
 }
 
+namespace {
+// NHL_CAPTURE_TRIGGER=<file>: unattended captures without a key press. When the file appears it
+// holds "<folder> <frames>"; that many frames are traced into the folder, then the file is
+// removed. All guest RAM is marked dirty first, so the trace holds everything the frames read.
+// Returns true while a trace should be open; `dir` is set on the frame that opens it.
+struct TriggerCapture {
+  const char* file = std::getenv("NHL_CAPTURE_TRIGGER");
+  uint32_t frames_left = 0;
+  uint32_t poll = 0;
+};
+}  // namespace
+
 void NhlVkCommandProcessor::PollHotkeyCapture() {
+  static TriggerCapture trigger;
+  if (trigger.file) {
+    if (trigger.frames_left) {
+      if (--trigger.frames_left == 0) {
+        EndTracing();
+        std::error_code ec;
+        std::filesystem::remove(trigger.file, ec);
+        REXLOG_INFO("[nhl-cap] trigger capture END (frame {})", frames_total_);
+      }
+    } else if (++trigger.poll % 16 == 0) {
+      std::ifstream in(trigger.file);
+      std::string dir;
+      uint32_t frames = 0;
+      if (in >> dir >> frames && frames) {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        BeginTracing(dir);
+        constexpr uint32_t kPhysicalEnd = 0x20000000u, kChunk = 0x01000000u;
+        for (uint32_t base = 0; base < kPhysicalEnd; base += kChunk) {
+          TracePlaybackWroteMemory(base, kChunk);
+        }
+        trigger.frames_left = frames;
+        REXLOG_INFO("[nhl-cap] trigger capture BEGIN -> {} ({} frames, frame {})", dir, frames,
+                    frames_total_);
+      }
+    }
+  }
   if (!hotkey_checked_) {
     hotkey_checked_ = true;
     hotkey_enabled_ = std::getenv("NHL_HOTKEY_CAPTURE") != nullptr;
