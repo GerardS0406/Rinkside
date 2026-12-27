@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <vector>
 
 #include "compile.h"
 #include "png.h"
@@ -32,6 +33,7 @@ struct Device {
   VkInstance instance = VK_NULL_HANDLE;
   RendererDevice renderer{};
   VkQueue queue = VK_NULL_HANDLE;
+  std::vector<double> submit_ms;  // How long the driver took to accept each submission.
 
   bool Start(bool validation) {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -85,7 +87,12 @@ struct Device {
     renderer.functions = vkGetInstanceProcAddr;
     renderer.no_fast_memory = std::getenv("DIRECT_TOOL_NO_FAST_MEMORY") != nullptr;
     renderer.instance = instance;
-    renderer.submit = [this](const VkSubmitInfo& info, VkFence fence) { return vkQueueSubmit(queue, 1, &info, fence); };
+    renderer.submit = [this](const VkSubmitInfo& info, VkFence fence) {
+      const auto from = std::chrono::steady_clock::now();
+      const VkResult result = vkQueueSubmit(queue, 1, &info, fence);
+      submit_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+      return result;
+    };
     return true;
   }
   ~Device() {
@@ -236,5 +243,11 @@ int Bench(int argc, char** argv) {
   std::printf("per run ms: packets=%.3f thread cpu=%.3f process cpu=%.3f wall=%.3f gpu wait=%.3f (%d runs, %.2f swaps per run)\n",
               (trace.packet_seconds - (renderer.counts().waited - waited)) * 1000 / n, (thread_end - thread) / n,
               (process_end - process) / n, wall * 1000 / n, (renderer.counts().waited - waited) * 1000 / n, plays, frames);
+  if (std::vector<double>& ms = device.submit_ms; !ms.empty()) {
+    std::sort(ms.begin(), ms.end());
+    std::printf("submit ms: middle=%.3f 90%%=%.3f 99%%=%.3f longest=%.3f, over 0.8 ms: %.1f%% of %zu\n", ms[ms.size() / 2],
+                ms[ms.size() * 9 / 10], ms[ms.size() * 99 / 100], ms.back(),
+                100.0 * double(ms.end() - std::upper_bound(ms.begin(), ms.end(), 0.8)) / double(ms.size()), ms.size());
+  }
   return 0;
 }
