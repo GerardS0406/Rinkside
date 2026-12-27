@@ -678,7 +678,7 @@ void Renderer::UseMemory(uint32_t address, uint32_t size) {
       // Now and then, see whether it still changes that often.
       if ((frame_ + page) % 1024 == 0) page_stale_[page] = 1, page_heat_[page] = 0;
     } else if (host_.watch && page_frame_[page] != frame_) {
-      page_heat_[page] = page_frame_[page] + 1 == frame_ ? uint8_t(page_heat_[page] + 1) : 0;
+      page_heat_[page] = page_frame_[page] + 4 >= frame_ ? uint8_t(page_heat_[page] + 1) : 0;
       if (page_heat_[page] >= 16) page_stale_[page] = 2, page_round_[page] = round_;
     }
     const bool hot = page_stale_[page] == 2;
@@ -690,7 +690,7 @@ void Renderer::UseMemory(uint32_t address, uint32_t size) {
     if (!hot) page_stale_[page] = 0;
     const uint8_t* from = guest_ + (size_t(page) << kPageBits);
     if (page_frame_[page] == frame_) {  // Already on its way this frame: replace it there.
-      if (std::memcmp(page_staging_[page], from, kPage)) ++counts_.page_conflicts;
+      ++counts_.page_conflicts;
       std::memcpy(page_staging_[page], from, kPage);
       continue;
     }
@@ -1351,14 +1351,16 @@ Renderer::Texture* Renderer::GetTexture(const uint32_t* fetch, const TextureDesc
     uint64_t version = 0;
     if (description.base_address) TextureRange(description, 0, 0, address, size), version = Version(address, size);
     if (description.mip_address) TextureRange(description, std::max(description.first_level, 1u), description.last_level, address, size), version = std::max(version, Version(address, size));
-    if (version > texture->version) {
-      if (host_.watch) {
+    const bool always = host_.watch && texture->changes >= Texture::kAlwaysChanges;
+    if (always || version > texture->version) {
+      if (host_.watch && !always) {
         if (description.base_address) TextureRange(description, 0, 0, address, size), host_.watch(address, size, false);
         if (description.mip_address) TextureRange(description, std::max(description.first_level, 1u), description.last_level, address, size), host_.watch(address, size, false);
       }
       texture->version = version;
       // Often only something else in the same page was written.
       uint64_t contents = 0;
+      if (texture->changes >= Texture::kAlwaysChanges + 64) texture->changes = 7, texture->version = 0;  // Watch it again at its next use.
       if (host_.watch && texture->changes < 4) {
         contents = 1;
         if (description.base_address) TextureRange(description, 0, 0, address, size), contents = HashWords(reinterpret_cast<const uint32_t*>(guest_ + address), size / 4, contents);
@@ -1368,6 +1370,8 @@ Renderer::Texture* Renderer::GetTexture(const uint32_t* fetch, const TextureDesc
       ++texture->changes;
       texture->contents = contents;
       Upload(*texture);
+    } else {
+      texture->changes = 0;
     }
   }
   return texture.get();

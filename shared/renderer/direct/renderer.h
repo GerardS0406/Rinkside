@@ -168,7 +168,10 @@ class Renderer : public CommandReader::Sink {
     uint64_t version = 0;
     uint64_t checked = ~0ull;
     uint64_t contents = 0;    // Hash of the guest memory it was made from, 0 when not known.
-    uint32_t changes = 0;     // Uploads in a row with other contents.
+    // Uses in a row that found other contents. From kAlwaysChanges on it is not watched but uploaded in every frame that
+    // uses it, with a look back now and then.
+    uint32_t changes = 0;
+    static constexpr uint32_t kAlwaysChanges = 16;
   };
   // A texture constant with the filters one shader wants.
   struct Binding {

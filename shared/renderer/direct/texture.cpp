@@ -1,6 +1,9 @@
 #include "texture.h"
 
 #include <algorithm>
+#if defined(__x86_64__) || defined(_M_X64)
+#include <tmmintrin.h>
+#endif
 #include <bit>
 #include <cstring>
 
@@ -168,6 +171,19 @@ uint32_t UnpackedBytes(const TextureDescription& t, const TextureLevel& level) {
 }
 
 // 16 bytes with the byte order of the PC.
+#if defined(__x86_64__) || defined(_M_X64)
+__attribute__((target("ssse3"))) static inline void Swap16Bytes(uint8_t* to, const uint8_t* from, uint32_t endian) {
+  __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(from));
+  switch (endian) {
+    case 1: v = _mm_shuffle_epi8(v, _mm_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14)); break;
+    case 2: v = _mm_shuffle_epi8(v, _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12)); break;
+    case 3: v = _mm_shuffle_epi8(v, _mm_setr_epi8(2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13)); break;
+  }
+  _mm_storeu_si128(reinterpret_cast<__m128i*>(to), v);
+}
+#define NHL_SSSE3 __attribute__((target("ssse3")))
+#else
+#define NHL_SSSE3
 static inline void Swap16Bytes(uint8_t* to, const uint8_t* from, uint32_t endian) {
   uint32_t w[4];
   std::memcpy(w, from, 16);
@@ -178,10 +194,11 @@ static inline void Swap16Bytes(uint8_t* to, const uint8_t* from, uint32_t endian
   }
   std::memcpy(to, w, 16);
 }
+#endif
 
 // Whole tiled pictures: the common case, and some change every frame. Offsets repeat for every 8 blocks.
 template <uint32_t kEndian>
-static bool UnpackTiled(const uint8_t* base, uint64_t available, const TextureLevel& level, uint32_t shift, uint8_t* out) {
+NHL_SSSE3 static bool UnpackTiled(const uint8_t* base, uint64_t available, const TextureLevel& level, uint32_t shift, uint8_t* out) {
   const uint32_t run = 16u >> shift, runs = 8 / run;
   for (uint32_t y = 0; y < level.height; ++y) {
     uint32_t step[8];
