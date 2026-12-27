@@ -207,6 +207,13 @@ NHL_SSSE3 static bool UnpackTiled(const uint8_t* base, uint64_t available, const
     for (uint32_t x = 0; x < level.width; x += 8) {
       const uint32_t at = TiledOffset2D(x, y, level.row_blocks, shift);
       if (uint64_t(at) + step[runs - 1] + 16 > available) return false;
+#if defined(__x86_64__) || defined(_M_X64)
+      // The processor cannot guess this order by itself.
+      if (x + 32 < level.width) {
+        const uint8_t* const ahead = base + TiledOffset2D(x + 32, y, level.row_blocks, shift);
+        for (uint32_t i = 0; i < runs; i += 2) _mm_prefetch(reinterpret_cast<const char*>(ahead + step[i]), _MM_HINT_T0);
+      }
+#endif
       for (uint32_t i = 0; i < runs; ++i, out += 16) Swap16Bytes(out, base + at + step[i], kEndian);
     }
   }

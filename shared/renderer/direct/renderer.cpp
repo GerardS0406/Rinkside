@@ -1732,7 +1732,7 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
   const uint32_t base = uint32_t(slice.offset);
   const uint32_t offsets[4] = {base, base + uint32_t(starts[0]), base + uint32_t(starts[1]), base + uint32_t(head)};
   const VkDescriptorSet sets[2] = {now_->sets[slice.block], table_};
-  vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 4, offsets);
+  vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, all ? 2 : 1, sets, 4, offsets);
 
   const int32_t first_vertex = int32_t(r[0x2102] << 8) >> 8;
   if (draw.primitive == kQuads) {

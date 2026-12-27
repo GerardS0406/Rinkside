@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#if defined(__x86_64__) || defined(_M_X64)
+#include <tmmintrin.h>
+#endif
 
 namespace nhl::direct {
 namespace {
@@ -113,11 +116,25 @@ void CommandReader::WriteGamma(uint32_t index, uint32_t value) {
   }
 }
 
+// Most of the commands' bytes pass through here.
+#if defined(__x86_64__) || defined(_M_X64)
+__attribute__((target("ssse3")))
+#endif
+static void SwapWords(uint32_t* out, const uint32_t* data, uint32_t count) {
+  uint32_t i = 0;
+#if defined(__x86_64__) || defined(_M_X64)
+  const __m128i order = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+  for (; i + 4 <= count; i += 4)
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i), _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(data + i)), order));
+#endif
+  for (; i < count; ++i) out[i] = Swap32(data[i]);
+}
+
 void CommandReader::WriteSwapped(uint32_t first, const uint32_t* data, uint32_t count) {
   // Draw state and constants have no side effects, which makes them one plain loop.
   if (first >= reg::kContext && first < kRegisterCount && count <= kRegisterCount - first) {
     uint32_t* out = registers_ + first;
-    for (uint32_t i = 0; i < count; ++i) out[i] = Swap32(data[i]);
+    SwapWords(out, data, count);
     return;
   }
   for (uint32_t i = 0; i < count; ++i) SetRegister(first + i, Swap32(data[i]));
