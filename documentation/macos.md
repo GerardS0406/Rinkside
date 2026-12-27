@@ -228,6 +228,14 @@ changing them. There is no automatic merge or sync between computers.
 
 ### Standalone game
 
+For a local build that uses the same roster and art as the Mac launcher, set
+`RINKSIDE_LOCAL_GAME` to the full path of the launcher installation’s `game`
+folder before packaging. This optional path goes in the local app’s Info.plist.
+The files stay in the installation and launcher updates apply on the next start.
+An explicit `RINKSIDE_GAME` still takes priority. Holding Option on a local build
+chooses a different folder for one run and leaves the regular app’s saved path alone.
+Leave the variable unset for portable builds.
+
 Place the app next to `game/` or `RinkSide Library/NHL Legacy/game/`, or pick
 the game directory when prompted. Hold Option during launch to choose a different
 installation. The launcher verifies the same executable hash as the build script.
