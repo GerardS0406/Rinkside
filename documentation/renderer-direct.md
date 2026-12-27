@@ -88,6 +88,7 @@ Written down before the code:
 | Queue used by two threads at once | Device lost | Submit under the SDK's queue lock |
 | Picture handed over before its work is submitted | Tearing, black frames | Same submission draws the frame and the shown picture |
 | Memory or descriptors grow during a long session | Crash after some matches | Counts in the log over a full match |
+| The card's fast writable memory is full or missing | Crash at start or in a long session | `render` with `DIRECT_TOOL_NO_FAST_MEMORY=1`: normal memory is used, the picture is the same |
 | A device without the needed features | Crash at start | Checked first; falls back to the shipping renderer |
 
 ## State
@@ -163,6 +164,26 @@ means of five runs of each renderer at 720p and two at the other resolutions):
 
 The shipping renderer stops at 1440p (`NHL_VK_SS_ALLOW_UNSAFE`).
 
+On slower hardware, imitated on the same PC (one match each, so differences under about 15% mean nothing). The card was
+held at 510 MHz and half memory speed with `nvidia-smi -lgc 510,510 -lmc 5001`, which leaves about a quarter of its
+speed. A real GTX 1070 is somewhat slower than that, and a Steam Deck's GPU has about a tenth of the slowed card's power:
+only the processor side of the second table (4 cores, 8 threads, 2.2 GHz) resembles a Deck.
+
+| Slowed card | Fps, shipping | Direct |
+|---|---|---|
+| 720p | 131 | 307 |
+| 1080p | 88 | 297 |
+| 1440p | 60 | 250 |
+| 4K | not possible | 159 |
+
+| Slowed card and processor | Fps, shipping | Direct |
+|---|---|---|
+| 720p | 131 | 292 |
+| 1440p | 58 | not measured |
+| 4K | not possible | 163 |
+
+Clocks below about 510 MHz are reported but do not make the card slower.
+
 A replay is harder on the shipping renderer than the game is: recorded memory arrives between draws and makes it
 upload and split passes. In a live match it needs 2.2 to 2.8 ms on the graphics thread and 1.8 ms on the GPU per frame,
 so the gain in the game is smaller. GPU time is the busy share Windows reports, times the length of a run.
@@ -206,6 +227,8 @@ Every check ends with a line starting with `PASS` or `FAIL`, and returns 0 or 1.
   and saves what the last swap shows. For debugging: `DIRECT_TOOL_STOP=<draws>` stops early, `DIRECT_TOOL_COPIES=1` also
   saves every copied picture, `DIRECT_TOOL_SKIP=<pixel shader hash>` leaves out the draws with that shader,
   `DIRECT_TOOL_SCALE=<halves>` draws at a higher resolution (2 is 720p, 3 is 1080p, 4 is 1440p, 6 is 4K).
+  `DIRECT_TOOL_TIMES=1` prints the GPU time of each kind of pass, `DIRECT_TOOL_NO_FAST_MEMORY=1` acts as if the card had
+  no fast writable memory.
 - `compare.py` (needs Pillow and numpy) compares two pictures and saves both next to their difference.
 - `survey` lists the passes, copies and state a recording uses; `DIRECT_TOOL_DRAW=<n>` prints one draw's shaders,
   constants and textures.
