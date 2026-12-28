@@ -154,6 +154,8 @@ in `documentation/servers/orchestrator-design.md`); it is not part of the player
   `nhl-legacy-builder.exe`). With `-Linux` it rsyncs the folder into the WSL distro
   (default `rinkside-jammy`, Ubuntu 22.04) and runs `build-linux.sh`, copying results
   to `target/linux`.
+- `build.ps1` also remaps the rustup home to `rustup`: with the rust-src component installed, the standard
+  library's paths would otherwise be the build account's.
 - Both scripts set `CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=<Cargo home>=cargo`, so the
   programs carry `cargo/registry/...` in dependencies' panic locations instead of the build
   account's home folder. It replaces any `RUSTFLAGS` set in the environment.
