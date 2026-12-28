@@ -428,9 +428,15 @@ The controlled forecasts exercise 91 cases. Check these failure modes when chang
 
 ### 7.2 `shared/gameplay/shootout_camera.cpp` (NHL_SO_CAM_ORIG)
 
-- Shootout cameras (`Camera_GameplayShootout1/2/3`, constructors `sub_834467E0` / `sub_83447178` / `sub_83447AC8`, updates `sub_834469B0` / `sub_83447300` / `sub_83447C50`) frame the shooter (`sub_83431398()` returns the player index; 0..19 home, 20..39 away) and mirror along the rink when state byte +833 is set. The game's orientation was wrong online.
-- Hook: each update is wrapped by `UpdateFacingShooter<Update, which>`: sets +833 to `shooter_team ^ ends_swapped` (ends swapped = byte `0x83C87508 + 424`, `sub_833FB6D8`), calls the original, restores the old value. Calls `CamProbeSeenShootout(which)`. `NHL_SO_CAM_ORIG` set to any value (presence check, even `0`) keeps the game's value.
+- Shootout cameras (`Camera_GameplayShootout1/2/3`, constructors `sub_834467E0` / `sub_83447178` / `sub_83447AC8`, updates `sub_834469B0` / `sub_83447300` / `sub_83447C50`) frame the shooter (`sub_83431398()` returns the goalie on the ice he shoots at; 0..19 home, 20..39 away) and mirror along the rink when state byte +833 is set. The game's orientation was wrong online.
+- Hook: each update is wrapped by `UpdateFacingShooter<Update, which>`: sets +833 to `goalie_team ^ ends_swapped` (ends swapped = byte `0x83C87508 + 424`, `sub_833FB6D8`), calls the original, restores the old value. Calls `CamProbeSeenShootout(which)`. `NHL_SO_CAM_ORIG` set to any value (presence check, even `0`) keeps the game's value.
 - Camera only (not sim state); that it runs on the render thread is (inferred).
+
+### 7.2a `shared/gameplay/camera_spring.cpp` (NHL_CAM_SPRING)
+
+- Bug: the follow cameras depend on the frame rate. `sub_834396B0` springs the distance left to the target with `sub_83430FB8` in `floor(frame time x 600)` steps, and passes the speed as a length: its sign is lost, so the first step of each frame moves away from the target. Net steps per frame: 8 of 10 at 60 fps, 3 of 5 at 120, 0 of 2 at 200-300 (the camera stands still), -1 of 1 at 300-600 (it runs the other way). Seen as penalty shots and shootouts watched from centre ice or from the wrong end (issues 375, 653). 18 cameras use it.
+- Fix: the sign is put back (from the velocity and the direction to the target), the stiffness is scaled by 0.8 so the cameras follow as at 60 fps, and the part of a step a frame leaves over is one shorter step instead of being dropped. Not inside a sim pass (`InSimPass()`): the simulation's own calls are unchanged. `NHL_CAM_SPRING=0` disables.
+- Test: `tools/e2e/penalty_camera_test.ps1` (60, 240 and unlimited fps against each other; `-Off` shows the bug).
 
 ### 7.3 `shared/runtime/freelist_lock.cpp` (NHL_FREELIST_LOCK)
 
