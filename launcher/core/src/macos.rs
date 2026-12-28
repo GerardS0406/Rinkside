@@ -13,6 +13,15 @@ pub const FPS_CAPS: [i32; 9] = [0, 30, 60, 90, 120, 144, 165, 240, -1];
 pub const WINDOW_SIZES: [(i32, i32); 5] = [(640, 360), (800, 450), (960, 540), (1120, 630), (1280, 720)];
 pub const EFFECTS: [&str; 4] = ["system", "bilinear", "metalfx", "off"];
 
+// The optional local bundle keeps its Vulkan driver next to the game. Resolve
+// from the app so moving or renaming the launcher keeps the selection usable.
+pub fn kosmickrisp_manifest() -> Option<PathBuf> {
+    let contents = paths::exe_dir().join("../Helpers/RinkSide.app/Contents");
+    let manifest = contents.join("Resources/kosmickrisp.json");
+    (manifest.is_file() && contents.join("MacOS/libvulkan_kosmickrisp.dylib").is_file())
+        .then_some(manifest)
+}
+
 pub struct Graphics {
     pub display: i32,
     pub size: (i32, i32),
@@ -20,6 +29,7 @@ pub struct Graphics {
     pub scale: i32,
     pub effect: &'static str,
     pub vsync: bool,
+    pub kosmickrisp: bool,
 }
 
 impl Graphics {
@@ -37,10 +47,17 @@ impl Graphics {
             scale: if settings.int("supersampling", 1) == 2 { 2 } else { 1 },
             effect: EFFECTS.iter().copied().find(|&e| e == effect).unwrap_or(EFFECTS[0]),
             vsync: settings.bool("vsync", true),
+            kosmickrisp: settings.bool("macos_kosmickrisp", false),
         }
     }
 
     fn apply(&self, cmd: &mut Command) {
+        if self.kosmickrisp {
+            if let Some(manifest) = kosmickrisp_manifest() {
+                cmd.env("RINKSIDE_MAC_DIRECT", "KosmicKrisp")
+                    .env("VK_DRIVER_FILES", manifest);
+            }
+        }
         cmd.env("RINKSIDE_DISPLAY_MODE", self.display.to_string())
             .env("RINKSIDE_WINDOW_WIDTH", self.size.0.to_string())
             .env("XE_METAL_DISPLAY_SYNC", if self.vsync { "1" } else { "0" })

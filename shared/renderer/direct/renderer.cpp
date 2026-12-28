@@ -5,6 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#ifdef __APPLE__
+#include <fstream>
+#endif
 
 #include "vulkan_functions.h"
 
@@ -409,6 +412,12 @@ Renderer::~Renderer() {
   VkDevice d = device_.device;
   if (!limits_.maxImageDimension2D) return;  // Nothing was made.
   WaitForGpu();
+#ifdef __APPLE__
+  // KosmicKrisp releases Metal references when resetting a command pool.
+  // Do that before destroying the resources recorded in those commands.
+  for (Frame& frame : frames_)
+    if (frame.pool) vkResetCommandPool(d, frame.pool, 0);
+#endif
   auto free = [&](Memory& m) {
     vkDestroyBuffer(d, m.buffer, nullptr);
     vkFreeMemory(d, m.memory, nullptr);
@@ -432,6 +441,9 @@ Renderer::~Renderer() {
   for (auto& [key, pipeline] : pipelines_) vkDestroyPipeline(d, pipeline->handle, nullptr);
   for (auto& [key, pipeline] : depth_copies_) vkDestroyPipeline(d, pipeline, nullptr);
   vkDestroyPipeline(d, present_pipeline_, nullptr);
+#ifdef __APPLE__
+  for (auto& [key, shader] : warm_shaders_) vkDestroyShaderModule(d, shader->module, nullptr);
+#endif
   for (auto& [key, shader] : shaders_) vkDestroyShaderModule(d, shader->module, nullptr);
   free(gpu_guest_);
   free(index_heap_);
@@ -1182,7 +1194,15 @@ Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptio
     shader = std::make_unique<Shader>();
     shader->code = code;
     shader->options = options;
+#ifdef __APPLE__
+    // Match the IDs of shaders loaded from the Mac SPIR-V cache before the first draw.
+    Convert(*shader);
+    const auto hash = ShaderStore::Key(shader->converted.glsl, code.stage == ShaderStage::kPixel);
+    if (record_shader) record_shader(hash, code, options);
+    shader->id = shader_ids_.try_emplace(hash, uint32_t(shader_ids_.size() + 1)).first->second;
+#else
     shader->id = uint32_t(shaders_.size());
+#endif
   }
   if (now) Convert(*shader);
   return shader.get();
@@ -1302,15 +1322,74 @@ void Renderer::Queue(const std::array<uint32_t, 6>& key, Pipeline& pipeline, boo
   work_ready_.notify_one();
 }
 
+#ifdef __APPLE__
+void Renderer::WarmDraw(const ShaderCode& vs, const ConvertOptions& vertex_options,
+                        const ShaderCode* ps, const ConvertOptions& pixel_options,
+                        uint32_t blend, uint32_t mask, uint32_t samples, uint32_t line) {
+  Shader* vertex = GetShader(vs, vertex_options);
+  Shader* pixel = ps ? GetShader(*ps, pixel_options) : nullptr;
+  if (!vertex->converted.error.empty() || (pixel && !pixel->converted.error.empty())) return;
+  GetPipeline({vertex->id, pixel ? pixel->id : 0, blend, mask, samples, line}, vertex, pixel, true);
+}
+
+// IDs in a draw key are local to one run. Persist the corresponding shader
+// store keys so a different draw order cannot select another player's shader.
+size_t Renderer::WarmPipelines(const ShaderStore& store, const std::filesystem::path& path) {
+  std::ifstream in(path);
+  if (!in) return 0;
+  auto load = [&](uint64_t hash) -> Shader* {
+    if (auto it = warm_shaders_.find(hash); it != warm_shaders_.end()) return it->second.get();
+    const auto words = store.Read(hash);
+    if (words.empty()) return nullptr;
+    auto shader = std::make_unique<Shader>();
+    VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    info.codeSize = words.size() * sizeof(uint32_t);
+    info.pCode = words.data();
+    if (vkCreateShaderModule(device_.device, &info, nullptr, &shader->module) != VK_SUCCESS) return nullptr;
+    std::call_once(shader->converts, [] {});
+    std::call_once(shader->compiled, [] {});
+    shader->id = shader_ids_.try_emplace(hash, uint32_t(shader_ids_.size() + 1)).first->second;
+    return warm_shaders_.emplace(hash, std::move(shader)).first->second.get();
+  };
+  uint64_t vs, ps;
+  uint32_t blend, mask, samples, line;
+  for (size_t i = 0; i < 4096 && in >> vs >> ps >> blend >> mask >> samples >> line; ++i) {
+    if ((samples != 1 && samples != 2 && samples != 4) || line > 1 || (mask & ~47u) || (blend & ~0x1FFF1FFFu)) continue;
+    Shader* vertex = load(vs);
+    Shader* pixel = ps ? load(ps) : nullptr;
+    if (!vertex || (ps && !pixel)) continue;
+    GetPipeline({vertex->id, pixel ? pixel->id : 0, blend, mask, samples, line}, vertex, pixel, true);
+  }
+  return pipelines_.size();
+}
+
+void Renderer::SaveWarmup(const std::filesystem::path& path) const {
+  if (pipelines_.empty() || pending_.load()) return;
+  std::vector<uint64_t> hashes(shader_ids_.size() + 1);
+  for (auto [hash, id] : shader_ids_) hashes[id] = hash;
+  const auto temp = path.string() + ".tmp";
+  std::ofstream out(temp);
+  for (const auto& [key, pipeline] : pipelines_) {
+    if (pipeline->state != Pipeline::kReady) continue;
+    out << hashes[key[0]] << ' ' << hashes[key[1]] << ' ' << key[2] << ' ' << key[3] << ' ' << key[4] << ' ' << key[5] << '\n';
+  }
+  out.close();
+  std::error_code ignored;
+  if (out) std::filesystem::rename(temp, path, ignored);
+}
+#endif
+
 // Key: vertex shader, pixel shader, blend control, write mask | has colour, samples, primitive class.
-VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel) {
+VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, bool warm) {
   std::unique_ptr<Pipeline>& entry = pipelines_[key];
   if (!entry) {
     entry = std::make_unique<Pipeline>();
     entry->vertex = vertex;
     entry->pixel = pixel;
     ++counts_.pipelines;
+    if (warm) Queue(key, *entry, false);
   }
+  if (warm) return VK_NULL_HANDLE;
   if (entry->state == Pipeline::kQueued && !entry->wanted) {
     entry->wanted = true;
     ++counts_.late;
@@ -1319,7 +1398,13 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
   if (entry->state == Pipeline::kQueued) {
     if (!settings.wait_for_shaders) return ++counts_.left_out, VK_NULL_HANDLE;
     std::unique_lock lock(work_mutex_);
+#ifdef __APPLE__
+    const auto start = std::chrono::steady_clock::now();
+#endif
     work_done_.wait(lock, [&] { return entry->state != Pipeline::kQueued; });
+#ifdef __APPLE__
+    counts_.pipeline_wait += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+#endif
   }
   if (entry->state == Pipeline::kFailed) Problem("pipeline: " + vertex->error.substr(0, 300) + (pixel ? pixel->error.substr(0, 300) : ""));
   return entry->handle;

@@ -2087,7 +2087,7 @@ impl App {
 
     fn set_graphic(&mut self, key: &str, index: i32) {
         #[cfg(target_os = "macos")]
-        if !self.cfg.installed() || !matches!(key, "fps" | "display" | "size" | "render" | "upscale" | "vsync") {
+        if !self.cfg.installed() || !matches!(key, "engine" | "fps" | "display" | "size" | "render" | "upscale" | "vsync") {
             return;
         }
         let i = index.max(0) as usize;
@@ -2115,7 +2115,10 @@ impl App {
                 s.set_bool("render_1080p", i == 1);
                 s.set_int("supersampling", if i == 2 { 2 } else { 1 });
             }
+            #[cfg(target_os = "macos")]
+            "engine" if i <= 1 => s.set_bool("macos_kosmickrisp", i == 1),
             // 0 = the standard engine, 1 = the new one (documentation/renderer-direct.md).
+            #[cfg(not(target_os = "macos"))]
             "engine" => {
                 s.set_bool("direct_renderer", i == 1);
                 s.set_bool("direct_renderer_failed", false);
@@ -3139,7 +3142,13 @@ impl App {
             gs.bool("hud_details", false),
             gs.bool("goal_cards", true),
         );
-        // The new engine needs its shader compiler beside the game (not in ARM64 and Mac builds).
+        #[cfg(target_os = "macos")]
+        let engine = (
+            rinkside_core::macos::kosmickrisp_manifest().is_some(),
+            Graphics::read(&gs).kosmickrisp,
+            false,
+        );
+        #[cfg(not(target_os = "macos"))]
         let engine = (
             Path::new(&self.cfg.install_dir).join("shaderc_shared.dll").is_file(),
             gs.bool("direct_renderer", false),

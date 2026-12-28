@@ -116,6 +116,118 @@ support C++23. The SDK builds its own SDL and audio dependencies.
    sources. The app is signed locally with an ad hoc signature. Never upload
    the app, a disc image, generated sources, converter libraries or player data.
 
+### Experimental Direct renderer for offline tests
+
+The normal Mac build uses native Metal. To test the [Direct renderer](renderer-direct.md)
+without replacing it, first package the Mac app as above. The following command
+reuses that build's Ninja commands to compile a local copy of the pinned SDK's
+Metal driver factory and relink the module in a separate app. The original SDK
+and bundle stay unchanged. Pass `--build /path/to/out/macos` to use an existing
+build tree from a compatible checkout.
+
+The test app needs Apple Silicon Vulkan headers with
+`VK_EXT_external_memory_metal`, shaderc and SPIRV-Tools headers, plus a directory
+containing `libvulkan.1.dylib`, `libshaderc_shared.dylib` and
+`libSPIRV-Tools-shared.dylib`. For the launcher selector, also put
+`libvulkan_kosmickrisp.dylib` and its non-system dependencies in that directory.
+Relocate those library references to `@loader_path` or `@rpath` first. The
+builder copies and signs the libraries and writes a bundle-relative driver
+manifest. [Mesa KosmicKrisp](https://docs.mesa3d.org/drivers/kosmickrisp.html)
+requires Apple Silicon and macOS 26 or later. This package was tested with Mesa
+26.3.3. Use the standard native Metal package on earlier systems.
+
+```bash
+python3 tools/build/macos/direct.py --lib "$LIBS" \
+  -I "$VULKAN_HEADERS/include" -I "$SHADERC/include" -I "$SPIRV_TOOLS/include"
+
+bash launcher/build-macos.sh "$PWD/out/macos-direct/RinkSide Direct.app"
+```
+
+The game and launcher versions must match. Open the launcher printed by the
+packaging script and choose **Settings → Graphics → Graphics engine**. Native
+Metal is the default. The launcher offers KosmicKrisp when it finds the bundled
+driver and manifest. The choice is saved as `macos_kosmickrisp` in
+`nhl_enhancements.ini` and takes effect on the next game launch.
+
+For an isolated test without the launcher, run the helper directly.
+
+```bash
+KOSMICKRISP_MANIFEST="$PWD/out/macos-direct/RinkSide Direct.app/Contents/Resources/kosmickrisp.json"
+RINKSIDE_PROFILE="$PWD/out/macos-direct/offline" RINKSIDE_GAME="$PWD/out/game" \
+VK_DRIVER_FILES="$KOSMICKRISP_MANIFEST" RINKSIDE_MAC_DIRECT=KosmicKrisp \
+REX_GPU_RESOLUTION_SCALE_X=2 REX_GPU_RESOLUTION_SCALE_Y=2 \
+RINKSIDE_FPS_CAP=-1 XE_METAL_DISPLAY_SYNC=0 RINKSIDE_FRAME_TIMES=1 \
+  "out/macos-direct/RinkSide Direct.app/Contents/MacOS/RinkSide" \
+  >out/macos-direct/play.log 2>&1
+```
+
+Use an absolute path for the manifest. For MoltenVK set the driver name to
+`MoltenVK` and supply its manifest. Omit `RINKSIDE_MAC_DIRECT` for native Metal.
+Check the driver name and `Live direct ready 1440p` in the log. The factory
+falls back to Metal if the requested driver or shared heap cannot start.
+For 720p set both resolution scales to 1.
+
+The worker reads the live command ring, watches guest writes and renders to
+two alternating images. The GPU can finish the next image while Metal displays
+the previous one. This costs a frame of latency. The first swap fills the first
+image. Later `IssueSwap` lines should show `shown=1`, `missed=0`, `bad=0` and
+`ok=1`. Check helmet and pad colors on both teams. The game reuses texture
+addresses for different players, so equipment copies need fresh pixels each time.
+
+#### First-run pipeline warmup and camera tests
+
+The first launch queues up to 199 known draws for menus, player equipment,
+arena presentation, gameplay and cutscenes. Direct reads local shader ranges
+from the same game installation as native Metal and checks their content IDs.
+The starter list holds conversion options and pipeline settings. All shader
+programs come from the player's own files. Missing or changed programs stay
+on the normal draw path. Draws needed immediately move to the front of the
+queue. The renderer waits for compilation before displaying a new effect, so
+unseen materials and camera angles can still pause.
+
+Quit cleanly to save learned pipelines in `direct_shaders/pipelines-1440-v1.txt`
+or its 720p counterpart under the profile or settings directory. The next
+launch queues these first, then adds any missing starter draws. Check the
+profile and game counts in `Direct warmup queued`. Set `RINKSIDE_DIRECT_WARMUP=0`
+to disable just the starter list.
+
+For a 720p CPU vs. CPU test at 120 FPS, set `USER_DATA` to a disposable copy
+of a game profile's `user` folder with the setup prompts completed. Use the
+same app, installation, user data and power settings for all three runs.
+
+```bash
+for mode in baseline starter metal; do
+  python3 tools/e2e/macos_direct.py --app "$APP" --game "$GAME" \
+    --user "$USER_DATA" --mode "$mode" --repeat
+done
+```
+
+Each invocation creates an isolated profile and prints its location. The runner
+checks the neutral-controller prompt and both teams at the first faceoff. It
+reports frame intervals from the first live frame through stoppages and records
+the transition count. Live-state changes are a proxy for cuts. An angle can also
+change within a single state. Review the per-frame logs when diagnosing a hitch.
+System caches, team movement and camera sequences may differ between games.
+
+`RINKSIDE_DIRECT_TIMES=1` logs render-worker times in microseconds. Pipeline
+waits overlap preparation. GPU timestamps arrive several submissions later.
+`RINKSIDE_DIRECT_RECORD=1` logs program IDs and converter options. To update
+coverage, collect logs and matching pipeline lists from clean exits, including
+a run with the current starter list enabled to retain existing coverage.
+
+```bash
+python3 tools/build/macos/direct_warmup.py --logs "$PROFILE"/starter-*.log \
+  --lists "$PROFILE/direct_shaders/pipelines-720-v1.txt"
+```
+
+Commit only the generated metadata. Keep user files, logs and shader caches local.
+
+Run the same offline Play Now matchup and camera on each renderer. Compare
+equal runs of consecutive `MacFrame` lines with `live=1`, dropping the first
+100 and reserving 30 before a stoppage. See the timing guidance below.
+The benchmark measures game submissions. The panel refresh rate limits visible
+frames. Online modes, custom Metal officials and visual parity remain unverified.
+
 ## Fork checks
 
 The **Mac checks** workflow runs on Apple Silicon without signing credentials
