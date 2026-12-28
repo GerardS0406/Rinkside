@@ -132,8 +132,9 @@ containing `libvulkan.1.dylib`, `libshaderc_shared.dylib` and
 `libvulkan_kosmickrisp.dylib` and its non-system dependencies in that directory.
 Relocate those library references to `@loader_path` or `@rpath` first. The
 builder copies and signs the libraries and writes a bundle-relative driver
-manifest. This was tested on macOS 26 with Mesa 26.3.3. Check the deployment
-targets of the libraries on older systems.
+manifest. [Mesa KosmicKrisp](https://docs.mesa3d.org/drivers/kosmickrisp.html)
+requires Apple Silicon and macOS 26 or later. This package was tested with Mesa
+26.3.3. Use the standard native Metal package on earlier systems.
 
 ```bash
 python3 tools/build/macos/direct.py --lib "$LIBS" \
@@ -173,12 +174,54 @@ image. Later `IssueSwap` lines should show `shown=1`, `missed=0`, `bad=0` and
 `ok=1`. Check helmet and pad colors on both teams. The game reuses texture
 addresses for different players, so equipment copies need fresh pixels each time.
 
-New camera angles can pause while the driver builds graphics pipelines. Quit
-cleanly to save the list of pipelines in `direct_shaders/pipelines-1440-v1.txt`
-or its 720p counterpart under the profile or settings directory. Repeat the match
-at the same resolution with the same profile. Check that `Direct warmup queued`
-reports a nonzero count and compare hitches on camera changes separately from
-steady gameplay.
+#### First-run pipeline warmup and camera tests
+
+The first launch queues up to 199 known draws for menus, player equipment,
+arena presentation, gameplay and cutscenes. Direct reads local shader ranges
+from the same game installation as native Metal and checks their content IDs.
+The starter list holds conversion options and pipeline settings. All shader
+programs come from the player's own files. Missing or changed programs stay
+on the normal draw path. Draws needed immediately move to the front of the
+queue. The renderer waits for compilation before displaying a new effect, so
+unseen materials and camera angles can still pause.
+
+Quit cleanly to save learned pipelines in `direct_shaders/pipelines-1440-v1.txt`
+or its 720p counterpart under the profile or settings directory. The next
+launch queues these first, then adds any missing starter draws. Check the
+profile and game counts in `Direct warmup queued`. Set `RINKSIDE_DIRECT_WARMUP=0`
+to disable just the starter list.
+
+For a 720p CPU vs. CPU test at 120 FPS, set `USER_DATA` to a disposable copy
+of a game profile's `user` folder with the setup prompts completed. Use the
+same app, installation, user data and power settings for all three runs.
+
+```bash
+for mode in baseline starter metal; do
+  python3 tools/e2e/macos_direct.py --app "$APP" --game "$GAME" \
+    --user "$USER_DATA" --mode "$mode" --repeat
+done
+```
+
+Each invocation creates an isolated profile and prints its location. The runner
+checks the neutral-controller prompt and both teams at the first faceoff. It
+reports frame intervals from the first live frame through stoppages and records
+the transition count. Live-state changes are a proxy for cuts. An angle can also
+change within a single state. Review the per-frame logs when diagnosing a hitch.
+System caches, team movement and camera sequences may differ between games.
+
+`RINKSIDE_DIRECT_TIMES=1` logs render-worker times in microseconds. Pipeline
+waits overlap preparation. GPU timestamps arrive several submissions later.
+`RINKSIDE_DIRECT_RECORD=1` logs program IDs and converter options. To update
+coverage, collect logs and matching pipeline lists from clean exits, including
+a run with the current starter list enabled to retain existing coverage.
+
+```bash
+python3 tools/build/macos/direct_warmup.py --logs "$PROFILE"/starter-*.log \
+  --lists "$PROFILE/direct_shaders/pipelines-720-v1.txt"
+```
+
+Commit only the generated metadata. Keep user files, logs and shader caches local.
+
 Run the same offline Play Now matchup and camera on each renderer. Compare
 equal runs of consecutive `MacFrame` lines with `live=1`, dropping the first
 100 and reserving 30 before a stoppage. See the timing guidance below.

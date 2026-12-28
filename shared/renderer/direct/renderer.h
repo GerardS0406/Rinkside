@@ -63,6 +63,9 @@ class Renderer : public CommandReader::Sink {
  public:
   RendererSettings settings;
   struct Counts {
+#ifdef __APPLE__
+    double pipeline_wait = 0;
+#endif
     double waited = 0;  // Seconds spent waiting for the GPU.
     double gpu_seconds = 0;  // From the start to the end of each submission, a few frames late.
     uint64_t draws = 0, skipped = 0, left_out = 0, page_conflicts = 0, read_backs = 0, submissions = 0, passes = 0, copies = 0, pipelines = 0, texture_uploads = 0, upload_bytes = 0,
@@ -91,6 +94,11 @@ class Renderer : public CommandReader::Sink {
 
   std::vector<uint8_t> SavePipelines() const;
 #ifdef __APPLE__
+  std::function<void(uint64_t, const ShaderCode&, const ConvertOptions&)> record_shader;
+  // Queue the same draw as GetPipeline without waiting for compilation.
+  void WarmDraw(const ShaderCode& vs, const ConvertOptions& vertex_options,
+                const ShaderCode* ps, const ConvertOptions& pixel_options,
+                uint32_t blend, uint32_t mask, uint32_t samples, uint32_t line);
   // Use already compiled SPIR-V to queue known camera and gameplay pipelines.
   size_t WarmPipelines(const ShaderStore& store, const std::filesystem::path& path);
   void SaveWarmup(const std::filesystem::path& path) const;
@@ -335,7 +343,7 @@ class Renderer : public CommandReader::Sink {
   std::vector<std::thread> workers_;
   std::mutex work_mutex_;
   std::condition_variable work_ready_, work_done_;
-  std::deque<std::function<void()>> work_;
+  std::deque<std::pair<Pipeline*, std::function<void()>>> work_;
   bool stopping_ = false;
   std::atomic<uint32_t> pending_{0};
   std::unordered_map<std::array<uint32_t, 6>, std::unique_ptr<Texture>, KeyHash> textures_;

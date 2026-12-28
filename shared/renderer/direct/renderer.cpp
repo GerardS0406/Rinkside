@@ -1202,6 +1202,7 @@ Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptio
 #ifdef __APPLE__
   // A shader may already have a pipeline ID from the startup warmup.
   const auto hash = ShaderStore::Key(shader->converted.glsl, code.stage == ShaderStage::kPixel);
+  if (record_shader) record_shader(hash, code, options);
   shader->id = shader_ids_.try_emplace(hash, uint32_t(shader_ids_.size() + 1)).first->second;
 #endif
   if (!shader->converted.error.empty()) Problem("shader: " + shader->converted.error.substr(0, 300));
@@ -1226,7 +1227,7 @@ void Renderer::Work() {
   for (;;) {
     work_ready_.wait(lock, [&] { return stopping_ || !work_.empty(); });
     if (stopping_) return;
-    const std::function<void()> job = std::move(work_.front());
+    const std::function<void()> job = std::move(work_.front().second);
     work_.pop_front();
     lock.unlock();
     job();
@@ -1247,15 +1248,28 @@ std::vector<uint8_t> Renderer::SavePipelines() const {
 }
 
 #ifdef __APPLE__
+static VkFormat WarmDepth(VkPhysicalDevice device) {
+  VkFormatProperties properties;
+  vkGetPhysicalDeviceFormatProperties(device, VK_FORMAT_D24_UNORM_S8_UINT, &properties);
+  return properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+             ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
+}
+
+void Renderer::WarmDraw(const ShaderCode& vs, const ConvertOptions& vertex_options,
+                        const ShaderCode* ps, const ConvertOptions& pixel_options,
+                        uint32_t blend, uint32_t mask, uint32_t samples, uint32_t line) {
+  Shader* vertex = GetShader(vs, vertex_options);
+  Shader* pixel = ps ? GetShader(*ps, pixel_options) : nullptr;
+  if (!vertex->converted.error.empty() || (pixel && !pixel->converted.error.empty())) return;
+  GetPipeline({vertex->id, pixel ? pixel->id : 0, blend, mask, samples, line}, vertex, pixel, WarmDepth(device_.physical));
+}
+
 // IDs in a draw key are local to one run. Persist the corresponding shader
 // store keys so a different draw order cannot select another player's shader.
 size_t Renderer::WarmPipelines(const ShaderStore& store, const std::filesystem::path& path) {
   std::ifstream in(path);
   if (!in) return 0;
-  VkFormatProperties properties;
-  vkGetPhysicalDeviceFormatProperties(device_.physical, VK_FORMAT_D24_UNORM_S8_UINT, &properties);
-  const VkFormat depth = properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
-                             ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
+  const VkFormat depth = WarmDepth(device_.physical);
   auto load = [&](uint64_t hash) -> Shader* {
     if (auto it = warm_shaders_.find(hash); it != warm_shaders_.end()) return it->second.get();
     const auto words = store.Read(hash);
@@ -1307,7 +1321,7 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
     {
       std::lock_guard lock(work_mutex_);
       const VkFormat depth_format = warm_depth != VK_FORMAT_UNDEFINED ? warm_depth : pass_depth_->image.format;
-      work_.push_back([this, key, vertex, pixel, depth_format, pipeline = entry.get()] {
+      work_.emplace_back(entry.get(), [this, key, vertex, pixel, depth_format, pipeline = entry.get()] {
         pipeline->handle = MakePipeline(key, vertex, pixel, depth_format);
         std::lock_guard lock(work_mutex_);
         pipeline->state = pipeline->handle ? Pipeline::kReady : Pipeline::kFailed;
@@ -1319,7 +1333,17 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
   if (entry->state == Pipeline::kQueued) {
     if (!settings.wait_for_shaders) return ++counts_.left_out, VK_NULL_HANDLE;
     std::unique_lock lock(work_mutex_);
+#ifdef __APPLE__
+    // If the menu needs a queued shader now, let the next available
+    // worker build it before the rest of the speculative startup list.
+    const auto start = std::chrono::steady_clock::now();
+    auto next = std::find_if(work_.begin(), work_.end(), [&](const auto& job) { return job.first == entry.get(); });
+    if (next != work_.end()) std::iter_swap(work_.begin(), next);
+#endif
     work_done_.wait(lock, [&] { return entry->state != Pipeline::kQueued; });
+#ifdef __APPLE__
+    counts_.pipeline_wait += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+#endif
   }
   if (entry->state == Pipeline::kFailed) Problem("pipeline: " + vertex->error.substr(0, 300) + (pixel ? pixel->error.substr(0, 300) : ""));
   return entry->handle;

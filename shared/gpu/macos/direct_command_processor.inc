@@ -11,6 +11,7 @@
 #include "gpu/xenos/physical_memory.h"
 #include "gpu/xenos/xenos_graphics_driver_base.h"
 #include "renderer.h"
+#include "rinkside_metal_warmup.h"
 #include "rex/platform/sync.h"
 #include "rex/ui/metal/metal_presenter.h"
 #include "shader_store.h"
@@ -163,6 +164,78 @@ struct Surface {
   }
 };
 
+#include "direct_ranges.inc"
+
+// Use the same verified local shader ranges as native Metal. Only the draw
+// states and converter options are specific to Direct. Neither list contains
+// shader code. Missing files leave the corresponding draws on the normal path.
+void WarmScenes(Renderer& renderer) {
+  const char* enabled = getenv("RINKSIDE_DIRECT_WARMUP");
+  if (enabled && std::string_view(enabled) == "0") return;
+  std::filesystem::path root;
+  if (auto dir = getenv("RINKSIDE_METAL_SHADER_DIR"); dir && *dir)
+    root = dir;
+  else if (auto game = getenv("RINKSIDE_GAME"); game && *game)
+    root = std::filesystem::path(game) / "_compiled/shaders";
+  else
+    return;
+
+  struct Draw {
+    uint64_t vertex, pixel;
+    int position;
+    uint32_t outputs, centroid, alpha, blend, mask, samples, line;
+  };
+  static constexpr Draw draws[] = {
+#include "direct_warmup.inc"
+  };
+  // Check the generated recipes at build time, including both shader stages.
+  static_assert([] {
+    auto source = [](uint64_t hash, uint32_t stage) {
+      for (const auto& range : rinkside::warmup::kRanges)
+        if (range.hash == hash) return range.stage == stage;
+      for (const auto& range : kArenaRanges)
+        if (range.hash == hash) return range.stage == stage;
+      return false;
+    };
+    for (const auto& range : kArenaRanges) {
+      if (range.unused_count || range.first_layout + range.layout_count > std::size(kArenaLayouts)) return false;
+    }
+    for (const auto& draw : draws) {
+      if (!source(draw.vertex, 0) || (draw.pixel && !source(draw.pixel, 1))) return false;
+      if (draw.samples != 1 && draw.samples != 2 && draw.samples != 4) return false;
+      if (draw.line > 1 || (draw.mask & ~47u) || (draw.blend & ~0x1FFF1FFFu)) return false;
+    }
+    return true;
+  }());
+  std::unordered_set<uint64_t> needed;
+  for (const auto& draw : draws) {
+    needed.insert(draw.vertex);
+    if (draw.pixel) needed.insert(draw.pixel);
+  }
+  std::unordered_map<uint64_t, ShaderCode> programs;
+  std::vector<uint32_t> words;
+  auto read = [&](const auto& ranges, const auto& layouts) {
+    for (const auto& range : ranges) {
+      if (!needed.contains(range.hash) || !rinkside::warmup::ReadProgram(root, range, words, layouts)) continue;
+      const auto key = HashWords(words.data(), words.size(), range.stage);
+      for (auto& word : words) word = rex::byte_swap(word);
+      programs.emplace(range.hash, ShaderCode{ShaderStage(range.stage), key, std::move(words)});
+    }
+  };
+  read(rinkside::warmup::kRanges, rinkside::warmup::kLayouts);
+  read(kArenaRanges, kArenaLayouts);
+  for (const auto& draw : draws) {
+    if (!programs.contains(draw.vertex) || (draw.pixel && !programs.contains(draw.pixel))) continue;
+    ConvertOptions vertex, pixel;
+    vertex.extra_outputs = draw.outputs;
+    pixel.pixel_position_register = draw.position;
+    pixel.centroid_inputs = draw.centroid;
+    pixel.alpha_to_mask_samples = draw.alpha;
+    renderer.WarmDraw(programs.at(draw.vertex), vertex, draw.pixel ? &programs.at(draw.pixel) : nullptr,
+                      pixel, draw.blend, draw.mask, draw.samples, draw.line);
+  }
+}
+
 // Use the SDK for guest memory, interrupts, scheduling and window output.
 // Direct reads the guest command ring itself, just as on Windows.
 class DirectCommandProcessor final : public CommandProcessor,
@@ -208,6 +281,15 @@ class DirectCommandProcessor final : public CommandProcessor,
     };
     renderer = std::make_unique<Renderer>(
         device.renderer, [this](auto& s, bool pixel, auto& err) { return store->Get(s, pixel, err); }, host);
+    if (getenv("RINKSIDE_DIRECT_RECORD")) {
+      renderer->record_shader = [](uint64_t hash, const ShaderCode& code, const ConvertOptions& options) {
+        auto words = code.words;
+        for (auto& word : words) word = rex::byte_swap(word);
+        auto source = XXH3_64bits(words.data(), words.size() * sizeof(uint32_t));
+        fprintf(stderr, "DirectShader %llu %llu %d %u %u %u\n", hash, (uint64_t)source,
+                options.pixel_position_register, options.extra_outputs, options.centroid_inputs, options.alpha_to_mask_samples);
+      };
+    }
     auto scale = getenv("REX_GPU_RESOLUTION_SCALE_X");
     renderer->settings.scale_halves = scale && atoi(scale) == 2 ? 4 : 2;
     renderer->settings.soft_shadows = true;
@@ -220,7 +302,9 @@ class DirectCommandProcessor final : public CommandProcessor,
     warmup = std::filesystem::path(path) / "direct_shaders" /
              (renderer->settings.scale_halves == 4 ? "pipelines-1440-v1.txt" : "pipelines-720-v1.txt");
     auto queued = renderer->WarmPipelines(*store, warmup);
-    fprintf(stderr, "Direct warmup queued %zu pipelines\n", queued);
+    WarmScenes(*renderer);
+    fprintf(stderr, "Direct warmup queued %zu pipelines from profile and %llu from game files\n",
+            queued, renderer->counts().pipelines - queued);
     reader = std::make_unique<CommandReader>(base, renderer.get(), register_file_->values, this);
     renderer->before_submit = [this] { SwapFrame(); };
     fprintf(stderr, "Live direct ready %up\n", renderer->settings.scale_halves * 360);
@@ -291,7 +375,13 @@ class DirectCommandProcessor final : public CommandProcessor,
   void InvalidateGPUMemory() override {
     if (renderer) renderer->MemoryWritten(0, kMemorySize);
   }
+  using Clock = std::chrono::steady_clock;
+  Clock::time_point last_swap{};
+  Renderer::Counts previous{};
+  const bool trace = getenv("RINKSIDE_DIRECT_TIMES") != nullptr;
+
   void SwapFrame() {
+    auto begin = trace ? Clock::now() : Clock::time_point{}, wait = begin, done = begin, submit = begin;
     u32 w = renderer->settings.scale_halves * 640, h = renderer->settings.scale_halves * 360;
     ++counter_;
     bool shown = false;
@@ -305,8 +395,11 @@ class DirectCommandProcessor final : public CommandProcessor,
         // Hand the completed image to the Mac presenter while the next renders.
         auto& ready = surfaces[front ^ 1];
         front ^= 1;
+        if (trace) wait = Clock::now();
         if (vkQueueWaitIdle(device.queue) != VK_SUCCESS) return false;
+        if (trace) done = Clock::now();
         renderer->Submit();
+        if (trace) submit = Clock::now();
         if (!ready.used) return false;
         shown = true;
         id<MTLTexture> output = (__bridge id<MTLTexture>)tex;
@@ -321,6 +414,17 @@ class DirectCommandProcessor final : public CommandProcessor,
       });
     graphics_system_->NotifySwap();
     auto c = renderer->counts();
+    if (trace) {
+      auto end = Clock::now();
+      auto us = [](auto dt) { return int(std::chrono::duration_cast<std::chrono::microseconds>(dt).count()); };
+      fprintf(stderr, "DirectTime %u prep=%d present=%d queue=%d submit=%d blit=%d pipeline=%d gpu=%d draws=%u new=%u reads=%u uploads=%u pending=%zu\n",
+              unsigned(c.frames), c.frames == 1 ? 0 : us(begin - last_swap), us(wait - begin), us(done - wait), us(submit - done),
+              us(end - submit), int((c.pipeline_wait - previous.pipeline_wait) * 1e6), int((c.gpu_seconds - previous.gpu_seconds) * 1e6),
+              unsigned(c.draws - previous.draws), unsigned(c.pipelines - previous.pipelines), unsigned(c.read_backs - previous.read_backs),
+              unsigned(c.upload_bytes - previous.upload_bytes), renderer->PendingPipelines());
+      last_swap = end;
+      previous = c;
+    }
     if (c.frames < 5 || c.frames % 120 == 0)
       fprintf(stderr, "IssueSwap #%u shown=%d draws=%llu missed=%llu bad=%llu ok=%d\n", unsigned(c.frames), shown,
               c.draws, c.left_out, reader->malformed(), renderer->ok());
