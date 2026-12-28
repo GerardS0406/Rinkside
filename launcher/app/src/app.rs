@@ -2115,6 +2115,11 @@ impl App {
                 s.set_bool("render_1080p", i == 1);
                 s.set_int("supersampling", if i == 2 { 2 } else { 1 });
             }
+            // 0 = the standard engine, 1 = the new one (documentation/renderer-direct.md).
+            "engine" => {
+                s.set_bool("direct_renderer", i == 1);
+                s.set_bool("direct_renderer_failed", false);
+            }
             "upscale" if i < EFFECTS.len() => s.set_str("ffx_effect", EFFECTS[i]),
             "upscale" => return,
             "aniso" => s.set_int("anisotropic", i as i32),
@@ -3134,8 +3139,14 @@ impl App {
             gs.bool("hud_details", false),
             gs.bool("goal_cards", true),
         );
+        // The new engine needs its shader compiler beside the game (not in ARM64 and Mac builds).
+        let engine = (
+            Path::new(&self.cfg.install_dir).join("shaderc_shared.dll").is_file(),
+            gs.bool("direct_renderer", false),
+            gs.bool("direct_renderer_failed", false),
+        );
         let key = format!(
-            "{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{layout}/{sony}/{switch_pad}/{pad_raw:?}/{}/{}/{hud:?}",
+            "{engine:?}/{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{layout}/{sony}/{switch_pad}/{pad_raw:?}/{}/{}/{hud:?}",
             gs.int("supersampling", 1),
             gs.bool("render_1080p", false),
             gs.int("anisotropic", 5),
@@ -3151,6 +3162,9 @@ impl App {
         let v = &mut self.view;
         v.fps_index = FPS_CAPS.iter().position(|&c| c == fps).unwrap_or(0) as i32;
         v.display_index = display;
+        v.engine_available = engine.0;
+        v.engine_index = engine.1 as i32;
+        v.engine_failed = engine.2;
         let mut sizes: Vec<String> = WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect();
         let size_index = match WINDOW_SIZES.iter().position(|&s| s == (w, h)) {
             Some(i) => i,

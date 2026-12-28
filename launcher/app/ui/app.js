@@ -1198,6 +1198,7 @@
   const gfx = (key) => (i) => call("set_graphic", { key, index: i });
   const sel = {
     fps: Select($("#selFps"), gfx("fps")),
+    engine: Select($("#selEngine"), gfx("engine")),
     display: Select($("#selDisplay"), gfx("display")),
     size: Select($("#selSize"), gfx("size")),
     render: Select($("#selRender"), gfx("render")),
@@ -1791,6 +1792,9 @@
       sel.fps.set(S.apple_silicon
         ? ["Mac default", "30 fps", "60 fps", "90 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"]
         : ["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
+      show($("#engineRow"), S.engine_available);
+      sel.engine.set(["Standard", "New (Beta)"], S.engine_index);
+      show($("#engineFailed"), S.engine_failed);
       sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
       sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
       sel.render.set(S.apple_silicon
