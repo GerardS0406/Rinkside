@@ -94,7 +94,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_FRAME_LIMITER` | `0` caps by the vblank again (a frame that misses its vblank waits a whole extra one; Console = the game's own 60 Hz pacing) instead of the frame limiter (default on) | `shared/performance/frame_pacing.cpp` |
 | `NHL_MENU_UNCAPPED` | `1`: uncapped menus run at full uncapped rate (old behaviour) instead of waiting 7 of the 1000 Hz vblanks per frame (~143 fps) | `shared/performance/frame_pacing.cpp` |
 | `NHL_GPU_POLL_SLEEP` | `0` keeps the pause-only spin in the D3D GPU wait poll (`sub_827E2BC8`); default spins 50 us then sleeps 100 us between polls | `shared/performance/frame_pacing.cpp` |
-| `NHL_PRESENT_AHEAD` | Max guest swaps not yet shown before the command processor waits (default 2, minimum 1; the live `ahead=N` token in `NHL_VK_DIAG_FILE` overrides it) | `shared/renderer/core/nhl_present_pacing.h`, `vk_backend.cpp` |
+| `NHL_PRESENT_AHEAD` | Max guest swaps not yet shown before the command processor waits (default 1, on ARM64 2; minimum 1; the live `ahead=N` token in `NHL_VK_DIAG_FILE` overrides it) | `shared/renderer/core/nhl_present_pacing.h`, `vk_backend.cpp` |
 | `NHL_SINGLE_PASS` | Single-pass scene rendering: the game draws the 720p scene twice as 640-wide 2xMSAA halves; default on skips pass B and widens pass A to the full 1280x720 1x surface. `0`/`false`/`no`/`off` disables; the live `sp=0/1` token in `NHL_VK_DIAG_FILE` overrides it | `shared/renderer/core/nhl_vk_backend.cpp`, `nhl_vk_backend.h` |
 | `NHL_VK_PASS_TRACE` | `1`: log `[nhl-sp-trace]` (first distinct half-surface register configs) and the 1 Hz `[nhl-sp]` counters | `shared/renderer/core/nhl_vk_backend.cpp` |
 | `NHL_PERF_TRACE` | `1`: once a second `[nhl-wait]` (game `WaitForPresenter`), `[vk-paint]` (SDK presenter paint) and `[vk-cp]` (SDK command-processor fence waits). Off by default | `shared/renderer/core/nhl_vk_backend.cpp`, `tools/sdk/rexglue-arm64.patch` |
@@ -128,10 +128,10 @@ Upstream defaults it to `true`, so `XThread::SetActiveCpu` skips
 `set_affinity_mask(1 << cpu_index)` and every guest thread is free to land on
 one host CPU - on the ARM64 port that was a periodic match stall (all 11,994
 in-gap ETW samples on one CPU, 1.00 core of 12). `tools/sdk/rexglue-arm64.patch`
-flips the default to `false`, so guest threads are pinned one per host CPU
-(CPUs 0-5) with nothing to set. The launcher does not set the variable; a
-player who wants the upstream behaviour can still pass
-`REX_IGNORE_THREAD_AFFINITIES=true`.
+flips the default to `false` on ARM64 only, so guest threads are pinned one per
+host CPU (CPUs 0-5) there with nothing to set. On x64 it stays `true`: pinned, a
+Ryzen 7950X3D ran at 234 instead of 448 fps and 7 of 12 matches froze for 50 to
+590 ms, against 0 of 9 (2026-12-27).
 
 ## Vulkan backend
 

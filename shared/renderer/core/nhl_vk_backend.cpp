@@ -255,12 +255,18 @@ uint32_t PresentAhead() {
   if (o >= 1) return uint32_t(o);
   static const uint32_t ahead = [] {
     // There is no "off": without back-pressure the game renders thousands of
-    // frames a second in menus and the screen gets ~8 of them. Default 2
+    // frames a second in menus and the screen gets ~8 of them. ARM64: 2
     // (ARMN-218 within-match A/B: ahead=2 beat ahead=1 on median, p10 and
-    // slow seconds); NHL_PRESENT_AHEAD overrides.
+    // slow seconds). x64: 1, as with 2 only every other frame was shown
+    // (287 fps drawn, 144 shown on an RTX 4090). NHL_PRESENT_AHEAD overrides.
+#if defined(_M_ARM64) || defined(__aarch64__)
+    constexpr uint32_t kDefault = 2;
+#else
+    constexpr uint32_t kDefault = 1;
+#endif
     const char* v = std::getenv("NHL_PRESENT_AHEAD");
     const uint32_t n =
-        std::max(1u, (v && *v) ? uint32_t(std::strtoul(v, nullptr, 10)) : 2u);
+        std::max(1u, (v && *v) ? uint32_t(std::strtoul(v, nullptr, 10)) : kDefault);
     REXLOG_INFO("[nhl-present] back-pressure: at most {} unshown frames", n);
     return n;
   }();
