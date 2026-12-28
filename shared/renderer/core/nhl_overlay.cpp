@@ -1423,8 +1423,9 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
             ? "Borderless: a window that fills the whole screen. Switching to other programs "
               "(alt-tab) is instant. F11 switches between a window and fullscreen."
         : mode == nhl::kExclusiveFullscreen
-            ? "Fullscreen: the game takes over the screen for the lowest input delay, but "
-              "switching to other programs (alt-tab) minimizes it. F11 switches back to a window."
+            ? "Fullscreen: the game takes over the screen, from the next start on. NVIDIA cards are "
+              "faster in Borderless. Switching to other programs (alt-tab) minimizes the game. F11 "
+              "switches back to a window."
             : "Windowed: the game in a normal window you can move and resize. F11 switches to "
               "fullscreen.";
     RowBegin("Display", help, combo_w);

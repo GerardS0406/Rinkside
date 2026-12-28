@@ -123,6 +123,9 @@ after SDK setup. This covers offline play in those binaries too. Renderer and UI
 - `nhl::det::Log2Double`: a correctly rounded log2 built from IEEE double `+ - * /` only (atanh series, `#pragma clang fp contract(off)` so `a*b+c` is two roundings).
 - Test: `tools/tests/test_det_log2.ps1` (with `test_det_log2.cpp`, `test_det_log2.py`) checks every positive float against a high-precision reference (named in the file header).
 - Look for `[det] vlogefp uses the deterministic log2f` on both players. Older clients can still diverge.
+- The other vector and estimate instructions: `[entrypoint.vector_math]` in `nhllegacy_manifest.toml` and
+  `nhllegacy_macos_manifest.toml` picks `fast` or `exact` for each one. Both files must hold the same table, or a
+  match between a Mac and a PC computes different positions. Compare with `NHL_PROBE=1` digests of one seeded match.
 - A Versus rewind alone cannot identify which calculation diverged. Compare both players' traces by game ID and input index. Keep the two-player sync check and checkpoint recovery enabled.
 
 ### 3.2 `online/client/netplay/det_clock.cpp` (ns stopwatch follows the sim tick)
