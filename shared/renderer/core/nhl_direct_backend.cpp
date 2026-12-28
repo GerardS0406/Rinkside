@@ -132,10 +132,42 @@ class MemoryWatch {
   std::array<std::atomic<uint64_t>, kWords / 64> groups_{};
 };
 
+std::filesystem::path ShaderFolder() {
+  const char* folder = std::getenv("NHL_DIRECT_SHADERS");
+  return folder ? folder : "direct_shaders";
+}
+
+// Whether the player's choice in the settings started this renderer, not NHL_DIRECT_RENDERER.
+bool g_from_settings = false;
+
+// Beside the shaders from the start until the first pictures are shown. Still there at the next launch: the game died.
+std::filesystem::path StartingFile() { return ShaderFolder() / "starting"; }
+constexpr uint32_t kStartedAfterFrames = 60;
+
+void RemoveStartingFile() {
+  std::error_code ignored;
+  if (g_from_settings) std::filesystem::remove(StartingFile(), ignored);
+}
+
+void Failed(const char* why) {
+  REXLOG_ERROR("[nhl-direct] {}", why);
+  if (g_from_settings) nhl::SaveDirectRendererFailed();
+  RemoveStartingFile();
+}
+
+[[noreturn]] void DeviceLost() {
+  Failed("graphics device lost");
+  rex::FatalError(g_from_settings ? "The new graphics engine stopped working on this PC. Start the game again: it will use the standard engine."
+                                  : "Graphics device lost in the direct renderer");
+}
+
 class DirectCommandProcessor final : public rex::graphics::CommandProcessor, public nhl::direct::CommandReader::Host {
  public:
   DirectCommandProcessor(rex::graphics::GraphicsSystem* graphics, rex::system::KernelState* kernel, const rex::ui::vulkan::VulkanDevice* device)
       : CommandProcessor(graphics, kernel), device_(device) {}
+
+  // Before Initialize, so that the shipping renderer can still take over. False: it can't run here, and why is in the log.
+  bool Start();
 
   bool Initialize() override {
     worker_running_ = true;
@@ -165,7 +197,6 @@ class DirectCommandProcessor final : public rex::graphics::CommandProcessor, pub
 
  private:
   void Main();
-  bool Start();
   void Stop();
   void ForgetMemory() { if (renderer_) renderer_->MemoryWritten(0, nhl::direct::kMemorySize); }
   void CollectWrites() {
@@ -196,7 +227,7 @@ class DirectCommandProcessor final : public rex::graphics::CommandProcessor, pub
   std::unique_ptr<nhl::direct::CommandReader> reader_;
   std::filesystem::path pipelines_file_;
   std::unordered_map<uint64_t, uint32_t> read_backs_;
-  uint32_t max_read_back_ = 0;
+  uint32_t max_read_back_ = 0, swaps_ = 0;
   FrameLog frame_log_;
   nhl::direct::Renderer::Counts last_{};
   double idle_ = 0, present_wait_ = 0;  // Seconds without commands from the game, and for the window to show a frame.
@@ -205,8 +236,13 @@ class DirectCommandProcessor final : public rex::graphics::CommandProcessor, pub
 };
 
 bool DirectCommandProcessor::Start() {
-  const std::filesystem::path folder = std::getenv("NHL_DIRECT_SHADERS") ? std::filesystem::path(std::getenv("NHL_DIRECT_SHADERS"))
-                                                                         : std::filesystem::path("direct_shaders");
+  // Without the compiler every new shader would be missing from the picture.
+  std::string error;
+  if (nhl::direct::CompileWithShaderc("#version 460\nvoid main() {}\n", true, error).empty()) {
+    REXLOG_ERROR("[nhl-direct] no shader compiler: {}", error);
+    return false;
+  }
+  const std::filesystem::path folder = ShaderFolder();
   shaders_ = std::make_unique<nhl::direct::ShaderStore>(folder, nhl::direct::CompileWithShaderc);
   pipelines_file_ = folder / "pipelines.bin";
   std::vector<uint8_t> pipelines;
@@ -227,7 +263,7 @@ bool DirectCommandProcessor::Start() {
       submit.pCommandBuffers = commands.data();
       const auto queue = device->AcquireQueue(device->queue_family_graphics_compute(), 0);
       if (device->functions().vkQueueSubmit(queue.queue(), 1, &submit, fence) != VK_SUCCESS)
-        rex::ui::Presenter::FatalErrorHostGpuLossCallback(true, false);  // Its fence would never signal.
+        DeviceLost();  // Its fence would never signal.
     });
     return VK_SUCCESS;
   };
@@ -250,6 +286,7 @@ bool DirectCommandProcessor::Start() {
 
 void DirectCommandProcessor::Stop() {
   Report();
+  RemoveStartingFile();
   if (const std::vector<uint8_t> data = renderer_->SavePipelines(); !data.empty())
     std::ofstream(pipelines_file_, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
   reader_.reset();
@@ -259,7 +296,6 @@ void DirectCommandProcessor::Stop() {
 }
 
 void DirectCommandProcessor::Main() {
-  if (!Start()) return rex::FatalError("The direct renderer could not start. Set direct_renderer=0 in nhl_enhancements.ini to use the normal one.");
   while (worker_running_) {
     while (!pending_fns_.empty()) {
       const auto fn = std::move(pending_fns_.front());
@@ -319,6 +355,11 @@ void DirectCommandProcessor::OnSwap() {
     });
   }
   renderer_->Submit();  // Not presented, for example without a window.
+  if (!renderer_->ok()) {
+    Report();  // What went wrong.
+    DeviceLost();
+  }
+  if (++swaps_ == kStartedAfterFrames) RemoveStartingFile();
   const auto now = std::chrono::steady_clock::now();
   const nhl::direct::Renderer::Counts& counts = renderer_->counts();
   const uint64_t drawn = counts.draws + counts.skipped + counts.copies;
@@ -368,12 +409,25 @@ bool Supported(const rex::ui::vulkan::VulkanDevice& device) {
 std::unique_ptr<rex::graphics::CommandProcessor> CreateDirectCommandProcessor(rex::graphics::GraphicsSystem* graphics, rex::system::KernelState* kernel) {
   const char* wanted = std::getenv("NHL_DIRECT_RENDERER");
   if (wanted && *wanted ? *wanted != '1' : !nhl::LoadDirectRenderer()) return nullptr;
+  g_from_settings = !(wanted && *wanted);
   const auto* provider = static_cast<const rex::ui::vulkan::VulkanProvider*>(graphics->provider());
   if (!provider || !provider->vulkan_device() || !Supported(*provider->vulkan_device())) {
-    REXLOG_WARN("[nhl-direct] this graphics card or driver lacks something the direct renderer needs, using the normal renderer");
+    Failed("this graphics card or driver lacks something the direct renderer needs, using the normal renderer");
     return nullptr;
   }
-  return std::make_unique<DirectCommandProcessor>(graphics, kernel, provider->vulkan_device());
+  if (g_from_settings) {
+    std::error_code ignored;
+    if (std::filesystem::exists(StartingFile(), ignored)) {
+      Failed("the game died last time before this renderer had shown its first pictures, using the normal renderer from now on");
+      return nullptr;
+    }
+    std::filesystem::create_directories(ShaderFolder(), ignored);
+    std::ofstream(StartingFile()) << "1";
+  }
+  auto processor = std::make_unique<DirectCommandProcessor>(graphics, kernel, provider->vulkan_device());
+  if (processor->Start()) return processor;
+  Failed("could not start, using the normal renderer");
+  return nullptr;
 }
 
 }  // namespace nhl::graphics

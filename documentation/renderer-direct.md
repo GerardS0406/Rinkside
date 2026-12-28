@@ -3,7 +3,7 @@
 Our own renderer for the game's graphics commands. It contains no ReXGlue code and does not include ReXGlue
 headers. The game still runs on ReXGlue, and the shipping renderer is still the one in
 [renderer.md](renderer.md). `direct_renderer=1` in `nhl_enhancements.ini` (beside the game) runs the game with this one instead; it is off by
-default, and `NHL_DIRECT_RENDERER=1` or `0` overrides it. No menu shows it yet.
+default, and `NHL_DIRECT_RENDERER=1` or `0` overrides it. The launcher shows it as Settings > Graphics > Graphics engine: Standard or New (Beta).
 
 It has four parts plus a command line tool that runs them on graphics recordings (`.xtr` files, see
 `NHL_CAPTURE_TRIGGER` in [renderer.md](renderer.md)):
@@ -91,11 +91,18 @@ Written down before the code:
 | Memory or descriptors grow during a long session | Crash after some matches | Counts in the log over a full match |
 | The card's fast writable memory is full or missing | Crash at start or in a long session | `render` with `DIRECT_TOOL_NO_FAST_MEMORY=1`: normal memory is used, the picture is the same |
 | A device without the needed features | Crash at start | Checked first; falls back to the shipping renderer |
+| `shaderc_shared.dll` missing | Pictures without most objects | A small shader is compiled first; falls back |
+| The driver crashes while starting | The game never opens again | `direct_shaders/starting` is left behind; the next launch uses the shipping renderer |
 
 ## State
 
 Draws whole frames of four recordings (menu and three match scenes), and runs in the game with
 `NHL_DIRECT_RENDERER=1`. Tested on one card (RTX 4090, Windows). Not tested: Linux, the Steam Deck, AMD and Intel.
+macOS has no Vulkan, so the Mac build does not have it.
+
+Online matches on one PC (2026-12-27, Rust servers, one-minute periods): this renderer on both copies, on one of them, and
+on neither. All reached the end screen with both results in, and the game state was the same on both copies in every tick of
+live play (2,420 per match).
 
 Average picture difference from the shipping renderer, of 255: menu 0.000, match1 0.024, match2 0.032, match3 0.005.
 What is known to differ:
@@ -120,7 +127,13 @@ samples is Vulkan's second; with several samples, inputs are taken at the centro
 ReXGlue headers and the renderer.
 
 - **Commands.** `DirectCommandProcessor` takes the place of the SDK's command processor and hands the command ring to
-  `CommandReader`. If the card lacks a needed feature, the shipping renderer starts instead and the log says so.
+  `CommandReader`. If the card lacks a needed feature, the shader compiler is missing or the
+  renderer can't start, the shipping renderer starts instead and the log says so.
+- **Going back.** When the player's setting chose this renderer (not `NHL_DIRECT_RENDERER`) and it doesn't work, the game
+  writes `direct_renderer=0` and `direct_renderer_failed=1`, and the launcher says so. That happens when it can't start,
+  when the graphics device is lost, and when the last launch ended without showing 60 frames (the file
+  `direct_shaders/starting` is then still there; closing the game normally removes it).
+  `tools/e2e/engine_fallback_test.ps1` checks it with four starts.
 - **Memory.** `MemoryWatch` write-protects pages the renderer has copied, so that a write by the game marks them as
   changed. Each caught write is slow, so memory and textures that change in nearly every frame are not watched but
   copied whenever new commands arrive.
