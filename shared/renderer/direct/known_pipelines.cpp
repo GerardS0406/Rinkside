@@ -9,7 +9,7 @@
 namespace nhl::direct {
 namespace {
 
-constexpr uint32_t kMagic = 0x4B50484E, kVersion = 1;
+constexpr uint32_t kMagic = 0x4B50484E, kVersion = 1, kDriverMagic = 0x4350484E;
 
 struct Header {
   uint32_t magic, version, shaders, pipelines;
@@ -122,6 +122,27 @@ bool SaveKnownPipelines(const std::filesystem::path& file, const std::vector<con
   const Header header{kMagic, kVersion, uint32_t(shaders.size()), uint32_t(pipelines.size()), HashWords(out.data() + kHeader, out.size() - kHeader)};
   std::memcpy(out.data(), &header, sizeof(header));
   return ReplaceFile(file, out.data(), out.size() * 4);
+}
+
+bool SaveDriverCache(const std::filesystem::path& file, const std::vector<uint8_t>& data) {
+  std::vector<uint32_t> out(4 + (data.size() + 3) / 4);
+  std::memcpy(out.data() + 4, data.data(), data.size());
+  const uint64_t hash = HashWords(out.data() + 4, out.size() - 4);
+  out[0] = kDriverMagic, out[1] = uint32_t(data.size());
+  std::memcpy(&out[2], &hash, 8);
+  return ReplaceFile(file, out.data(), out.size() * 4);
+}
+
+std::vector<uint8_t> LoadDriverCache(const std::filesystem::path& file) {
+  const std::vector<char> in = ReadAll(file);
+  if (in.size() < 16 || in.size() % 4) return {};
+  std::vector<uint32_t> words(in.size() / 4);
+  std::memcpy(words.data(), in.data(), in.size());
+  uint64_t hash;
+  std::memcpy(&hash, &words[2], 8);
+  const size_t size = words[1];
+  if (words[0] != kDriverMagic || (size + 3) / 4 != words.size() - 4 || hash != HashWords(words.data() + 4, words.size() - 4)) return {};
+  return std::vector<uint8_t>(in.begin() + 16, in.begin() + 16 + ptrdiff_t(size));
 }
 
 bool ReplaceFile(const std::filesystem::path& file, const void* data, size_t size) {

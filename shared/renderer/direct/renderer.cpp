@@ -1281,7 +1281,7 @@ void Renderer::SaveLater(std::filesystem::path driver_file, std::filesystem::pat
     std::lock_guard lock(work_mutex_);
     later_.push_back([this, driver_file = std::move(driver_file), known_file = std::move(known_file), shaders = std::move(shaders), pipelines = std::move(pipelines)] {
       SaveKnownPipelines(known_file, shaders, pipelines);
-      if (const std::vector<uint8_t> data = SavePipelines(); !data.empty()) ReplaceFile(driver_file, data.data(), data.size());
+      if (const std::vector<uint8_t> data = SavePipelines(); !data.empty()) SaveDriverCache(driver_file, data);
     });
   }
   work_ready_.notify_one();

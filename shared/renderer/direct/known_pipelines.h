@@ -37,5 +37,9 @@ bool SaveKnownPipelines(const std::filesystem::path& file, const std::vector<con
                         const std::vector<KnownPipeline>& pipelines);
 // Under another name first, so that nobody reads half a file.
 bool ReplaceFile(const std::filesystem::path& file, const void* data, size_t size);
+// The driver's pipeline cache. Drivers can crash on a damaged one, so it is saved with its size and a hash; Load returns
+// nothing when they don't fit.
+bool SaveDriverCache(const std::filesystem::path& file, const std::vector<uint8_t>& data);
+std::vector<uint8_t> LoadDriverCache(const std::filesystem::path& file);
 
 }  // namespace nhl::direct

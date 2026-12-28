@@ -257,8 +257,7 @@ bool DirectCommandProcessor::Start() {
   const std::filesystem::path folder = ShaderFolder();
   shaders_ = std::make_unique<nhl::direct::ShaderStore>(folder, nhl::direct::CompileWithShaderc);
   pipelines_file_ = folder / "pipelines.bin";
-  std::vector<uint8_t> pipelines;
-  if (std::ifstream in(pipelines_file_, std::ios::binary); in) pipelines.assign(std::istreambuf_iterator<char>(in), {});
+  const std::vector<uint8_t> pipelines = nhl::direct::LoadDriverCache(pipelines_file_);
   watch_ = std::make_unique<MemoryWatch>(*memory_);
 
   nhl::direct::RendererDevice device;
@@ -302,7 +301,10 @@ void DirectCommandProcessor::PreparePipelines() {
   if (const char* off = std::getenv("NHL_DIRECT_PREPARE"); off && *off == '0') return;
   int tries = 0;
   std::ifstream(PreparingFile()) >> tries;
-  if (tries >= kPrepareTries) {
+  std::error_code no_file;
+  const auto last_try = std::filesystem::last_write_time(PreparingFile(), no_file);
+  // Closing the game quickly counts too, so not for ever: once a day it tries again.
+  if (tries >= kPrepareTries && !no_file && std::filesystem::file_time_type::clock::now() - last_try < std::chrono::hours(24)) {
     REXLOG_WARN("[nhl-direct] pipelines are not prepared: the last {} launches ended before that was done", tries);
     return;
   }
