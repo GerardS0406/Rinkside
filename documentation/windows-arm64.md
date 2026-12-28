@@ -429,7 +429,8 @@ whole list on a clean `bd9b5191` checkout):
   collapses onto one host CPU (all 11,994 in-gap ETW samples on CPU 4,
   1.00 core of 12), giving periodic stalls; with `false` each guest thread
   is pinned to `1 << cpu_index` (CPUs 0-5) and no variable is needed. ARM64
-  only: on x64 pinning halves the frame rate and causes freezes.
+  only: on x64 pinning halves the frame rate and causes freezes, so
+  `rexglue-x64-free-threads.patch` turns it off there.
 - `src/codegen/builders/system.cpp`: PPC `lwsync`/`sync`/`eieio` now emit
   ARM64 fences (`std::atomic_thread_fence(std::memory_order_acq_rel)` /
   `seq_cst`; upstream `bd833a2a`). They were x86 no-ops, so the guest's

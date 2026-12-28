@@ -128,8 +128,8 @@ Upstream defaults it to `true`, so `XThread::SetActiveCpu` skips
 `set_affinity_mask(1 << cpu_index)` and every guest thread is free to land on
 one host CPU - on the ARM64 port that was a periodic match stall (all 11,994
 in-gap ETW samples on one CPU, 1.00 core of 12). `tools/sdk/rexglue-arm64.patch`
-flips the default to `false` on ARM64 only, so guest threads are pinned one per
-host CPU (CPUs 0-5) there with nothing to set. On x64 it stays `true`: pinned, a
+flips the default to `false`, so guest threads are pinned one per host CPU
+(CPUs 0-5) there with nothing to set. On x64 `rexglue-x64-free-threads.patch` keeps it `true`: pinned, a
 Ryzen 7950X3D ran at 234 instead of 448 fps and 7 of 12 matches froze for 50 to
 590 ms, against 0 of 9 (2026-12-27).
 
