@@ -116,6 +116,43 @@ support C++23. The SDK builds its own SDL and audio dependencies.
    sources. The app is signed locally with an ad hoc signature. Never upload
    the app, a disc image, generated sources, converter libraries or player data.
 
+### Native Metal 4 Direct (offscreen only)
+
+This standalone target uses the [Direct command reader](renderer-direct.md),
+game shader inventory and texture decoder. It requires macOS 26 or newer,
+a Metal 4 GPU, Xcode with a macOS 26 SDK or newer, CMake, Ninja, glslang
+and SPIRV-Cross. The normal launcher and its deployment target are unchanged.
+The check can run without building the Mac app or installing its SDK.
+
+From the checkout with the game link from step 1, run the following commands.
+Skip the Homebrew install if the dependencies are already available.
+
+```bash
+brew install cmake ninja glslang spirv-cross
+tools/e2e/macos_metal4.sh
+```
+
+The script also accepts the path to the game's `_compiled/shaders` directory
+as its first argument. For local dependencies under one prefix, set
+`RINKSIDE_METAL4_PREFIX` to the directory containing `include` and `lib`.
+The script checks for a sibling `../tools/shaders` installation before using
+Homebrew. See `out/metal4/linked.txt` for linked libraries and
+`out/metal4/validation.log` for the GPU, pipeline counts and pixel results.
+
+The shader compiler uses GLSL and SPIR-V as intermediate formats, then emits
+Metal Shading Language 4.0. Native Metal 4 handles pipeline creation,
+resource binding and submission. The check links every listed pipeline and
+revisits it in the same process. This checks in-memory reuse only. Metal API
+validation runs during both the compilation and GPU readback checks.
+
+The [offscreen check](../shared/renderer/direct/metal4/README.md) sends
+constructed packets with the game's screen shaders. It exercises clip-space
+triangles, 16-bit and 32-bit indices, color masks and tiled RGBA8 textures
+on single-sample targets. It cannot yet present gameplay. Depth and stencil,
+additional texture formats, guest render target resolves and live game
+integration still need work. Use a CPU vs. CPU game at 720p capped at 120 FPS
+for frame pacing comparisons once that path is playable.
+
 ### Experimental Direct renderer for offline tests
 
 The normal Mac build uses native Metal. To test the [Direct renderer](renderer-direct.md)

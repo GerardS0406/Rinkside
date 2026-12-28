@@ -87,6 +87,8 @@ bool KnownPipelines::Load(const std::filesystem::path& path) {
   return true;
 }
 
+size_t ListedPipelineCount() { return std::size(kListedPipelines); }
+
 size_t KnownPipelines::AddFromGame(const std::filesystem::path& shader_folder) {
   std::string open;
   std::vector<char> file;

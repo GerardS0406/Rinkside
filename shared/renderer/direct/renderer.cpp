@@ -1718,23 +1718,7 @@ bool Renderer::GetIndices(const CommandReader& state, const DrawCommand& draw, I
   index_used_ = at + bytes;
   ++counts_.index_conversions;
   if (host_.watch) host_.watch(draw.index_base, bytes, false);
-  const uint8_t* from = state.memory() + draw.index_base;
-  uint8_t* to = index_heap_.data + at;
-  if (draw.index_bytes == 2) {
-    for (uint32_t i = 0; i < draw.index_count; ++i) {
-      uint16_t v;
-      std::memcpy(&v, from + i * 2, 2);
-      if (draw.index_endian == 1 || draw.index_endian == 2) v = uint16_t(v >> 8 | v << 8);
-      std::memcpy(to + i * 2, &v, 2);
-    }
-  } else {
-    for (uint32_t i = 0; i < draw.index_count; ++i) {
-      uint32_t v;
-      std::memcpy(&v, from + i * 4, 4);
-      v = SwapEndian(v, draw.index_endian);
-      std::memcpy(to + i * 4, &v, 4);
-    }
-  }
+  CopyIndices(draw, state.memory() + draw.index_base, index_heap_.data + at);
   return out = indices_[{draw.index_base, draw.index_count, draw.index_bytes, draw.index_endian}] = {index_heap_.buffer, at, version, version_}, true;
 }
 
