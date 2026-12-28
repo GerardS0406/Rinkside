@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "command_reader.h"
+#include "known_pipelines.h"
 #include "shader_converter.h"
 #include "texture.h"
 
@@ -62,7 +63,7 @@ class Renderer : public CommandReader::Sink {
   struct Counts {
     double waited = 0;  // Seconds spent waiting for the GPU.
     double gpu_seconds = 0;  // From the start to the end of each submission, a few frames late.
-    uint64_t draws = 0, skipped = 0, left_out = 0, page_conflicts = 0, read_backs = 0, submissions = 0, passes = 0, copies = 0, pipelines = 0, texture_uploads = 0, upload_bytes = 0,
+    uint64_t draws = 0, skipped = 0, left_out = 0, page_conflicts = 0, read_backs = 0, submissions = 0, passes = 0, copies = 0, pipelines = 0, late = 0, texture_uploads = 0, upload_bytes = 0,
              parameter_bytes = 0, index_conversions = 0, frames = 0, merged = 0;
   };
 
@@ -86,6 +87,11 @@ class Renderer : public CommandReader::Sink {
   void Submit();
   std::function<void()> before_submit;
 
+  // Makes these on the worker threads, after anything a draw asks for. Call before the first draw, with the settings set.
+  void Prepare(const KnownPipelines& known);
+  // Saves the pipelines made so far on a worker thread: what the driver keeps, and what they are made from.
+  void SaveLater(std::filesystem::path driver_file, std::filesystem::path known_file);
+  size_t MadePipelines() const { return made_.load(); }
   std::vector<uint8_t> SavePipelines() const;
   size_t PendingPipelines() const { return pending_.load(); }
 
@@ -196,13 +202,16 @@ class Renderer : public CommandReader::Sink {
     ConvertOptions options;
     ConvertedShader converted;
     uint32_t id = 0;
-    std::once_flag compiled;  // On whichever thread needs it first.
+    std::once_flag converts, compiled;  // On whichever thread needs it first.
     VkShaderModule module = VK_NULL_HANDLE;
     std::string error;
   };
   struct Pipeline {
     enum State { kQueued, kReady, kFailed };
     std::atomic<int> state{kQueued};
+    std::atomic<bool> taken{false};  // A thread is making it.
+    bool wanted = false;             // A draw has asked for it.
+    Shader *vertex = nullptr, *pixel = nullptr;
     VkPipeline handle = VK_NULL_HANDLE;
   };
   struct Indices {
@@ -256,10 +265,12 @@ class Renderer : public CommandReader::Sink {
   VkDescriptorSet TakeSmallSet(VkImageView view, VkImageLayout layout, const Slice* values, uint32_t bytes);
   void WriteBack(Copy& copy, uint32_t address, uint32_t left, uint32_t top, uint32_t width, uint32_t height, uint32_t endian);
 
-  Shader* GetShader(const ShaderCode& code, const ConvertOptions& options);
+  Shader* GetShader(const ShaderCode& code, const ConvertOptions& options, bool now = true);
+  void Convert(Shader& shader);
   VkShaderModule Compile(Shader& shader);
   VkPipeline GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel);
-  VkPipeline MakePipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, VkFormat depth_format);
+  VkPipeline MakePipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel);
+  void Queue(const std::array<uint32_t, 6>& key, Pipeline& pipeline, bool first);
   void Work();
   Binding& GetBinding(const uint32_t* fetch, const TextureUse& use);
   void Refresh(Binding& binding);
@@ -323,9 +334,10 @@ class Renderer : public CommandReader::Sink {
   std::vector<std::thread> workers_;
   std::mutex work_mutex_;
   std::condition_variable work_ready_, work_done_;
-  std::deque<std::function<void()>> work_;
+  std::deque<std::function<void()>> work_, later_;  // `later_` is for when nothing in `work_` waits.
   bool stopping_ = false;
-  std::atomic<uint32_t> pending_{0};
+  std::atomic<uint32_t> pending_{0}, made_{0};
+  VkFormat depth_format_ = VK_FORMAT_D32_SFLOAT_S8_UINT;
   std::unordered_map<std::array<uint32_t, 6>, std::unique_ptr<Texture>, KeyHash> textures_;
   std::unordered_map<std::array<uint32_t, 7>, std::unique_ptr<Binding>, KeyHash> bindings_;
   Binding* recent_bindings_[64] = {};  // By texture constant: mostly the same as for the last draw.

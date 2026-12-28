@@ -86,6 +86,12 @@ Written down before the code:
 | Memory of a copied picture reused for a normal texture | Old picture shown on another object | Writes to a copy's own pages end the copy |
 | Copies the CPU reads never reach guest memory | Black or wrong helmets and goalie gear | Pictures of players and goalie |
 | Shaders compile while playing | Stutter | Compiled on other threads and saved; draws wait only while gear is painted |
+| Known pipelines not saved, because closing the window ends the process at once | Every launch compiles everything again | Saved while playing; second launch in `tools/e2e/shader_start_test.ps1` starts with them |
+| Half a file saved, or one from another version | Crash or wrong shaders at start | Written under another name first; size, version and a hash of the contents are checked |
+| Preparing holds back a pipeline the picture needs now | Things missing for longer than before | What a draw asks for goes first; `late` and `left_out` in the log |
+| Preparing slows the start or the menus | Longer start, stutter in the menus | Start-up time and worst menu frame with and without, same test |
+| The driver crashes on a prepared pipeline | The game dies at every launch | `direct_shaders/preparing` counts unfinished tries; after three in a row nothing is prepared |
+| A shader in the list is not in the player's files (mod, other version) | Wrong shader | The program's hash must match, else it is left out |
 | Queue used by two threads at once | Device lost | Submit under the SDK's queue lock |
 | Picture handed over before its work is submitted | Tearing, black frames | Same submission draws the frame and the shown picture |
 | Memory or descriptors grow during a long session | Crash after some matches | Counts in the log over a full match |
