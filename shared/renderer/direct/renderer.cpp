@@ -166,6 +166,7 @@ Renderer::Memory Renderer::MakeBuffer(VkDeviceSize size, VkBufferUsageFlags usag
   constexpr VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   uint32_t type = ~0u;
   if (!host) type = MemoryType(needs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  else if (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) type = MemoryType(needs.memoryTypeBits, kHost | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);  // For reading: other memory is very slow to read.
   else if (fast && !device_.no_fast_memory) type = MemoryType(needs.memoryTypeBits, kHost | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
   VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
   allocate.allocationSize = needs.size;
@@ -236,6 +237,13 @@ void Renderer::Destroy(Image& image) {
   if (image.memory) vkFreeMemory(device_.device, image.memory, nullptr);
   image = {};
 }
+
+constexpr char kCopyDepth[] = R"(#version 460
+layout(set = 0, binding = 0) uniform sampler2D%s source;
+layout(push_constant) uniform Offset { ivec2 offset; } push;
+layout(location = 0) out float depth;
+void main() { depth = texelFetch(source, ivec2(gl_FragCoord.xy) + push.offset, %d).x; }
+)";
 
 Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, RendererHost host, const std::vector<uint8_t>& pipelines)
     : device_(device), compiler_(std::move(compiler)), host_(std::move(host)), page_version_(kPages, 1), page_stale_(kPages, 1), page_heat_(kPages, 0), page_round_(kPages, 0),
@@ -375,6 +383,14 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, Render
     static const uint32_t kNoFetch[6] = {};
     SetTable(kind, 0, GetSampler(kNoFetch, 0), image.view);
     table_used_[kind] = 1;
+  }
+  // Made here, since making one at its first use holds up a frame at the start of a match.
+  for (const uint32_t samples : {1u, 2u, 4u}) {
+    std::string text = kCopyDepth;
+    text.replace(text.find("%s"), 2, samples == 1 ? "" : "MS");
+    // The console's first of two samples is Vulkan's second.
+    text.replace(text.find("%d"), 2, samples == 2 ? "1" : "0");
+    depth_copies_[samples] = MakeFullScreen(text, VK_FORMAT_R32_SFLOAT, VK_COLOR_COMPONENT_R_BIT);
   }
   Submit();
   // Leaves most of the processor to the game.
@@ -917,12 +933,6 @@ namespace {
 constexpr char kFullScreenVertex[] = R"(#version 460
 void main() { gl_Position = vec4(vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2) * 2.0 - 1.0, 0.0, 1.0); }
 )";
-constexpr char kCopyDepth[] = R"(#version 460
-layout(set = 0, binding = 0) uniform sampler2D%s source;
-layout(push_constant) uniform Offset { ivec2 offset; } push;
-layout(location = 0) out float depth;
-void main() { depth = texelFetch(source, ivec2(gl_FragCoord.xy) + push.offset, %d).x; }
-)";
 }  // namespace
 
 VkPipeline Renderer::MakeFullScreen(const std::string& pixel, VkFormat format, VkColorComponentFlags mask) {
@@ -1061,15 +1071,8 @@ void Renderer::CopyOut(const CommandReader& state) {
       vkCmdResolveImage(now_->commands, target.image.image, target.image.layout, copy->image.image, copy->image.layout, 1, &region);
     }
   } else {
-    VkPipeline& pipeline = depth_copies_[samples];
-    if (!pipeline) {
-      std::string text = kCopyDepth;
-      text.replace(text.find("%s"), 2, samples == 1 ? "" : "MS");
-      // The console's first of two samples is Vulkan's second.
-      text.replace(text.find("%d"), 2, samples == 2 ? "1" : "0");
-      pipeline = MakeFullScreen(text, VK_FORMAT_R32_SFLOAT, VK_COLOR_COMPONENT_R_BIT);
-      if (!pipeline) return;
-    }
+    const VkPipeline pipeline = depth_copies_[samples];
+    if (!pipeline) return;
     Barrier(now_->commands, target.image, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     Barrier(now_->commands, copy->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     // Destroyed when this frame's memory is reused.
@@ -1489,14 +1492,18 @@ void Renderer::Upload(Texture& texture) {
     const uint32_t bytes = UnpackedBytes(d, level);
     for (uint32_t layer = 0; layer < d.layers; ++layer) {
       const Slice slice = Take(now_->staging, bytes, 16, false);
-      if (!UnpackTexture(d, level, layer, guest_, slice.data)) {
+      // Upload memory is very slow to read, so what is changed afterwards is unpacked elsewhere first.
+      const bool is_depth = d.format == 22;
+      if (is_depth) depth_scratch_.resize(bytes);
+      uint8_t* const to = is_depth ? depth_scratch_.data() : slice.data;
+      if (!UnpackTexture(d, level, layer, guest_, to)) {
         Problem("texture outside memory");
         continue;
       }
-      if (d.format == 22)  // Depth in the upper 24 bits.
+      if (is_depth)  // Depth in the upper 24 bits.
         for (uint32_t k = 0; k + 4 <= bytes; k += 4) {
           uint32_t v;
-          std::memcpy(&v, slice.data + k, 4);
+          std::memcpy(&v, to + k, 4);
           const float z = float(double(v >> 8) / 16777215.0);
           std::memcpy(slice.data + k, &z, 4);
         }

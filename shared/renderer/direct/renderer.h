@@ -314,6 +314,7 @@ class Renderer : public CommandReader::Sink {
   VkPipelineLayout layout_ = VK_NULL_HANDLE, copy_pipeline_layout_ = VK_NULL_HANDLE;
   VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
   std::map<uint32_t, VkPipeline> depth_copies_;  // By sample count.
+  std::vector<uint8_t> depth_scratch_;
   VkPipeline present_pipeline_ = VK_NULL_HANDLE;
   bool depth_blends_ = false;  // Whether the card can blend 32-bit float textures.
   float timestamp_period_ = 1;
