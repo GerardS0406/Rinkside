@@ -100,7 +100,7 @@ impl Default for Config {
             roster_mod: String::new(),
             mods: Vec::new(),
             sx_path: String::new(),
-            auto_update: true,
+            auto_update: crate::updater::SERVER_UPDATES,
             runner: "auto".into(),
             proton_dir: String::new(),
             theme: "light".into(),
@@ -281,7 +281,7 @@ impl Config {
 /// token. On Windows the per-user AppData folder already keeps it private.
 /// Written beside it and renamed over it, so a crash or a full disk mid-write
 /// leaves the old settings, not an empty file that load() would reset.
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);

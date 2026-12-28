@@ -458,6 +458,13 @@
       setText($("#playRankName"), pr.placed ? pr.rank : /\//.test(pr.placement) ? pr.placement + " games played" : pr.placement);
     }
 
+    // Time played on this PC, beside the rank card: the last two weeks and the total.
+    const showPlaytime = supported && S.installed && !!S.playtime_text;
+    show($("#playStats"), showRank || showPlaytime);
+    show($("#playTime"), showPlaytime);
+    setText($("#playTimeRecent"), S.playtime_recent_text || "");
+    setText($("#playTimeTotal"), S.playtime_text || "");
+
     // What's going on online: an open drop-in first (the one to jump into).
     const live = $("#playLive");
     const items = supported && S.installed && !S.classic_rosters ? [...(S.live || [])] : [];

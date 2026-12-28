@@ -9,6 +9,7 @@
 
 #include <rex/logging.h>
 
+#include "shared/diagnostics/cpu_sampler.h"
 #include "shared/renderer/core/nhl_vk_backend.h"
 
 namespace nhl::graphics {
@@ -19,12 +20,6 @@ double Milliseconds(const FILETIME& kernel, const FILETIME& user) {
   return double(ticks(kernel) + ticks(user)) / 10000.0;
 }
 
-// CPU time (kernel + user) of the calling thread: what a frame costs the command processor, the number that matters on
-// slower CPUs once frame pacing caps the fps.
-double ThreadCpuMs() {
-  FILETIME created, ended, kernel, user;
-  return GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user) ? Milliseconds(kernel, user) : 0.0;
-}
 double ProcessCpuMs() {
   FILETIME created, ended, kernel, user;
   return GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user) ? Milliseconds(kernel, user) : 0.0;
@@ -62,6 +57,11 @@ FrameCsv& Csv() {
 
 }  // namespace
 
+double ThreadCpuMs() {
+  FILETIME created, ended, kernel, user;
+  return GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user) ? Milliseconds(kernel, user) : 0.0;
+}
+
 bool FrameLog::Add(std::chrono::steady_clock::time_point now, uint32_t draws) {
   ++frames_;
   if (!started_) {
@@ -73,6 +73,8 @@ bool FrameLog::Add(std::chrono::steady_clock::time_point now, uint32_t draws) {
   }
   const double ms = std::chrono::duration<double, std::milli>(now - last_).count();
   last_ = now;
+  last_ms_ = ms;
+  nhl::dev::CpuSamplerNoteFrame(ms);
   window_draws_ += draws;
   times_.push_back(float(ms));
   Csv().Add(frames_, now, ms, draws);
@@ -87,6 +89,7 @@ bool FrameLog::Add(std::chrono::steady_clock::time_point now, uint32_t draws) {
   const double count = double(times_.size()), p50 = times_[times_.size() / 2], p99 = times_[size_t(count * 0.99)];
   const auto jank = times_.end() - std::upper_bound(times_.begin(), times_.end(), float(1.5 * p50));
   const double fps = count / elapsed, thread = ThreadCpuMs(), process = ProcessCpuMs();
+  nhl::dev::CpuSamplerNoteFps(fps);
   REXLOG_INFO(
       "[nhl-vk-fps] fps={:.1f} frame_ms={:.2f} max_ms={:.1f} draws/frame={:.0f} (last_frame_draws={}) frames_total={} "
       "p50_ms={:.2f} p99_ms={:.2f} jank={} cp_cpu_ms={:.3f} process_cpu_ms={:.3f}",

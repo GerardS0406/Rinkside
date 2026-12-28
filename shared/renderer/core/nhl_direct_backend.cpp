@@ -304,7 +304,7 @@ void DirectCommandProcessor::OnSwap() {
   // Wait for the frame before this one, not for this one: the window shows a frame while the next is being drawn. The
   // wait comes before the hand-over, because a frame handed over early would replace one that was never shown.
   const auto wait_from = std::chrono::steady_clock::now();
-  WaitForPresenter(VkSwapCount());
+  WaitForPresenter(VkSwapCount(), 1);  // One frame is already allowed for: the one being handed over.
   present_wait_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - wait_from).count();
   CountSwap();
   ++counter_;

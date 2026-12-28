@@ -54,7 +54,7 @@ index aaedc57a..33fd94ba 100644
 +  // Unless the app allowed it, nothing is said about it at all: given this
 +  // structure, even DISALLOWED, NVIDIA's driver (610.88) shows the frames
 +  // through a Direct3D 12 device of its own, and every submission waits for it
-+  // (373 instead of 663 fps on an RTX 4090). A window that was shown without
++  // (147 instead of 206 fps on an RTX 4090). A window that was shown without
 +  // it is refused exclusive mode for good (VK_ERROR_INITIALIZATION_FAILED).
    VkSurfaceFullScreenExclusiveInfoEXT exclusive_info = {};
    VkSurfaceFullScreenExclusiveWin32InfoEXT exclusive_win32_info = {};

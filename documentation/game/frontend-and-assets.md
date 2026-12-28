@@ -268,9 +268,10 @@ as `Source()`. It unpacks the BIG archive, locates XPR2 data by signature, and d
 The overlay decodes Xbox prompts from the original DXT texture. Button bounds respect the movie's
 visible rectangle and omit repeated edge pixels with low alpha, retaining one pixel of antialiasing. PlayStation face buttons use the embedded
 RGBA artwork directly because the red/blue swap in `StoreLossless` is specific to the guest GPU. Shoulders
-and sticks use `Reletter` on decoded pixels. The overlay caches controller families separately and samples
-`PlayStationPad()` before scheduling a decode, so a device change can update a visible prompt. Force a
-set with `NHL_BUTTON_ICONS=playstation`, `xbox` or `switch` before launch.
+and sticks use `Reletter` on decoded pixels. The overlay keys its cache on the icon set from
+`ps_buttons::ActiveIcons()` before scheduling a decode, and draws each prompt's proxy art through
+`ArtStem` (Switch swaps the face buttons a<->b and x<->y), so a device change can update a visible
+prompt. Force a set with `NHL_BUTTON_ICONS=playstation`, `xbox` or `switch` before launch.
 
 The asset-open path remembers the last jersey per club for side selection. Side Select and the team and jersey pickers use the same standalone shirt art as the menu tiles. Missing art leaves text usable.
 `branding::LoadClubPortrait` reads the installed `db/nhlng.db` once on an image worker (mods first).

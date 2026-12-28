@@ -20,18 +20,3 @@ index a92c4a5f..7cd5093b 100644
    window_->RequestPaint();
    return true;
  }
-@@ -1635,8 +1636,12 @@ void Presenter::WaitForUITickFromUIThread() {
- 
- void Presenter::ForceUIThreadPaintTick() {
- #if REX_PLATFORM_WIN32
--  std::scoped_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
--  dxgi_ui_tick_force_requested_ = true;
-+  {
-+    std::scoped_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
-+    dxgi_ui_tick_force_requested_ = true;
-+  }
-+  // The UI thread may be asleep until the next vertical blank.
-+  dxgi_ui_tick_signal_condition_.notify_all();
- #endif  // XE_PLATFORM
- }
- 
