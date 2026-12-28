@@ -182,6 +182,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/gameplay/hybrid_icing.cpp
     shared/gameplay/overtime.cpp
     shared/gameplay/pro_unlocks.cpp
+    shared/gameplay/camera_spring.cpp
     shared/gameplay/shootout_camera.cpp
 
     shared/input/pad_activity.cpp
