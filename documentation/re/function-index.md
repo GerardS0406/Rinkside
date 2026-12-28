@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 774 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 776 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -721,11 +721,13 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8341C8C8` | Capture point: the restore sub_83426430(mgr) calls sub_8341C8C8(mgr, archive) at 0x834264A8, after its archive swap, so r4 there is exactly the archive about to be read. | hooked | online/c1_capture.cpp | diagnostic or checkpoint capture, env-gated |
 | `8341EFE8` | sub_8341EFE8(player): the player leaves his on-ice place (+504), as a changing player who reaches the bench does (sub_833BFAB8 at 0x833C008C, which also clears his change table entry +312). NHL_TEST_LINE_CHANGE calls it. | called | online/client/match/team_play_lines.cpp | sim (lockstep-sensitive), test only |
 | `83426430` | Capture point: the restore sub_83426430(mgr) calls sub_8341C8C8(mgr, archive) at 0x834264A8, after its archive swap, so r4 there is exactly the archive about to be read. | hooked | online/c1_capture.cpp, online/observer_join.cpp | diagnostic or checkpoint capture, env-gated; spectator copy only |
-| `83431398` | ...b_83447300 / sub_83447C50; the Medium, Classic, Through-the-boards, Ice and Low presets) frame the player sub_83431398() returns (the shooter) and mirror his position along the rink when byte +833 of the camera ... | called / referenced in code | shootout_camera.cpp | mixed render/sim threads |
+| `83430FB8` | Spring of the follow cameras: floor(frame time x 600) steps towards the target; the leftover partial step is added here | hooked | camera_spring.cpp | render thread; skipped in a sim pass |
+| `83431398` | Returns the goalie on the ice during a shootout or penalty shot (0..19 home, 20..39 away); its team tells which end the shooter attacks | called / referenced in code | shootout_camera.cpp | mixed render/sim threads |
 | `834325B8` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `83434428` | sub_834665C0 reads the orientation into +833, then asks vf+84 (sub_83434428) for the orientation of situations 1 and 12, which WRITES each answer into +458, reads it back into +834 / +835 and finally puts +833 back ... | hooked | camera_director_lock.cpp, camera_probe.cpp | mixed render/sim threads; diagnostic, env-gated |
 | `83434790` | Camera director vf+0x1E0 (director, view): the view's field of view in radians, 0.75 x the camera's (`sub_83434860`). | hooked | goal_camera.cpp | render thread |
 | `83438728` | R3, sim CPU: wall time of Module::Update (sub_83438728) by module vtable. | hooked | online/probe.cpp | diagnostic or checkpoint capture, env-gated |
+| `834396B0` | Camera target follower: calls the spring with the speed as a length, losing its sign, so follow cameras depended on the frame rate; the sign is put back | hooked | camera_spring.cpp | render thread; skipped in a sim pass |
 | `83439B68` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `83439DD8` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
 | `8343A4D0` | (unknown exact role) camera-director function probed by NHL_CAM_PROBE (reader of camera state +833 or cut-in code) | hooked | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
