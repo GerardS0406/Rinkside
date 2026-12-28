@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/system/xmemory.h>
 #include <rex/system/xthread.h>
@@ -28,6 +29,7 @@
 #include "shared/renderer/core/nhl_settings.h"
 #include "shared/renderer/core/nhl_vk_backend.h"
 #include "shared/renderer/direct/command_reader.h"
+#include "shared/renderer/direct/known_pipelines.h"
 #include "shared/renderer/direct/renderer.h"
 #include "shared/renderer/direct/shader_store.h"
 
@@ -36,6 +38,7 @@ REXCVAR_DECLARE(bool, vsync);
 REXCVAR_DECLARE(int32_t, anisotropic_override);
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(bool, draw_resolution_scale_1_5x);
+REXCVAR_DECLARE(std::string, game_data_root);
 REXCVAR_DECLARE(std::string, readback_resolve);
 REXCVAR_DECLARE(bool, shadow_filter_linear);
 
@@ -149,6 +152,11 @@ void RemoveStartingFile() {
   if (g_from_settings) std::filesystem::remove(StartingFile(), ignored);
 }
 
+// Beside the shaders while the known pipelines are made: how many launches in a row did not finish that. A driver that
+// dies on one of them must not stop the game from ever starting.
+std::filesystem::path PreparingFile() { return ShaderFolder() / "preparing"; }
+constexpr int kPrepareTries = 3;
+
 void Failed(const char* why) {
   REXLOG_ERROR("[nhl-direct] {}", why);
   if (g_from_settings) nhl::SaveDirectRendererFailed();
@@ -205,6 +213,8 @@ class DirectCommandProcessor final : public rex::graphics::CommandProcessor, pub
   }
   void OnSwap();
   void Report();
+  void PreparePipelines();
+  void SavePipelines();
   bool CpuReads(uint32_t address, uint32_t size);
 
   // From the command reader.
@@ -225,7 +235,9 @@ class DirectCommandProcessor final : public rex::graphics::CommandProcessor, pub
   std::unique_ptr<nhl::direct::ShaderStore> shaders_;
   std::unique_ptr<nhl::direct::Renderer> renderer_;
   std::unique_ptr<nhl::direct::CommandReader> reader_;
-  std::filesystem::path pipelines_file_;
+  std::filesystem::path pipelines_file_, known_file_;
+  size_t made_ = 0, saved_ = 0;  // Pipelines at the last report, and at the last save.
+  bool preparing_ = false;
   std::unordered_map<uint64_t, uint32_t> read_backs_;
   uint32_t max_read_back_ = 0, swaps_ = 0;
   FrameLog frame_log_;
@@ -245,8 +257,7 @@ bool DirectCommandProcessor::Start() {
   const std::filesystem::path folder = ShaderFolder();
   shaders_ = std::make_unique<nhl::direct::ShaderStore>(folder, nhl::direct::CompileWithShaderc);
   pipelines_file_ = folder / "pipelines.bin";
-  std::vector<uint8_t> pipelines;
-  if (std::ifstream in(pipelines_file_, std::ios::binary); in) pipelines.assign(std::istreambuf_iterator<char>(in), {});
+  const std::vector<uint8_t> pipelines = nhl::direct::LoadDriverCache(pipelines_file_);
   watch_ = std::make_unique<MemoryWatch>(*memory_);
 
   nhl::direct::RendererDevice device;
@@ -281,14 +292,56 @@ bool DirectCommandProcessor::Start() {
   if (const char* limit = std::getenv("NHL_VK_READBACK_MAX_LEN")) max_read_back_ = uint32_t(std::strtoul(limit, nullptr, 0));
   REXLOG_INFO("[nhl-direct] direct renderer {} at {}x{}, shaders in {}", renderer_->ok() ? "running" : "FAILED to start",
               640 * renderer_->settings.scale_halves, 360 * renderer_->settings.scale_halves, std::filesystem::absolute(folder).string());
+  if (renderer_->ok()) PreparePipelines();
   return renderer_->ok();
+}
+
+void DirectCommandProcessor::PreparePipelines() {
+  known_file_ = ShaderFolder() / "known.bin";
+  if (const char* off = std::getenv("NHL_DIRECT_PREPARE"); off && *off == '0') return;
+  int tries = 0;
+  std::ifstream(PreparingFile()) >> tries;
+  std::error_code no_file;
+  const auto last_try = std::filesystem::last_write_time(PreparingFile(), no_file);
+  // Closing the game quickly counts too, so not for ever: once a day it tries again.
+  if (tries >= kPrepareTries && !no_file && std::filesystem::file_time_type::clock::now() - last_try < std::chrono::hours(24)) {
+    REXLOG_WARN("[nhl-direct] pipelines are not prepared: the last {} launches ended before that was done", tries);
+    return;
+  }
+  const auto from = std::chrono::steady_clock::now();
+  nhl::direct::KnownPipelines known;
+  if (!known.Load(known_file_)) known = {};
+  const size_t own = known.pipelines.size();
+  const std::string root = REXCVAR_GET(game_data_root);
+  const size_t listed = known.AddFromGame((root.empty() ? rex::filesystem::GetExecutableFolder() / "game" : std::filesystem::path(root)) / "_compiled" / "shaders");
+  if (known.pipelines.empty()) return;
+  std::ofstream(PreparingFile()) << tries + 1;
+  renderer_->Prepare(known);
+  preparing_ = true;
+  REXLOG_INFO("[nhl-direct] preparing {} pipelines from earlier and {} from the list ({:.1f} ms)", own, listed,
+              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+}
+
+// Once a second. Closing the window ends the process at once, so this can't wait for the end.
+void DirectCommandProcessor::SavePipelines() {
+  const size_t made = renderer_->MadePipelines();
+  const bool busy = renderer_->PendingPipelines() != 0 || made != made_;
+  made_ = made;
+  if (busy) return;
+  if (preparing_) {
+    preparing_ = false;
+    std::error_code ignored;
+    std::filesystem::remove(PreparingFile(), ignored);
+    REXLOG_INFO("[nhl-direct] {} pipelines ready", made);
+  }
+  if (made == saved_) return;
+  saved_ = made;
+  renderer_->SaveLater(pipelines_file_, known_file_);
 }
 
 void DirectCommandProcessor::Stop() {
   Report();
   RemoveStartingFile();
-  if (const std::vector<uint8_t> data = renderer_->SavePipelines(); !data.empty())
-    std::ofstream(pipelines_file_, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
   reader_.reset();
   device_->DrainSubmissions();
   renderer_.reset();
@@ -365,7 +418,10 @@ void DirectCommandProcessor::OnSwap() {
   const uint64_t drawn = counts.draws + counts.skipped + counts.copies;
   const uint32_t draws = uint32_t(drawn - drawn_);
   drawn_ = drawn;
-  if (frame_log_.Add(now, draws)) Report();
+  if (frame_log_.Add(now, draws)) {
+    Report();
+    SavePipelines();
+  }
 }
 
 // Once a second, next to the frame rate.
@@ -374,12 +430,12 @@ void DirectCommandProcessor::Report() {
   const double n = double(std::max<uint64_t>(frame_log_.frames() - last_frames_, 1));
   REXLOG_INFO(
       "[nhl-direct] per frame: draws={:.0f} skipped={:.0f} passes={:.1f} copies={:.1f} submissions={:.2f} gpu_ms={:.3f} gpu_wait_ms={:.3f} idle_ms={:.3f} present_wait_ms={:.3f} "
-      "upload_kb={:.0f} textures={:.2f} indices={:.2f} watch_calls={:.1f} page_conflicts={:.2f}; in all: left_out={} read_backs={} pipelines={} pending={} malformed={}",
+      "upload_kb={:.0f} textures={:.2f} indices={:.2f} watch_calls={:.1f} page_conflicts={:.2f}; in all: left_out={} read_backs={} pipelines={} late={} pending={} malformed={}",
       double(c.draws - last_.draws) / n, double(c.skipped - last_.skipped) / n, double(c.passes - last_.passes) / n, double(c.copies - last_.copies) / n,
       double(c.submissions - last_.submissions) / n, (c.gpu_seconds - last_.gpu_seconds) * 1000 / n, (c.waited - last_.waited) * 1000 / n, idle_ * 1000 / n, present_wait_ * 1000 / n,
       double(c.upload_bytes - last_.upload_bytes) / 1024 / n, double(c.texture_uploads - last_.texture_uploads) / n,
       double(c.index_conversions - last_.index_conversions) / n, double(watch_->calls - last_calls_) / n, double(c.page_conflicts - last_.page_conflicts) / n,
-      c.left_out, c.read_backs, c.pipelines, renderer_->PendingPipelines(), reader_->malformed());
+      c.left_out, c.read_backs, c.pipelines, c.late, renderer_->PendingPipelines(), reader_->malformed());
   last_ = c;
   idle_ = present_wait_ = 0;
   last_frames_ = frame_log_.frames();

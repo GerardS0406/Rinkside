@@ -166,6 +166,7 @@ Renderer::Memory Renderer::MakeBuffer(VkDeviceSize size, VkBufferUsageFlags usag
   constexpr VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   uint32_t type = ~0u;
   if (!host) type = MemoryType(needs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  else if (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) type = MemoryType(needs.memoryTypeBits, kHost | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);  // For reading: other memory is very slow to read.
   else if (fast && !device_.no_fast_memory) type = MemoryType(needs.memoryTypeBits, kHost | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
   VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
   allocate.allocationSize = needs.size;
@@ -237,6 +238,13 @@ void Renderer::Destroy(Image& image) {
   image = {};
 }
 
+constexpr char kCopyDepth[] = R"(#version 460
+layout(set = 0, binding = 0) uniform sampler2D%s source;
+layout(push_constant) uniform Offset { ivec2 offset; } push;
+layout(location = 0) out float depth;
+void main() { depth = texelFetch(source, ivec2(gl_FragCoord.xy) + push.offset, %d).x; }
+)";
+
 Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, RendererHost host, const std::vector<uint8_t>& pipelines)
     : device_(device), compiler_(std::move(compiler)), host_(std::move(host)), page_version_(kPages, 1), page_stale_(kPages, 1), page_heat_(kPages, 0), page_round_(kPages, 0),
       page_frame_(kPages, ~0ull), page_staging_(kPages) {
@@ -254,6 +262,8 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, Render
   VkFormatProperties depth_format;
   vkGetPhysicalDeviceFormatProperties(device_.physical, VK_FORMAT_R32_SFLOAT, &depth_format);
   depth_blends_ = depth_format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+  vkGetPhysicalDeviceFormatProperties(device_.physical, VK_FORMAT_D24_UNORM_S8_UINT, &depth_format);
+  if (depth_format.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) depth_format_ = VK_FORMAT_D24_UNORM_S8_UINT;
 
   constexpr VkShaderStageFlags kVertex = VK_SHADER_STAGE_VERTEX_BIT, kPixel = VK_SHADER_STAGE_FRAGMENT_BIT;
   const VkDescriptorSetLayoutBinding parameters[] = {
@@ -374,6 +384,14 @@ Renderer::Renderer(const RendererDevice& device, ShaderCompiler compiler, Render
     SetTable(kind, 0, GetSampler(kNoFetch, 0), image.view);
     table_used_[kind] = 1;
   }
+  // Made here, since making one at its first use holds up a frame at the start of a match.
+  for (const uint32_t samples : {1u, 2u, 4u}) {
+    std::string text = kCopyDepth;
+    text.replace(text.find("%s"), 2, samples == 1 ? "" : "MS");
+    // The console's first of two samples is Vulkan's second.
+    text.replace(text.find("%d"), 2, samples == 2 ? "1" : "0");
+    depth_copies_[samples] = MakeFullScreen(text, VK_FORMAT_R32_SFLOAT, VK_COLOR_COMPONENT_R_BIT);
+  }
   Submit();
   // Leaves most of the processor to the game.
   for (uint32_t i = 0; i < std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u); ++i) workers_.emplace_back([this] { Work(); });
@@ -384,6 +402,7 @@ Renderer::~Renderer() {
     std::lock_guard lock(work_mutex_);
     stopping_ = true;
     work_.clear();
+    later_.clear();
   }
   work_ready_.notify_all();
   for (std::thread& worker : workers_) worker.join();
@@ -760,12 +779,7 @@ Renderer::Target& Renderer::GetTarget(const TargetKey& key, uint32_t height) {
     target = std::make_unique<Target>();
   }
   target->key = key;
-  VkFormat format = kColorFormat;
-  if (key.depth) {
-    VkFormatProperties properties;
-    vkGetPhysicalDeviceFormatProperties(device_.physical, VK_FORMAT_D24_UNORM_S8_UINT, &properties);
-    format = properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
-  }
+  const VkFormat format = key.depth ? depth_format_ : kColorFormat;
   target->image = MakeScaled(format, key.pitch, height, key.samples,
                             key.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
                                       : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
@@ -919,12 +933,6 @@ namespace {
 constexpr char kFullScreenVertex[] = R"(#version 460
 void main() { gl_Position = vec4(vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2) * 2.0 - 1.0, 0.0, 1.0); }
 )";
-constexpr char kCopyDepth[] = R"(#version 460
-layout(set = 0, binding = 0) uniform sampler2D%s source;
-layout(push_constant) uniform Offset { ivec2 offset; } push;
-layout(location = 0) out float depth;
-void main() { depth = texelFetch(source, ivec2(gl_FragCoord.xy) + push.offset, %d).x; }
-)";
 }  // namespace
 
 VkPipeline Renderer::MakeFullScreen(const std::string& pixel, VkFormat format, VkColorComponentFlags mask) {
@@ -1063,15 +1071,8 @@ void Renderer::CopyOut(const CommandReader& state) {
       vkCmdResolveImage(now_->commands, target.image.image, target.image.layout, copy->image.image, copy->image.layout, 1, &region);
     }
   } else {
-    VkPipeline& pipeline = depth_copies_[samples];
-    if (!pipeline) {
-      std::string text = kCopyDepth;
-      text.replace(text.find("%s"), 2, samples == 1 ? "" : "MS");
-      // The console's first of two samples is Vulkan's second.
-      text.replace(text.find("%d"), 2, samples == 2 ? "1" : "0");
-      pipeline = MakeFullScreen(text, VK_FORMAT_R32_SFLOAT, VK_COLOR_COMPONENT_R_BIT);
-      if (!pipeline) return;
-    }
+    const VkPipeline pipeline = depth_copies_[samples];
+    if (!pipeline) return;
     Barrier(now_->commands, target.image, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     Barrier(now_->commands, copy->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     // Destroyed when this frame's memory is reused.
@@ -1174,24 +1175,34 @@ void Renderer::WriteBack(Copy& copy, uint32_t address, uint32_t left, uint32_t t
 
 // Shaders and pipelines.
 
-Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptions& options) {
+Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptions& options, bool now) {
   const std::array<uint64_t, 2> key{code.hash, uint64_t(code.stage) | uint64_t(uint8_t(options.pixel_position_register)) << 8 | uint64_t(options.alpha_to_mask_samples) << 16 | uint64_t(options.extra_outputs | options.centroid_inputs) << 32};
   std::unique_ptr<Shader>& shader = shaders_[key];
-  if (shader) return shader.get();
-  shader = std::make_unique<Shader>();
-  shader->code = code;
-  shader->options = options;
-  shader->id = uint32_t(shaders_.size());
-  ConvertOptions scaled = options;
-  scaled.scale = Scale();
-  shader->converted = ConvertShader(code, scaled);
-  if (!shader->converted.error.empty()) Problem("shader: " + shader->converted.error.substr(0, 300));
+  if (!shader) {
+    shader = std::make_unique<Shader>();
+    shader->code = code;
+    shader->options = options;
+    shader->id = uint32_t(shaders_.size());
+  }
+  if (now) Convert(*shader);
   return shader.get();
 }
 
+void Renderer::Convert(Shader& shader) {
+  std::call_once(shader.converts, [&] {
+    ConvertOptions scaled = shader.options;
+    scaled.scale = Scale();
+    shader.converted = ConvertShader(shader.code, scaled);
+  });
+}
+
 VkShaderModule Renderer::Compile(Shader& shader) {
+  Convert(shader);
   std::call_once(shader.compiled, [&] {
-    if (!shader.converted.error.empty()) return;
+    if (!shader.converted.error.empty()) {
+      shader.error = shader.converted.error;
+      return;
+    }
     const std::vector<uint32_t> spirv = compiler_(shader.converted.glsl, shader.code.stage == ShaderStage::kPixel, shader.error);
     if (spirv.empty()) return;
     VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -1205,10 +1216,11 @@ VkShaderModule Renderer::Compile(Shader& shader) {
 void Renderer::Work() {
   std::unique_lock lock(work_mutex_);
   for (;;) {
-    work_ready_.wait(lock, [&] { return stopping_ || !work_.empty(); });
+    work_ready_.wait(lock, [&] { return stopping_ || !work_.empty() || !later_.empty(); });
     if (stopping_) return;
-    const std::function<void()> job = std::move(work_.front());
-    work_.pop_front();
+    auto& jobs = work_.empty() ? later_ : work_;
+    const std::function<void()> job = std::move(jobs.front());
+    jobs.pop_front();
     lock.unlock();
     job();
     lock.lock();
@@ -1227,22 +1239,82 @@ std::vector<uint8_t> Renderer::SavePipelines() const {
   return data;
 }
 
+void Renderer::Prepare(const KnownPipelines& known) {
+  for (const KnownPipeline& p : known.pipelines) {
+    const auto vertex_code = known.shaders.find(p.vertex), pixel_code = known.shaders.find(p.pixel);
+    if (vertex_code == known.shaders.end() || (p.pixel && pixel_code == known.shaders.end())) continue;
+    ConvertOptions vertex_options, pixel_options;
+    vertex_options.extra_outputs = p.extra_outputs;
+    pixel_options.pixel_position_register = p.pixel_position_register;
+    pixel_options.centroid_inputs = p.centroid_inputs;
+    pixel_options.alpha_to_mask_samples = p.alpha_to_mask_samples;
+    Shader* const pixel = p.pixel ? GetShader(pixel_code->second, pixel_options, false) : nullptr;
+    Shader* const vertex = GetShader(vertex_code->second, vertex_options, false);
+    const std::array<uint32_t, 6> key{vertex->id, pixel ? pixel->id : 0, p.blend, p.targets, p.samples, p.line};
+    std::unique_ptr<Pipeline>& entry = pipelines_[key];
+    if (entry) continue;
+    entry = std::make_unique<Pipeline>();
+    entry->vertex = vertex;
+    entry->pixel = pixel;
+    Queue(key, *entry, false);
+  }
+}
+
+void Renderer::SaveLater(std::filesystem::path driver_file, std::filesystem::path known_file) {
+  std::vector<const ShaderCode*> shaders;
+  std::vector<KnownPipeline> pipelines;
+  std::unordered_map<uint64_t, bool> have;
+  auto add = [&](const Shader* shader) {
+    if (!shader) return uint64_t(0);
+    if (have.emplace(shader->code.hash, true).second) shaders.push_back(&shader->code);
+    return shader->code.hash;
+  };
+  static const ConvertOptions kNone;
+  for (const auto& [key, p] : pipelines_) {
+    if (p->state != Pipeline::kReady) continue;
+    const ConvertOptions& pixel = p->pixel ? p->pixel->options : kNone;
+    pipelines.push_back({add(p->vertex), add(p->pixel), p->vertex->options.extra_outputs, pixel.pixel_position_register, pixel.centroid_inputs,
+                         pixel.alpha_to_mask_samples, key[2], key[3], key[4], key[5]});
+  }
+  ++pending_;
+  {
+    std::lock_guard lock(work_mutex_);
+    later_.push_back([this, driver_file = std::move(driver_file), known_file = std::move(known_file), shaders = std::move(shaders), pipelines = std::move(pipelines)] {
+      SaveKnownPipelines(known_file, shaders, pipelines);
+      if (const std::vector<uint8_t> data = SavePipelines(); !data.empty()) SaveDriverCache(driver_file, data);
+    });
+  }
+  work_ready_.notify_one();
+}
+
+void Renderer::Queue(const std::array<uint32_t, 6>& key, Pipeline& pipeline, bool first) {
+  ++pending_;
+  {
+    std::lock_guard lock(work_mutex_);
+    (first ? work_ : later_).push_back([this, key, &pipeline] {
+      if (pipeline.taken.exchange(true)) return;  // Queued twice: a draw asked for one that was to be prepared.
+      pipeline.handle = MakePipeline(key, pipeline.vertex, pipeline.pixel);
+      std::lock_guard lock(work_mutex_);
+      pipeline.state = pipeline.handle ? Pipeline::kReady : Pipeline::kFailed;
+      ++made_;
+    });
+  }
+  work_ready_.notify_one();
+}
+
 // Key: vertex shader, pixel shader, blend control, write mask | has colour, samples, primitive class.
 VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel) {
   std::unique_ptr<Pipeline>& entry = pipelines_[key];
   if (!entry) {
     entry = std::make_unique<Pipeline>();
+    entry->vertex = vertex;
+    entry->pixel = pixel;
     ++counts_.pipelines;
-    ++pending_;
-    {
-      std::lock_guard lock(work_mutex_);
-      work_.push_back([this, key, vertex, pixel, depth_format = pass_depth_->image.format, pipeline = entry.get()] {
-        pipeline->handle = MakePipeline(key, vertex, pixel, depth_format);
-        std::lock_guard lock(work_mutex_);
-        pipeline->state = pipeline->handle ? Pipeline::kReady : Pipeline::kFailed;
-      });
-    }
-    work_ready_.notify_one();
+  }
+  if (entry->state == Pipeline::kQueued && !entry->wanted) {
+    entry->wanted = true;
+    ++counts_.late;
+    Queue(key, *entry, true);
   }
   if (entry->state == Pipeline::kQueued) {
     if (!settings.wait_for_shaders) return ++counts_.left_out, VK_NULL_HANDLE;
@@ -1253,7 +1325,7 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
   return entry->handle;
 }
 
-VkPipeline Renderer::MakePipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, VkFormat depth_format) {
+VkPipeline Renderer::MakePipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel) {
   VkPipeline pipeline = VK_NULL_HANDLE;
   if (!Compile(*vertex) || (pixel && !Compile(*pixel))) return pipeline;
   VkPipelineShaderStageCreateInfo stages[2];
@@ -1307,7 +1379,7 @@ VkPipeline Renderer::MakePipeline(const std::array<uint32_t, 6>& key, Shader* ve
   VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
   rendering.colorAttachmentCount = blending.attachmentCount;
   rendering.pColorAttachmentFormats = &kColorFormat;
-  rendering.depthAttachmentFormat = rendering.stencilAttachmentFormat = depth_format;
+  rendering.depthAttachmentFormat = rendering.stencilAttachmentFormat = depth_format_;
   VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rendering};
   info.stageCount = pixel ? 2 : 1;
   info.pStages = stages;
@@ -1420,14 +1492,18 @@ void Renderer::Upload(Texture& texture) {
     const uint32_t bytes = UnpackedBytes(d, level);
     for (uint32_t layer = 0; layer < d.layers; ++layer) {
       const Slice slice = Take(now_->staging, bytes, 16, false);
-      if (!UnpackTexture(d, level, layer, guest_, slice.data)) {
+      // Upload memory is very slow to read, so what is changed afterwards is unpacked elsewhere first.
+      const bool is_depth = d.format == 22;
+      if (is_depth) depth_scratch_.resize(bytes);
+      uint8_t* const to = is_depth ? depth_scratch_.data() : slice.data;
+      if (!UnpackTexture(d, level, layer, guest_, to)) {
         Problem("texture outside memory");
         continue;
       }
-      if (d.format == 22)  // Depth in the upper 24 bits.
+      if (is_depth)  // Depth in the upper 24 bits.
         for (uint32_t k = 0; k + 4 <= bytes; k += 4) {
           uint32_t v;
-          std::memcpy(&v, slice.data + k, 4);
+          std::memcpy(&v, to + k, 4);
           const float z = float(double(v >> 8) / 16777215.0);
           std::memcpy(slice.data + k, &z, 4);
         }

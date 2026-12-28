@@ -132,7 +132,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_vk_backend.cpp shared/renderer/core/frame_log.cpp)
     # Our own renderer (NHL_DIRECT_RENDERER=1, off by default; documentation/renderer-direct.md).
     target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_direct_backend.cpp shared/renderer/direct/command_reader.cpp
-                                    shared/renderer/direct/renderer.cpp shared/renderer/direct/shader_converter.cpp
+                                    shared/renderer/direct/known_pipelines.cpp shared/renderer/direct/renderer.cpp shared/renderer/direct/shader_converter.cpp
                                     shared/renderer/direct/shader_store.cpp shared/renderer/direct/texture.cpp)
     # In-game enhancements/settings overlay (Guide-button toggle + perf HUD +
     # supersampling). VK-gated: it reads the Vulkan fps tap and is only created
