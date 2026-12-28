@@ -19,6 +19,9 @@
 #include "command_reader.h"
 #include "shader_converter.h"
 #include "texture.h"
+#ifdef __APPLE__
+#include "shader_store.h"
+#endif
 
 namespace nhl::direct {
 
@@ -87,6 +90,11 @@ class Renderer : public CommandReader::Sink {
   std::function<void()> before_submit;
 
   std::vector<uint8_t> SavePipelines() const;
+#ifdef __APPLE__
+  // Use already compiled SPIR-V to queue known camera and gameplay pipelines.
+  size_t WarmPipelines(const ShaderStore& store, const std::filesystem::path& path);
+  void SaveWarmup(const std::filesystem::path& path) const;
+#endif
   size_t PendingPipelines() const { return pending_.load(); }
 
   // Waits for the GPU and returns a picture as RGBA: the last one shown, or the one copied to an address.
@@ -258,7 +266,7 @@ class Renderer : public CommandReader::Sink {
 
   Shader* GetShader(const ShaderCode& code, const ConvertOptions& options);
   VkShaderModule Compile(Shader& shader);
-  VkPipeline GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel);
+  VkPipeline GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, VkFormat warm_depth = VK_FORMAT_UNDEFINED);
   VkPipeline MakePipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, VkFormat depth_format);
   void Work();
   Binding& GetBinding(const uint32_t* fetch, const TextureUse& use);
@@ -320,6 +328,10 @@ class Renderer : public CommandReader::Sink {
 
   std::unordered_map<std::array<uint64_t, 2>, std::unique_ptr<Shader>, KeyHash> shaders_;
   std::unordered_map<std::array<uint32_t, 6>, std::unique_ptr<Pipeline>, KeyHash> pipelines_;
+#ifdef __APPLE__
+  std::unordered_map<uint64_t, uint32_t> shader_ids_;
+  std::unordered_map<uint64_t, std::unique_ptr<Shader>> warm_shaders_;
+#endif
   std::vector<std::thread> workers_;
   std::mutex work_mutex_;
   std::condition_variable work_ready_, work_done_;

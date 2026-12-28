@@ -5,6 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#ifdef __APPLE__
+#include <fstream>
+#endif
 
 #include "vulkan_functions.h"
 
@@ -390,6 +393,12 @@ Renderer::~Renderer() {
   VkDevice d = device_.device;
   if (!limits_.maxImageDimension2D) return;  // Nothing was made.
   WaitForGpu();
+#ifdef __APPLE__
+  // KosmicKrisp releases Metal references when resetting a command pool.
+  // Do that before destroying the resources recorded in those commands.
+  for (Frame& frame : frames_)
+    if (frame.pool) vkResetCommandPool(d, frame.pool, 0);
+#endif
   auto free = [&](Memory& m) {
     vkDestroyBuffer(d, m.buffer, nullptr);
     vkFreeMemory(d, m.memory, nullptr);
@@ -413,6 +422,9 @@ Renderer::~Renderer() {
   for (auto& [key, pipeline] : pipelines_) vkDestroyPipeline(d, pipeline->handle, nullptr);
   for (auto& [key, pipeline] : depth_copies_) vkDestroyPipeline(d, pipeline, nullptr);
   vkDestroyPipeline(d, present_pipeline_, nullptr);
+#ifdef __APPLE__
+  for (auto& [key, shader] : warm_shaders_) vkDestroyShaderModule(d, shader->module, nullptr);
+#endif
   for (auto& [key, shader] : shaders_) vkDestroyShaderModule(d, shader->module, nullptr);
   free(gpu_guest_);
   free(index_heap_);
@@ -1181,10 +1193,17 @@ Renderer::Shader* Renderer::GetShader(const ShaderCode& code, const ConvertOptio
   shader = std::make_unique<Shader>();
   shader->code = code;
   shader->options = options;
+#ifndef __APPLE__
   shader->id = uint32_t(shaders_.size());
+#endif
   ConvertOptions scaled = options;
   scaled.scale = Scale();
   shader->converted = ConvertShader(code, scaled);
+#ifdef __APPLE__
+  // A shader may already have a pipeline ID from the startup warmup.
+  const auto hash = ShaderStore::Key(shader->converted.glsl, code.stage == ShaderStage::kPixel);
+  shader->id = shader_ids_.try_emplace(hash, uint32_t(shader_ids_.size() + 1)).first->second;
+#endif
   if (!shader->converted.error.empty()) Problem("shader: " + shader->converted.error.substr(0, 300));
   return shader.get();
 }
@@ -1227,8 +1246,59 @@ std::vector<uint8_t> Renderer::SavePipelines() const {
   return data;
 }
 
+#ifdef __APPLE__
+// IDs in a draw key are local to one run. Persist the corresponding shader
+// store keys so a different draw order cannot select another player's shader.
+size_t Renderer::WarmPipelines(const ShaderStore& store, const std::filesystem::path& path) {
+  std::ifstream in(path);
+  if (!in) return 0;
+  VkFormatProperties properties;
+  vkGetPhysicalDeviceFormatProperties(device_.physical, VK_FORMAT_D24_UNORM_S8_UINT, &properties);
+  const VkFormat depth = properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+                             ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
+  auto load = [&](uint64_t hash) -> Shader* {
+    if (auto it = warm_shaders_.find(hash); it != warm_shaders_.end()) return it->second.get();
+    const auto words = store.Read(hash);
+    if (words.empty()) return nullptr;
+    auto shader = std::make_unique<Shader>();
+    VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    info.codeSize = words.size() * sizeof(uint32_t);
+    info.pCode = words.data();
+    if (vkCreateShaderModule(device_.device, &info, nullptr, &shader->module) != VK_SUCCESS) return nullptr;
+    std::call_once(shader->compiled, [] {});
+    shader->id = shader_ids_.try_emplace(hash, uint32_t(shader_ids_.size() + 1)).first->second;
+    return warm_shaders_.emplace(hash, std::move(shader)).first->second.get();
+  };
+  uint64_t vs, ps;
+  uint32_t blend, mask, samples, line;
+  for (size_t i = 0; i < 4096 && in >> vs >> ps >> blend >> mask >> samples >> line; ++i) {
+    if ((samples != 1 && samples != 2 && samples != 4) || line > 1 || (mask & ~47u) || (blend & ~0x1FFF1FFFu)) continue;
+    Shader* vertex = load(vs);
+    Shader* pixel = ps ? load(ps) : nullptr;
+    if (!vertex || (ps && !pixel)) continue;
+    GetPipeline({vertex->id, pixel ? pixel->id : 0, blend, mask, samples, line}, vertex, pixel, depth);
+  }
+  return pipelines_.size();
+}
+
+void Renderer::SaveWarmup(const std::filesystem::path& path) const {
+  if (pipelines_.empty() || pending_.load()) return;
+  std::vector<uint64_t> hashes(shader_ids_.size() + 1);
+  for (auto [hash, id] : shader_ids_) hashes[id] = hash;
+  const auto temp = path.string() + ".tmp";
+  std::ofstream out(temp);
+  for (const auto& [key, pipeline] : pipelines_) {
+    if (pipeline->state != Pipeline::kReady) continue;
+    out << hashes[key[0]] << ' ' << hashes[key[1]] << ' ' << key[2] << ' ' << key[3] << ' ' << key[4] << ' ' << key[5] << '\n';
+  }
+  out.close();
+  std::error_code ignored;
+  if (out) std::filesystem::rename(temp, path, ignored);
+}
+#endif
+
 // Key: vertex shader, pixel shader, blend control, write mask | has colour, samples, primitive class.
-VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel) {
+VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, VkFormat warm_depth) {
   std::unique_ptr<Pipeline>& entry = pipelines_[key];
   if (!entry) {
     entry = std::make_unique<Pipeline>();
@@ -1236,7 +1306,8 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
     ++pending_;
     {
       std::lock_guard lock(work_mutex_);
-      work_.push_back([this, key, vertex, pixel, depth_format = pass_depth_->image.format, pipeline = entry.get()] {
+      const VkFormat depth_format = warm_depth != VK_FORMAT_UNDEFINED ? warm_depth : pass_depth_->image.format;
+      work_.push_back([this, key, vertex, pixel, depth_format, pipeline = entry.get()] {
         pipeline->handle = MakePipeline(key, vertex, pixel, depth_format);
         std::lock_guard lock(work_mutex_);
         pipeline->state = pipeline->handle ? Pipeline::kReady : Pipeline::kFailed;
@@ -1244,6 +1315,7 @@ VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* ver
     }
     work_ready_.notify_one();
   }
+  if (warm_depth != VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;
   if (entry->state == Pipeline::kQueued) {
     if (!settings.wait_for_shaders) return ++counts_.left_out, VK_NULL_HANDLE;
     std::unique_lock lock(work_mutex_);

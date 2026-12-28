@@ -32,6 +32,12 @@ the next launch through RinkSide Launcher. Choose windowed, borderless or
 native fullscreen display, set V-Sync and pick a frame cap for offline and RinkSide online play.
 Direct Play keeps its own timing.
 
+**Graphics engine** appears in [experimental builds](../../documentation/macos.md#experimental-direct-renderer-for-offline-tests)
+that include the KosmicKrisp driver. Native Metal is the default. Choosing
+KosmicKrisp applies to the next game launch. New scenes can pause while the
+driver prepares shaders. Quit the game normally so the renderer can prepare
+previously used effects on the next launch at the same resolution.
+
 **Render resolution** selects 720p or 1440p. **Upscaling** controls how
 the picture fits a larger display. For native 1440p select **1440p** and
 **1:1 (borders)** on a screen large enough to fit it. A smaller window

@@ -1770,6 +1770,7 @@
     if (!S.apple_silicon) return;
     const hint = (id, text) => setText($(id).closest(".row").querySelector("small"), text);
     setText($("#gfxSec .muted"), "Changes apply the next time you start the game from the launcher.");
+    hint("#selEngine", "Native Metal is the default. KosmicKrisp is experimental and may pause while preparing shaders for a new scene.");
     hint("#selFps", "Limits rendering in offline and RinkSide online games. Try 60 fps for smoother frame pacing. Direct Play uses its own timing.");
     hint("#vsyncSwitch", "Sync the picture to your display to reduce tearing. Turning this off may reduce input delay.");
     hint("#selDisplay", "Borderless fills the current desktop. Fullscreen opens the game in its own macOS Space.");
@@ -1793,7 +1794,7 @@
         ? ["Mac default", "30 fps", "60 fps", "90 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"]
         : ["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
       show($("#engineRow"), S.engine_available);
-      sel.engine.set(["Standard", "New (Beta)"], S.engine_index);
+      sel.engine.set(S.apple_silicon ? ["Native Metal", "KosmicKrisp"] : ["Standard", "New (Beta)"], S.engine_index);
       show($("#engineFailed"), S.engine_failed);
       sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
       sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
