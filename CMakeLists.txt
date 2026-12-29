@@ -129,7 +129,11 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_compile_definitions(nhllegacy PRIVATE NHL_HAVE_VULKAN_BACKEND=1)
     # Compiled ONLY in the Vulkan build dir — links the SDK's Vulkan backend symbols
     # that the default (D3D12-only) SDK does not export.
-    target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_vk_backend.cpp)
+    target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_vk_backend.cpp shared/renderer/core/frame_log.cpp)
+    # Our own renderer (NHL_DIRECT_RENDERER=1, off by default; documentation/renderer-direct.md).
+    target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_direct_backend.cpp shared/renderer/direct/command_reader.cpp
+                                    shared/renderer/direct/known_pipelines.cpp shared/renderer/direct/renderer.cpp shared/renderer/direct/shader_converter.cpp
+                                    shared/renderer/direct/shader_store.cpp shared/renderer/direct/texture.cpp)
     # In-game enhancements/settings overlay (Guide-button toggle + perf HUD +
     # supersampling). VK-gated: it reads the Vulkan fps tap and is only created
     # under NHL_VK_BACKEND. Uses the SDK ImGui drawer (rexui/imgui, already linked).
@@ -204,6 +208,11 @@ if(NHLLEGACY_VULKAN_BACKEND)
     endif()
     # Score-location finder for result reporting (NHL_SCORE_PROBE=1).
     target_sources(nhllegacy PRIVATE online/client/diagnostics/score_probe.cpp)
+    # Bounded screenshot/state pairs for intermittent visual transform defects.
+    target_sources(nhllegacy PRIVATE shared/diagnostics/visual_integrity_diag.cpp)
+    # Faceoff referee diagnostic (NHL_FACEOFF_DIAG=1): logs each centre draw and
+    # captures a screenshot when the referee stays short of the dot.
+    target_sources(nhllegacy PRIVATE shared/diagnostics/faceoff_diag.cpp)
     # Guest frame-rate cap (fps_cap setting / NHL_FPS_CAP), pass-through otherwise.
     target_sources(nhllegacy PRIVATE shared/performance/frame_pacing.cpp)
     # Pre-recorded shader/pipeline storage merged on boot (shader_seed.* by the exe).

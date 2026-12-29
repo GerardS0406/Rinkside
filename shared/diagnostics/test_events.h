@@ -16,6 +16,9 @@
 //   log                     the puck's and both goalies' positions (RE aid).
 //   reentry                 send the puck back across the home attacking blue line (try tick 165).
 //   minor                   request a minor via the game's rules and presentation code.
+//   next-period             this period's clock drops to 1 s; the next one has its full length.
+//   penalty-shot:home | penalty-shot:away   that team's centre gets a penalty shot (its camera:
+//                           shared/gameplay/shootout_camera.cpp).
 //   penalty-whistle         stop play for a pending penalty (for example after a minor).
 //
 //   NHL_TEST_WHISTLE=<seconds>   a whistle each time the period's clock runs onto a multiple of <seconds>,

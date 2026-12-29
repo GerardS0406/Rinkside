@@ -94,7 +94,10 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_FRAME_LIMITER` | `0` caps by the vblank again (a frame that misses its vblank waits a whole extra one; Console = the game's own 60 Hz pacing) instead of the frame limiter (default on) | `shared/performance/frame_pacing.cpp` |
 | `NHL_MENU_UNCAPPED` | `1`: uncapped menus run at full uncapped rate (old behaviour) instead of waiting 7 of the 1000 Hz vblanks per frame (~143 fps) | `shared/performance/frame_pacing.cpp` |
 | `NHL_GPU_POLL_SLEEP` | `0` keeps the pause-only spin in the D3D GPU wait poll (`sub_827E2BC8`); default spins 50 us then sleeps 100 us between polls | `shared/performance/frame_pacing.cpp` |
-| `NHL_PRESENT_AHEAD` | Max guest swaps not yet shown before the command processor waits (default and minimum 1) | `shared/renderer/core/nhl_present_pacing.h`, `vk_backend.cpp` |
+| `NHL_PRESENT_AHEAD` | Max guest swaps not yet shown before the command processor waits (default 1, on ARM64 2; minimum 1; the live `ahead=N` token in `NHL_VK_DIAG_FILE` overrides it) | `shared/renderer/core/nhl_present_pacing.h`, `vk_backend.cpp` |
+| `NHL_SINGLE_PASS` | Single-pass scene rendering: the game draws the 720p scene twice as 640-wide 2xMSAA halves; default on skips pass B and widens pass A to the full 1280x720 1x surface. `0`/`false`/`no`/`off` disables; the live `sp=0/1` token in `NHL_VK_DIAG_FILE` overrides it | `shared/renderer/core/nhl_vk_backend.cpp`, `nhl_vk_backend.h` |
+| `NHL_VK_PASS_TRACE` | `1`: log `[nhl-sp-trace]` (first distinct half-surface register configs) and the 1 Hz `[nhl-sp]` counters | `shared/renderer/core/nhl_vk_backend.cpp` |
+| `NHL_PERF_TRACE` | `1`: once a second `[nhl-wait]` (game `WaitForPresenter`), `[vk-paint]` (SDK presenter paint) and `[vk-cp]` (SDK command-processor fence waits). Off by default | `shared/renderer/core/nhl_vk_backend.cpp`, `tools/sdk/rexglue-arm64.patch` |
 | `NHL_FRAME_CSV` | `<file>`: one line per frame (`frame,t_ms,frame_ms,draws`), buffered, written once a second | `vk_backend.cpp` |
 | `NHL_PIN_PCORES` | `0`/`off`/`false`/`no` disables pinning the process to P-cores on Intel hybrid CPUs (default on) | `shared/performance/cpu_affinity.cpp`, `app.h` |
 | `NHL_TIMER_RESOLUTION` | `0` skips the Windows timer-resolution request | `shared/performance/cpu_affinity.cpp`, `app.h` |
@@ -108,14 +111,28 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_COMPOSITE_READBACK` | `0` disables the helmet/glove composite fix that forces `readback_resolve=full` during equipment composites | `shared/media/composite_readback.cpp` |
 | `NHL_CAM_LOCK` | `0` disables the camera director lock | `shared/gameplay/camera_director_lock.cpp` |
 | `NHL_SO_CAM_ORIG` | Any: keep the game's own shootout-camera orientation (comparison) | `shared/gameplay/shootout_camera.cpp` |
+| `NHL_CAM_SPRING` | `0`: the follow cameras' spring as the game has it, which depends on the frame rate (comparison) | `shared/gameplay/camera_spring.cpp` |
 | `NHL_AUDIO_MAXQFRAMES` | Audio queue depth in frames (default 16 on the Vulkan path; SDK clamps 4-64) | `app.h` |
 | `NHL_DISCORD` | `0`/`1`: Discord Rich Presence off/on, over the `discord_presence` setting | `online/client/social/discord_presence.cpp` |
 | `NHL_DISCORD_APP_ID` | Discord application id for Rich Presence (else asked from the match server, `/api/discord/app`) | `online/client/social/discord_presence.cpp` |
 | `NHL_DISCORD_LOG` | `1`: log each Rich Presence activity and Discord's replies (`[discord]`) | `online/client/social/discord_presence.cpp` |
 | `NHL_DEV_OVERLAYS` | `1` keeps the SDK developer overlays (F3 debug, F4 settings, backtick console) and shows the overlay's Developer page | `app.h`, `shared/renderer/core/nhl_overlay.cpp` |
-| `NHL_CPU_SAMPLE` / `NHL_CPU_SAMPLE_SECONDS` / `NHL_CPU_SAMPLE_STACKS` | Built-in CPU sampler (delay s / window s, default 20 / stack thread names, default `GPU Commands`) | `shared/diagnostics/cpu_sampler.cpp` |
+| `NHL_CPU_SAMPLE` / `NHL_CPU_SAMPLE_SECONDS` / `NHL_CPU_SAMPLE_STACKS` / `NHL_CPU_SAMPLE_TRIGGER` | Built-in CPU sampler (delay s / window s, default 20 / stack thread names, default `GPU Commands` / start when the reported fps stays below `<fps>` for two consecutive seconds in gameplay instead of the delay, and stop early once fps recovers above 1.5x the trigger) | `shared/diagnostics/cpu_sampler.cpp` |
 | `NHL_PGO_DUMP_AFTER` | PGO builds only (`NHL_PGO_INSTRUMENT`): seconds, then write the profile and hard exit | `app.h` |
 | `NHL_PGO_DUMP_FILE` | PGO builds only: write the profile and hard exit once this file exists (`tools/e2e/pgo_capture.ps1`) | `app.h` |
+
+### SDK thread affinity (no variable needed)
+
+`REX_IGNORE_THREAD_AFFINITIES` is the SDK's env mapping of the
+`ignore_thread_affinities` cvar (`third_party/rexglue-sdk/src/system/xthread.cpp`).
+Upstream defaults it to `true`, so `XThread::SetActiveCpu` skips
+`set_affinity_mask(1 << cpu_index)` and every guest thread is free to land on
+one host CPU - on the ARM64 port that was a periodic match stall (all 11,994
+in-gap ETW samples on one CPU, 1.00 core of 12). `tools/sdk/rexglue-arm64.patch`
+flips the default to `false`, so guest threads are pinned one per host CPU
+(CPUs 0-5) there with nothing to set. On x64 `rexglue-x64-free-threads.patch` keeps it `true`: pinned, a
+Ryzen 7950X3D ran at 234 instead of 448 fps and 7 of 12 matches froze for 50 to
+590 ms, against 0 of 9 (2026-12-27).
 
 ## Vulkan backend
 
@@ -127,6 +144,9 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_OFFICIALS_TRACE` | Log crew positions, faceoff assignments, native zone and offside flags, pending penalty, reporting referee, shot attempt mode, arm weights and replay keys every 10 rendered frames when present. Also log source and rendered ankle heights once per live key during the first six seconds after a draw. | `shared/renderer/core/officials_vk.inl` |
 | `NHL_FOUR_OFFICIALS` | Local Vulkan or Mac Metal presentation, including online games. At launch `0` selects one referee and `1` selects four officials, overriding the officials bit of `NHL_PERF_HIDE` or the saved setting (`four_officials`, off by default). | `shared/performance/perf_mode.cpp` |
 | `NHL_VK_BACKEND` | Selects the Vulkan graphics system (`NhlVkGraphicsSystem`); default on; also gates the enhancements overlay | `app.h` |
+| `NHL_DIRECT_RENDERER` | `1` draws with the [direct renderer](../renderer-direct.md) instead of the shipping one (off by default; falls back if the card lacks a feature) | `nhl_direct_backend.cpp` |
+| `NHL_DIRECT_SHADERS` | Folder for the direct renderer's saved shaders and pipelines (default `direct_shaders`) | `nhl_direct_backend.cpp` |
+| `NHL_DIRECT_PREPARE` | `0`: the direct renderer does not make the shaders of earlier launches and of its list ready at start (comparison) | `nhl_direct_backend.cpp` |
 | `NHL_VK_BACKEND_OFF` | `1` forces the legacy D3D12 path (GPUs without fragment shader interlock) | `app.h` |
 | `NHL_VK_RT_PATH` | `fbo` (default, host render targets) or `fsi` (EDRAM emulation via fragment shader interlock); `fsi` skips `execute_unclipped_draw_vs_on_cpu` | `app.h` |
 | `NHL_CLEAR_PAGE_STATE` | `1` turns the frame-end page-state refresh back on (`clear_memory_page_state`; default off) | `app.h` |
@@ -143,11 +163,11 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_HEADLESS` | `1`: the window is cloaked by DWM (still composed and painted, so the overlay and presents run as usual; off-screen windows are never painted), has no taskbar button and is never activated (`WH_CBT` and `WH_CALLWNDPROCRET` hooks installed before the SDK creates it). For pad-driven rigs: scripts that bring the game to the front for keyboard input do not work with it | `headless.cpp` |
 | `NHL_VK_FULLSCREEN` | `0` windowed, `1` borderless, `2` fullscreen | `app.h` |
 | `NHL_VK_MONITOR` | Monitor index | `app.h` |
-| `NHL_VK_SS` | Internal-resolution supersampling scale (overrides the saved setting; cap 2); `1.5` = 1080p render (1.5x) | `app.h` |
+| `NHL_VK_SS` | Internal-resolution supersampling scale (overrides the saved setting; cap 2, or 3 = 4K with `NHL_DIRECT_RENDERER`); `1.5` = 1080p render (1.5x) | `app.h` |
 | `NHL_VK_SS_ALLOW_UNSAFE` | Any: lift the 2x supersampling cap to 4 (developers only; >4 GB buffer fault) | `app.h` |
 | `NHL_VK_SHADOW_FILTER` | `1`/`t`/`T` on: bilinear shadow filtering (overrides saved setting) | `app.h` |
 | `NHL_VK_SHADOW_BLUR` | Extra depth blur passes 0-4 (overrides saved setting) | `app.h` |
-| `NHL_VK_DIAG_FILE` | `<path>`: re-read draw experiments about once a second; tokens `addr=<hex> dims=<w>x<h> blend alphatest dxt3 noatoc log` | `vk_backend.cpp` |
+| `NHL_VK_DIAG_FILE` | `<path>`: re-read draw experiments about once a second; tokens `addr=<hex> dims=<w>x<h> blend alphatest dxt3 noatoc log perf=<bits> crowd=<0..2> sp=0/1 ahead=N` (`sp` overrides `NHL_SINGLE_PASS`, `ahead` overrides `NHL_PRESENT_AHEAD`) | `vk_backend.cpp` |
 | `NHL_VK_DRAWLOG` | Any: per-frame counts of draws enabling alpha-test and diagnostic inventory (enables `diag_active_`) | `vk_backend.cpp` |
 | `NHL_VK_SKIP_DXT3` | Any: skip DXT3 draws (experiment) | `vk_backend.cpp` |
 | `NHL_VK_SKIP_ALPHATEST` | Any: skip alpha-test draws (experiment) | `vk_backend.cpp` |
@@ -287,7 +307,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_TEST_GOALIE_LOOKUP` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater") | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_TEST_WHISTLE_MINOR` | Rig only, `1` with `NHL_TEST_WHISTLE`: three seconds before each whistle a minor on a skater of the team without the puck, another skater each time, so players join into real penalties. | `shared/diagnostics/test_events.cpp` |
 | `NHL_TEST_GOALS` | Rig only: `<seconds left>:home;<seconds left>:away`: a shot into the net in each of the three seconds from there, by the period clock, so copies that joined during the match make the same goal (`NHL_TEST_EVENTS` runs on the starters' copies only: anything it does after a join puts the joiners out of step). | `shared/diagnostics/test_events.cpp` |
-| `NHL_TEST_EVENTS` | Rig only, offline and online (every copy alike: sim state): `<tick>:<op>;...` (`,` or `;`), ticks = live-play A ticks since the match began. `goal:home` / `goal:away`: a shot put 0.25 m in front of the other goal line at 20 m/s, so the game's own goal code counts it (one shot every 20 ticks, at most 10; logs `[test-events] ... goal by home counted`). `goal:user`: the same once a skater someone plays has the puck, so he is the scorer. `minor` calls a minor on a skater from the team without the puck. `minor:center`: on its centre, a human on the rigs. `penalty-whistle` ends live play if a delayed penalty is pending. Use `NHL_TEST_EVENTS=102:minor;230:penalty-whistle` for a quick penalty cut. `reentry` sends a loose puck back across the home attacking blue line. Possession and offside rules still apply. `end`: the period clock (game state `0x83C87508` +426, seconds left) to 1 s, and every later period 1 s: the match ends within seconds (score first, or a tie goes to OT/shootout). `log`: puck and goalie positions. Example `NHL_TEST_EVENTS=120:goal:home;240:end` | `shared/diagnostics/test_events.cpp` |
+| `NHL_TEST_EVENTS` | Rig only, offline and online (every copy alike: sim state): `<tick>:<op>;...` (`,` or `;`), ticks = live-play A ticks since the match began. `penalty-shot:home` / `penalty-shot:away`: that team's centre gets a penalty shot; `next-period`: this period's clock drops to 1 s; `goal:home` / `goal:away`: a shot put 0.25 m in front of the other goal line at 20 m/s, so the game's own goal code counts it (one shot every 20 ticks, at most 10; logs `[test-events] ... goal by home counted`). `goal:user`: the same once a skater someone plays has the puck, so he is the scorer. `minor` calls a minor on a skater from the team without the puck. `minor:center`: on its centre, a human on the rigs. `penalty-whistle` ends live play if a delayed penalty is pending. Use `NHL_TEST_EVENTS=102:minor;230:penalty-whistle` for a quick penalty cut. `reentry` sends a loose puck back across the home attacking blue line. Possession and offside rules still apply. `end`: the period clock (game state `0x83C87508` +426, seconds left) to 1 s, and every later period 1 s: the match ends within seconds (score first, or a tie goes to OT/shootout). `log`: puck and goalie positions. Example `NHL_TEST_EVENTS=120:goal:home;240:end` | `shared/diagnostics/test_events.cpp` |
 | `NHL_TEST_EMPTY_NETS` | Rig only, offline: `1` pulls both goalies 60 A ticks into every stretch of live play (the game's own pull, `sub_833DCFD8`), so CPUs score fast (`scorer_banner_test.ps1 -EmptyNets`) | `shared/gameplay/overtime.cpp` |
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `online/client/match/fight_rules.cpp` |
 | `NHL_WAITING_PLAYERS` | `0`: never show the "waiting to skip / resume" gamertag strip | `online/client/match/waiting_players.cpp` |

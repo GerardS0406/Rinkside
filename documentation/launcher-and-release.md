@@ -26,6 +26,13 @@ See the [Mac handoff](macos-release.md) for protected inputs and the two
 opt-in switches. The main Release workflow publishes Windows even when
 both Mac switches are off.
 
+On macOS, **Report a problem** picks the most recently modified `nhllegacy_<number>.log`
+from `~/Library/Application Support/RinkSide Mac/logs` and the signed-in player's
+`RinkSide Mac/Online/<lowercase sign-up ID>/logs`. The Swift helper sets the game
+root for each session. The launcher can locate these files after a restart and
+skips other players' online profiles. If neither folder has a game log, the
+report still includes the launcher history.
+
 ## Where is ...
 
 | Concept or task | File and symbol |
@@ -147,6 +154,8 @@ in `documentation/servers/orchestrator-design.md`); it is not part of the player
   `nhl-legacy-builder.exe`). With `-Linux` it rsyncs the folder into the WSL distro
   (default `rinkside-jammy`, Ubuntu 22.04) and runs `build-linux.sh`, copying results
   to `target/linux`.
+- `build.ps1` also remaps the rustup home to `rustup`: with the rust-src component installed, the standard
+  library's paths would otherwise be the build account's.
 - Both scripts set `CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=<Cargo home>=cargo`, so the
   programs carry `cargo/registry/...` in dependencies' panic locations instead of the build
   account's home folder. It replaces any `RUSTFLAGS` set in the environment.
@@ -513,7 +522,9 @@ Behaviours by feature:
   (caps `[0, 60, 120, 144, 165, 240, -1]`: 0 game's own 30/60, -1 uncapped),
   `display_mode` (0/1/2) and `fullscreen`, `window_width`/`window_height`
   (1280x720 ... 3840x2160), `render` (720p/1080p/1440p: `render_1080p` + `supersampling`), `ffx_effect`
-  (`bilinear`/`fsr`/`cas`), `anisotropic`, `fxaa`, and as switches (index 1 = on) `vsync`,
+  (`bilinear`/`fsr`/`cas`), `engine` (Graphics engine: Standard / New (Beta), `direct_renderer`; shown only when
+  `shaderc_shared.dll` is beside the game; the game sets `direct_renderer_failed` when it went back to Standard,
+  see [renderer-direct.md](renderer-direct.md)), `anisotropic`, `fxaa`, and as switches (index 1 = on) `vsync`,
   `shadow_filter_linear` (Soft shadows) and the On-screen counter section's `show_fps`,
   `show_ping`, `hud_corner` (0-3, a dropdown), `hud_box`, `hud_details`, and `goal_cards` (Goal cards) - the F1 menu's
   Graphics page, defaults as `shared/renderer/core/nhl_settings.h`. E2E:

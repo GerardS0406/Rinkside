@@ -34,7 +34,7 @@ constexpr uint32_t kClockLeft = kGameState + 426;
 // Match the live goal plane, including the shorter Arcade Threes rink.
 constexpr uint32_t kGoalLine = 0x83C97D40;
 
-enum class Op { kGoalHome, kGoalAway, kGoalUser, kEnd, kLog, kReentry, kMinor, kMinorCenter, kPenaltyWhistle };
+enum class Op { kGoalHome, kGoalAway, kGoalUser, kEnd, kLog, kReentry, kMinor, kMinorCenter, kPenaltyWhistle, kPenaltyShotHome, kPenaltyShotAway, kNextPeriod };
 struct Event {
   uint32_t tick;
   Op op;
@@ -61,6 +61,9 @@ std::vector<Event> Parse() {
     else if (op == "log") v.push_back({tick, Op::kLog});
     else if (op == "minor") v.push_back({tick, Op::kMinor});
     else if (op == "minor:center") v.push_back({tick, Op::kMinorCenter});
+    else if (op == "next-period") v.push_back({tick, Op::kNextPeriod});
+    else if (op == "penalty-shot:home") v.push_back({tick, Op::kPenaltyShotHome});
+    else if (op == "penalty-shot:away") v.push_back({tick, Op::kPenaltyShotAway});
     else if (op == "penalty-whistle") v.push_back({tick, Op::kPenaltyWhistle});
     else if (op == "reentry") v.push_back({tick, Op::kReentry});
     else REXLOG_WARN("[test-events] unknown op '{}'", op);
@@ -150,6 +153,33 @@ void CallMinor(PPCContext& ctx, uint8_t* base, unsigned from) {
                 unsigned(REX_LOAD_U8(skaters::kPenaltyBox + 2168)));
     return;
   }
+}
+
+// A penalty shot through the rules: the team's centre takes it, for a foul by the other team's first defender.
+bool CallPenaltyShot(PPCContext& ctx, uint8_t* base, uint32_t team) {
+  const uint32_t club = REX_LOAD_U32(0x83C1D26C + 4 * team), other = REX_LOAD_U32(0x83C1D26C + 4 * (1 - team));
+  const uint32_t shooter = club ? REX_LOAD_U32(club + 424 + 4 * 4) : 0, offender = other ? REX_LOAD_U32(other + 424 + 4) : 0;
+  if (!Body(base, shooter) || !Body(base, offender)) return false;
+  const PPCContext saved = ctx;
+  sub_8346F7E8(ctx, base);  // the rules
+  ctx.r4.u64 = offender;
+  sub_83488270(ctx, base);  // the foul itself
+  ctx = saved;
+  sub_8346F7E8(ctx, base);
+  // Their record of the shot to come: the foul, that there is one, who takes it and who fouled him.
+  constexpr uint32_t kShot = 0x83C85EE0;
+  REX_STORE_U8(kShot + 67, 7);
+  REX_STORE_U8(kShot + 68, 1);
+  REX_STORE_U32(kShot + 80, shooter);
+  REX_STORE_U32(kShot + 84, offender);
+  REX_STORE_U32(kGameState + 4, shooter);  // who the setup (sub_833C2240) puts at centre ice
+  ctx.r4.u64 = shooter;
+  ctx.r5.u64 = offender;
+  ctx.r6.u64 = 7;  // the foul, as CallMinor's
+  sub_83485F90(ctx, base);
+  ctx = saved;
+  REXLOG_INFO("[test-events] penalty shot for team {}, player {}", team, int8_t(REX_LOAD_U8(shooter + 57)));
+  return true;
 }
 
 void Whistles(PPCContext& ctx, uint8_t* base) {
@@ -306,6 +336,9 @@ void AfterATick(PPCContext& ctx, uint8_t* base) {
   if (live) ++tick;
   // "end": every period from then on has 1 s left (also each new one: PeriodCap caps its length).
   if (g_period_cap > 0 && int16_t(REX_LOAD_U16(kClockLeft)) > g_period_cap) REX_STORE_U16(kClockLeft, uint16_t(g_period_cap));
+  static bool period_ends = false;
+  if (period_ends && !live) period_ends = false;
+  if (period_ends && int16_t(REX_LOAD_U16(kClockLeft)) > 1) REX_STORE_U16(kClockLeft, 1);
   while (next < events.size() && tick >= events[next].tick) {
     const Event& e = events[next];
     if (e.op == Op::kMinor || e.op == Op::kMinorCenter) {
@@ -316,6 +349,18 @@ void AfterATick(PPCContext& ctx, uint8_t* base) {
       CallMinor(ctx, base, e.op == Op::kMinorCenter ? 4 : 1);
       ++next;
       continue;
+    }
+    if (e.op == Op::kNextPeriod) {
+      if (!live) break;
+      period_ends = true;
+      REXLOG_INFO("[test-events] tick {}: this period ends", tick);
+      ++next;
+      break;
+    }
+    if (e.op == Op::kPenaltyShotHome || e.op == Op::kPenaltyShotAway) {
+      if (!live || !CallPenaltyShot(ctx, base, e.op == Op::kPenaltyShotAway)) break;
+      ++next;
+      break;
     }
     if (e.op == Op::kPenaltyWhistle) {
       // Use the game's penalty stoppage (8348824C). A whistle alone must

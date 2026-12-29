@@ -186,6 +186,12 @@ pub struct View {
     pub launch_offline: bool,
     pub server_host: String,
     pub report_busy: bool,
+    /// Lifetime playtime on this PC in seconds (including the running game), the last two
+    /// weeks, and how they read ("107.5 hrs", "30.2 hrs").
+    pub playtime_secs: u64,
+    pub playtime_recent_secs: u64,
+    pub playtime_text: String,
+    pub playtime_recent_text: String,
 
     // --- Profile ---
     pub profile: Profile,
@@ -235,6 +241,11 @@ pub struct View {
     // --- Settings: graphics (the game's nhl_enhancements.ini) ---
     pub fps_index: i32,
     pub display_index: i32,
+    /// Graphics engine: 0 standard, 1 the new one; whether this game build has the new one, and
+    /// whether the game went back to the standard one because the new one didn't work.
+    pub engine_available: bool,
+    pub engine_index: i32,
+    pub engine_failed: bool,
     pub window_sizes: Vec<String>,
     pub window_size_index: i32,
     pub render_index: i32,

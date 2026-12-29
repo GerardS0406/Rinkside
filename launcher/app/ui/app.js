@@ -458,6 +458,13 @@
       setText($("#playRankName"), pr.placed ? pr.rank : /\//.test(pr.placement) ? pr.placement + " games played" : pr.placement);
     }
 
+    // Time played on this PC, beside the rank card: the last two weeks and the total.
+    const showPlaytime = supported && S.installed && !!S.playtime_text;
+    show($("#playStats"), showRank || showPlaytime);
+    show($("#playTime"), showPlaytime);
+    setText($("#playTimeRecent"), S.playtime_recent_text || "");
+    setText($("#playTimeTotal"), S.playtime_text || "");
+
     // What's going on online: an open drop-in first (the one to jump into).
     const live = $("#playLive");
     const items = supported && S.installed && !S.classic_rosters ? [...(S.live || [])] : [];
@@ -1191,6 +1198,7 @@
   const gfx = (key) => (i) => call("set_graphic", { key, index: i });
   const sel = {
     fps: Select($("#selFps"), gfx("fps")),
+    engine: Select($("#selEngine"), gfx("engine")),
     display: Select($("#selDisplay"), gfx("display")),
     size: Select($("#selSize"), gfx("size")),
     render: Select($("#selRender"), gfx("render")),
@@ -1784,6 +1792,9 @@
       sel.fps.set(S.apple_silicon
         ? ["Mac default", "30 fps", "60 fps", "90 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"]
         : ["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
+      show($("#engineRow"), S.engine_available);
+      sel.engine.set(["Standard", "New (Beta)"], S.engine_index);
+      show($("#engineFailed"), S.engine_failed);
       sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
       sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
       sel.render.set(S.apple_silicon

@@ -54,6 +54,7 @@ symbols with a quick grep before relying on them.
 | [macos.md](macos.md) | Apple Silicon client, Metal build, online play and controls |
 | [macos-release.md](macos-release.md) | Mac checks, release settings, signed launcher updates and publication safeguards |
 | [linux.md](linux.md) | Linux and Steam Deck (Proton) |
+| [windows-arm64.md](windows-arm64.md) | Windows on ARM (ARM64): native win-arm64 build, status, install, env vars |
 | [archive/](archive/) | Old plans, kickoff prompts, handoffs and investigation logs (the former `docs/`), classified in existing-docs-map.md |
 | [architecture.md](architecture.md) | Whole system: top-level folders, programs, ports, threads, files, how an online match comes about |
 | [build-and-sdk.md](build-and-sdk.md) | Toolchain, `CMakeLists.txt`, `scripts/*.bat`, pinned and patched ReXGlue SDK, codegen to `generated/`, build caches |
@@ -76,6 +77,7 @@ symbols with a quick grep before relying on them.
 | [online/spectate-and-drop-in.md](online/spectate-and-drop-in.md) | What a player gets: Spectate and Drop In from the launcher, F1 and the game, the spectator's menu, what can't be watched |
 | [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
 | [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `shared/gpu/` hooks |
+| [renderer-direct.md](renderer-direct.md) | Our own renderer without ReXGlue code (in development, off by default in the game): command reader, shader converter, texture unpacker, test tool |
 | [servers/blaze.md](servers/blaze.md) | C# Blaze server: sign-in, matchmaking, games, reports, clubs, slots, redirector, observers |
 | [servers/blaze-rust-port.md](servers/blaze-rust-port.md) | Blaze in Rust: inventory of what the server answers, TDF codec and framing, black-box harness, C# baseline, crate plan and phases |
 | [servers/zamboni.md](servers/zamboni.md) | Hub for the Zamboni projects: relay (ZamboniDedicated), provider, synth |

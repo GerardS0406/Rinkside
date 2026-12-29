@@ -132,7 +132,7 @@ extern "C" REX_FUNC(sub_83454EE8) {
   __imp__sub_83454EE8(ctx, base);
   if (g_on)
     REXLOG_INFO("[cam-probe] goalie camera: requested {} -> {}, player {}, apply {} from {:08X}", had, REX_LOAD_U32(self + 0x1BC),
-                int32_t(REX_LOAD_U32(self + 8)), unsigned(REX_LOAD_U8(self + 0x1FF)), lr);
+                int32_t(REX_LOAD_U32(self + 8)), uint8_t(REX_LOAD_U8(self + 0x1FF)), lr);
 }
 
 // vf84: recompute +458 for a game situation (r4). sub_834665C0 asks for 1 and 12 every frame.
