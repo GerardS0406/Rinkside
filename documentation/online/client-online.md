@@ -181,7 +181,7 @@ Authoritative table is the comment above `TUNNEL_MAGIC` in `online/matchserver/m
 
 Every tunneled game opens a second UDP socket on the tunnel socket's own address (`JoinTunnel` calls `direct::Start`)
 and says DIRECT-HELLO (kind 16) to the tunnel every 2 s, so the server knows where its router maps it. When Blaze
-matches two players (`PeerWhenFaster`) the tunnel sends both PROBE-START (17) at once: each game pings the other's
+matches two players who are both outside North America (`PeerWhenFaster`, `PeerOnlyOutsideNorthAmerica`) the tunnel sends both PROBE-START (17) at once: each game pings the other's
 direct socket (19 PING / 20 PONG, every 100 ms for 1.5 s, which also opens each router for the other: a hole
 punch), then reports its best direct round trip and its own `ServerPingMs()` (18). A pong from another port than
 the tunnel saw moves the peer's endpoint there (port-restricted routers).

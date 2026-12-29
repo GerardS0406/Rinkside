@@ -164,7 +164,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Every `*.ea.com` name redirected to our server | online/client-online.md | `online/client/network/xnet.cpp` hook `__imp__NetDll_XNetDnsLookup` |
 | Fake Xbox Live sign-in state | online/client-online.md | `online/client/network/xnet.cpp` `XamUserGetSigninState`, `XNetLogon*` |
 | UDP tunnel client (relay of peer traffic) | online/client-online.md | `online.cpp` `JoinTunnel`, `TunnelSend`, `online/client/network/datagrams.cpp` `TunnelReceive` |
-| Direct player-to-player path (peer hosted when faster), tunnel fallback | online/client-online.md "Direct path"; servers/blaze.md `PeerWhenFaster` | `online/client/network/direct_path.cpp`, `Tunnel.peer_probe` (`matchserver.py`, Rust `tunnel.rs`), `GameManager.PeerIfFaster` |
+| Direct player-to-player path (peer hosted when faster), tunnel fallback | online/client-online.md "Direct path"; servers/blaze.md `PeerWhenFaster`, `PeerOnlyOutsideNorthAmerica` ("Players' regions") | `online/client/network/direct_path.cpp`, `Tunnel.peer_probe` (`matchserver.py`, Rust `tunnel.rs`), `GameManager.PeerIfFaster` |
 | Which games play on a game server (every online mode by default) | servers/blaze.md `VersusOnGameServer` | `GameManager.OnGameServer`, `ServerGame.CreateAsync` (peer-host fallback) |
 | UDP tunnel server and packet format | servers/matchserver.md | `online/matchserver/matchserver.py` `Tunnel`, `TUNNEL_MAGIC` (`NHLT`, UDP 47801) |
 | Friends and invites in the game | online/client-online.md | `online/client/social/friends_invites.cpp` `FriendList`, `SendInvite`, `AcceptGameInvite` |
