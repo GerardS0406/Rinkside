@@ -216,7 +216,7 @@ Run modes `metal`, `metal4` and, if bundled, `starter` sequentially.
 python3 tools/e2e/macos_direct.py --app "$APP" --game out/game --user "$USER_DIR" --mode metal4 --uncapped
 ```
 
-The rig uses separate profiles and V-Sync off. It defaults to 720p.
+The rig uses separate profiles and defaults to 720p with V-Sync off.
 Pass `--resolution 1440` for a 2560 × 1440 guest render. The rig checks
 the presenter log for the selected resolution. Pass `--watch-intro` to
 play the full pre-faceoff presentation without the usual skip input. The
@@ -930,17 +930,23 @@ Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 
 ### Gameplay frame pacing
 
-With **Metal 4 Direct**, **60 FPS** and **V-Sync off**, the Mac presenter
-requests two CAMetalLayer drawables to limit the number of frames waiting for
-display. Confirm `MetalPresenter: Metal 4 drawable count 2` in the log.
-The GPU resource buffers, controller polling, guest swap limiter and simulation
-timing are unchanged. Other caps, V-Sync on, Direct Play, Native Metal and
-KosmicKrisp retain their previous presentation settings.
+**Metal 4 Direct** requests two CAMetalLayer drawables whenever the Metal 4
+helper starts. This limits how many frames can wait for display. It applies
+to Mac default, every FPS cap and uncapped play, with V-Sync on or off.
+Direct Play keeps its own simulation clock. Controller polling, the GPU
+resource ring and its completion fences are unchanged. Native Metal and
+KosmicKrisp keep their existing presentation behavior.
+
+Run `tools/build/macos/prepare-sdk.sh` before rebuilding. It also upgrades
+SDKs that previously limited this change to 60 FPS. Confirm
+`MetalPresenter: Metal 4 drawable count 2` in the log.
 
 To compare both queue depths, use a built launcher and an isolated test user
 with the first-run prompts completed. Run each command on the same display,
 with the same profile inventory if using `--metal4-profile`. Leave the window
-visible throughout each sample.
+visible throughout each sample. To compare other settings, replace
+`--fps 60` in both commands with `--uncapped`, `--fps 0` for Mac default, or
+any launcher cap. Add `--vsync` to both commands for display sync.
 
 ```bash
 python3 tools/e2e/macos_direct.py --app "$APP" --game out/game --user "$USER_DIR" --mode metal4 --resolution 1440 --fps 60 --legacy-pacing
@@ -955,7 +961,6 @@ game input sampling, simulation and panel response. The summary skips the
 first second after live play begins, counts missing presentation timestamps
 separately and reports long gaps between displayed frames. The legacy test
 sets `RINKSIDE_METAL4_LEGACY_PACING=1` for that process only.
-
 
 With an explicit FPS cap, the render thread requests macOS
 user-interactive scheduling priority at its first D3D swap. This helps it

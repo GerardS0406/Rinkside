@@ -10,7 +10,7 @@ import tempfile
 import time
 
 
-def summarize(log, fps, resolution):
+def summarize(log, fps, resolution, vsync=False):
     dimensions = "2560x1440" if resolution == 1440 else "1280x720"
     text = log.read_text(errors='replace')
     frames = [(int(n), int(live), int(us)) for n, live, us in
@@ -24,10 +24,11 @@ def summarize(log, fps, resolution):
     frames = frames[start:]
     if any(f'first faceoff team {n}: no humans' not in text for n in (0, 1)):
         raise ValueError('Controller assigned to a team')
-    cap = 'uncapped' if fps == -1 else f'{fps} FPS cap'
-    pacing = 'Render frame cap' not in text if fps == -1 else f'Render frame cap {fps} fps' in text
-    if not pacing or 'display sync off' not in text or f'guest output {dimensions}' not in text:
-        raise ValueError(f'Expected {resolution}p, sync off, {cap}')
+    cap = {-1: 'uncapped', 0: 'Mac default'}.get(fps, f'{fps} FPS cap')
+    pacing = 'Render frame cap' not in text if fps <= 0 else f'Render frame cap {fps} fps' in text
+    sync = 'on' if vsync else 'off'
+    if not pacing or f'display sync {sync}' not in text or f'guest output {dimensions}' not in text:
+        raise ValueError(f'Expected {resolution}p, sync {sync}, {cap}')
     if any(error in text for error in ('Metal4 Direct warning', 'Metal4 present failed', 'Metal GPU FAULT')):
         raise ValueError('Rendering error in ' + str(log))
     if any(re.search(r'missed=[1-9]|bad=[1-9]|ok=0|#(?!1 )\d+ shown=0', line)
@@ -35,7 +36,7 @@ def summarize(log, fps, resolution):
         raise ValueError('Rendering error in ' + str(log))
     waits = [(int(n), int(us)) for n, us in re.findall(r'DirectTime (\d+) .*?pipeline=(\d+)', text)
              if int(n) >= frames[0][0] - 3]
-    summary = [f'{log.name} at {resolution}p, {cap}. Both teams have no humans.']
+    summary = [f'{log.name} at {resolution}p, {cap}, V-Sync {sync}. Both teams have no humans.']
     for label, group in [('pre-faceoff', intro), ('whole sample', frames), ('live', [f for f in frames if f[1]]),
                          ('stoppages', [f for f in frames if not f[1]])]:
         times = sorted(us for _, _, us in group)
@@ -59,7 +60,7 @@ def summarize(log, fps, resolution):
               re.findall(r'MacPresent submit=(\d+) shown=(\d+)', match)]
     if 'Metal 4 drawable count 2' in text:
         summary.append('Metal 4 uses two drawables')
-    if fps == 60 and 'Live Metal4 Direct ready' in text and not events:
+    if 'Live Metal4 Direct ready' in text and not events:
         raise ValueError('No presentation callbacks after puck drop')
     if events:
         cutoff = min(sent for sent, _ in events) + 1_000_000
@@ -111,7 +112,9 @@ def play(client, log, seconds, watch_intro, fps):
         client.stdin.write((button + '\n').encode())
         client.stdin.flush()
 
-    wait('MacFrame 1440 ' if fps == 60 else 'MacFrame 2880 ', 255)
+    # Allow the same startup time at lower caps without delaying faster runs.
+    startup_frames = 24 * min(fps, 120) if fps > 0 else 2880
+    wait(f'MacFrame {startup_frames} ', 255)
     press('start')
     time.sleep(2.5)
     press('start')
@@ -156,14 +159,16 @@ def main():
     parser.add_argument('--watch-intro', action='store_true', help='Let the entire pre-faceoff presentation play')
     limit = parser.add_mutually_exclusive_group()
     limit.add_argument('--uncapped', dest='fps', action='store_const', const=-1)
-    limit.add_argument('--fps', type=int, choices=[60, 120], help='Frame cap (default 120)')
+    limit.add_argument('--fps', type=int, choices=[0, 30, 60, 90, 120, 144, 165, 240],
+                       help='Frame cap (default 120, 0 for Mac default)')
     parser.set_defaults(fps=120)
+    parser.add_argument('--vsync', action='store_true', help='Enable Metal display sync')
     parser.add_argument('--legacy-pacing', action='store_true', help='Compare against the previous Metal 4 pacing')
     parser.add_argument('--metal4-profile', type=Path, help='Reuse just the Metal 4 inventory from an earlier test')
     parser.add_argument('--capture', help='Comma-separated frame numbers for guest output screenshots')
     args = parser.parse_args()
-    if args.legacy_pacing and (args.mode != 'metal4' or args.fps != 60):
-        parser.error('--legacy-pacing requires --mode metal4 --fps 60')
+    if args.legacy_pacing and args.mode != 'metal4':
+        parser.error('--legacy-pacing requires --mode metal4')
     if args.metal4_profile and args.mode != 'metal4':
         parser.error('--metal4-profile requires --mode metal4')
     if args.seconds < 5:
@@ -186,7 +191,7 @@ def main():
                RINKSIDE_METAL_SHADER_DIR=str(game / '_compiled/shaders'), RINKSIDE_FRAME_TIMES='1',
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS='1', NHL_PROFILE_NAME='PlayerTest', NHL_PROFILE_ID='SaveCheck',
                RINKSIDE_DISPLAY_MODE='0', RINKSIDE_WINDOW_WIDTH='1280', RINKSIDE_FPS_CAP=str(args.fps),
-               XE_METAL_DISPLAY_SYNC='0', REX_GPU_RESOLUTION_SCALE_X=scale, REX_GPU_RESOLUTION_SCALE_Y=scale)
+               XE_METAL_DISPLAY_SYNC='1' if args.vsync else '0', REX_GPU_RESOLUTION_SCALE_X=scale, REX_GPU_RESOLUTION_SCALE_Y=scale)
     if args.legacy_pacing:
         env['RINKSIDE_METAL4_LEGACY_PACING'] = '1'
     if args.capture:
@@ -225,10 +230,9 @@ def main():
             text = log.read_text(errors='replace')
             if f'Live Metal4 Direct ready {args.resolution}p' not in text:
                 raise RuntimeError('Metal 4 Direct unavailable')
-            if args.fps == 60:
-                shortened = 'Metal 4 drawable count 2' in text
-                if shortened == args.legacy_pacing:
-                    raise RuntimeError('Unexpected Metal 4 presentation mode')
+            shortened = 'Metal 4 drawable count 2' in text
+            if shortened == args.legacy_pacing:
+                raise RuntimeError('Unexpected Metal 4 presentation mode')
             if args.metal4_profile and not re.search(r'Metal4 inventory [0-9]+ game, [1-9][0-9]* profile', text):
                 raise RuntimeError('Missing profile warmup')
         if args.mode in ('starter', 'baseline'):
@@ -240,7 +244,7 @@ def main():
                 raise RuntimeError('Missing profile warmup on repeat or missing trace')
             if not run and bool(int(counts[2])) != (args.mode == 'starter'):
                 raise RuntimeError('Unexpected first-run warmup count')
-        summarize(log, args.fps, args.resolution)
+        summarize(log, args.fps, args.resolution, args.vsync)
 
 
 if __name__ == '__main__':
