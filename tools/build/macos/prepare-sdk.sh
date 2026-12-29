@@ -37,7 +37,15 @@ for patch in rexglue-metal rexglue-readonly-overlays rexglue-metal-netplay rexgl
     elif [[ $patch == rexglue-metal-latency || $patch == rexglue-metal-display ]] &&
          ! git -C "$sdk" apply --reverse --check "$file" 2>/dev/null; then
         # Upgrade existing presenter patches without resetting the SDK checkout.
-        git -C "$sdk" apply "$PWD/tools/sdk/$patch-upgrade.patch"
+        upgrade="$PWD/tools/sdk/$patch-upgrade.patch"
+        if [[ $patch == rexglue-metal-latency ]]; then
+            # Older trees may still have the original 60 FPS-only patch.
+            if git -C "$sdk" apply --check "$upgrade" 2>/dev/null; then
+                git -C "$sdk" apply "$upgrade"
+            fi
+            upgrade="$PWD/tools/sdk/$patch-vsync.patch"
+        fi
+        git -C "$sdk" apply "$upgrade"
         git -C "$sdk" apply --reverse --check "$file"
     else
         git -C "$sdk" apply --reverse --check "$file"

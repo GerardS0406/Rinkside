@@ -33,7 +33,7 @@ native fullscreen display, set V-Sync and pick a frame cap for offline and RinkS
 Direct Play keeps its own timing.
 
 **Graphics engine** appears on macOS 26 or later when the launcher includes
-[Native Metal 4 Direct](../../documentation/macos.md#native-metal-4-direct).
+[Native Metal 4 Direct (New)](../../documentation/macos.md#native-metal-4-direct).
 Native Metal stays the default and runs on supported Macs from macOS 15.
 Both use the same installation. Restart the game to switch. Allow extra time
 for shader compilation on first launch. Choose Native Metal for **Four officials**.

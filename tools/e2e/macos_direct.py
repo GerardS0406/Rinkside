@@ -119,8 +119,9 @@ def summarize(log, fps, resolution, vsync=False):
                        f'median time before swap {statistics.median(leads) / 1000:.1f} ms')
     events = [(int(sent), int(shown)) for sent, shown in
               re.findall(r'MacPresent submit=(\d+) shown=(\d+)', match)]
-    if 'Metal 4 drawable count 2' in text:
-        summary.append('Metal 4 uses two drawables')
+    count = re.search(r'Metal 4 drawable count (\d+)', text)
+    if count:
+        summary.append(f'Metal 4 uses {count[1]} drawables')
     if 'Live Metal4 Direct ready' in text and not events:
         raise ValueError('No presentation callbacks after puck drop')
     if events:
@@ -131,6 +132,9 @@ def summarize(log, fps, resolution, vsync=False):
         gaps = sorted(b - a for a, b in zip(displayed, displayed[1:]))
         if not gaps:
             raise ValueError('No usable Metal presentation times')
+        if displayed[-1] > displayed[0]:
+            rate = 1e6 * len(gaps) / (displayed[-1] - displayed[0])
+            summary.append(f'Metal presentations per second  {rate:.1f}')
         summary.append(f'Metal submission to presentation  {len(latency)} samples  '
                        f'median {statistics.median(latency) / 1000:.1f} ms  '
                        f'p95 {latency[int(.95 * len(latency))] / 1000:.1f} ms  '
@@ -260,7 +264,7 @@ def main():
     parser.set_defaults(fps=120)
     parser.add_argument('--borderless', action='store_true', help='Fill the desktop instead of using a window')
     parser.add_argument('--vsync', action='store_true', help='Enable Metal display sync')
-    parser.add_argument('--legacy-pacing', action='store_true', help='Compare against the previous Metal 4 pacing')
+    parser.add_argument('--legacy-pacing', action='store_true', help='Compare against the other Metal 4 drawable count')
     parser.add_argument('--metal4-profile', type=Path, help='Reuse just the Metal 4 inventory from an earlier test')
     parser.add_argument('--capture', help='Comma-separated frame numbers for guest output screenshots')
     args = parser.parse_args()
@@ -327,8 +331,9 @@ def main():
             text = log.read_text(errors='replace')
             if f'Live Metal4 Direct ready {args.resolution}p' not in text:
                 raise RuntimeError('Metal 4 Direct unavailable')
-            shortened = 'Metal 4 drawable count 2' in text
-            if shortened == args.legacy_pacing:
+            counts = set(re.findall(r'Metal 4 drawable count (\d+)', text))
+            expected = {'3' if args.vsync != args.legacy_pacing else '2'}
+            if counts != expected:
                 raise RuntimeError('Unexpected Metal 4 presentation mode')
             if args.metal4_profile and not re.search(r'Metal4 inventory [0-9]+ game, [1-9][0-9]* profile', text):
                 raise RuntimeError('Missing profile warmup')

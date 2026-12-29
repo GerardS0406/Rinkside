@@ -1770,8 +1770,8 @@
     if (!S.apple_silicon) return;
     const hint = (id, text) => setText($(id).closest(".row").querySelector("small"), text);
     setText($("#gfxSec .muted"), "Changes apply the next time you start the game from the launcher.");
-    hint("#selEngine", "Native Metal is the default. Experimental renderers may pause while preparing shaders. Changes apply on the next launch.");
-    hint("#selFps", "Limits rendering in offline and RinkSide online games. Try 60 fps for smoother frame pacing. Direct Play uses its own timing.");
+    hint("#selEngine", "Native Metal is the default. Metal 4 Direct may take longer to start while it prepares shaders.");
+    hint("#selFps", "For smoother motion, try matching your display refresh rate, such as 60 fps on a 60 Hz display. Direct Play uses its own timing.");
     hint("#vsyncSwitch", "Sync the picture to your display to reduce tearing. Turning this off may reduce input delay.");
     hint("#selDisplay", "Borderless fills the current desktop. Fullscreen opens the game in its own macOS Space.");
     setText($("#selSize").closest(".row").querySelector("b"), "Window size (points)");

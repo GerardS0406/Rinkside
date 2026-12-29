@@ -33,7 +33,7 @@ impl Engine {
     pub fn name(self) -> &'static str {
         match self {
             Self::Native => "Native Metal",
-            Self::Metal4 => "Native Metal 4 Direct",
+            Self::Metal4 => "Native Metal 4 Direct (New)",
         }
     }
 

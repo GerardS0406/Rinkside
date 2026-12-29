@@ -254,7 +254,8 @@ a prebuilt helper. The `RINKSIDE_GAME_ONLY=1` build stops before assembling
 the launcher. The same automatic selection applies when subsequently
 running `launcher/package-macos.sh` against the standard local game.
 
-Use **Settings → Graphics → Graphics engine**. On macOS 26 or later
+Select **Native Metal 4 Direct (New)** in **Settings → Graphics → Graphics engine**.
+On macOS 26 or later
 the launcher lists the available helpers. Native Metal stays the default
 and uses the original macOS 15 bundle. Each choice uses the same game data.
 The launcher reads `macos_metal4` only when the bundled Metal 4 helper
@@ -901,9 +902,13 @@ Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 
 ### Gameplay frame pacing
 
-**Metal 4 Direct** requests two CAMetalLayer drawables whenever the Metal 4
-helper starts. This limits how many frames can wait for display. It applies
-to Mac default, every FPS cap and uncapped play, with V-Sync on or off.
+**Metal 4 Direct** requests two CAMetalLayer drawables with V-Sync off
+to limit display latency. With V-Sync on, it requests three. The extra
+drawable lets Metal keep presenting while the compositor retains an earlier
+frame. This can add a refresh interval of delay. The choice follows V-Sync
+at every FPS cap, Mac default and uncapped. For a steady cadence, try a
+cap matching the display refresh rate. At 90 FPS on a 60 Hz display, one
+refresh can advance one game frame and the next can advance two.
 Direct Play keeps its own simulation clock. Controller polling, the GPU
 resource ring and its completion fences are unchanged. Native Metal keeps
 its existing presentation behavior.
@@ -916,7 +921,7 @@ the previous scene was ready more than 1 ms before swap and the earlier
 GPU work had finished by then. The renderer checks the completion event
 without waiting. This works independently of FPS, display sync and the
 guest clock. Both batches share a frame allocator and retain resources
-through the final completion event. The two display buffers are unchanged.
+through the final completion event.
 
 Enable `RINKSIDE_DIRECT_TIMES=1` to see `Metal4 early scene` markers.
 The Mac test rig reports the number of early batches and median lead
@@ -924,9 +929,9 @@ time during the match. Lead time measures how early work was sent to
 Metal. Use the separate presentation intervals to evaluate smoothness
 and check for long gaps under load.
 
-Run `tools/build/macos/prepare-sdk.sh` before rebuilding. It also upgrades
-SDKs that previously limited this change to 60 FPS. Confirm
-`MetalPresenter: Metal 4 drawable count 2` in the log.
+Run `tools/build/macos/prepare-sdk.sh` before rebuilding to upgrade
+an existing presenter. Confirm `MetalPresenter: Metal 4 drawable count 2`
+with V-Sync off and `MetalPresenter: Metal 4 drawable count 3` with it on.
 
 To compare both queue depths, use a built launcher and an isolated test user
 with the first-run prompts completed. Run each command on the same display,
@@ -946,8 +951,10 @@ uptime to measure the interval from the present command to the drawable’s
 reported presentation time. This interval excludes the physical controller,
 game input sampling, simulation and panel response. The summary skips the
 first second after live play begins, counts missing presentation timestamps
-separately and reports long gaps between displayed frames. The legacy test
-sets `RINKSIDE_METAL4_LEGACY_PACING=1` for that process only.
+separately and reports both presentations per second and long gaps between
+displayed frames. The comparison flag `--legacy-pacing` sets
+`RINKSIDE_METAL4_LEGACY_PACING=1` for that process only. It selects the
+opposite drawable count, leaving the cap and V-Sync setting alone.
 
 For a sustained run, use `--uncapped --seconds 360` in place of `--fps 60`.
 Starting at two minutes of match time, the report also groups live frames
