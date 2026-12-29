@@ -65,7 +65,7 @@ Digests for debugging (NHL_PROBE builds): `online/client/diagnostics/probe_diges
 | Scripted controller for unattended tests | `shared/diagnostics/dev_pad.cpp`, `shared/diagnostics/dev_pad.h` (`NHL_DEV_PAD`) |
 | All Hockey Shop / Be A Pro unlocks | `shared/gameplay/pro_unlocks.cpp` |
 | Engine tweak ("gXxx tunable") scan, store, overlay editor backend | `shared/gameplay/tunable_registry_dump.h`, `shared/gameplay/tunable_runtime.h` |
-| Offline skater overalls, skating and hands | [Calculation and Play Now check](skater-overalls.md), `shared/gameplay/skater_overall.cpp` |
+| Skater overalls, skating and hands | [Calculation and Play Now check](skater-overalls.md), `shared/gameplay/skater_overall.cpp` |
 | Card-overall weight arrays scan | `shared/diagnostics/overall_weights_dump.h` |
 | Create-player stick picker research tools | `shared/diagnostics/stick_list_scan.h`, `shared/diagnostics/stick_caller_trace.h` |
 | Animation decode harness | `shared/media/anim_decode.cpp`, `shared/media/anim_decode.h` |

@@ -860,15 +860,11 @@ Enums (numeric values are what the client sends; several files carry an "ids not
 
 ### Player card ratings and designs
 
-- **Current players**: the card's overall is the roster's own (`c_overall`, what the game shows him with), its five
-  attributes the plain means of the roster's ratings they stand for. Until 2026-12-22 both came from a formula fitted
-  on the NHL 12 card set, which put NHL stars about 10 too low (McDavid 89, in the game 99) and most others too high.
-- **Legacy cards**: the overall and the five attributes are the shipped game's own (its roster,
-  `game/_compiled/db/nhlng.db`), worked out as for current players: Crosby 96, Weber 94, Gretzky and Lemieux 99, Roy
-  97. Until 2026-12-23 they came from the NHL 12 formula and were far lower (Crosby 86, Weber 82, Gretzky 88). In a
-  match the game takes a player's ratings from the current roster by his id, whatever his card says; the client gives a
-  Legacy card's player the shipped game's instead (`online/client/hut/hut_legacy.cpp`, table `hut_legacy_ratings.inc`
-  written by `hut_cards.py`). Both consoles of an online game build both clubs, so both need a client that does it.
+- Current skaters use the [game formula](../game/skater-overalls.md) with all 25 ratings from the shared roster.
+  The five displayed attributes remain category means. Goalies keep their stored overall.
+- Legacy skaters use that formula with the shipped game's original ratings from `game/_compiled/db/nhlng.db`.
+  The client substitutes these ratings in a match (`online/client/hut/hut_legacy.cpp`, table
+  `hut_legacy_ratings.inc` written by `hut_cards.py`). Both consoles build both clubs, so both need this change.
 - **Packs**: packs.yml picks players by the overall the card shows (Pack odds, above), so a new card set does not move
   the odds. `zrating` and `rare` are hidden grades that `hut_cards.py` `pack_odds` hands out by overall; a rare
   (gold, double quick sell) card is now about 84 and up.
