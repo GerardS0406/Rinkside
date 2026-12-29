@@ -17,6 +17,7 @@ class Live final : public CommandReader::Sink {
   void Warm(const std::filesystem::path& dir);
   void Prepare(const KnownPipelines& inventory);
   void Draw(const CommandReader& state, const DrawCommand& draw) override;
+  void DrawWithShaders(const CommandReader& state, const DrawCommand& draw, const ShaderCode* vs, const ShaderCode* ps);
   void Swap(uint32_t address, uint32_t width, uint32_t height) override;
   void MemoryWritten(uint32_t address, uint32_t length);
   void Present(id<MTLCommandQueue> presenter, id<MTLTexture> output, const std::array<uint32_t, 256>& gamma);
@@ -138,7 +139,7 @@ class Live final : public CommandReader::Sink {
   Image TargetFor(uint32_t base, uint32_t pitch, uint32_t samples, bool depth, uint32_t height);
   void ApplyClears(const CommandReader& state, uint32_t samples);
   void Copy(const CommandReader& state);
-  void Encode(const CommandReader& state, const DrawCommand& draw);
+  void Encode(const CommandReader& state, const DrawCommand& draw, const ShaderCode* vs, const ShaderCode* ps);
   void Vertices(uint32_t* fetch);
   uint64_t Version(uint32_t address, uint32_t bytes) const;
   TextureParameters BindTexture(const TextureUse&, uint32_t slot, const uint32_t*, bool vertex);

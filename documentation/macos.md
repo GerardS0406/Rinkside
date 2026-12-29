@@ -375,8 +375,8 @@ Use the D-pad, left stick, arrow keys or mouse. Press **A** or **Return**
 to cycle the crowd between Full, Empty seats and Off. Empty seats keeps the
 seats visible. Off hides the seats too. Toggle post-processing, ice and glass
 reflections, shadows, coaches, camera flashes and particles independently.
-**Four officials** shows two referees and two linesmen on Native Metal.
-It starts off. Metal 4 Direct does not draw the extra crew.
+**Four officials** shows two referees and two linesmen on Native Metal
+and Native Metal 4 Direct. It starts off. Both renderers share the setting.
 The change applies locally on the next frame, with the crew appearing once
 the game supplies the meshes. **Restore full quality** brings back the full
 crowd and all seven effects while preserving the officials setting.
@@ -390,11 +390,14 @@ offline and online sessions. An explicit `RINKSIDE_PROFILE` isolates these
 settings for testing. Resolution, frame cap and V-Sync stay in the launcher.
 
 The [Metal draw wrapper](../shared/gpu/macos/rinkside_metal_officials.h)
-uses the [same formations, skinning and replay history as Vulkan](renderer.md#four-on-ice-officials).
+and [Metal 4 Direct draw handler](../shared/gpu/macos/metal4_officials.h)
+use the [same formations, skinning and replay history as Vulkan](renderer.md#four-on-ice-officials).
 The title supplies guest memory, the local switch and a goal counter. The
 Mac target omits the Windows scorer banner, so its goal hook just increments
 the counter and calls the game. `NHL_OFFICIALS_TRACE=1` logs the formation
 when available. Check for `[metal-officials] enabled=true` after switching on.
+Add `--four-officials` to `tools/e2e/macos_direct.py` to check all four
+poses during CPU vs CPU gameplay in an isolated profile.
 
 The Mac build omits the lineup position reporter when its source list lacks
 `live_score.cpp`. Builds that include the live score publisher also compile

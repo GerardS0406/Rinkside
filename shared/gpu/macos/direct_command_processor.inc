@@ -1,4 +1,4 @@
-// Experimental offline renderer, included in a local copy of the SDK driver.
+// Metal 4 renderer, included in a local copy of the SDK driver.
 // See tools/build/macos/metal4.py and documentation/macos.md.
 #import <Metal/Metal.h>
 
@@ -10,6 +10,7 @@
 #include "gpu/xenos/physical_memory.h"
 #include "gpu/xenos/xenos_graphics_driver_base.h"
 #include "metal4/live.h"
+#include "metal4_officials.h"
 #include "rex/logging/log_category.h"
 #include "rex/ui/graphics_provider.h"
 #include "rex/platform/sync.h"
@@ -30,6 +31,7 @@ class DirectCommandProcessor final : public CommandProcessor,
   decltype(renderer->counts) previous{};
   double worst_ms = 0;
   unsigned slow_swaps = 0;
+  std::unique_ptr<Metal4Officials> crew;
   std::unique_ptr<CommandReader> reader;
   // A bit per 4 KiB guest page, with a summary bit per word to skip clean pages.
   static constexpr uint32_t kPages = kMemorySize >> 12;
@@ -50,7 +52,8 @@ class DirectCommandProcessor final : public CommandProcessor,
       renderer->Warm(getenv("RINKSIDE_METAL_SHADER_DIR"));
       renderer->watch = [this](u32 a, u32 n) { write_watch_.WatchPhysicalWrites({a, n}); };
       listener = write_watch_.AddWriteListener(*this);
-      reader = std::make_unique<CommandReader>(base, renderer.get(), register_file_->values, this);
+      crew = std::make_unique<Metal4Officials>(*renderer, register_file_);
+      reader = std::make_unique<CommandReader>(base, crew.get(), register_file_->values, this);
       renderer->present = [this] { SwapFrame(); };
       fprintf(stderr, "Live Metal4 Direct ready %up\n", renderer->Pixels(720));
       return true;
@@ -83,6 +86,7 @@ class DirectCommandProcessor final : public CommandProcessor,
       @autoreleasepool {
         renderer->Finish();
         listener = ScopeGuard{};
+        crew.reset();
         reader.reset();
         renderer.reset();
       }

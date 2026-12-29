@@ -36,7 +36,8 @@ Direct Play keeps its own timing.
 [Native Metal 4 Direct (New)](../../documentation/macos.md#native-metal-4-direct).
 Native Metal stays the default and runs on supported Macs from macOS 15.
 Both use the same installation. Restart the game to switch. Allow extra time
-for shader compilation on first launch. Choose Native Metal for **Four officials**.
+for shader compilation on first launch. Both renderers support **F1 → Four officials**
+for two referees and two linesmen, including in online play.
 Metal 4 Direct can still show lighting changes and pauses during the intro and replays.
 
 **Render resolution** selects 720p or 1440p. Metal 4 Direct also offers 1080p.

@@ -55,7 +55,7 @@ def check_system_fit(text):
             raise ValueError(f'1080p reduced to {width}x{height}. Rebuild the patched Metal presenter.')
 
 
-def summarize(log, fps, resolution, vsync=False):
+def summarize(log, fps, resolution, vsync=False, four_officials=False):
     dimensions = f"{resolution * 16 // 9}x{resolution}"
     text = log.read_text(errors='replace')
     frames = [(int(n), int(live), int(us)) for n, live, us in
@@ -83,6 +83,11 @@ def summarize(log, fps, resolution, vsync=False):
     waits = [(int(n), int(us)) for n, us in re.findall(r'DirectTime (\d+) .*?pipeline=(\d+)', text)
              if int(n) >= frames[0][0] - 3]
     summary = [f'{log.name} at {resolution}p, {cap}, V-Sync {sync}. Both teams have no humans.']
+    if four_officials:
+        poses = set(re.findall(r'\[officials-feet\] key=\d+ id=(\d+)', text))
+        if '[metal-officials] enabled=true' not in text or poses != {'0', '1', '2', '3'}:
+            raise ValueError(f'Expected four skating officials, saw IDs {sorted(poses)}')
+        summary.append('Four officials enabled, all four skating poses updated')
     if 'team-for-side setter first called (side 0, team 218,' in text:
         summary.append('2011 Winter Classic, Washington at Pittsburgh')
     if '[pwhl] rules:' in text:
@@ -266,6 +271,7 @@ def main():
     parser.add_argument('--vsync', action='store_true', help='Enable Metal display sync')
     parser.add_argument('--legacy-pacing', action='store_true', help='Compare against the other Metal 4 drawable count')
     parser.add_argument('--metal4-profile', type=Path, help='Reuse just the Metal 4 inventory from an earlier test')
+    parser.add_argument('--four-officials', action='store_true', help='Enable and trace both referees and linesmen')
     parser.add_argument('--capture', help='Comma-separated frame numbers for guest output screenshots')
     args = parser.parse_args()
     if args.resolution == 1080 and args.mode != 'metal4':
@@ -299,6 +305,8 @@ def main():
         env['RINKSIDE_METAL4_1080P'] = '1'
     if args.legacy_pacing:
         env['RINKSIDE_METAL4_LEGACY_PACING'] = '1'
+    if args.four_officials:
+        env.update(NHL_FOUR_OFFICIALS='1', NHL_OFFICIALS_TRACE='1')
     if args.capture:
         env['REX_SCREENSHOT'] = args.capture
     if args.mode == 'metal4':
@@ -337,7 +345,7 @@ def main():
                 raise RuntimeError('Unexpected Metal 4 presentation mode')
             if args.metal4_profile and not re.search(r'Metal4 inventory [0-9]+ game, [1-9][0-9]* profile', text):
                 raise RuntimeError('Missing profile warmup')
-        summarize(log, args.fps, args.resolution, args.vsync)
+        summarize(log, args.fps, args.resolution, args.vsync, args.four_officials)
 
 
 if __name__ == '__main__':

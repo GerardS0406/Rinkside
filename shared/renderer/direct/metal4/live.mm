@@ -678,13 +678,16 @@ uint64_t Live::Version(uint32_t a, uint32_t n) const {
   return *std::max_element(pages_.begin() + (a >> 12), pages_.begin() + end + 1);
 }
 void Live::Draw(const CommandReader& state, const DrawCommand& draw) {
+  DrawWithShaders(state, draw, state.shader(ShaderStage::kVertex), state.shader(ShaderStage::kPixel));
+}
+void Live::DrawWithShaders(const CommandReader& state, const DrawCommand& draw, const ShaderCode* vs, const ShaderCode* ps) {
   try {
-    Encode(state, draw);
+    Encode(state, draw, vs, ps);
   } catch (const std::exception& e) {
     Warn(e.what());
   }
 }
-void Live::Encode(const CommandReader& state, const DrawCommand& draw) {
+void Live::Encode(const CommandReader& state, const DrawCommand& draw, const ShaderCode* vs, const ShaderCode* ps) {
   guest_ = state.memory();
   auto r = state.registers();
   const auto mode = r[reg::kModeControl] & 7;
@@ -710,15 +713,14 @@ void Live::Encode(const CommandReader& state, const DrawCommand& draw) {
   auto color = mode == 4 ? TargetFor(r[0x2001] & 4095, pitch, samples, false, box.bottom) : nil;
   Pass(color, depth, &state);
   ApplyClears(state, samples);
-  auto program = [&](ShaderStage stage) {
-    auto code = state.shader(stage);
+  auto program = [&](const ShaderCode* code) {
     Check(code != nullptr, "missing guest shader");
     known_.shaders.try_emplace(code->hash, *code);
     return code->hash;
   };
   KnownPipeline key{};
-  key.vertex = program(ShaderStage::kVertex);
-  if (color) key.pixel = program(ShaderStage::kPixel);
+  key.vertex = program(vs);
+  if (color) key.pixel = program(ps);
   key.pixel_position_register =
       color && (r[reg::kProgramControl] & (1 << 18)) ? int(r[reg::kContextMisc] >> 8 & 255) : -1;
   if (color && (r[0x2202] & 16)) key.alpha_to_mask_samples = samples;
