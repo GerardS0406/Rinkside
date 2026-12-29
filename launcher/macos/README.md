@@ -33,15 +33,14 @@ native fullscreen display, set V-Sync and pick a frame cap for offline and RinkS
 Direct Play keeps its own timing.
 
 **Graphics engine** appears on macOS 26 or later when the launcher includes
-[experimental renderers](../../documentation/macos.md#native-metal-4-direct).
-Choose Native Metal (default), Native Metal 4 Direct or KosmicKrisp when
-bundled. Restart the game to switch. All three share the game installation.
-Allow extra time for shader compilation on the first launch. Choose Native
-Metal for **Four officials**. The two experimental renderers lack the
-extra officials, and Metal 4 Direct can still show lighting changes and
-pauses during the intro and replays.
+[Native Metal 4 Direct](../../documentation/macos.md#native-metal-4-direct).
+Native Metal stays the default and runs on supported Macs from macOS 15.
+Both use the same installation. Restart the game to switch. Allow extra time
+for shader compilation on first launch. Choose Native Metal for **Four officials**.
+Metal 4 Direct can still show lighting changes and pauses during the intro and replays.
 
-**Render resolution** selects 720p or 1440p. **Upscaling** controls how
+**Render resolution** selects 720p or 1440p. Metal 4 Direct also offers 1080p.
+**Upscaling** controls how
 the picture fits a larger display. For native 1440p select **1440p** and
 **1:1 (borders)** on a screen large enough to fit it. A smaller window
 shrinks the image. For smoother play start with 720p and System fit.

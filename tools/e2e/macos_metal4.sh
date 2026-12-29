@@ -24,7 +24,7 @@ cmake -S shared/renderer/direct/metal4 -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$search"
 cmake --build "$build"
 otool -L "$build/metal4_check" > "$build/linked.txt"
-if grep -Ei 'libvulkan|kosmickrisp|moltenvk' "$build/linked.txt"; then
+if grep -Ei 'libvulkan|moltenvk' "$build/linked.txt"; then
     echo "Unexpected Vulkan dependency in Metal 4 build" >&2
     exit 1
 fi

@@ -166,10 +166,10 @@ shared event orders the
 presenter after the corresponding render. CPU equipment readbacks still
 wait for completion. Startup prepares known pipelines from
 local game data and can take longer on a cold shader cache. The current
-inventory covers 315 shared pipelines and 61 additional Metal 4 pipelines
-from gameplay including Winter Classic. The latter cover snow, glass,
+inventory covers 315 shared pipelines and 64 additional Metal 4 pipelines
+from gameplay including Winter Classic and the PWHL pre-game presentation. The latter cover snow, glass,
 crowd, arena lighting, player effects including hair, and post-processing
-seen during stoppages. This moves first-use work to startup at both resolutions.
+seen during stoppages. This moves first-use work to startup at all three resolutions.
 Clear, copy and resolve helpers also compile at startup.
 
 To refresh the Metal 4 supplement, run
@@ -236,27 +236,30 @@ Run from the checkout root.
 ```bash
 python3 tools/build/macos/metal4.py --prefix "$PWD/../tools/shaders"
 export RINKSIDE_METAL4_APP="$PWD/out/metal4/RinkSide Metal 4.app"
-# Optionally include the separate KosmicKrisp build described below.
-# export RINKSIDE_KOSMICKRISP_APP="$PWD/out/macos-direct/RinkSide Direct.app"
 bash launcher/build-macos.sh "$PWD/out/macos/RinkSide.app"
 ```
 
 Use **Settings → Graphics → Graphics engine**. On macOS 26 or later
 the launcher lists the available helpers. Native Metal stays the default
 and uses the original macOS 15 bundle. Each choice uses the same game data.
-The two optional settings, `macos_metal4` and `macos_kosmickrisp`, are
-mutually exclusive. Missing helpers fall back to Native Metal. Confirm
+The launcher reads `macos_metal4` only when the bundled Metal 4 helper
+is available on macOS 26 or later. Otherwise it hides the selector and uses
+Native Metal, including after an update or a move from a newer Mac.
+The update feed uses the launcher's macOS 15 minimum. The Metal 4 helper
+has its own macOS 26 minimum. An update replaces the entire launcher, so
+each release that offers both options must package both game helpers. Confirm
 `Live Metal4 Direct ready 720p` in a 720p run.
 
 For an offline CPU vs. CPU comparison, point APP at the printed launcher
 path and USER_DIR at a test user folder with the first-run prompts finished.
-Run modes `metal`, `metal4` and, if bundled, `starter` sequentially.
+Run modes `metal` and `metal4` sequentially.
 
 ```bash
 python3 tools/e2e/macos_direct.py --app "$APP" --game out/game --user "$USER_DIR" --mode metal4 --uncapped
 ```
 
-The rig uses separate profiles and defaults to 720p with V-Sync off.
+The rig uses separate profiles and defaults to a 720p window with V-Sync off.
+Use `--borderless` to fill the current desktop and `--vsync` to enable display sync.
 Pass `--resolution 1440` for 2560 × 1440 or use `--mode metal4 --resolution 1080`
 for 1920 × 1080. The rig checks
 the presenter log for the selected resolution. Pass `--watch-intro` to
@@ -266,6 +269,12 @@ exit to the first live frame. The other samples start with live play. The rig re
 number of frames over 25 ms per minute separately for live play and
 stoppages. Compare runs at the same cap. A 30 FPS cap already has a
 33.3 ms frame interval. Stoppages include replays and other breaks in play.
+For the PWHL scorebug, use `--pwhl` with a combined roster and a profile
+that opens both team pickers on NHL. The rig selects the PWHL for both
+teams and checks the rules log. Captures show the guest image before
+display scanout. A split visible only on the monitor can still occur with
+V-Sync off, even with an FPS cap equal to the display refresh rate.
+
 For the outdoor arena, add `--winter-classic --watch-intro`. The rig
 selects Washington at Pittsburgh in 2011 and checks the historical
 team ID and both CPU assignments. The rig allows at least 24 seconds
@@ -307,118 +316,6 @@ in the same isolated profile and compare `Metal4 inventory` lines.
 Use `--metal4-profile PATH` to seed just the matching resolution's
 inventory from a prior rig profile with additional pipelines.
 
-### Experimental Direct renderer for offline tests
-
-The normal Mac build uses native Metal. To test the [Direct renderer](renderer-direct.md)
-without replacing it, first package the Mac app as above. The following command
-reuses that build's Ninja commands to compile a local copy of the pinned SDK's
-Metal driver factory and relink the module in a separate app. The original SDK
-and bundle stay unchanged. Pass `--build /path/to/out/macos` to use an existing
-build tree from a compatible checkout.
-
-The test app needs Apple Silicon Vulkan headers with
-`VK_EXT_external_memory_metal`, shaderc and SPIRV-Tools headers, plus a directory
-containing `libvulkan.1.dylib`, `libshaderc_shared.dylib` and
-`libSPIRV-Tools-shared.dylib`. For the launcher selector, also put
-`libvulkan_kosmickrisp.dylib` and its non-system dependencies in that directory.
-Relocate those library references to `@loader_path` or `@rpath` first. The
-builder copies and signs the libraries and writes a bundle-relative driver
-manifest. [Mesa KosmicKrisp](https://docs.mesa3d.org/drivers/kosmickrisp.html)
-requires Apple Silicon and macOS 26 or later. This package was tested with Mesa
-26.3.3. Use the standard native Metal package on earlier systems.
-
-```bash
-python3 tools/build/macos/direct.py --lib "$LIBS" \
-  -I "$VULKAN_HEADERS/include" -I "$SHADERC/include" -I "$SPIRV_TOOLS/include"
-
-bash launcher/build-macos.sh "$PWD/out/macos-direct/RinkSide Direct.app"
-```
-
-The game and launcher versions must match. Open the launcher printed by the
-packaging script and choose **Settings → Graphics → Graphics engine**. Native
-Metal is the default. The launcher offers KosmicKrisp when it finds the bundled
-driver and manifest. The choice is saved as `macos_kosmickrisp` in
-`nhl_enhancements.ini` and takes effect on the next game launch.
-
-For an isolated test without the launcher, run the helper directly.
-
-```bash
-KOSMICKRISP_MANIFEST="$PWD/out/macos-direct/RinkSide Direct.app/Contents/Resources/kosmickrisp.json"
-RINKSIDE_PROFILE="$PWD/out/macos-direct/offline" RINKSIDE_GAME="$PWD/out/game" \
-VK_DRIVER_FILES="$KOSMICKRISP_MANIFEST" RINKSIDE_MAC_DIRECT=KosmicKrisp \
-REX_GPU_RESOLUTION_SCALE_X=2 REX_GPU_RESOLUTION_SCALE_Y=2 \
-RINKSIDE_FPS_CAP=-1 XE_METAL_DISPLAY_SYNC=0 RINKSIDE_FRAME_TIMES=1 \
-  "out/macos-direct/RinkSide Direct.app/Contents/MacOS/RinkSide" \
-  >out/macos-direct/play.log 2>&1
-```
-
-Use an absolute path for the manifest. For MoltenVK set the driver name to
-`MoltenVK` and supply its manifest. Omit `RINKSIDE_MAC_DIRECT` for native Metal.
-Check the driver name and `Live direct ready 1440p` in the log. The factory
-falls back to Metal if the requested driver or shared heap cannot start.
-For 720p set both resolution scales to 1.
-
-The worker reads the live command ring, watches guest writes and renders to
-two alternating images. The GPU can finish the next image while Metal displays
-the previous one. This costs a frame of latency. The first swap fills the first
-image. Later `IssueSwap` lines should show `shown=1`, `missed=0`, `bad=0` and
-`ok=1`. Check helmet and pad colors on both teams. The game reuses texture
-addresses for different players, so equipment copies need fresh pixels each time.
-
-#### First-run pipeline warmup and camera tests
-
-The first launch queues up to 199 known draws for menus, player equipment,
-arena presentation, gameplay and cutscenes. Direct reads local shader ranges
-from the same game installation as native Metal and checks their content IDs.
-The starter list holds conversion options and pipeline settings. All shader
-programs come from the player's own files. Missing or changed programs stay
-on the normal draw path. Draws needed immediately move to the front of the
-queue. The renderer waits for compilation before displaying a new effect, so
-unseen materials and camera angles can still pause.
-
-Quit cleanly to save learned pipelines in `direct_shaders/pipelines-1440-v1.txt`
-or its 720p counterpart under the profile or settings directory. The next
-launch queues these first, then adds any missing starter draws. Check the
-profile and game counts in `Direct warmup queued`. Set `RINKSIDE_DIRECT_WARMUP=0`
-to disable just the starter list.
-
-For a 720p CPU vs. CPU test at 120 FPS, set `USER_DATA` to a disposable copy
-of a game profile's `user` folder with the setup prompts completed. Use the
-same app, installation, user data and power settings for all three runs.
-
-```bash
-for mode in baseline starter metal; do
-  python3 tools/e2e/macos_direct.py --app "$APP" --game "$GAME" \
-    --user "$USER_DATA" --mode "$mode" --repeat
-done
-```
-
-Each invocation creates an isolated profile and prints its location. The runner
-checks the neutral-controller prompt and both teams at the first faceoff. It
-reports frame intervals from the first live frame through stoppages and records
-the transition count. Live-state changes are a proxy for cuts. An angle can also
-change within a single state. Review the per-frame logs when diagnosing a hitch.
-System caches, team movement and camera sequences may differ between games.
-
-`RINKSIDE_DIRECT_TIMES=1` logs render-worker times in microseconds. Pipeline
-waits overlap preparation. GPU timestamps arrive several submissions later.
-`RINKSIDE_DIRECT_RECORD=1` logs program IDs and converter options. To update
-coverage, collect logs and matching pipeline lists from clean exits, including
-a run with the current starter list enabled to retain existing coverage.
-
-```bash
-python3 tools/build/macos/direct_warmup.py --logs "$PROFILE"/starter-*.log \
-  --lists "$PROFILE/direct_shaders/pipelines-720-v1.txt"
-```
-
-Commit only the generated metadata. Keep user files, logs and shader caches local.
-
-Run the same offline Play Now matchup and camera on each renderer. Compare
-equal runs of consecutive `MacFrame` lines with `live=1`, dropping the first
-100 and reserving 30 before a stoppage. See the timing guidance below.
-The benchmark measures game submissions. The panel refresh rate limits visible
-frames. Online modes, custom Metal officials and visual parity remain unverified.
-
 ## Fork checks
 
 The **Mac checks** workflow runs on Apple Silicon without signing credentials
@@ -435,11 +332,12 @@ bash tools/e2e/macos_release.sh "${CARGO_TARGET_DIR:-$PWD/launcher/target}/debug
 unset RINKSIDE_SPARKLE_DIR
 ```
 
-The rehearsal stamps a temporary copy, bundles a tiny stand-in game, creates a
+The rehearsal stamps a temporary copy, bundles two stand-in helpers, creates a
 throwaway key and checks a signed XML feed and ZIP on disk. It verifies the
-restored bundle and rejects a key mismatch and changed bytes. The only update
+restored bundle, the macOS 15 feed minimum and the separate macOS 26 helper.
+It rejects a key mismatch and changed bytes. The only update
 host in the fixture is `updates.invalid`. An optional second argument is an
-absolute path to a local game app to copy in place of the stand-in. Never
+absolute path to a local game app to test a release with just Native Metal. Never
 supply private inputs to pull request jobs. See the [Mac release handoff](macos-release.md) for upstream setup.
 
 ## Play
@@ -462,8 +360,7 @@ to cycle the crowd between Full, Empty seats and Off. Empty seats keeps the
 seats visible. Off hides the seats too. Toggle post-processing, ice and glass
 reflections, shadows, coaches, camera flashes and particles independently.
 **Four officials** shows two referees and two linesmen on Native Metal.
-It starts off. The experimental Metal 4 Direct and KosmicKrisp renderers
-do not draw the extra crew.
+It starts off. Metal 4 Direct does not draw the extra crew.
 The change applies locally on the next frame, with the crew appearing once
 the game supplies the meshes. **Restore full quality** brings back the full
 crowd and all seven effects while preserving the officials setting.
@@ -993,8 +890,8 @@ Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 helper starts. This limits how many frames can wait for display. It applies
 to Mac default, every FPS cap and uncapped play, with V-Sync on or off.
 Direct Play keeps its own simulation clock. Controller polling, the GPU
-resource ring and its completion fences are unchanged. Native Metal and
-KosmicKrisp keep their existing presentation behavior.
+resource ring and its completion fences are unchanged. Native Metal keeps
+its existing presentation behavior.
 
 Metal 4 can start the arena work before the guest asks to present it.
 After the last tile of the guest's 1280 × 720 multisample color image,

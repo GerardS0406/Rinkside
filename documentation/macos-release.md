@@ -21,6 +21,14 @@ to the shared server and the Linux job uploads to the release.
   build timeout or caching compilation cannot affect that queue.
   The signed game's `nhllegacy` executable uses the audio input entitlement
   for opt-in voice chat. Both bundles declare microphone usage.
+- The release workflow currently packages Native Metal. For a dual-renderer
+  build, supply the matching signed [Metal 4 helper](macos.md#native-metal-4-direct)
+  in `RINKSIDE_METAL4_APP` when packaging each update. Both game helpers must
+  match the launcher version and build number. The signing script signs each
+  helper and its libraries before signing the launcher. The feed follows the
+  launcher's macOS 15 minimum. Only the optional helper requires macOS 26.
+  The offline rehearsal checks both minimums with stand-ins. With a real
+  game path it tests the Native Metal package alone.
 - [Release Mac](../.github/workflows/release-macos.yml) runs only in
   `rinkside15/Rinkside`, on a version tag whose GitHub release already exists.
   It does not depend on the Windows job, so it also serves releases cut by hand.

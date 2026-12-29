@@ -18,7 +18,6 @@ pub const EFFECTS: [&str; 4] = ["system", "bilinear", "metalfx", "off"];
 pub enum Engine {
     Native,
     Metal4,
-    KosmicKrisp,
 }
 
 impl Engine {
@@ -26,8 +25,7 @@ impl Engine {
         let helpers = paths::exe_dir().join("../Helpers");
         let bundle = match self {
             Self::Metal4 => "RinkSide Metal 4.app",
-            Self::KosmicKrisp if helpers.join("RinkSide KosmicKrisp.app").is_dir() => "RinkSide KosmicKrisp.app",
-            _ => "RinkSide.app", // Also supports the original combined KosmicKrisp build.
+            Self::Native => "RinkSide.app",
         };
         helpers.join(bundle).join("Contents")
     }
@@ -36,7 +34,6 @@ impl Engine {
         match self {
             Self::Native => "Native Metal",
             Self::Metal4 => "Native Metal 4 Direct",
-            Self::KosmicKrisp => "KosmicKrisp",
         }
     }
 
@@ -47,17 +44,12 @@ impl Engine {
             let version = Command::new("/usr/bin/sw_vers").arg("-productVersion").output().ok()
                 .and_then(|v| String::from_utf8(v.stdout).ok())
                 .and_then(|v| v.trim().split('.').next()?.parse::<u32>().ok());
-            if version.unwrap_or(0) >= 26 {
-                for engine in [Self::Metal4, Self::KosmicKrisp] {
-                    let dir = engine.contents();
-                    if dir.join("MacOS/RinkSide").is_file()
-                        && dir.join("MacOS/librexgpu-xenos-metal.dylib").is_file()
-                        && (engine != Self::KosmicKrisp || (dir.join("Resources/kosmickrisp.json").is_file()
-                            && dir.join("MacOS/libvulkan_kosmickrisp.dylib").is_file()))
-                    {
-                        engines.push(engine);
-                    }
-                }
+            let dir = Self::Metal4.contents();
+            if version.unwrap_or(0) >= 26
+                && dir.join("MacOS/RinkSide").is_file()
+                && dir.join("MacOS/librexgpu-xenos-metal.dylib").is_file()
+            {
+                engines.push(Self::Metal4);
             }
             engines
         })
@@ -72,7 +64,6 @@ impl Engine {
 
     pub fn save(self, settings: &mut GameSettings) {
         settings.set_bool("macos_metal4", self == Self::Metal4);
-        settings.set_bool("macos_kosmickrisp", self == Self::KosmicKrisp);
     }
 }
 
@@ -93,8 +84,6 @@ impl Graphics {
         let effect = settings.str("ffx_effect", EFFECTS[0]);
         let engine = if settings.bool("macos_metal4", false) && Engine::available().contains(&Engine::Metal4) {
             Engine::Metal4
-        } else if settings.bool("macos_kosmickrisp", false) && Engine::available().contains(&Engine::KosmicKrisp) {
-            Engine::KosmicKrisp
         } else {
             Engine::Native
         };
@@ -139,10 +128,6 @@ impl Graphics {
                 if self.render_height == 1080 {
                     cmd.env("RINKSIDE_METAL4_1080P", "1");
                 }
-            }
-            Engine::KosmicKrisp => {
-                cmd.env("RINKSIDE_MAC_DIRECT", "KosmicKrisp")
-                    .env("VK_DRIVER_FILES", self.engine.contents().join("Resources/kosmickrisp.json"));
             }
         }
         cmd.env("RINKSIDE_DISPLAY_MODE", self.display.to_string())

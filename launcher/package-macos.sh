@@ -18,16 +18,13 @@ mkdir -p "$bin" "$app/Contents/Resources" "$app/Contents/Helpers"
 cp macos/Launcher-Info.plist "$app/Contents/Info.plist"
 cp "$game/Contents/Resources/RinkSide.icns" "$app/Contents/Resources/"
 ditto "$game" "$app/Contents/Helpers/RinkSide.app"
-add_renderer() {
-    local helper="$1" label="$2"
-    [[ -n "$helper" ]] || return 0
+if [[ -n ${RINKSIDE_METAL4_APP:-} ]]; then
+    helper="$RINKSIDE_METAL4_APP"
     codesign --verify --deep --strict "$helper"
     [[ $(plutil -extract CFBundleShortVersionString raw "$helper/Contents/Info.plist") == "$version" ]]
     cmp "$game/Contents/MacOS/nhllegacy" "$helper/Contents/MacOS/nhllegacy"
-    ditto "$helper" "$app/Contents/Helpers/RinkSide $label.app"
-}
-add_renderer "${RINKSIDE_METAL4_APP:-}" "Metal 4"
-add_renderer "${RINKSIDE_KOSMICKRISP_APP:-}" "KosmicKrisp"
+    ditto "$helper" "$app/Contents/Helpers/RinkSide Metal 4.app"
+fi
 ditto macos/payload "$app/Contents/Resources/payload"
 if [[ -n ${RINKSIDE_SPARKLE_DIR:-} ]]; then
     mkdir -p "$app/Contents/Frameworks"

@@ -85,6 +85,8 @@ def summarize(log, fps, resolution, vsync=False):
     summary = [f'{log.name} at {resolution}p, {cap}, V-Sync {sync}. Both teams have no humans.']
     if 'team-for-side setter first called (side 0, team 218,' in text:
         summary.append('2011 Winter Classic, Washington at Pittsburgh')
+    if '[pwhl] rules:' in text:
+        summary.append('PWHL Play Now')
     for label, group in [('pre-faceoff', intro), ('whole sample', frames), ('live', [f for f in frames if f[1]]),
                          ('stoppages', [f for f in frames if not f[1]])]:
         times = sorted(us for _, _, us in group)
@@ -150,7 +152,7 @@ def summarize(log, fps, resolution, vsync=False):
     print(report, flush=True)
 
 
-def play(client, log, seconds, watch_intro, fps, winter_classic):
+def play(client, log, seconds, watch_intro, fps, winter_classic, pwhl):
     def seen(key):
         if client.poll() is not None:
             raise RuntimeError(f'Game exited unexpectedly, see {log}')
@@ -199,10 +201,18 @@ def play(client, log, seconds, watch_intro, fps, winter_classic):
         wait('team-for-side native first called', 20)
     else:
         wait('team-for-side native first called', 65, 'a', 2.3)
+    time.sleep(8)
+    # The last league above NHL is PWHL. Change the home league, then
+    # select Away and change its league too. Pick the next visiting club.
+    if pwhl:
+        for key in ('lt', 'up', 'a', 'left', 'left', 'lt', 'up', 'a', 'down'):
+            press(key)
+            time.sleep(1)
     # Always move to Away, then one slot right to the neutral position.
-    for delay, key in [(8, 'left'), (.9, 'left'), (.9, 'right'), (1.2, 'a')]:
-        time.sleep(delay)
+    for key, delay in [('left', .9), ('left', .9), ('right', 1.2)]:
         press(key)
+        time.sleep(delay)
+    press('a')
     time.sleep(1.8)
     if seen('team-for-side setter first called'):
         raise RuntimeError('Skipped the no-side prompt')
@@ -214,6 +224,8 @@ def play(client, log, seconds, watch_intro, fps, winter_classic):
         raise RuntimeError('Expected the 2011 Winter Classic matchup')
     time.sleep(2.6)
     wait('[chat] match on (loading screen)', 70, 'a', 2.6)
+    if pwhl and not seen('[pwhl] rules:'):
+        raise RuntimeError('Expected a PWHL matchup')
     wait('loading hub ', 150)
     wait('loading hub left', 50, 'start', 2.5)
     time.sleep(2)
@@ -234,16 +246,19 @@ def main():
     parser.add_argument('--game', required=True, type=Path)
     parser.add_argument('--user', required=True, type=Path, help='User folder with first-run prompts completed')
     parser.add_argument('--seconds', type=int, default=70)
-    parser.add_argument('--mode', choices=['metal', 'metal4', 'starter', 'baseline'], default='starter')
+    parser.add_argument('--mode', choices=['metal', 'metal4'], default='metal4')
     parser.add_argument('--repeat', action='store_true')
     parser.add_argument('--resolution', type=int, choices=[720, 1080, 1440], default=720)
-    parser.add_argument('--winter-classic', action='store_true', help='2011 Winter Classic, Washington at Pittsburgh')
+    matchup = parser.add_mutually_exclusive_group()
+    matchup.add_argument('--pwhl', action='store_true', help='Select the PWHL on both sides in Play Now')
+    matchup.add_argument('--winter-classic', action='store_true', help='2011 Winter Classic, Washington at Pittsburgh')
     parser.add_argument('--watch-intro', action='store_true', help='Let the entire pre-faceoff presentation play')
     limit = parser.add_mutually_exclusive_group()
     limit.add_argument('--uncapped', dest='fps', action='store_const', const=-1)
     limit.add_argument('--fps', type=int, choices=[0, 30, 60, 90, 120, 144, 165, 240],
                        help='Frame cap (default 120, 0 for Mac default)')
     parser.set_defaults(fps=120)
+    parser.add_argument('--borderless', action='store_true', help='Fill the desktop instead of using a window')
     parser.add_argument('--vsync', action='store_true', help='Enable Metal display sync')
     parser.add_argument('--legacy-pacing', action='store_true', help='Compare against the previous Metal 4 pacing')
     parser.add_argument('--metal4-profile', type=Path, help='Reuse just the Metal 4 inventory from an earlier test')
@@ -263,10 +278,10 @@ def main():
         helpers = app / 'Helpers'
         if args.mode == 'metal4':
             app = helpers / 'RinkSide Metal 4.app/Contents'
-        elif args.mode in ('starter', 'baseline') and (helpers / 'RinkSide KosmicKrisp.app').exists():
-            app = helpers / 'RinkSide KosmicKrisp.app/Contents'
         else:
             app = helpers / 'RinkSide.app/Contents'
+    if not (app / 'MacOS/RinkSide').is_file():
+        parser.error(f'Missing {args.mode} game helper in {app}')
     profile = Path(tempfile.mkdtemp(prefix='rinkside-camera-'))
     print(profile, flush=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NHL_', 'RINKSIDE_', 'REX_', 'XE_METAL_', 'VK_'))}
@@ -274,7 +289,7 @@ def main():
     env.update(RINKSIDE_GAME=str(game), RINKSIDE_PROFILE=str(profile), NHL_VPAD_STDIN='1',
                RINKSIDE_METAL_SHADER_DIR=str(game / '_compiled/shaders'), RINKSIDE_FRAME_TIMES='1',
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS='1', NHL_PROFILE_NAME='PlayerTest', NHL_PROFILE_ID='SaveCheck',
-               RINKSIDE_DISPLAY_MODE='0', RINKSIDE_WINDOW_WIDTH='1280', RINKSIDE_FPS_CAP=str(args.fps),
+               RINKSIDE_DISPLAY_MODE='1' if args.borderless else '0', RINKSIDE_WINDOW_WIDTH='1280', RINKSIDE_FPS_CAP=str(args.fps),
                XE_METAL_DISPLAY_SYNC='1' if args.vsync else '0', REX_GPU_RESOLUTION_SCALE_X=scale, REX_GPU_RESOLUTION_SCALE_Y=scale)
     if args.resolution == 1080:
         env['RINKSIDE_METAL4_1080P'] = '1'
@@ -288,10 +303,6 @@ def main():
             (profile / inventory.parent).mkdir()
             shutil.copyfile(args.metal4_profile / inventory, profile / inventory)
         env.update(RINKSIDE_MAC_DIRECT='Metal4', RINKSIDE_DIRECT_TIMES='1')
-    elif args.mode in ('starter', 'baseline'):
-        env.update(RINKSIDE_MAC_DIRECT='KosmicKrisp', RINKSIDE_DIRECT_TIMES='1', RINKSIDE_DIRECT_RECORD='1',
-                   RINKSIDE_DIRECT_WARMUP='0' if args.mode == 'baseline' else '1',
-                   VK_DRIVER_FILES=str(app / 'Resources/kosmickrisp.json'), MESA_SHADER_CACHE_DIR=str(profile / 'mesa'))
     for run in range(1 + int(args.repeat)):
         shutil.copytree(args.user, profile / 'user', dirs_exist_ok=True)
         log = profile / f'{args.mode}-{run}.log'
@@ -300,7 +311,7 @@ def main():
             stdout=out, stderr=subprocess.STDOUT,
         ) as client:
             try:
-                play(client, log, args.seconds, args.watch_intro, args.fps, args.winter_classic)
+                play(client, log, args.seconds, args.watch_intro, args.fps, args.winter_classic, args.pwhl)
             finally:
                 if client.poll() is None:
                     client.stdin.write(b'quit\n')
@@ -321,15 +332,6 @@ def main():
                 raise RuntimeError('Unexpected Metal 4 presentation mode')
             if args.metal4_profile and not re.search(r'Metal4 inventory [0-9]+ game, [1-9][0-9]* profile', text):
                 raise RuntimeError('Missing profile warmup')
-        if args.mode in ('starter', 'baseline'):
-            text = log.read_text(errors='replace')
-            if f'Live direct ready {args.resolution}p' not in text or 'driver KosmicKrisp' not in text:
-                raise RuntimeError('Direct path unavailable')
-            counts = re.search(r'Direct warmup queued (\d+) pipelines from profile and (\d+) from game files', text)
-            if not counts or (run and not int(counts[1])):
-                raise RuntimeError('Missing profile warmup on repeat or missing trace')
-            if not run and bool(int(counts[2])) != (args.mode == 'starter'):
-                raise RuntimeError('Unexpected first-run warmup count')
         summarize(log, args.fps, args.resolution, args.vsync)
 
 
