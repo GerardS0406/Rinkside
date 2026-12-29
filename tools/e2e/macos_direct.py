@@ -95,6 +95,13 @@ def summarize(log, fps, resolution, vsync=False):
                        f'p99 {times[int(.99 * len(times))] / 1000:.1f} ms  '
                        f'worst {times[-1] / 1000:.1f} ms  '
                        f'{sum(us > 50000 for us in times)} over 50 ms')
+        if label in ('live', 'stoppages'):
+            # CPU games have different numbers and lengths of stoppages.
+            # Normalize the tail by time in each state, including slow frames.
+            seconds = sum(times) / 1e6
+            over = sum(us > 25000 for us in times)
+            if seconds:
+                summary.append(f'  {seconds:.1f}s sampled, {over} over 25 ms ({over * 60 / seconds:.1f} per minute)')
     if intro:
         costs = [int(us) for n, us in re.findall(r'DirectTime (\d+) .*?pipeline=(\d+)', after_hub)
                  if intro[0][0] <= int(n) < frames[0][0] - 3 and int(us)]

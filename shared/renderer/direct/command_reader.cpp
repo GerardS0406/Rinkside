@@ -68,6 +68,40 @@ uint32_t SwapEndian(uint32_t v, uint32_t endian) {
 }
 
 void CopyIndices(const DrawCommand& draw, const uint8_t* from, uint8_t* to) {
+#ifdef RINKSIDE_METAL4
+  // The Metal upload buffer is separate from guest memory. Select the swap
+  // once per draw so Clang can vectorize the loop, including unaligned data.
+  const size_t count = draw.index_count;
+  const auto endian = draw.index_endian;
+  if (!count) return;
+  if (draw.index_bytes == 2) {
+    if (endian != 1 && endian != 2) {
+      std::memcpy(to, from, count * 2);
+      return;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      uint16_t v;
+      std::memcpy(&v, from + i * 2, 2);
+      v = __builtin_bswap16(v);
+      std::memcpy(to + i * 2, &v, 2);
+    }
+    return;
+  }
+  auto copy = [&](uint32_t mode) {
+    for (size_t i = 0; i < count; ++i) {
+      uint32_t v;
+      std::memcpy(&v, from + i * 4, 4);
+      v = SwapEndian(v, mode);
+      std::memcpy(to + i * 4, &v, 4);
+    }
+  };
+  switch (endian & 3) {
+    case 1: return copy(1);
+    case 2: return copy(2);
+    case 3: return copy(3);
+    default: std::memcpy(to, from, count * 4);
+  }
+#else
   if (draw.index_bytes == 2) {
     for (uint32_t i = 0; i < draw.index_count; ++i) {
       uint16_t v;
@@ -83,6 +117,7 @@ void CopyIndices(const DrawCommand& draw, const uint8_t* from, uint8_t* to) {
       std::memcpy(to + i * 4, &v, 4);
     }
   }
+#endif
 }
 
 CommandReader::CommandReader(uint8_t* memory, Sink* sink, uint32_t* registers, Host* host)

@@ -209,6 +209,24 @@ the upload buffer. It converts guest byte order in the same pass. The
 Cropped rows with a horizontal offset, shorter final groups and tiled
 images keep their existing unpacking paths. This work happens before
 submission and does not change the frame limiter or number of drawables.
+
+Metal 4 also converts the index buffer for each indexed draw. It picks
+the byte order once per draw so Apple Clang can process multiple indices
+together. Guest memory can be unaligned. The 16-bit path swaps both modes
+1 and 2 and copies modes 0 and 3 unchanged. The 32-bit path keeps all four
+byte orders. Each draw still snapshots the current guest bytes into the
+same frame allocation, including when the guest reuses an address.
+
+The texture cache sweeps every 120 frames. After 480 unused frames, the
+renderer can retain a single-image entry through a cutaway for another
+30 seconds, checked at each sweep. These entries share a 96 MiB allocation
+budget. Streamed image pairs and resolved pictures keep their earlier
+lifetimes. On return, Metal 4 checks the guest base level and mip contents
+again before binding the old image. With tracing enabled, `Metal4 texture
+return` reports reused images, their allocated bytes and changed images
+that required another upload. The byte count measures Metal allocations,
+which can differ from the number of source bytes copied.
+
 Player lighting, intro pacing and replay stalls remain under review.
 
 Build the normal Mac game first. Retain its Ninja build tree. Supply a
@@ -244,7 +262,10 @@ for 1920 × 1080. The rig checks
 the presenter log for the selected resolution. Pass `--watch-intro` to
 play the full pre-faceoff presentation without the usual skip input. The
 pre-faceoff measurement includes scene loading from the loading screen
-exit to the first live frame. The other samples start with live play.
+exit to the first live frame. The other samples start with live play. The rig reports the
+number of frames over 25 ms per minute separately for live play and
+stoppages. Compare runs at the same cap. A 30 FPS cap already has a
+33.3 ms frame interval. Stoppages include replays and other breaks in play.
 For the outdoor arena, add `--winter-classic --watch-intro`. The rig
 selects Washington at Pittsburgh in 2011 and checks the historical
 team ID and both CPU assignments. The rig allows at least 24 seconds

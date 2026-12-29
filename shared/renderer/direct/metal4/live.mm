@@ -906,12 +906,29 @@ void Live::Swap(uint32_t address, uint32_t, uint32_t) {
             "uploadUs=%llu\n",
             counts.frames, traceCounts_.passes, traceCounts_.clears, traceCounts_.discarded, traceCounts_.reused,
             traceCounts_.waitUs, traceCounts_.readUs, traceCounts_.uploadUs);
+  if (trace_ && (traceCounts_.recovered || traceCounts_.refreshed))
+    fprintf(stderr, "Metal4 texture return frame=%llu hits=%u bytes=%llu changed=%u\n", counts.frames,
+            traceCounts_.recovered, traceCounts_.recoveredBytes, traceCounts_.refreshed);
   traceCounts_ = {};
   shadowTrace_.clear();
   present();
   if (active_) Finish();
   if (counts.frames % 120 == 0) {
-    std::erase_if(textures_, [&](auto& item) { return counts.frames - item.second.frame > 480; });
+    // A cutaway can outlast the normal 480-frame lifetime. Keep a bounded
+    // set of single images through a replay. Streamed pairs age as before.
+    const auto now = std::chrono::steady_clock::now();
+    size_t remaining = 96u << 20;
+    std::erase_if(textures_, [&](auto& item) {
+      auto& entry = item.second;
+      if (counts.frames - entry.frame <= 480) return false;
+      if (!entry.image || entry.spare) return true;
+      if (entry.idleSince == std::chrono::steady_clock::time_point{}) entry.idleSince = now;
+      if (now - entry.idleSince >= std::chrono::seconds(30)) return true;
+      const auto bytes = entry.image.allocatedSize;
+      if (!bytes || bytes > remaining) return true;
+      remaining -= bytes;
+      return false;
+    });
     std::erase_if(pictures_, [&](auto& item) { return counts.frames - item.second.frame > 120; });
   }
 }

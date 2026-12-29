@@ -232,11 +232,14 @@ TextureParameters Live::BindTexture(const TextureUse& use, uint32_t slot, const 
     if (!tex) {
       auto& entry = textures_[{f[0] & 0xffc00000, f[1] & 0xfffff4ff, f[2], f[3] & 8190, f[4] & 1020, f[5]}];
       entry.frame = counts.frames;
-      if (entry.checked != generation_) {
+      const bool returning = entry.idleSince != std::chrono::steady_clock::time_point{};
+      if (returning || entry.checked != generation_) {
         uint32_t a = 0, n = 0, b = 0, m = 0;
         if (!d.first_level) TextureRange(d, 0, 0, a, n);
         if (d.last_level) TextureRange(d, std::max(1u, d.first_level), d.last_level, b, m);
-        if (!entry.image || std::max(Version(a, n), Version(b, m)) > entry.version) {
+        // Revalidate after a long absence even if the guest recycled the
+        // address without touching a page since the last command batch.
+        if (returning || !entry.image || std::max(Version(a, n), Version(b, m)) > entry.version) {
           if (n) watch(a, n);
           if (m) watch(b, m);
           // Several textures share pages with dynamic data. Reuse the image when
@@ -244,6 +247,17 @@ TextureParameters Live::BindTexture(const TextureUse& use, uint32_t slot, const 
           uint64_t contents = 1;
           if (n) contents = HashWords(reinterpret_cast<const uint32_t*>(guest_ + a), n / 4, contents);
           if (m) contents = HashWords(reinterpret_cast<const uint32_t*>(guest_ + b), m / 4, contents);
+          if (returning) {
+            entry.idleSince = {};
+            if (trace_) {
+              if (entry.contents == contents) {
+                ++traceCounts_.recovered;
+                traceCounts_.recoveredBytes += entry.image.allocatedSize;
+              } else {
+                ++traceCounts_.refreshed;
+              }
+            }
+          }
           if (!entry.image || entry.contents != contents) {
             // Movie planes and other streamed textures change frequently.
             // The same address can also change within one command buffer.

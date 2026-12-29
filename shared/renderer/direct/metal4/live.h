@@ -47,6 +47,7 @@ class Live final : public CommandReader::Sink {
     Image image, spare;
     uint64_t lastUse{}, spareUse{};
     uint64_t version{}, checked{}, frame{}, contents{};
+    std::chrono::steady_clock::time_point idleSince{};
   };
   struct Clear {
     uint32_t base, pitch, flags;
@@ -119,7 +120,8 @@ class Live final : public CommandReader::Sink {
   std::unordered_set<uint32_t> shadowTrace_;
   const bool trace_ = getenv("RINKSIDE_DIRECT_TIMES") != nullptr;
   struct {
-    uint64_t waitUs{}, uploadUs{}, readUs{};
+    uint64_t waitUs{}, uploadUs{}, readUs{}, recoveredBytes{};
+    unsigned recovered{}, refreshed{};
     unsigned passes{}, clears{}, discarded{}, reused{}, depthCopies{}, depthViews{}, uploadedDepth{}, depthEqual{};
   } traceCounts_;
   uint32_t shown_ = 0;
