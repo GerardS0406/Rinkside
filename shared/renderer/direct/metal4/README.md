@@ -47,3 +47,27 @@ frame slots. Check for stale frames, unsafe reuse while the GPU is busy,
 red/blue swaps, misplaced edges, broken gamma, invalid API calls or a
 missing queue handoff. Compare every output pixel after draining the queue.
 This does not cover game lighting shaders, guest video decoding or timing.
+
+## Repeatable performance comparison
+
+Use the same device, power mode, build flags and pixel checks on both builds.
+Time full batches of the 1440p packet stream after warmup, including the
+last completion. Keep API validation on for correctness and off for timing.
+Check opaque overdraw and normal presentation separately. Alpha-tested
+draws must still reject fragments, independent of the preceding pipeline.
+Switching the destination texture must not overwrite an older frame, and
+partial copies must preserve neighboring pixels. Capture the elapsed time,
+frame count and pixel result. These packets do not measure match FPS.
+
+After running `tools/e2e/macos_metal4.sh`, time the same offscreen renderer
+without the validation layer. Set `DYLD_LIBRARY_PATH` to the shader library
+directory if the libraries use a local prefix.
+
+```bash
+out/metal4/metal4_check out/game/_compiled/shaders --benchmark
+```
+
+Each workload warms eight frames and measures 128 more. Compare the
+medians across several alternating runs. Cold pipeline creation occurs
+before the timed batches. Use the regular check for alpha rejection,
+split copies, resolved output and pipeline inventory validation.

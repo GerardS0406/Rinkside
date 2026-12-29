@@ -16,13 +16,14 @@ struct Stage {
 struct Pipeline {
   id<MTLRenderPipelineState> state;
   const Stage *vertex, *pixel;
+  id<MTLRenderPipelineState> opaque = nil;
 };
 
 // One owner per device and render scale. Called on the preparation thread.
 class Pipelines {
  public:
   Pipelines(id<MTLDevice> device, float scale);
-  const Pipeline& Prepare(const KnownPipeline& key, const KnownPipelines& programs);
+  const Pipeline& Prepare(const KnownPipeline& key, const KnownPipelines& programs, bool warm = true);
   const Pipeline& PrepareDraw(KnownPipeline& key, const KnownPipelines& programs);
   size_t size() const { return pipelines_.size(); }
   std::chrono::steady_clock::duration compile_time{};
@@ -39,7 +40,7 @@ class Pipelines {
   };
   id<MTL4Compiler> compiler_;
   float scale_;
-  using StageKey = std::tuple<uint64_t, ShaderStage, int, uint32_t, uint32_t, uint32_t>;
+  using StageKey = std::tuple<uint64_t, ShaderStage, int, uint32_t, uint32_t, uint32_t, bool>;
   std::map<StageKey, Stage> shaders_;
   std::unordered_map<KnownPipeline, Pipeline, Hash> pipelines_;
   // Incoming draw keys have no vertex output mask yet. It is determined by

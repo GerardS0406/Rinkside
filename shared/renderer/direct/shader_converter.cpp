@@ -919,7 +919,7 @@ class Converter {
            "  if (!gl_FrontFacing && " + at + ".x < 1.0) " + Register(uint32_t(position), false) + ".x = -0.0;\n";
     }
     g += "  Program();\n";
-    if (out_.outputs & 1)
+    if ((out_.outputs & 1) && !options_.omit_alpha_test)
       g += "  float reference = uintBitsToFloat(pixel.alpha_test.y); bool keep = true;\n"
            "  switch (pixel.alpha_test.x) {\n"
            "    case 0u: keep = false; break;\n    case 1u: keep = o0.w < reference; break;\n"

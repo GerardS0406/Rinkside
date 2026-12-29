@@ -14,6 +14,7 @@ class Live final : public CommandReader::Sink {
   explicit Live(uint32_t scale);
   ~Live();
   void Warm(const std::filesystem::path& dir);
+  void Prepare(const KnownPipelines& inventory);
   void Draw(const CommandReader& state, const DrawCommand& draw) override;
   void Swap(uint32_t address, uint32_t width, uint32_t height) override;
   void MemoryWritten(uint32_t address, uint32_t length);
@@ -22,7 +23,8 @@ class Live final : public CommandReader::Sink {
   std::function<void(uint32_t, uint32_t)> watch;
   std::function<void()> present;
   struct {
-    uint64_t frames{}, draws{}, errors{}, uploads{}, reads{}, copies{};
+    uint64_t pipelineUs{}, waitUs{};
+    uint64_t frames{}, draws{}, errors{}, uploads{}, reads{}, copies{}, inlineResolves{}, opaqueDraws{};
   } counts;
   const uint32_t scale;
 
@@ -84,6 +86,11 @@ class Live final : public CommandReader::Sink {
   std::map<std::array<uint32_t, 6>, Texture> textures_;
   std::unordered_map<uint64_t, Sampler> samplers_;
   Image blank_[3]{}, color_, depth_;
+  // Single spare for a full-size MSAA pass. Partial and tiled copies keep
+  // their original destinations and use the general resolve shader.
+  Image spareColor_ = nil;
+  bool canResolve_ = false;
+  std::unordered_set<void*> fullCopies_;
   std::unordered_set<void*> resident_;
   std::vector<uint64_t> pages_, consumed_;
   struct Snapshot {
@@ -109,7 +116,7 @@ class Live final : public CommandReader::Sink {
   uint32_t shown_ = 0;
   uint8_t* guest_ = nullptr;
   void Begin();
-  void EndPass();
+  void EndPass(bool discardSamples = false);
   // Guest attachments can consume queued clears. Resolve destinations instead
   // preserve tiles from other copies unless the entire image is overwritten.
   void Pass(Image color, Image depth, const CommandReader* guest = nullptr, bool overwrite = false);

@@ -75,7 +75,7 @@ id<MTLLibrary> Pipelines::Library(NSString* source) {
 
 const Stage& Pipelines::Get(const ShaderCode& code, const ConvertOptions& options) {
   StageKey key{code.hash, code.stage, options.pixel_position_register, options.extra_outputs,
-               options.centroid_inputs, options.alpha_to_mask_samples};
+               options.centroid_inputs, options.alpha_to_mask_samples, options.omit_alpha_test};
   if (auto hit = shaders_.find(key); hit != shaders_.end()) return hit->second;
   auto begin = std::chrono::steady_clock::now();
   auto program = Translate(code, options);
@@ -117,12 +117,12 @@ const Pipeline& Pipelines::PrepareDraw(KnownPipeline& key, const KnownPipelines&
   ps.centroid_inputs = key.centroid_inputs;
   ps.alpha_to_mask_samples = key.alpha_to_mask_samples;
   if (key.pixel) key.extra_outputs = Get(programs.shaders.at(key.pixel), ps).layout.inputs;
-  const auto& pipeline = Prepare(key, programs);
+  const auto& pipeline = Prepare(key, programs, false);
   draws_.emplace(draw, &pipeline);
   return pipeline;
 }
 
-const Pipeline& Pipelines::Prepare(const KnownPipeline& key, const KnownPipelines& programs) {
+const Pipeline& Pipelines::Prepare(const KnownPipeline& key, const KnownPipelines& programs, bool warm) {
   if (auto hit = pipelines_.find(key); hit != pipelines_.end()) return hit->second;
   ConvertOptions vs, ps;
   vs.scale = ps.scale = scale_;
@@ -135,6 +135,16 @@ const Pipeline& Pipelines::Prepare(const KnownPipeline& key, const KnownPipeline
   const auto begin = std::chrono::steady_clock::now();
   auto state = Link(key, vertex.library, pixel ? pixel->library : nil);
   compile_time += std::chrono::steady_clock::now() - begin;
-  return pipelines_.emplace(key, Pipeline{state, &vertex, pixel}).first->second;
+  auto& pipeline = pipelines_.emplace(key, Pipeline{state, &vertex, pixel}).first->second;
+  // A dynamic 'discard' prevents the GPU from rejecting hidden fragments
+  // before running the pixel shader. Specialize opaque MSAA geometry only.
+  // Never compile an extra variant on a mid-game cache miss.
+  if (warm && pixel && key.samples > 1 && key.blend == 0x10001 && (key.targets & 7) &&
+      !key.alpha_to_mask_samples && !pixel->layout.can_discard && !pixel->layout.writes_depth) {
+    ps.omit_alpha_test = true;
+    const auto& opaque = Get(programs.shaders.at(key.pixel), ps);
+    pipeline.opaque = Link(key, vertex.library, opaque.library);
+  }
+  return pipeline;
 }
 }  // namespace nhl::direct::metal4

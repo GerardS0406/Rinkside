@@ -163,8 +163,19 @@ shared event orders the
 presenter after the corresponding render. CPU equipment readbacks still
 wait for completion. Startup prepares known pipelines from
 local game data and can take longer on a cold shader cache. The current
-inventory covers 285 pipelines, including additional pre-faceoff and
+inventory covers 301 pipelines, including additional pre-faceoff and
 replay shaders. Clear, copy and resolve helpers also compile at startup.
+
+At startup Metal 4 also specializes opaque multisampled draws so hidden
+pixels can be rejected before shading. The general pipeline still handles
+alpha tests, sample masks, shader kills and depth output. A newly encountered
+draw uses the general path until the next warmup. Preparing both variants
+can increase the first launch time.
+
+For full-size color targets that previously ended in a whole-image copy,
+Metal can resolve the samples as the pass ends. The destination is a spare
+texture until the actual copy matches. Partial copies and changed layouts
+use the general copy path and keep the original samples.
 
 Full clears use Metal attachment load actions when possible. Resolves
 retain untouched tiles and avoid opening an extra source pass unless it
@@ -217,7 +228,14 @@ it, later draws can use a separate copy until that submission finishes.
 Look for `Metal4 protected` messages with `RINKSIDE_DIRECT_TIMES=1`.
 The same option records pipeline preparation times for new draws. Times
 include translation, library compilation and linking on the GPU worker.
-The `Metal4 work` lines report CPU time waiting for the GPU, transferring
+Ordinary Metal 4 launches log a summary every five seconds. Look for
+`Metal4 1440p swaps/s` or `Metal4 720p swaps/s` in the game log. This
+counts guest swaps, including menus. Each sample includes the worst
+interval, intervals over 50 ms, draw load, optimized draws and resolves,
+total pipeline preparation time, average CPU wait for frame resources,
+thermal state and Low Power Mode. A thermal state is a point sample.
+
+With tracing enabled, the `Metal4 work` lines report CPU time waiting for the GPU, transferring
 equipment back to guest memory and uploading textures in microseconds.
 The timings cover separate operations and do not measure video decoding.
 A long frame alone cannot identify which operation stalled.

@@ -115,16 +115,19 @@ void Live::Warm(const std::filesystem::path& dir) {
   }
   initialPipelines_ = known_.pipelines.size();
   fprintf(stderr, "Metal4 inventory %zu game, %zu profile\n", listed, initialPipelines_ - listed);
-  for (auto& key : known_.pipelines) {
+  Prepare(known_);
+  fprintf(stderr, "Metal4 Direct warmed %zu/%zu pipelines\n", cache_.size(), initialPipelines_);
+}
+void Live::Prepare(const KnownPipelines& inventory) {
+  for (const auto& key : inventory.pipelines) {
     @autoreleasepool {
       try {
-        cache_.Prepare(key, known_);
+        cache_.Prepare(key, inventory);
       } catch (const std::exception& e) {
         Warn(e.what());
       }
     }
   }
-  fprintf(stderr, "Metal4 Direct warmed %zu/%zu pipelines\n", cache_.size(), initialPipelines_);
 }
 void Live::Warn(const std::string& message) {
   ++counts.errors;
@@ -153,7 +156,16 @@ void Live::Begin() {
   Keep(frame_->params);
   Keep(quads_);
 }
-void Live::EndPass() {
+void Live::EndPass(bool discardSamples) {
+  // Once a resolve attachment is bound Metal requires a resolve store, even
+  // if the guest ends this pass unexpectedly. Keep the original samples
+  // for ordinary stores and leave the unused resolve in the scratch image.
+  if (canResolve_) {
+    [encoder_
+        setColorStoreAction:discardSamples ? MTLStoreActionMultisampleResolve : MTLStoreActionStoreAndMultisampleResolve
+                    atIndex:0];
+  }
+  canResolve_ = false;
   if (encoder_) [encoder_ endEncoding];
   encoder_ = nil;
   color_ = depth_ = nil;
@@ -177,14 +189,15 @@ void Live::Submit() {
 }
 void Live::Wait(Frame& frame) {
   if (!frame.submitted) return;
-  const auto started = trace_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  const auto started = std::chrono::steady_clock::now();
   if (![event_ waitUntilSignaledValue:frame.submitted timeoutMS:10000]) {
     fprintf(stderr, "Metal4 Direct GPU timeout at frame %llu\n", counts.frames);
     std::abort();
   }
-  if (trace_)
-    traceCounts_.waitUs +=
-        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count();
+  const auto waited =
+      std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count();
+  counts.waitUs += waited;
+  traceCounts_.waitUs += waited;
   completed_ = std::max(completed_, frame.submitted);
   [frame.resources removeAllAllocations];
   frame.keep.clear();
@@ -206,6 +219,24 @@ void Live::Pass(Image color, Image depth, const CommandReader* guest, bool overw
     a.loadAction = overwrite ? MTLLoadActionDontCare : MTLLoadActionLoad;
     traceCounts_.discarded += overwrite;
     a.storeAction = MTLStoreActionStore;
+    if (guest && color.sampleCount > 1 && color.width == 1280 * scale && color.height == 720 * scale &&
+        d.renderTargetHeight == color.height && fullCopies_.erase((__bridge void*)color)) {
+      if (!spareColor_) {
+        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:color.pixelFormat
+                                                                       width:color.width
+                                                                      height:color.height
+                                                                   mipmapped:NO];
+        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+        desc.storageMode = MTLStorageModeShared;
+        spareColor_ = [device_ newTextureWithDescriptor:desc];
+      }
+      if (spareColor_) {
+        Keep(spareColor_);
+        a.resolveTexture = spareColor_;
+        a.storeAction = MTLStoreActionUnknown;
+        canResolve_ = true;
+      }
+    }
   }
   if (depth) {
     d.depthAttachment.texture = depth;
@@ -344,7 +375,10 @@ Live::Image Live::TargetFor(uint32_t base, uint32_t pitch, uint32_t samples, boo
   d.sampleCount = samples;
   d.storageMode = MTLStorageModePrivate;
   d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-  if (target) freshTargets_.erase((__bridge void*)target);
+  if (target) {
+    freshTargets_.erase((__bridge void*)target);
+    fullCopies_.erase((__bridge void*)target);
+  }
   target = [device_ newTextureWithDescriptor:d];
   Check(target != nil, "render target allocation");
   freshTargets_.insert((__bridge void*)target);
@@ -452,18 +486,36 @@ void Live::Copy(const CommandReader& state) {
   Check(start + bytes <= kMemorySize, "resolve outside memory");
   if (!p.version || Version(start, bytes) > p.version) watch(start, bytes);
   p.version = generation_;
-  Pass(p.image, nil, nullptr, !left && !top && w == pitch && h == rows);
-  [encoder_ setScissorRect:MTLScissorRect{left * scale, top * scale, w * scale, h * scale}];
-  auto args = Bind(0, 16);
-  args[0] = (box.left - left) * scale;
-  args[1] = (box.top - top) * scale;
-  args[3] = 0;
-  [table_ setTexture:source.gpuResourceID atIndex:0];
-  [encoder_ setRenderPipelineState:Effect(depth ? (samples == 1 ? "copyDepth" : "resolveDepth")
-                                                : (samples == 1 ? "copyColor" : "resolveColor"))];
-  [encoder_ setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment];
-  [encoder_ drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-  EndPass();
+  const bool whole = !left && !top && w == pitch && h == rows;
+  // Learn which attachments end in a whole-screen resolve. A prediction
+  // only reserves a spare. A mismatched copy still uses the general path.
+  const bool full = !depth && samples > 1 && color_ == source && whole && !box.left && !box.top && w == 1280 &&
+                    h == 720 && source.width == w * scale && source.height == h * scale;
+  if (full) fullCopies_.insert((__bridge void*)source);
+  if (canResolve_ && full) {
+    // Resolve on tile before the pass ends. A matching guest color clear
+    // makes the old samples disposable. Otherwise retain them for later draws.
+    EndPass((ctrl & 256) != 0);
+    auto old = p.image;
+    p.image = spareColor_;
+    spareColor_ = old;
+    p.views.clear();
+    ++counts.inlineResolves;
+  } else {
+    Pass(p.image, nil, nullptr, whole);
+    Keep(source);
+    [encoder_ setScissorRect:MTLScissorRect{left * scale, top * scale, w * scale, h * scale}];
+    auto args = Bind(0, 16);
+    args[0] = (box.left - left) * scale;
+    args[1] = (box.top - top) * scale;
+    args[3] = 0;
+    [table_ setTexture:source.gpuResourceID atIndex:0];
+    [encoder_ setRenderPipelineState:Effect(depth ? (samples == 1 ? "copyDepth" : "resolveDepth")
+                                                  : (samples == 1 ? "copyColor" : "resolveColor"))];
+    [encoder_ setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+    [encoder_ drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    EndPass();
+  }
   ++counts.copies;
   // The CPU reads back and compresses per-player equipment before reusing the address.
   uint32_t n = w * h * 4;
@@ -610,14 +662,19 @@ void Live::Encode(const CommandReader& state, const DrawCommand& draw) {
   const auto sizeBefore = cache_.size();
   const auto& pipeline = cache_.PrepareDraw(key, known_);
   if (cache_.size() != sizeBefore) known_.pipelines.push_back(key);
-  if (cache_.compile_time != before && trace_) {
+  if (cache_.compile_time != before) {
     auto us = std::chrono::duration_cast<std::chrono::microseconds>(cache_.compile_time - before).count();
-    fprintf(stderr, "DirectTime %llu pipeline=%lld vertex=%llx pixel=%llx samples=%u\n", counts.frames + 1,
-            static_cast<long long>(us), key.vertex, key.pixel, samples);
+    counts.pipelineUs += us;
+    if (trace_)
+      fprintf(stderr, "DirectTime %llu pipeline=%lld vertex=%llx pixel=%llx samples=%u\n", counts.frames + 1,
+              static_cast<long long>(us), key.vertex, key.pixel, samples);
   }
   uint32_t raster = r[0x2205], vte = r[0x2206];
   if ((raster & 3) == 3 && !key.line) return;
-  [encoder_ setRenderPipelineState:pipeline.state];
+  const bool alphaAlways = !(r[0x2202] & 8) || (r[0x2202] & 7) == 7;
+  const bool opaque = alphaAlways && pipeline.opaque;
+  counts.opaqueDraws += opaque;
+  [encoder_ setRenderPipelineState:opaque ? pipeline.opaque : pipeline.state];
   [encoder_ setFrontFacingWinding:(raster & 4) ? MTLWindingClockwise : MTLWindingCounterClockwise];
   [encoder_ setCullMode:raster & 1 ? MTLCullModeFront : raster & 2 ? MTLCullModeBack : MTLCullModeNone];
   [encoder_ setBlendColorRed:F(r[0x2105]) green:F(r[0x2106]) blue:F(r[0x2107]) alpha:F(r[0x2108])];

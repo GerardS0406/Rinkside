@@ -12,6 +12,7 @@
 #include "gpu/xenos/xenos_graphics_driver_base.h"
 #ifdef RINKSIDE_METAL4
 #include "metal4/live.h"
+#include "rex/logging/log_category.h"
 #include "rex/ui/graphics_provider.h"
 #include <unordered_set>
 #else
@@ -251,6 +252,11 @@ class DirectCommandProcessor final : public CommandProcessor,
                                      public IPhysicalWriteListener {
 #ifdef RINKSIDE_METAL4
   std::unique_ptr<nhl::direct::metal4::Live> renderer;
+  using Clock = std::chrono::steady_clock;
+  Clock::time_point sample_start{}, last_swap{};
+  decltype(renderer->counts) previous{};
+  double worst_ms = 0;
+  unsigned slow_swaps = 0;
 #else
   Device device;
   Surface surfaces[2];
@@ -414,7 +420,43 @@ class DirectCommandProcessor final : public CommandProcessor,
     if (renderer) renderer->MemoryWritten(0, kMemorySize);
   }
 #ifdef RINKSIDE_METAL4
+  // Normal launches do not enable the per-frame trace. Keep a short summary
+  // in the local game log to distinguish compilation and GPU waits from
+  // changing scene load or thermal pressure. No work on the UI thread.
+  void TimingSample() {
+    const auto now = Clock::now();
+    const auto& c = renderer->counts;
+    if (last_swap != Clock::time_point{}) {
+      const double ms = std::chrono::duration<double, std::milli>(now - last_swap).count();
+      worst_ms = std::max(worst_ms, ms);
+      slow_swaps += ms > 50;
+    }
+    last_swap = now;
+    if (sample_start != Clock::time_point{}) {
+      const double seconds = std::chrono::duration<double>(now - sample_start).count();
+      if (seconds < 5) return;
+      const double frames = c.frames - previous.frames;
+      const char* thermal = "unknown";
+      switch (NSProcessInfo.processInfo.thermalState) {
+        case NSProcessInfoThermalStateNominal: thermal = "nominal"; break;
+        case NSProcessInfoThermalStateFair: thermal = "fair"; break;
+        case NSProcessInfoThermalStateSerious: thermal = "serious"; break;
+        case NSProcessInfoThermalStateCritical: thermal = "critical"; break;
+      }
+      REXLOG_INFO("Metal4 {}p swaps/s={:.1f} worst_ms={:.1f} over50={} draws/swap={:.0f} opaque/swap={:.0f} "
+                  "inline/swap={:.1f} pipeline_ms={:.1f} wait_ms/swap={:.2f} thermal={} low_power={}",
+                  renderer->scale * 720, frames / seconds, worst_ms, slow_swaps, (c.draws - previous.draws) / frames,
+                  (c.opaqueDraws - previous.opaqueDraws) / frames, (c.inlineResolves - previous.inlineResolves) / frames,
+                  (c.pipelineUs - previous.pipelineUs) / 1000., (c.waitUs - previous.waitUs) / (1000. * frames),
+                  thermal, int(NSProcessInfo.processInfo.lowPowerModeEnabled));
+    }
+    sample_start = now;
+    previous = c;
+    worst_ms = 0;
+    slow_swaps = 0;
+  }
   void SwapFrame() {
+    TimingSample();
     ++counter_;
     bool shown = false;
     const u32 scale = renderer->scale;
