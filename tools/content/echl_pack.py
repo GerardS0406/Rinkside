@@ -1,4 +1,4 @@
-"""Build the Play Now ECHL overlay from an expanded save and local uniform sources."""
+"""Build the ECHL overlay from an expanded save and local uniform sources."""
 
 import argparse
 import hashlib
@@ -89,23 +89,158 @@ def sample(a, xx, yy):
     ]
 
 
-def surfaces(im, sock, pants):
+def jersey_atlas(im, wrap):
+    """Map the supplied flat pattern onto the Legacy style-0 skater UVs."""
     a = np.asarray(im)
-    # Map the source torso, collar and arm strips into the older jersey UV islands.
-    j, i = np.indices((1024, 1024)) / 1024
-    uvx = np.interp(
-        i,
+    v, u = np.indices((1024, 1024), dtype=np.float32) / 1024
+    # Matched-height rows from the front and back of jersey_0_0_2_0_0_0.
+    # Both sides share a hem, but the back neck sits higher than the front.
+    side = np.abs(u - 0.5)
+    edge = np.clip((side - 0.17) / 0.077, 0, 1)
+    back = np.interp(
+        v,
+        [0.001, 0.043, 0.099, 0.15, 0.249, 0.317, 0.395, 0.446, 0.5],
+        [0, 0.044, 0.102, 0.157, 0.256, 0.330, 0.405, 0.45, 0.49],
+    )
+    front = np.interp(
+        v,
+        [0.5, 0.579, 0.616, 0.672, 0.725, 0.816, 0.883, 0.955, 0.997],
+        [0.49, 0.564, 0.599, 0.664, 0.724, 0.814, 0.882, 0.957, 1],
+    )
+    # At the side seam the front/back vertices meet at different V coordinates.
+    back += edge * (
+        np.interp(
+            v,
+            [0.001, 0.043, 0.101, 0.151, 0.204, 0.221, 0.232, 0.5],
+            [0, 0.044, 0.102, 0.157, 0.216, 0.244, 0.256, 0.49],
+        )
+        - back
+    )
+    front += edge * (
+        np.interp(
+            v,
+            [0.5, 0.753, 0.765, 0.786, 0.842, 0.891, 0.955, 0.997],
+            [0.49, 0.744, 0.756, 0.784, 0.843, 0.898, 0.956, 1],
+        )
+        - front
+    )
+    y_src = np.where(v < 0.5, back, front)
+    x_src = np.interp(u, [0.24, 0.5, 0.76], [0.287, 0.5, 0.713])
+    if wrap:
+        # On wraparound designs the new atlas tapers the bands into a V at
+        # the armpit. Project the continuous portion onto the torso only.
+        height = np.where(v < 0.5, back, 1 - front)
+        band_height = height + 0.008 * np.clip((side - 0.12) / 0.09, 0, 1) * np.clip(
+            1 - abs(height - 0.25) / 0.12, 0, 1
+        )
+        distance = np.interp(
+            band_height,
+            [0, 0.115, 0.178, 0.259, 0.355, 0.5],
+            [0, 0.122, 0.228, 0.314, 0.367, 0.49],
+        )
+        y_src = np.where(v < 0.5, distance, 0.996 - distance)
+        limit = np.interp(
+            height, [0, 0.12, 0.17, 0.247, 0.32], [0.215, 0.215, 0.185, 0.125, 0.215]
+        )
+        x_src = np.clip(x_src, 0.5 - limit, 0.5 + limit)
+        # Continue the stripe to the seam without crossing into folded sleeve triangles.
+        pit = (
+            (side > 0.164)
+            & (np.minimum(v, 1 - v) > 0.248)
+            & (np.minimum(v, 1 - v) < 0.344)
+        )
+        y_src = np.where(pit, np.where(v < 0.5, 0.353, 0.64), y_src)
+    torso = sample(a, x_src, y_src)
+    # Isolate the folded underarm islands instead of extending artwork at
+    # either end of the sleeve to the edge of the atlas.
+    arm_x = np.interp(
+        u,
         [0, 0.124, 0.174, 0.217, 0.24, 0.5, 0.76, 0.783, 0.826, 0.876, 1],
         [0, 0.105, 0.19, 0.257, 0.301, 0.5, 0.699, 0.743, 0.81, 0.895, 1],
     )
-    uvy = np.interp(
-        j,
-        [0, 0.06, 0.1, 0.407, 0.51, 0.621, 0.736, 0.87, 0.937, 1],
-        [0, 0.029, 0.069, 0.40, 0.49, 0.592, 0.73, 0.88, 0.957, 1],
+    arm_y = np.clip((v - 0.282) * 1.22 + 0.17, 0.17, 0.684)
+    arm_y = np.where((side < 0.32) | wrap, np.clip(arm_y, 0.348, 0.635), arm_y)
+    arm = sample(a, arm_x, arm_y)
+    seam = np.interp(
+        np.minimum(v, 1 - v),
+        [0, 0.206, 0.228, 0.251, 0.29, 0.36, 0.5],
+        [0.268, 0.266, 0.266, 0.22, 0.197, 0.256, 0.256],
     )
-    sleeve = (i < 0.24) | (i > 0.76)
-    uv_y = np.where(sleeve, np.clip((j - 0.282) * 1.22 + 0.17, 0.17, 0.684), uvy)
-    jersey = Image.fromarray(sample(a, uvx, uv_y))
+    return Image.fromarray(np.where((side > seam)[..., None], arm, torso))
+
+
+def stamp(image, mark, center, size, rotation=0):
+    from PIL import ImageOps
+
+    patch = ImageOps.contain(
+        mark.crop(mark.getbbox()), (size, size), Image.Resampling.LANCZOS
+    )
+    if rotation:
+        patch = patch.rotate(rotation, Image.Resampling.BICUBIC, expand=True)
+    image.alpha_composite(
+        patch, (center[0] - patch.width // 2, center[1] - patch.height // 2)
+    )
+
+
+def puck(art, mark):
+    # Keep the embossed rubber, rim and underside of the original puck.
+    name = "puck_324_cm.rx2"
+    rw = u.ta.Rw4(u.source("rendering/puck/" + name), name)
+    tex = rw.textures[0]
+    w, h, data = kit.tex_decode(rw, tex)
+    image = Image.frombytes("RGBA", (w, h), bytes(data))
+    ImageDraw.Draw(image).ellipse((44, 88, 212, 256), fill=image.getpixel((51, 171)))
+    stamp(image, mark, (128, 172), 126)
+    u.replace_pixels(rw, tex, image.tobytes(), w, h)
+    u.write(
+        out / "rendering/puck" / name.replace("324", str(art)),
+        rw.bytes().replace(b"324_cm", f"{art}_cm".encode()),
+    )
+
+
+def officials():
+    from PIL import ImageOps
+
+    logo = Image.open(W / "league.png").convert("RGBA")
+    for part, layer in (
+        ("jersey", "cm"),
+        ("jersey", "sm"),
+        ("jersey", "nm"),
+        ("helmet", "cm"),
+    ):
+        name = f"referee{part}_0_0_{layer}.rx2"
+        rw = u.ta.Rw4(u.source("rendering/referee/" + name), name)
+        tex = rw.textures[0]
+        if layer != "nm":
+            w, h, data = kit.tex_decode(rw, tex)
+            image = Image.frombytes("RGBA", (w, h), bytes(data))
+            if part == "helmet":
+                for x, angle in [(212, -40), (357, 40)]:
+                    ImageDraw.Draw(image).rectangle(
+                        (x - 18, 279, x + 18, 317), fill=image.getpixel((x, 274))
+                    )
+                    stamp(image, logo, (x, 298), 31, angle)
+            elif layer == "cm":
+                image.paste(
+                    ImageOps.mirror(image.crop((374, 598, 469, 711))), (555, 598)
+                )
+                stamp(image, logo, (603, 653), 96)
+            else:
+                image.paste(
+                    ImageOps.mirror(image.crop((93, 149, 117, 178))), (139, 149)
+                )
+            u.replace_pixels(rw, tex, image.tobytes(), w, h)
+        # The match loader requests 0x01010101 for league 17 on this build.
+        for lookup in (17, 0x01010101):
+            u.write(
+                out / "rendering/referee" / f"referee{part}_0_{lookup}_{layer}.rx2",
+                rw.bytes(),
+            )
+
+
+def surfaces(im, sock, pants, wrap):
+    a = np.asarray(im)
+    jersey = jersey_atlas(im, wrap)
     # Project the same fabric onto the Hometown Remix mannequin.
     left = np.minimum(x, 758 - x)
     arm = (left < 231 - np.maximum(y - 164, 0) * 0.12) & (y > 103) & (y < 432)
@@ -138,6 +273,7 @@ def make(team):
     art = team["art"]
     code = team["code"]
     mark = Image.open(W / "logos" / (code + ".png")).convert("RGBA")
+    puck(art, mark)
     u.badge = lambda t: mark
     u.build(dict(team, uniforms=[]), out, {})
     for v, spec in enumerate(team["kits"]):
@@ -179,7 +315,9 @@ def make(team):
             ):
                 pants = tuple(map(int, m))
                 break
-        jersey, preview = surfaces(im, sock, pants)
+        jersey, preview = surfaces(
+            im, sock, pants, code == "KC" or (code == "SAV" and v == 1)
+        )
         path = out.parent / "previews" / f"{art}_{v}.png"
         path.parent.mkdir(exist_ok=True)
         preview.save(path)
@@ -359,6 +497,11 @@ def main():
     init(*config)
     overlay(args.game, args.suite, args.roster)
     screen(args.game)
+    import echl_menus
+
+    echl_menus.league_label(args.game, out)
+    echl_menus.build(args.game, out, clubs)
+    officials()
     with ProcessPoolExecutor(args.jobs, initializer=init, initargs=config) as pool:
         list(pool.map(make, clubs))
     (args.out / "art").rename(args.out / "_mods")

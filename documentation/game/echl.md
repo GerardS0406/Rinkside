@@ -1,14 +1,14 @@
-# ECHL in Play Now
+# ECHL expansion
 
 The expansion uses league 17, group 50, team IDs 736–765 and art IDs 700–729. The existing
 PWHL-capable runtime handles these IDs. This change uses the upstream overall calculation
-and adds no engine hooks. Scope is offline Play Now with English team text.
+and adds no engine hooks. Team and league labels are supplied in English.
 
 ## Inputs
 
 Run `tools/content/echl_pack.py` with Python 3.10+, NumPy, Pillow with DDS support
 (tested with 12.3), Roster Suite and the owner's Roster Workshop tools. The compiler
-checks the base database and Play Now screen hashes before using their layouts.
+checks the base database and each modified menu against known hashes before using their layouts.
 
 * `--game` selects the base installation with 999 jersey rows and 6,058 equipment rows.
 * `--workshop` points at the Tools directory containing uniforms.py and Reference.
@@ -27,6 +27,22 @@ python tools/content/echl_pack.py --game $game --workshop $workshop --suite $sui
   --assets $assets --roster $roster --out out/echl-release
 ```
 
+## Menu and art integration
+
+[echl_menus.py](../../tools/content/echl_menus.py) inserts an ECHL case before
+each corresponding PWHL case in the roster menus and the shared online
+TeamStrategy. It relocates branches and function sizes, then parses the result.
+For a new menu revision, locate the PWHL cases again before updating hashes and
+instruction ranges. The main menu also needs the English ECHL localization key.
+
+The uniform compiler samples the torso and sleeve sections separately. The
+front, back and side seam mappings follow the style 0 jersey mesh. Kansas City
+and the Savannah light jersey have a tapered chest band in the source atlas.
+Check those designs from the side and rear as well as the front. The compiler
+also builds a puck for each team art ID and applies the league badge to the
+stock NHL officials' uniform. This build requests referee assets under both
+league 17 and the fallback filename with decimal ID 16843009.
+
 ## Packaging and checks
 
 The output contains an additive database overlay under `_mods`, the separate
@@ -43,5 +59,19 @@ from Adirondack to Worcester, then play an ECHL matchup. Check both uniform prev
 the center ice logo, the score bug and live play. Use `NHL_ROSTER_UPGRADE_DUMP` to compare
 the loaded roster tables against the supplied save. The engine can initialize unset
 skater growth speeds on load.
+
+In Customize, check Team Rosters, both sides of Player Movement, Edit Lines
+and Jersey Numbers in Roster Management. Check Edit Player in Creation Zone.
+Verify the ECHL label and the first and last clubs. Switch back to PWHL to
+check that both lists still work.
+
+Use matching overlays on both clients for local online tests. The shared
+selector affects team choices and leaves online roster loading unchanged.
+Online Versus uses the built-in roster. Local save edits stay offline.
+From NHL, press LT twice through PWHL to reach ECHL. Start a Versus game
+and check the puck and officials in the game log. In Team Play, pick a side
+and ready a position before pressing Y to select a team and X for uniforms.
+In EASHL, open Create Club, Select Team Uniform, then Existing Team. Confirm
+the club name and crest appear on the form without submitting it.
 
 Keep the game files, saves, licensed feeds, credentials and generated previews outside Git.
