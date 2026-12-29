@@ -26,7 +26,7 @@ def run(*args, cwd=None):
     subprocess.run(args, cwd=cwd, check=True)
 
 
-def build_driver(build, work, binary, includes, libraries):
+def build_driver(build, work, binary, includes, libraries, metal4=False):
     # Ninja lists the actual toolchain, SDK includes and linked libraries for
     # this build. Ignore the C++ precompiled header for the Objective-C++ copy.
     commands = output("ninja", "-t", "commands", "nhllegacy", cwd=build).splitlines()
@@ -46,11 +46,14 @@ def build_driver(build, work, binary, includes, libraries):
     end = compile_cmd.index("-MD")
     if "-Winvalid-pch" in compile_cmd:
         end = compile_cmd.index("-Winvalid-pch")
+    if metal4:
+        flags.extend(["-DRINKSIDE_METAL4=1", "-mmacosx-version-min=26.0"])
+        link = ["-mmacosx-version-min=26.0" if a.startswith("-mmacosx-version-min=") else a for a in link]
     run(*compile_cmd[:end], *flags, "-fobjc-arc", "-Wno-missing-field-initializers",
         "-c", driver, "-o", work / "driver.o", cwd=build)
 
     objects = [work / "driver.o"]
-    for name in ("command_reader", "known_pipelines", "renderer", "shader_converter", "shader_store", "texture", "tool/compile"):
+    for name in () if metal4 else ("command_reader", "known_pipelines", "renderer", "shader_converter", "shader_store", "texture", "tool/compile"):
         src = DIRECT / (name + ".cpp")
         obj = work / (src.stem + ".o")
         run(compile_cmd[0], "-std=c++20", "-arch", "arm64", "-O3", "-DNDEBUG", *flags,

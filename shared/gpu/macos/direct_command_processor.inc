@@ -10,17 +10,24 @@
 #include "gpu/xenos/command_processor.h"
 #include "gpu/xenos/physical_memory.h"
 #include "gpu/xenos/xenos_graphics_driver_base.h"
+#ifdef RINKSIDE_METAL4
+#include "metal4/live.h"
+#include "rex/ui/graphics_provider.h"
+#include <unordered_set>
+#else
 #include "renderer.h"
 #include "rinkside_metal_warmup.h"
-#include "rex/platform/sync.h"
-#include "rex/ui/metal/metal_presenter.h"
 #include "shader_store.h"
 #include "tool/compile.h"
+#endif
+#include "rex/platform/sync.h"
+#include "rex/ui/metal/metal_presenter.h"
 
 namespace rex::gpu::metal {
 namespace {
 using namespace nhl::direct;
 
+#ifndef RINKSIDE_METAL4
 struct Device {
   VkInstance instance = VK_NULL_HANDLE;
   RendererDevice renderer{};
@@ -236,17 +243,22 @@ void WarmScenes(Renderer& renderer) {
   }
 }
 
+#endif
 // Use the SDK for guest memory, interrupts, scheduling and window output.
 // Direct reads the guest command ring itself, just as on Windows.
 class DirectCommandProcessor final : public CommandProcessor,
                                      public CommandReader::Host,
                                      public IPhysicalWriteListener {
+#ifdef RINKSIDE_METAL4
+  std::unique_ptr<nhl::direct::metal4::Live> renderer;
+#else
   Device device;
   Surface surfaces[2];
   uint32_t front = 0;
   std::filesystem::path warmup;
   std::unique_ptr<ShaderStore> store;
   std::unique_ptr<Renderer> renderer;
+#endif
   std::unique_ptr<CommandReader> reader;
   // A bit per 4 KiB guest page, with a summary bit per word to skip clean pages.
   static constexpr uint32_t kPages = kMemorySize >> 12;
@@ -258,6 +270,25 @@ class DirectCommandProcessor final : public CommandProcessor,
  public:
   using CommandProcessor::CommandProcessor;
   bool Start(const char* driver_name) {
+#ifdef RINKSIDE_METAL4
+    if (std::string_view(driver_name) != "Metal4") return false;
+    auto* base = GetPhysicalForWrite<uint8_t>(physical_memory_, 0, kMemorySize);
+    if (!base || !getenv("RINKSIDE_METAL_SHADER_DIR")) return false;
+    try {
+      auto scale = getenv("REX_GPU_RESOLUTION_SCALE_X");
+      renderer = std::make_unique<nhl::direct::metal4::Live>(scale && atoi(scale) == 2 ? 2 : 1);
+      renderer->Warm(getenv("RINKSIDE_METAL_SHADER_DIR"));
+      renderer->watch = [this](u32 a, u32 n) { write_watch_.WatchPhysicalWrites({a, n}); };
+      listener = write_watch_.AddWriteListener(*this);
+      reader = std::make_unique<CommandReader>(base, renderer.get(), register_file_->values, this);
+      renderer->present = [this] { SwapFrame(); };
+      fprintf(stderr, "Live Metal4 Direct ready %up\n", renderer->scale * 720);
+      return true;
+    } catch (const std::exception& e) {
+      fprintf(stderr, "Metal4 init failed: %s\n", e.what());
+      return false;
+    }
+#else
     if (!device.Start(driver_name)) return false;
     auto* base = GetPhysicalForWrite<uint8_t>(physical_memory_, 0, kMemorySize);
     if (!base) return false;
@@ -309,6 +340,7 @@ class DirectCommandProcessor final : public CommandProcessor,
     renderer->before_submit = [this] { SwapFrame(); };
     fprintf(stderr, "Live direct ready %up\n", renderer->settings.scale_halves * 360);
     return renderer->ok();
+#endif
   }
   bool Initialize() override {
     auto thread = guest_interrupts_.StartHostThread("GPU Commands", [this](const std::stop_token&) {
@@ -330,13 +362,17 @@ class DirectCommandProcessor final : public CommandProcessor,
       }
       RunPendingFns();
       // Finish a partial command buffer if the game quit between swaps. Keep the
-      // Vulkan pools and resources alive until the queue has drained.
+      // resources alive until the queue has drained.
       @autoreleasepool {
+#ifdef RINKSIDE_METAL4
+        renderer->Finish();
+#else
         renderer->Submit();
         vkDeviceWaitIdle(device.renderer.device);
+        if (renderer->ok()) renderer->SaveWarmup(warmup);
+#endif
         listener = ScopeGuard{};
         reader.reset();
-        if (renderer->ok()) renderer->SaveWarmup(warmup);
         renderer.reset();
       }
     });
@@ -354,7 +390,9 @@ class DirectCommandProcessor final : public CommandProcessor,
   }
   u32 FrameCounter() override { return counter_; }
   void Resumed() override {
+#ifndef RINKSIDE_METAL4
     renderer->NewCommands();
+#endif
     for (unsigned group = 0; group < groups.size(); ++group) {
       if (!groups[group].load()) continue;
       for (auto words = groups[group].exchange(0); words; words &= words - 1) {
@@ -375,6 +413,30 @@ class DirectCommandProcessor final : public CommandProcessor,
   void InvalidateGPUMemory() override {
     if (renderer) renderer->MemoryWritten(0, kMemorySize);
   }
+#ifdef RINKSIDE_METAL4
+  void SwapFrame() {
+    ++counter_;
+    bool shown = false;
+    const u32 scale = renderer->scale;
+    if (auto* p = graphics_system_->GetHostPresenter())
+      p->RefreshGuestOutput(1280 * scale, 720 * scale, 16, 9, [&](rex::gpu::Presenter::GuestOutputRefreshContext& context) {
+        auto tex = static_cast<rex::ui::metal::MetalGuestOutputRefreshContext&>(context).target_texture();
+        try {
+          auto queue = graphics_system_->GetProvider()->command_queue();
+          renderer->Present((__bridge id<MTLCommandQueue>)queue, (__bridge id<MTLTexture>)tex, reader->gamma());
+          shown = true;
+        } catch (const std::exception& e) {
+          fprintf(stderr, "Metal4 present failed: %s\n", e.what());
+        }
+        return shown;
+      });
+    graphics_system_->NotifySwap();
+    auto& c = renderer->counts;
+    if (c.frames < 5 || c.frames % 120 == 0 || !shown)
+      fprintf(stderr, "IssueSwap #%llu shown=%d draws=%llu missed=%llu bad=%llu ok=%d Metal4 uploads=%llu copies=%llu reads=%llu\n",
+              c.frames, shown, c.draws, c.errors, reader->malformed(), shown, c.uploads, c.copies, c.reads);
+  }
+#else
   using Clock = std::chrono::steady_clock;
   Clock::time_point last_swap{};
   Renderer::Counts previous{};
@@ -429,6 +491,7 @@ class DirectCommandProcessor final : public CommandProcessor,
       fprintf(stderr, "IssueSwap #%u shown=%d draws=%llu missed=%llu bad=%llu ok=%d\n", unsigned(c.frames), shown,
               c.draws, c.left_out, reader->malformed(), renderer->ok());
   }
+#endif
   // Required by the SDK. The native packet decoder never runs on this worker.
   void IssueSwap(u32, u32, u32) override {}
   bool SetupContext() override { return true; }

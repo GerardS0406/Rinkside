@@ -63,7 +63,7 @@ const PAD_BUTTONS: [&str; 16] = [
 /// Historical automatic Switch face-button mapping.  Kept only to recognise and remove
 /// old launcher-generated settings; player-created Custom mappings use the same format.
 #[cfg(target_os = "macos")]
-use rinkside_core::macos::{Graphics, EFFECTS, FPS_CAPS, WINDOW_SIZES};
+use rinkside_core::macos::{Engine, Graphics, EFFECTS, FPS_CAPS, WINDOW_SIZES};
 #[cfg(target_os = "macos")]
 const EFFECT_NAMES: [&str; 4] = ["System fit (fast)", "Bilinear", "MetalFX Spatial", "1:1 (borders)"];
 
@@ -2116,7 +2116,11 @@ impl App {
                 s.set_int("supersampling", if i == 2 { 2 } else { 1 });
             }
             #[cfg(target_os = "macos")]
-            "engine" if i <= 1 => s.set_bool("macos_kosmickrisp", i == 1),
+            "engine" => {
+                if let Some(engine) = Engine::available().get(i) {
+                    engine.save(s);
+                }
+            }
             // 0 = the standard engine, 1 = the new one (documentation/renderer-direct.md).
             #[cfg(not(target_os = "macos"))]
             "engine" => {
@@ -3143,11 +3147,11 @@ impl App {
             gs.bool("goal_cards", true),
         );
         #[cfg(target_os = "macos")]
-        let engine = (
-            rinkside_core::macos::kosmickrisp_manifest().is_some(),
-            Graphics::read(&gs).kosmickrisp,
-            false,
-        );
+        let engine = {
+            let choices = Engine::available();
+            let selected = Graphics::read(&gs).engine;
+            (choices.len() > 1, choices.iter().position(|&e| e == selected).unwrap_or(0), false)
+        };
         #[cfg(not(target_os = "macos"))]
         let engine = (
             Path::new(&self.cfg.install_dir).join("shaderc_shared.dll").is_file(),
@@ -3171,6 +3175,10 @@ impl App {
         let v = &mut self.view;
         v.fps_index = FPS_CAPS.iter().position(|&c| c == fps).unwrap_or(0) as i32;
         v.display_index = display;
+        #[cfg(target_os = "macos")]
+        {
+            v.mac_engines = Engine::available().iter().map(|e| e.name().to_string()).collect();
+        }
         v.engine_available = engine.0;
         v.engine_index = engine.1 as i32;
         v.engine_failed = engine.2;

@@ -32,11 +32,14 @@ the next launch through RinkSide Launcher. Choose windowed, borderless or
 native fullscreen display, set V-Sync and pick a frame cap for offline and RinkSide online play.
 Direct Play keeps its own timing.
 
-**Graphics engine** appears in [experimental builds](../../documentation/macos.md#experimental-direct-renderer-for-offline-tests)
-that include the KosmicKrisp driver. Native Metal is the default. Choosing
-KosmicKrisp applies to the next game launch. New scenes can pause while the
-driver prepares shaders. Quit the game normally so the renderer can prepare
-previously used effects on the next launch at the same resolution.
+**Graphics engine** appears on macOS 26 or later when the launcher includes
+[experimental renderers](../../documentation/macos.md#native-metal-4-direct).
+Choose Native Metal (default), Native Metal 4 Direct or KosmicKrisp when
+bundled. Restart the game to switch. All three share the game installation.
+Allow extra time for shader compilation on the first launch. Choose Native
+Metal for **Four officials**. The two experimental renderers lack the
+extra officials, and Metal 4 Direct can still show lighting changes and
+pauses during the intro and replays.
 
 **Render resolution** selects 720p or 1440p. **Upscaling** controls how
 the picture fits a larger display. For native 1440p select **1440p** and

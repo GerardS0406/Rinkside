@@ -1,4 +1,4 @@
-"""Run a capped, offline CPU vs CPU camera test with an isolated Mac profile."""
+"""Run an offline CPU vs CPU camera test with an isolated Mac profile."""
 import argparse
 import os
 from pathlib import Path
@@ -10,23 +10,33 @@ import tempfile
 import time
 
 
-def summarize(log):
+def summarize(log, uncapped, resolution):
+    dimensions = "2560x1440" if resolution == 1440 else "1280x720"
     text = log.read_text(errors='replace')
     frames = [(int(n), int(live), int(us)) for n, live, us in
               re.findall(r'MacFrame (\d+) live=(\d+) .*?total=(\d+)', text)]
     start = next(i for i, frame in enumerate(frames) if frame[1])
+    # Report the pre-faceoff segment separately. Menu and team selection
+    # swaps must not dilute the match or intro measurements.
+    after_hub = text.partition('loading hub left')[2]
+    first = re.search(r'MacFrame (\d+) ', after_hub)
+    intro = [row for row in frames[:start] if first and row[0] >= int(first[1])]
     frames = frames[start:]
     if any(f'first faceoff team {n}: no humans' not in text for n in (0, 1)):
         raise ValueError('Controller assigned to a team')
-    if 'Render frame cap 120 fps' not in text or 'guest output 1280x720' not in text:
-        raise ValueError('Expected 720p and a 120 FPS limit')
+    cap = 'uncapped' if uncapped else '120 FPS cap'
+    pacing = 'Render frame cap' not in text if uncapped else 'Render frame cap 120 fps' in text
+    if not pacing or 'display sync off' not in text or f'guest output {dimensions}' not in text:
+        raise ValueError(f'Expected {resolution}p, sync off, {cap}')
+    if any(error in text for error in ('Metal4 Direct warning', 'Metal4 present failed', 'Metal GPU FAULT')):
+        raise ValueError('Rendering error in ' + str(log))
     if any(re.search(r'missed=[1-9]|bad=[1-9]|ok=0|#(?!1 )\d+ shown=0', line)
            for line in text.splitlines() if line.startswith('IssueSwap #')):
         raise ValueError('Rendering error in ' + str(log))
     waits = [(int(n), int(us)) for n, us in re.findall(r'DirectTime (\d+) .*?pipeline=(\d+)', text)
              if int(n) >= frames[0][0] - 3]
-    summary = [f'{log.name} at 720p, 120 FPS cap. Both teams have no humans.']
-    for label, group in [('whole sample', frames), ('live', [f for f in frames if f[1]]),
+    summary = [f'{log.name} at {resolution}p, {cap}. Both teams have no humans.']
+    for label, group in [('pre-faceoff', intro), ('whole sample', frames), ('live', [f for f in frames if f[1]]),
                          ('stoppages', [f for f in frames if not f[1]])]:
         times = sorted(us for _, _, us in group)
         if not times:
@@ -36,6 +46,12 @@ def summarize(log):
                        f'p99 {times[int(.99 * len(times))] / 1000:.1f} ms  '
                        f'worst {times[-1] / 1000:.1f} ms  '
                        f'{sum(us > 50000 for us in times)} over 50 ms')
+    if intro:
+        costs = [int(us) for n, us in re.findall(r'DirectTime (\d+) .*?pipeline=(\d+)', after_hub)
+                 if intro[0][0] <= int(n) < frames[0][0] - 3 and int(us)]
+        if costs:
+            summary.append(f'Pre-faceoff pipeline waits total {sum(costs) / 1000:.1f} ms, '
+                           f'longest {max(costs) / 1000:.1f} ms')
     if waits:
         summary.append(f'Pipeline waits total {sum(t for _, t in waits) / 1000:.1f} ms, '
                        f'longest {max(t for _, t in waits) / 1000:.1f} ms')
@@ -46,13 +62,15 @@ def summarize(log):
     print(report, flush=True)
 
 
-def play(client, log, seconds):
+def play(client, log, seconds, watch_intro):
     def seen(key):
         if client.poll() is not None:
             raise RuntimeError(f'Game exited unexpectedly, see {log}')
         text = log.read_text(errors='replace')
         if 'Direct could not start' in text:
-            raise RuntimeError('KosmicKrisp unavailable')
+            raise RuntimeError(f'Requested Direct renderer unavailable, see {log}')
+        if 'Metal4 Direct warning' in text or 'Metal4 present failed' in text or 'Metal GPU FAULT' in text:
+            raise RuntimeError(f'Renderer error, see {log}')
         return key in text
 
     def wait(key, timeout, button=None, interval=0.3):
@@ -90,7 +108,7 @@ def play(client, log, seconds):
     wait('loading hub ', 150)
     wait('loading hub left', 50, 'start', 2.5)
     time.sleep(2)
-    wait('live=1 ', 110, 'a', 4)
+    wait('live=1 ', 180 if watch_intro else 110, None if watch_intro else 'a', 4)
     for team in (0, 1):
         wait(f'first faceoff team {team}: no humans', 5)
     print('Confirmed CPU vs CPU', flush=True)
@@ -107,24 +125,46 @@ def main():
     parser.add_argument('--game', required=True, type=Path)
     parser.add_argument('--user', required=True, type=Path, help='User folder with first-run prompts completed')
     parser.add_argument('--seconds', type=int, default=70)
-    parser.add_argument('--mode', choices=['metal', 'starter', 'baseline'], default='starter')
+    parser.add_argument('--mode', choices=['metal', 'metal4', 'starter', 'baseline'], default='starter')
     parser.add_argument('--repeat', action='store_true')
+    parser.add_argument('--resolution', type=int, choices=[720, 1440], default=720)
+    parser.add_argument('--watch-intro', action='store_true', help='Let the entire pre-faceoff presentation play')
+    parser.add_argument('--uncapped', action='store_true')
+    parser.add_argument('--metal4-profile', type=Path, help='Reuse just the Metal 4 inventory from an earlier test')
+    parser.add_argument('--capture', help='Comma-separated frame numbers for guest output screenshots')
     args = parser.parse_args()
+    if args.metal4_profile and args.mode != 'metal4':
+        parser.error('--metal4-profile requires --mode metal4')
     if args.seconds < 5:
         parser.error('--seconds must be at least 5')
     game = args.game.resolve(strict=True)
     app = args.app.resolve() / 'Contents'
     if (app / 'Helpers/RinkSide.app').is_dir():
-        app = app / 'Helpers/RinkSide.app/Contents'
+        helpers = app / 'Helpers'
+        if args.mode == 'metal4':
+            app = helpers / 'RinkSide Metal 4.app/Contents'
+        elif args.mode in ('starter', 'baseline') and (helpers / 'RinkSide KosmicKrisp.app').exists():
+            app = helpers / 'RinkSide KosmicKrisp.app/Contents'
+        else:
+            app = helpers / 'RinkSide.app/Contents'
     profile = Path(tempfile.mkdtemp(prefix='rinkside-camera-'))
     print(profile, flush=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NHL_', 'RINKSIDE_', 'REX_', 'XE_METAL_', 'VK_'))}
+    scale = str(args.resolution // 720)
     env.update(RINKSIDE_GAME=str(game), RINKSIDE_PROFILE=str(profile), NHL_VPAD_STDIN='1',
                RINKSIDE_METAL_SHADER_DIR=str(game / '_compiled/shaders'), RINKSIDE_FRAME_TIMES='1',
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS='1', NHL_PROFILE_NAME='PlayerTest', NHL_PROFILE_ID='SaveCheck',
-               RINKSIDE_DISPLAY_MODE='0', RINKSIDE_WINDOW_WIDTH='1280', RINKSIDE_FPS_CAP='120',
-               XE_METAL_DISPLAY_SYNC='0', REX_GPU_RESOLUTION_SCALE_X='1', REX_GPU_RESOLUTION_SCALE_Y='1')
-    if args.mode != 'metal':
+               RINKSIDE_DISPLAY_MODE='0', RINKSIDE_WINDOW_WIDTH='1280', RINKSIDE_FPS_CAP='-1' if args.uncapped else '120',
+               XE_METAL_DISPLAY_SYNC='0', REX_GPU_RESOLUTION_SCALE_X=scale, REX_GPU_RESOLUTION_SCALE_Y=scale)
+    if args.capture:
+        env['REX_SCREENSHOT'] = args.capture
+    if args.mode == 'metal4':
+        if args.metal4_profile:
+            inventory = Path('direct_shaders') / f'metal4-{args.resolution}-v1.bin'
+            (profile / inventory.parent).mkdir()
+            shutil.copyfile(args.metal4_profile / inventory, profile / inventory)
+        env.update(RINKSIDE_MAC_DIRECT='Metal4', RINKSIDE_DIRECT_TIMES='1')
+    elif args.mode in ('starter', 'baseline'):
         env.update(RINKSIDE_MAC_DIRECT='KosmicKrisp', RINKSIDE_DIRECT_TIMES='1', RINKSIDE_DIRECT_RECORD='1',
                    RINKSIDE_DIRECT_WARMUP='0' if args.mode == 'baseline' else '1',
                    VK_DRIVER_FILES=str(app / 'Resources/kosmickrisp.json'), MESA_SHADER_CACHE_DIR=str(profile / 'mesa'))
@@ -136,7 +176,7 @@ def main():
             stdout=out, stderr=subprocess.STDOUT,
         ) as client:
             try:
-                play(client, log, args.seconds)
+                play(client, log, args.seconds, args.watch_intro)
             finally:
                 if client.poll() is None:
                     client.stdin.write(b'quit\n')
@@ -148,16 +188,22 @@ def main():
                         raise
         if client.returncode:
             raise RuntimeError(f'Game exited with {client.returncode}')
-        if args.mode != 'metal':
+        if args.mode == 'metal4':
             text = log.read_text(errors='replace')
-            if 'Live direct ready 720p' not in text or 'driver KosmicKrisp' not in text:
+            if f'Live Metal4 Direct ready {args.resolution}p' not in text:
+                raise RuntimeError('Metal 4 Direct unavailable')
+            if args.metal4_profile and not re.search(r'Metal4 inventory [0-9]+ game, [1-9][0-9]* profile', text):
+                raise RuntimeError('Missing profile warmup')
+        if args.mode in ('starter', 'baseline'):
+            text = log.read_text(errors='replace')
+            if f'Live direct ready {args.resolution}p' not in text or 'driver KosmicKrisp' not in text:
                 raise RuntimeError('Direct path unavailable')
             counts = re.search(r'Direct warmup queued (\d+) pipelines from profile and (\d+) from game files', text)
             if not counts or (run and not int(counts[1])):
                 raise RuntimeError('Missing profile warmup on repeat or missing trace')
             if not run and bool(int(counts[2])) != (args.mode == 'starter'):
                 raise RuntimeError('Unexpected first-run warmup count')
-        summarize(log)
+        summarize(log, args.uncapped, args.resolution)
 
 
 if __name__ == '__main__':

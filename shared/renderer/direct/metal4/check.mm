@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "live.h"
 #include "texture.h"
 #include <bit>
 #include <cstring>
@@ -121,6 +122,116 @@ void CheckPixels(id<MTLDevice> device, metal4::Pipelines& cache, const KnownPipe
   printf("%s frames=%zu geometry=auto,index16,index32 verified_pixels=%zu\n",
          textured ? "screen-quad" : "screen-clear", count, width * height * count);
 }
+// Send guest packets through the actual two-frame renderer and mailbox handoff.
+// Reuse the guest addresses while the preceding frame can still be on the GPU.
+void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known) {
+  constexpr uint32_t w = 1280, h = 720, samples = 2, shadow = 0x400000, front = 0x800000;
+  constexpr uint32_t frames = 8, width = 2 * w, height = 2 * h;
+  auto queue = [device newCommandQueue];
+  auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                 width:width
+                                                                height:height
+                                                             mipmapped:NO];
+  desc.storageMode = MTLStorageModeShared;
+  desc.usage = MTLTextureUsageRenderTarget;
+  std::array<id<MTLTexture>, frames> output{};
+  std::vector<uint8_t> memory(front + w * (h + 32) * 4);
+  metal4::Live live(2);
+  CommandReader reader(memory.data(), &live);
+  live.watch = [](uint32_t, uint32_t) {};
+  uint32_t swaps = 0;
+  live.present = [&] {
+    auto target = [device newTextureWithDescriptor:desc];
+    if (!target || !queue) throw std::runtime_error("presentation setup failed");
+    output.at(swaps++) = target;
+    live.Present(queue, target, reader.gamma());
+  };
+  for (auto hash : {0x8d0e57cb6c375ccfull, 0x15aff4727ddac678ull}) {
+    const auto& shader = known.shaders.at(hash);
+    std::vector<uint32_t> load{uint32_t(shader.stage), uint32_t(shader.words.size())};
+    load.insert(load.end(), shader.words.begin(), shader.words.end());
+    Packet(reader, 0x2B, std::move(load));
+  }
+  const auto vs = ConvertShader(known.shaders.at(0x8d0e57cb6c375ccfull), {});
+  const auto ps = ConvertShader(known.shaders.at(0x15aff4727ddac678ull), {});
+  const float quad[][4] = {{-1, -1, 0, 0}, {1, -1, 1, 0}, {-1, 1, 0, 1}, {1, 1, 1, 1}};
+  const float rect[] = {0, 0, w, 0, 0, h};
+  std::memcpy(memory.data(), quad, sizeof(quad));
+  std::memcpy(memory.data() + 256, rect, sizeof(rect));
+  reader.SetRegister(0x2000, w | ((samples - 1) << 16));
+  reader.SetRegister(0x2002, 1024);
+  for (uint32_t index : {0x2082, 0x200F, 0x231A}) reader.SetRegister(index, w | (h << 16));
+  reader.SetRegister(0x2206, 15);
+  reader.SetRegister(0x2302, 1);
+  for (uint32_t i = 0; i < 4; ++i) reader.SetRegister(0x210F + i, std::bit_cast<uint32_t>(float(i < 2 ? w : h) / 2));
+  reader.SetRegister(reg::kPixelConstants, 255 << 12);
+  reader.SetRegister(0x2201, 0x07060706);
+  auto resolve = [&](uint32_t address, bool depth) {
+    reader.SetRegister(reg::kModeControl, 6);
+    reader.SetRegister(reg::kCopyAddress, address);
+    reader.SetRegister(0x2318, depth ? 4 : 0);
+    reader.SetRegister(0x231B, 1u << 24);
+    reader.SetRegister(reg::kFetchConstants, 256);
+    reader.SetRegister(reg::kFetchConstants + 1, 0);
+    Packet(reader, 0x36, {(3 << 16) | (2 << 6) | 8});
+  };
+  std::array<uint32_t, frames> expected{};
+  for (uint32_t i = 0; i < frames; ++i) {
+    const uint32_t value = 21 + 27 * i;
+    const bool depth = i < frames / 2;
+    uint32_t fetch[] = {(40u << 22) | 0x80004802u, shadow | 22, (w - 1) | ((h - 1) << 13), 5 << 10, 0, 1 << 9};
+    if (depth) {
+      float clear[3][7] = {{0, 0}, {w, 0}, {0, h}};
+      for (auto& point : clear) point[2] = float(value) / 255;
+      std::memcpy(memory.data() + 512, clear, sizeof(clear));
+      reader.SetRegister(reg::kModeControl, 4);
+      reader.SetRegister(0x2200, 0x77);
+      reader.SetRegister(reg::kFetchConstants, 512);
+      Packet(reader, 0x36, {(3 << 16) | (2 << 6) | 8});
+      resolve(shadow, true);
+      live.MemoryWritten(shadow, 4096);
+      expected[i] = 0xff000000 | value * 0x10101;
+    } else {
+      expected[i] = 0xff703000 | value;
+      fetch[0] = (1u << 22) | 0x80004802u;
+      fetch[1] = 4096 | 6;
+      fetch[2] = 31 | (31 << 13);
+      fetch[3] = 0x688 << 1;
+      std::vector<uint32_t> pixels(1024, expected[i]);
+      if (!PackPicture(pixels.data(), 0, 0, 32, 32, 32, 0, 4096, memory.data())) throw std::runtime_error("bad frame");
+      live.MemoryWritten(4096, 4096);
+    }
+    reader.SetRegister(reg::kModeControl, 4);
+    reader.SetRegister(0x2200, 0);
+    reader.SetRegister(0x2104, 15);
+    const auto address = reg::kFetchConstants + 2 * vs.vertex_fetches.at(0);
+    reader.SetRegister(address, 0);
+    reader.SetRegister(address + 1, sizeof(quad));
+    reader.SetRegisters(reg::kFetchConstants + 6 * ps.textures.at(0).slot, fetch, 6);
+    Packet(reader, 0x36, {(4 << 16) | (2 << 6) | 6});
+    resolve(front, false);
+    Packet(reader, 0x64, {0, front, w, h});
+  }
+  live.Finish();
+  auto done = [queue commandBuffer];
+  [done commit];
+  [done waitUntilCompleted];
+  if (live.counts.errors || swaps != frames || done.status != MTLCommandBufferStatusCompleted)
+    throw std::runtime_error("presentation failed");
+  std::vector<uint32_t> pixels(width * height);
+  for (uint32_t i = 0; i < frames; ++i) {
+    [output[i] getBytes:pixels.data()
+            bytesPerRow:width * 4
+             fromRegion:MTLRegionMake2D(0, 0, width, height)
+            mipmapLevel:0];
+    for (auto color : pixels)
+      if (color != expected[i]) {
+        fprintf(stderr, "presentation frame %u got %08x expected %08x\n", i, color, expected[i]);
+        throw std::runtime_error("presentation mismatch");
+      }
+  }
+  printf("live 2560x1440 frames=%u depth,streaming verified_pixels=%u\n", frames, width * height * frames);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -151,6 +262,7 @@ int main(int argc, char** argv) {
       printf("warm=%zu\n", cache.size());
       CheckPixels(device, cache, known, false);
       CheckPixels(device, cache, known, true);
+      CheckPresentation(device, known);
     } catch (const std::exception& e) {
       fprintf(stderr, "%s\n", e.what());
       return 1;

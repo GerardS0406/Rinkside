@@ -1,4 +1,5 @@
 #include "pipeline.h"
+#include <chrono>
 #include "translate.h"
 #include <bit>
 #include <cstring>
@@ -63,6 +64,7 @@ id<MTLLibrary> Pipelines::Library(NSString* source) {
   auto options = [MTLCompileOptions new];
   options.languageVersion = MTLLanguageVersion4_0;
   options.mathMode = MTLMathModeSafe;
+  options.preserveInvariance = YES;
   desc.options = options;
   desc.source = source;
   NSError* error = nil;
@@ -75,8 +77,10 @@ const Stage& Pipelines::Get(const ShaderCode& code, const ConvertOptions& option
   StageKey key{code.hash, code.stage, options.pixel_position_register, options.extra_outputs,
                options.centroid_inputs, options.alpha_to_mask_samples};
   if (auto hit = shaders_.find(key); hit != shaders_.end()) return hit->second;
+  auto begin = std::chrono::steady_clock::now();
   auto program = Translate(code, options);
   auto library = Library([NSString stringWithUTF8String:program.msl.c_str()]);
+  compile_time += std::chrono::steady_clock::now() - begin;
   std::string{}.swap(program.layout.glsl);
   return shaders_.emplace(key, Stage{library, std::move(program.layout)}).first->second;
 }
@@ -99,12 +103,23 @@ id<MTLRenderPipelineState> Pipelines::Link(const KnownPipeline& key, id<MTLLibra
   return state;
 }
 
-const Pipeline& Pipelines::PrepareDraw(KnownPipeline key, const KnownPipelines& programs) {
+const Pipeline& Pipelines::PrepareDraw(KnownPipeline& key, const KnownPipelines& programs) {
+  key.extra_outputs = 0;
+  if (auto hit = draws_.find(key); hit != draws_.end()) {
+    const auto& pipeline = *hit->second;
+    if (pipeline.pixel) key.extra_outputs = pipeline.pixel->layout.inputs;
+    return pipeline;
+  }
+  const auto draw = key;
   ConvertOptions ps;
   ps.scale = scale_;
   ps.pixel_position_register = key.pixel_position_register;
-  key.extra_outputs = Get(programs.shaders.at(key.pixel), ps).layout.inputs;
-  return Prepare(key, programs);
+  ps.centroid_inputs = key.centroid_inputs;
+  ps.alpha_to_mask_samples = key.alpha_to_mask_samples;
+  if (key.pixel) key.extra_outputs = Get(programs.shaders.at(key.pixel), ps).layout.inputs;
+  const auto& pipeline = Prepare(key, programs);
+  draws_.emplace(draw, &pipeline);
+  return pipeline;
 }
 
 const Pipeline& Pipelines::Prepare(const KnownPipeline& key, const KnownPipelines& programs) {
@@ -117,7 +132,9 @@ const Pipeline& Pipelines::Prepare(const KnownPipeline& key, const KnownPipeline
   ps.alpha_to_mask_samples = key.alpha_to_mask_samples;
   const auto& vertex = Get(programs.shaders.at(key.vertex), vs);
   const auto* pixel = key.pixel ? &Get(programs.shaders.at(key.pixel), ps) : nullptr;
+  const auto begin = std::chrono::steady_clock::now();
   auto state = Link(key, vertex.library, pixel ? pixel->library : nil);
+  compile_time += std::chrono::steady_clock::now() - begin;
   return pipelines_.emplace(key, Pipeline{state, &vertex, pixel}).first->second;
 }
 }  // namespace nhl::direct::metal4

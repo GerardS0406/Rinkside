@@ -51,12 +51,16 @@ Program Translate(const ShaderCode& code, ConvertOptions options) {
   auto msl = cross.get_msl_options();
   msl.set_msl_version(4, 0);
   msl.enable_decoration_binding = true;
+  // Depth-equal lighting draws must reproduce the first pass's vertex positions.
+  msl.invariant_float_math = vertex;
   cross.set_msl_options(msl);
   auto common = cross.get_common_options();
   common.vertex.flip_vert_y = true;
   cross.set_common_options(common);
   cross.rename_entry_point("main", "direct_main", vertex ? spv::ExecutionModelVertex : spv::ExecutionModelFragment);
   result.msl = cross.compile();
+  if (vertex && result.msl.find("invariant") == std::string::npos)
+    throw std::runtime_error("Metal vertex position lost its invariant qualifier");
   return result;
 }
 }  // namespace nhl::direct::metal4

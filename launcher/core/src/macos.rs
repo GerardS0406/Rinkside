@@ -13,13 +13,60 @@ pub const FPS_CAPS: [i32; 9] = [0, 30, 60, 90, 120, 144, 165, 240, -1];
 pub const WINDOW_SIZES: [(i32, i32); 5] = [(640, 360), (800, 450), (960, 540), (1120, 630), (1280, 720)];
 pub const EFFECTS: [&str; 4] = ["system", "bilinear", "metalfx", "off"];
 
-// The optional local bundle keeps its Vulkan driver next to the game. Resolve
-// from the app so moving or renaming the launcher keeps the selection usable.
-pub fn kosmickrisp_manifest() -> Option<PathBuf> {
-    let contents = paths::exe_dir().join("../Helpers/RinkSide.app/Contents");
-    let manifest = contents.join("Resources/kosmickrisp.json");
-    (manifest.is_file() && contents.join("MacOS/libvulkan_kosmickrisp.dylib").is_file())
-        .then_some(manifest)
+// Keep the default game free of dependencies on the macOS 26 driver libraries.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    Native,
+    Metal4,
+    KosmicKrisp,
+}
+
+impl Engine {
+    fn contents(self) -> PathBuf {
+        let helpers = paths::exe_dir().join("../Helpers");
+        let bundle = match self {
+            Self::Metal4 => "RinkSide Metal 4.app",
+            Self::KosmicKrisp if helpers.join("RinkSide KosmicKrisp.app").is_dir() => "RinkSide KosmicKrisp.app",
+            _ => "RinkSide.app", // Also supports the original combined KosmicKrisp build.
+        };
+        helpers.join(bundle).join("Contents")
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Native => "Native Metal",
+            Self::Metal4 => "Native Metal 4 Direct",
+            Self::KosmicKrisp => "KosmicKrisp",
+        }
+    }
+
+    pub fn available() -> &'static [Self] {
+        static ENGINES: OnceLock<Vec<Engine>> = OnceLock::new();
+        ENGINES.get_or_init(|| {
+            let mut engines = vec![Self::Native];
+            let version = Command::new("/usr/bin/sw_vers").arg("-productVersion").output().ok()
+                .and_then(|v| String::from_utf8(v.stdout).ok())
+                .and_then(|v| v.trim().split('.').next()?.parse::<u32>().ok());
+            if version.unwrap_or(0) >= 26 {
+                for engine in [Self::Metal4, Self::KosmicKrisp] {
+                    let dir = engine.contents();
+                    if dir.join("MacOS/RinkSide").is_file()
+                        && dir.join("MacOS/librexgpu-xenos-metal.dylib").is_file()
+                        && (engine != Self::KosmicKrisp || (dir.join("Resources/kosmickrisp.json").is_file()
+                            && dir.join("MacOS/libvulkan_kosmickrisp.dylib").is_file()))
+                    {
+                        engines.push(engine);
+                    }
+                }
+            }
+            engines
+        })
+    }
+
+    pub fn save(self, settings: &mut GameSettings) {
+        settings.set_bool("macos_metal4", self == Self::Metal4);
+        settings.set_bool("macos_kosmickrisp", self == Self::KosmicKrisp);
+    }
 }
 
 pub struct Graphics {
@@ -29,7 +76,7 @@ pub struct Graphics {
     pub scale: i32,
     pub effect: &'static str,
     pub vsync: bool,
-    pub kosmickrisp: bool,
+    pub engine: Engine,
 }
 
 impl Graphics {
@@ -47,15 +94,25 @@ impl Graphics {
             scale: if settings.int("supersampling", 1) == 2 { 2 } else { 1 },
             effect: EFFECTS.iter().copied().find(|&e| e == effect).unwrap_or(EFFECTS[0]),
             vsync: settings.bool("vsync", true),
-            kosmickrisp: settings.bool("macos_kosmickrisp", false),
+            engine: if settings.bool("macos_metal4", false) && Engine::available().contains(&Engine::Metal4) {
+                Engine::Metal4
+            } else if settings.bool("macos_kosmickrisp", false) && Engine::available().contains(&Engine::KosmicKrisp) {
+                Engine::KosmicKrisp
+            } else {
+                Engine::Native
+            },
         }
     }
 
     fn apply(&self, cmd: &mut Command) {
-        if self.kosmickrisp {
-            if let Some(manifest) = kosmickrisp_manifest() {
+        match self.engine {
+            Engine::Native => {}
+            Engine::Metal4 => {
+                cmd.env("RINKSIDE_MAC_DIRECT", "Metal4");
+            }
+            Engine::KosmicKrisp => {
                 cmd.env("RINKSIDE_MAC_DIRECT", "KosmicKrisp")
-                    .env("VK_DRIVER_FILES", manifest);
+                    .env("VK_DRIVER_FILES", self.engine.contents().join("Resources/kosmickrisp.json"));
             }
         }
         cmd.env("RINKSIDE_DISPLAY_MODE", self.display.to_string())
@@ -77,7 +134,9 @@ pub fn start(cfg: &Config, env: &BTreeMap<String, String>) -> Result<Child, Stri
     if !cfg.installed() {
         return Err("Choose a complete NHL Legacy installation.".into());
     }
-    let mut cmd = Command::new(entry());
+    let settings = GameSettings::load(std::path::Path::new(&cfg.install_dir));
+    let graphics = Graphics::read(&settings);
+    let mut cmd = Command::new(graphics.engine.contents().join("MacOS/RinkSide"));
     cmd.arg("--launcher-session").stdin(Stdio::piped());
     for (key, _) in std::env::vars_os() {
         let k = key.to_string_lossy();
@@ -86,8 +145,7 @@ pub fn start(cfg: &Config, env: &BTreeMap<String, String>) -> Result<Child, Stri
         }
     }
     cmd.env("RINKSIDE_GAME", game);
-    let settings = GameSettings::load(std::path::Path::new(&cfg.install_dir));
-    Graphics::read(&settings).apply(&mut cmd);
+    graphics.apply(&mut cmd);
     let mut data = Vec::new();
     if env.contains_key("NHL_ONLINE") {
         let ticket = env

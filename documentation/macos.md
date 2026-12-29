@@ -116,9 +116,9 @@ support C++23. The SDK builds its own SDL and audio dependencies.
    sources. The app is signed locally with an ad hoc signature. Never upload
    the app, a disc image, generated sources, converter libraries or player data.
 
-### Native Metal 4 Direct (offscreen only)
+### Native Metal 4 Direct
 
-This standalone target uses the [Direct command reader](renderer-direct.md),
+This experimental renderer uses the [Direct command reader](renderer-direct.md),
 game shader inventory and texture decoder. It requires macOS 26 or newer,
 a Metal 4 GPU, Xcode with a macOS 26 SDK or newer, CMake, Ninja, glslang
 and SPIRV-Cross. The normal launcher and its deployment target are unchanged.
@@ -148,10 +148,88 @@ validation runs during both the compilation and GPU readback checks.
 The [offscreen check](../shared/renderer/direct/metal4/README.md) sends
 constructed packets with the game's screen shaders. It exercises clip-space
 triangles, 16-bit and 32-bit indices, color masks and tiled RGBA8 textures
-on single-sample targets. It cannot yet present gameplay. Depth and stencil,
-additional texture formats, guest render target resolves and live game
-integration still need work. Use a CPU vs. CPU game at 720p capped at 120 FPS
-for frame pacing comparisons once that path is playable.
+on single-sample targets. It also drives the live renderer without a game
+window, switching from resolved depth to streaming color textures over
+eight 2560 × 1440 frames. It verifies every pixel after the presenter queue
+has consumed the frames. Game-specific lighting and video cadence still
+require match testing.
+
+The live backend shares guest geometry handling
+with Direct, uses native Metal 4 command buffers and argument tables for
+draws, depth and stencil, texture copies and multisample resolves, then
+applies the guest gamma ramp into the existing Metal presenter. It needs
+no Vulkan loader or driver. Two frame slots isolate CPU updates while a
+shared event orders the
+presenter after the corresponding render. CPU equipment readbacks still
+wait for completion. Startup prepares known pipelines from
+local game data and can take longer on a cold shader cache. The current
+inventory covers 285 pipelines, including additional pre-faceoff and
+replay shaders. Clear, copy and resolve helpers also compile at startup.
+
+Full clears use Metal attachment load actions when possible. Resolves
+retain untouched tiles and avoid opening an extra source pass unless it
+needs initialization or a pending clear. A depth resolve from this frame
+takes precedence over stale guest bytes when an overlapping page changes.
+Streaming textures reuse allocations only after the GPU finishes reading
+them. Player lighting, intro pacing and replay stalls remain under review.
+
+Build the normal Mac game first. Retain its Ninja build tree. Supply a
+prefix containing the glslang and SPIRV-Cross headers and libraries.
+Run from the checkout root.
+
+```bash
+python3 tools/build/macos/metal4.py --prefix "$PWD/../tools/shaders"
+export RINKSIDE_METAL4_APP="$PWD/out/metal4/RinkSide Metal 4.app"
+# Optionally include the separate KosmicKrisp build described below.
+# export RINKSIDE_KOSMICKRISP_APP="$PWD/out/macos-direct/RinkSide Direct.app"
+bash launcher/build-macos.sh "$PWD/out/macos/RinkSide.app"
+```
+
+Use **Settings → Graphics → Graphics engine**. On macOS 26 or later
+the launcher lists the available helpers. Native Metal stays the default
+and uses the original macOS 15 bundle. Each choice uses the same game data.
+The two optional settings, `macos_metal4` and `macos_kosmickrisp`, are
+mutually exclusive. Missing helpers fall back to Native Metal. Confirm
+`Live Metal4 Direct ready 720p` in a 720p run.
+
+For an offline CPU vs. CPU comparison, point APP at the printed launcher
+path and USER_DIR at a test user folder with the first-run prompts finished.
+Run modes `metal`, `metal4` and, if bundled, `starter` sequentially.
+
+```bash
+python3 tools/e2e/macos_direct.py --app "$APP" --game out/game --user "$USER_DIR" --mode metal4 --uncapped
+```
+
+The rig uses separate profiles and V-Sync off. It defaults to 720p.
+Pass `--resolution 1440` for a 2560 × 1440 guest render. The rig checks
+the presenter log for the selected resolution. Pass `--watch-intro` to
+play the full pre-faceoff presentation without the usual skip input. The
+pre-faceoff measurement includes scene loading from the loading screen
+exit to the first live frame. The other samples start with live play.
+Omit `--uncapped`
+for the 120 FPS pacing check. For visual checks run separately with
+`MTL_DEBUG_LAYER=1` and `--capture 2000,4000,6000,8000`. Inspect the
+printed profile directory for frames and the timing report.
+
+The live Metal 4 backend preserves invariant vertex positions across passes
+that test for equal depth. When a vertex range changes after a draw has used
+it, later draws can use a separate copy until that submission finishes.
+Look for `Metal4 protected` messages with `RINKSIDE_DIRECT_TIMES=1`.
+The same option records pipeline preparation times for new draws. Times
+include translation, library compilation and linking on the GPU worker.
+The `Metal4 work` lines report CPU time waiting for the GPU, transferring
+equipment back to guest memory and uploading textures in microseconds.
+The timings cover separate operations and do not measure video decoding.
+A long frame alone cannot identify which operation stalled.
+
+On clean exit the renderer saves newly observed pipeline descriptions and
+the local guest programs in `direct_shaders/metal4-720-v1.bin` or its
+1440p equivalent under the profile or settings root. The next launch adds
+these to the verified game list. This is a local warmup inventory. Metal
+still builds the pipeline states at launch. Use `--repeat` to run twice
+in the same isolated profile and compare `Metal4 inventory` lines.
+Use `--metal4-profile PATH` to seed just the matching resolution's
+inventory from a prior rig profile with additional pipelines.
 
 ### Experimental Direct renderer for offline tests
 
@@ -307,7 +385,9 @@ Use the D-pad, left stick, arrow keys or mouse. Press **A** or **Return**
 to cycle the crowd between Full, Empty seats and Off. Empty seats keeps the
 seats visible. Off hides the seats too. Toggle post-processing, ice and glass
 reflections, shadows, coaches, camera flashes and particles independently.
-**Four officials** shows two referees and two linesmen. It starts off.
+**Four officials** shows two referees and two linesmen on Native Metal.
+It starts off. The experimental Metal 4 Direct and KosmicKrisp renderers
+do not draw the extra crew.
 The change applies locally on the next frame, with the crew appearing once
 the game supplies the meshes. **Restore full quality** brings back the full
 crowd and all seven effects while preserving the officials setting.
