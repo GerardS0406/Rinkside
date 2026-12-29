@@ -34,10 +34,10 @@ for patch in rexglue-metal rexglue-readonly-overlays rexglue-metal-netplay rexgl
         git -C "$sdk" apply "$file"
     elif [[ $patch == rexglue-metal ]]; then
         check_metal_stack
-    elif [[ $patch == rexglue-metal-latency ]] &&
+    elif [[ $patch == rexglue-metal-latency || $patch == rexglue-metal-display ]] &&
          ! git -C "$sdk" apply --reverse --check "$file" 2>/dev/null; then
-        # Existing Mac SDKs may have the original, cap-dependent presenter.
-        git -C "$sdk" apply "$PWD/tools/sdk/rexglue-metal-latency-upgrade.patch"
+        # Upgrade existing presenter patches without resetting the SDK checkout.
+        git -C "$sdk" apply "$PWD/tools/sdk/$patch-upgrade.patch"
         git -C "$sdk" apply --reverse --check "$file"
     else
         git -C "$sdk" apply --reverse --check "$file"

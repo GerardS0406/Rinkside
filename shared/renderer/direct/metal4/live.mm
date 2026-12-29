@@ -49,12 +49,14 @@ fragment float4 display(float4 pos [[position]], texture2d<float> src [[texture(
 float F(uint32_t w) { return std::bit_cast<float>(w); }
 }  // namespace
 
-Live::Live(uint32_t factor)
-    : scale(factor),
+Live::Live(uint32_t outputHeight)
+    : scaleHalves_(outputHeight / 360),
+      scale(scaleHalves_ * 0.5f),
       device_(MTLCreateSystemDefaultDevice()),
-      cache_(device_, float(scale)),
+      cache_(device_, scale),
       pages_(kMemorySize / 4096, 1),
       consumed_(pages_.size()) {
+  Check(outputHeight == 720 || outputHeight == 1080 || outputHeight == 1440, "unsupported Metal 4 resolution");
   queue_ = [device_ newMTL4CommandQueue];
   commands_ = [device_ newCommandBuffer];
   event_ = [device_ newSharedEvent];
@@ -93,7 +95,7 @@ Live::Live(uint32_t factor)
   auto compute = [MTL4ComputePipelineDescriptor new];
   compute.computeFunctionDescriptor = kernel;
   resolveTile_ = [cache_.compiler() newComputePipelineStateWithDescriptor:compute compilerTaskOptions:nil error:nil];
-  fprintf(stderr, "Metal4 Direct device=%s scale=%u\n", device_.name.UTF8String, scale);
+  fprintf(stderr, "Metal4 Direct device=%s scale=%.1f\n", device_.name.UTF8String, scale);
 }
 Live::~Live() {
   Finish();
@@ -115,7 +117,7 @@ void Live::Warm(const std::filesystem::path& dir) {
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
     if (!ec) {
-      learned_ = folder / ("metal4-" + std::to_string(scale * 720) + "-v1.bin");
+      learned_ = folder / ("metal4-" + std::to_string(Pixels(720)) + "-v1.bin");
       KnownPipelines saved;
       if (std::filesystem::file_size(learned_, ec) < (32u << 20) && !ec && saved.Load(learned_)) {
         for (auto& [hash, code] : saved.shaders) known_.shaders.try_emplace(hash, std::move(code));
@@ -247,7 +249,7 @@ void Live::Pass(Image color, Image depth, const CommandReader* guest, bool overw
     a.loadAction = overwrite ? MTLLoadActionDontCare : MTLLoadActionLoad;
     traceCounts_.discarded += overwrite;
     a.storeAction = MTLStoreActionStore;
-    if (guest && color.sampleCount > 1 && color.width == 1280 * scale && color.height == 720 * scale &&
+    if (guest && color.sampleCount > 1 && color.width == Pixels(1280) && color.height == Pixels(720) &&
         d.renderTargetHeight == color.height && fullCopies_.erase((__bridge void*)color)) {
       if (!spareColor_) {
         auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:color.pixelFormat
@@ -296,11 +298,11 @@ void Live::Pass(Image color, Image depth, const CommandReader* guest, bool overw
       }
       for (auto it = clears_.begin(); it != clears_.end();) {
         auto& c = *it;
-        if ((c.flags != 1) != z || c.base != base || c.pitch * scale != t.width * sx) {
+        if ((c.flags != 1) != z || c.base != base || Pixels(c.pitch) != t.width * sx) {
           ++it;
           continue;
         }
-        if (c.area.left || c.area.top || c.area.right * scale < t.width * sx || c.area.bottom * scale < t.height * sy ||
+        if (c.area.left || c.area.top || Pixels(c.area.right) < t.width * sx || Pixels(c.area.bottom) < t.height * sy ||
             d.renderTargetHeight != t.height)
           break;
         if (c.flags & 1) {
@@ -393,12 +395,12 @@ void Live::Depth(uint32_t ctrl, uint32_t ref) {
 }
 Live::Image Live::TargetFor(uint32_t base, uint32_t pitch, uint32_t samples, bool depth, uint32_t height) {
   auto& target = targets_[{base, pitch, samples, depth}];
-  if (target && target.height >= height * scale) return target;
+  if (target && target.height >= Pixels(height)) return target;
   Check(pitch && pitch <= 4096 && height <= 2048 && samples <= 4, "invalid render target");
   auto d = [MTLTextureDescriptor
       texture2DDescriptorWithPixelFormat:depth ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatRGBA8Unorm
-                                   width:pitch * scale
-                                  height:height * scale
+                                   width:Pixels(pitch)
+                                  height:Pixels(height)
                                mipmapped:NO];
   if (samples > 1) d.textureType = MTLTextureType2DMultisample;
   d.sampleCount = samples;
@@ -430,13 +432,13 @@ void Live::ApplyClears(const CommandReader& state, uint32_t samples) {
     auto& c = *it;
     bool z = c.flags != 1;
     Image t = z ? depth_ : color_;
-    if (!t || (r[z ? 0x2002 : 0x2001] & 4095) != c.base || t.width * sx != c.pitch * scale) {
+    if (!t || (r[z ? 0x2002 : 0x2001] & 4095) != c.base || t.width * sx != Pixels(c.pitch)) {
       ++it;
       continue;
     }
     auto box = c.area;
-    int x = box.left / sx * scale, y = box.top / sy * scale;
-    int x1 = std::min<int>(t.width, box.right / sx * scale), y1 = std::min<int>(t.height, box.bottom / sy * scale);
+    int x = Pixels(box.left / sx), y = Pixels(box.top / sy);
+    int x1 = std::min<int>(t.width, Pixels(box.right / sx)), y1 = std::min<int>(t.height, Pixels(box.bottom / sy));
     if (color_) y1 = std::min<int>(color_.height, y1);
     if (depth_) y1 = std::min<int>(depth_.height, y1);
     if (x < x1 && y < y1) {
@@ -491,14 +493,16 @@ void Live::Copy(const CommandReader& state) {
   }
   w = std::min(w, pitch - left);
   h = std::min(h, rows - top);
+  // Destination tile origins are multiples of 32, even at half-step scales.
+  const auto dstX = Pixels(left), dstY = Pixels(top), width = Pixels(w), height = Pixels(h);
   auto& p = pictures_[start];
   bool swapped = !depth && (info >> 24 & 1);
   if (p.swapped != swapped) p.views.clear();
   if (!p.image || p.width != pitch || p.height != rows || p.depth != depth) {
     auto d = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:depth ? MTLPixelFormatR32Float : MTLPixelFormatRGBA8Unorm
-                                     width:pitch * scale
-                                    height:rows * scale
+                                     width:Pixels(pitch)
+                                    height:Pixels(rows)
                                  mipmapped:NO];
     d.storageMode = MTLStorageModeShared;
     d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
@@ -520,7 +524,7 @@ void Live::Copy(const CommandReader& state) {
   // Learn which attachments end in a whole-screen resolve. A prediction
   // only reserves a spare. A mismatched copy still uses the general path.
   const bool full = !depth && samples > 1 && color_ == source && whole && !box.left && !box.top && w == 1280 &&
-                    h == 720 && source.width == w * scale && source.height == h * scale;
+                    h == 720 && source.width == width && source.height == height;
   if (full) fullCopies_.insert((__bridge void*)source);
   if (canResolve_ && full) {
     // Resolve on tile before the pass ends. A matching guest color clear
@@ -540,10 +544,10 @@ void Live::Copy(const CommandReader& state) {
     Keep(source);
     Keep(p.image);
     auto args = Bind(0, 16);
-    args[0] = box.left * scale;
-    args[1] = box.top * scale;
-    args[2] = left * scale;
-    args[3] = top * scale;
+    args[0] = Pixels(box.left);
+    args[1] = Pixels(box.top);
+    args[2] = dstX;
+    args[3] = dstY;
     [table_ setTexture:source.gpuResourceID atIndex:0];
     [table_ setTexture:p.image.gpuResourceID atIndex:1];
     auto compute = [commands_ computeCommandEncoder];
@@ -553,7 +557,7 @@ void Live::Copy(const CommandReader& state) {
                    visibilityOptions:MTL4VisibilityOptionDevice];
     [compute setComputePipelineState:resolveTile_];
     [compute setArgumentTable:table_];
-    [compute dispatchThreads:MTLSizeMake(w * scale, h * scale, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
+    [compute dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
     [compute barrierAfterStages:MTLStageDispatch
               beforeQueueStages:MTLStageFragment | MTLStageVertex
               visibilityOptions:MTL4VisibilityOptionDevice];
@@ -561,10 +565,10 @@ void Live::Copy(const CommandReader& state) {
   } else {
     Pass(p.image, nil, nullptr, whole);
     Keep(source);
-    [encoder_ setScissorRect:MTLScissorRect{left * scale, top * scale, w * scale, h * scale}];
+    [encoder_ setScissorRect:MTLScissorRect{dstX, dstY, width, height}];
     auto args = Bind(0, 16);
-    args[0] = (box.left - left) * scale;
-    args[1] = (box.top - top) * scale;
+    args[0] = Pixels(box.left) - dstX;
+    args[1] = Pixels(box.top) - dstY;
     args[3] = 0;
     [table_ setTexture:source.gpuResourceID atIndex:0];
     [encoder_ setRenderPipelineState:Effect(depth ? (samples == 1 ? "copyDepth" : "resolveDepth")
@@ -584,21 +588,28 @@ void Live::Copy(const CommandReader& state) {
                  (n < 1048576 && ++readCount_[uint64_t(address) << 32 | n] <= 2))) {
     Finish();
     const auto started = trace_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    readback_.resize(w * h * scale * scale);
+    readback_.resize(width * height);
     auto& data = readback_;
     [p.image getBytes:data.data()
-          bytesPerRow:w * scale * 4
-           fromRegion:MTLRegionMake2D(left * scale, top * scale, w * scale, h * scale)
+          bytesPerRow:width * 4
+           fromRegion:MTLRegionMake2D(dstX, dstY, width, height)
           mipmapLevel:0];
     for (uint32_t y = 0; y < h; y++)
       for (uint32_t x = 0; x < w; x++) {
-        auto offset = (y * w * scale + x) * scale;
+        const auto offset = (y * scaleHalves_ / 2) * width + x * scaleHalves_ / 2;
         uint32_t v = data[offset];
-        if (scale == 2) {
+        if (scaleHalves_ > 2) {
+          // At 1.5x each pair covers three texels. The middle texel
+          // contributes half to each neighbor. At 2x all weights are equal.
+          const uint32_t ax = scaleHalves_ == 3 ? 2 - (x & 1) : 1;
+          const uint32_t ay = scaleHalves_ == 3 ? 2 - (y & 1) : 1;
+          const uint32_t sum = scaleHalves_ == 3 ? 3 : 2;
           v = 0;
           for (int k = 0; k < 32; k += 8) {
             auto c = [&](uint32_t i) { return data[offset + i] >> k & 255; };
-            v |= ((c(0) + c(1) + c(w * 2) + c(w * 2 + 1) + 2) / 4) << k;
+            const auto a = c(0) * ax + c(1) * (sum - ax);
+            const auto b = c(width) * ax + c(width + 1) * (sum - ax);
+            v |= ((a * ay + b * (sum - ay) + sum * sum / 2) / (sum * sum)) << k;
           }
         }
         data[y * w + x] = swapped ? (v & 0xff00ff00) | (v >> 16 & 255) | ((v & 255) << 16) : v;
@@ -744,8 +755,8 @@ void Live::Encode(const CommandReader& state, const DrawCommand& draw) {
   [encoder_ setDepthBias:bias ? F(r[b + 1]) * 16777216.f : 0 slopeScale:bias ? F(r[b]) * scale / 16.f : 0 clamp:0];
   Depth(ctrl, r[0x210D]);
   traceCounts_.depthEqual += (ctrl & 0x72) == 0x22;
-  [encoder_ setScissorRect:MTLScissorRect{box.left * scale, box.top * scale, (box.right - box.left) * scale,
-                                          (box.bottom - box.top) * scale}];
+  const auto x = Pixels(box.left), y = Pixels(box.top);
+  [encoder_ setScissorRect:MTLScissorRect{x, y, Pixels(box.right) - x, Pixels(box.bottom) - y}];
   Rect window = raster >> 16 & 1 ? WindowOffset(state) : Rect{};
   float half = r[0x2302] & 1 ? 0 : .5f;
   float sx = vte & 1 ? F(r[0x210F]) : 1, ox = (vte & 2 ? F(r[0x2110]) : 0) + window.left + half;

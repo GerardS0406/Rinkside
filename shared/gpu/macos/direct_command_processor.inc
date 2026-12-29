@@ -282,13 +282,15 @@ class DirectCommandProcessor final : public CommandProcessor,
     if (!base || !getenv("RINKSIDE_METAL_SHADER_DIR")) return false;
     try {
       auto scale = getenv("REX_GPU_RESOLUTION_SCALE_X");
-      renderer = std::make_unique<nhl::direct::metal4::Live>(scale && atoi(scale) == 2 ? 2 : 1);
+      auto intermediate = getenv("RINKSIDE_METAL4_1080P");
+      const u32 height = intermediate && atoi(intermediate) == 1 ? 1080 : (scale && atoi(scale) == 2 ? 1440 : 720);
+      renderer = std::make_unique<nhl::direct::metal4::Live>(height);
       renderer->Warm(getenv("RINKSIDE_METAL_SHADER_DIR"));
       renderer->watch = [this](u32 a, u32 n) { write_watch_.WatchPhysicalWrites({a, n}); };
       listener = write_watch_.AddWriteListener(*this);
       reader = std::make_unique<CommandReader>(base, renderer.get(), register_file_->values, this);
       renderer->present = [this] { SwapFrame(); };
-      fprintf(stderr, "Live Metal4 Direct ready %up\n", renderer->scale * 720);
+      fprintf(stderr, "Live Metal4 Direct ready %up\n", renderer->Pixels(720));
       return true;
     } catch (const std::exception& e) {
       fprintf(stderr, "Metal4 init failed: %s\n", e.what());
@@ -445,7 +447,7 @@ class DirectCommandProcessor final : public CommandProcessor,
       }
       REXLOG_INFO("Metal4 {}p swaps/s={:.1f} worst_ms={:.1f} over50={} draws/swap={:.0f} opaque/swap={:.0f} "
                   "inline/swap={:.1f} tiles/swap={:.1f} pipeline_ms={:.1f} wait_ms/swap={:.2f} thermal={} low_power={}",
-                  renderer->scale * 720, frames / seconds, worst_ms, slow_swaps, (c.draws - previous.draws) / frames,
+                  renderer->Pixels(720), frames / seconds, worst_ms, slow_swaps, (c.draws - previous.draws) / frames,
                   (c.opaqueDraws - previous.opaqueDraws) / frames, (c.inlineResolves - previous.inlineResolves) / frames,
                   (c.tileResolves - previous.tileResolves) / frames,
                   (c.pipelineUs - previous.pipelineUs) / 1000., (c.waitUs - previous.waitUs) / (1000. * frames),
@@ -460,9 +462,8 @@ class DirectCommandProcessor final : public CommandProcessor,
     TimingSample();
     ++counter_;
     bool shown = false;
-    const u32 scale = renderer->scale;
     if (auto* p = graphics_system_->GetHostPresenter())
-      p->RefreshGuestOutput(1280 * scale, 720 * scale, 16, 9, [&](rex::gpu::Presenter::GuestOutputRefreshContext& context) {
+      p->RefreshGuestOutput(renderer->Pixels(1280), renderer->Pixels(720), 16, 9, [&](rex::gpu::Presenter::GuestOutputRefreshContext& context) {
         auto tex = static_cast<rex::ui::metal::MetalGuestOutputRefreshContext&>(context).target_texture();
         try {
           auto queue = graphics_system_->GetProvider()->command_queue();

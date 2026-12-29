@@ -63,6 +63,13 @@ impl Engine {
         })
     }
 
+    pub fn render_heights(self) -> &'static [i32] {
+        match self {
+            Self::Metal4 => &[720, 1080, 1440],
+            _ => &[720, 1440],
+        }
+    }
+
     pub fn save(self, settings: &mut GameSettings) {
         settings.set_bool("macos_metal4", self == Self::Metal4);
         settings.set_bool("macos_kosmickrisp", self == Self::KosmicKrisp);
@@ -73,7 +80,7 @@ pub struct Graphics {
     pub display: i32,
     pub size: (i32, i32),
     pub fps: i32,
-    pub scale: i32,
+    pub render_height: i32,
     pub effect: &'static str,
     pub vsync: bool,
     pub engine: Engine,
@@ -84,6 +91,13 @@ impl Graphics {
         let size = (settings.int("window_width", 0), settings.int("window_height", 0));
         let fps = settings.int("fps_cap", 0);
         let effect = settings.str("ffx_effect", EFFECTS[0]);
+        let engine = if settings.bool("macos_metal4", false) && Engine::available().contains(&Engine::Metal4) {
+            Engine::Metal4
+        } else if settings.bool("macos_kosmickrisp", false) && Engine::available().contains(&Engine::KosmicKrisp) {
+            Engine::KosmicKrisp
+        } else {
+            Engine::Native
+        };
         Self {
             display: match settings.int("display_mode", 2) {
                 mode @ 0..=2 => mode,
@@ -91,24 +105,40 @@ impl Graphics {
             },
             size: if WINDOW_SIZES.contains(&size) { size } else { WINDOW_SIZES[0] },
             fps: if FPS_CAPS.contains(&fps) { fps } else { 0 },
-            scale: if settings.int("supersampling", 1) == 2 { 2 } else { 1 },
+            render_height: if engine == Engine::Metal4 && settings.bool("macos_metal4_1080p", false) {
+                1080
+            } else if settings.int("supersampling", 1) == 2 {
+                1440
+            } else {
+                720
+            },
             effect: EFFECTS.iter().copied().find(|&e| e == effect).unwrap_or(EFFECTS[0]),
             vsync: settings.bool("vsync", true),
-            engine: if settings.bool("macos_metal4", false) && Engine::available().contains(&Engine::Metal4) {
-                Engine::Metal4
-            } else if settings.bool("macos_kosmickrisp", false) && Engine::available().contains(&Engine::KosmicKrisp) {
-                Engine::KosmicKrisp
-            } else {
-                Engine::Native
-            },
+            engine,
+        }
+    }
+
+    pub fn set_render_index(settings: &mut GameSettings, index: usize) {
+        let engine = Self::read(settings).engine;
+        let Some(&height) = engine.render_heights().get(index) else { return };
+        // Keep the last integer choice for helpers without fractional scaling.
+        if engine == Engine::Metal4 {
+            settings.set_bool("macos_metal4_1080p", height == 1080);
+        }
+        if height != 1080 {
+            settings.set_int("supersampling", if height == 1440 { 2 } else { 1 });
         }
     }
 
     fn apply(&self, cmd: &mut Command) {
+        let scale = if self.render_height == 1440 { "2" } else { "1" };
         match self.engine {
             Engine::Native => {}
             Engine::Metal4 => {
                 cmd.env("RINKSIDE_MAC_DIRECT", "Metal4");
+                if self.render_height == 1080 {
+                    cmd.env("RINKSIDE_METAL4_1080P", "1");
+                }
             }
             Engine::KosmicKrisp => {
                 cmd.env("RINKSIDE_MAC_DIRECT", "KosmicKrisp")
@@ -118,8 +148,8 @@ impl Graphics {
         cmd.env("RINKSIDE_DISPLAY_MODE", self.display.to_string())
             .env("RINKSIDE_WINDOW_WIDTH", self.size.0.to_string())
             .env("XE_METAL_DISPLAY_SYNC", if self.vsync { "1" } else { "0" })
-            .env("REX_GPU_RESOLUTION_SCALE_X", self.scale.to_string())
-            .env("REX_GPU_RESOLUTION_SCALE_Y", self.scale.to_string())
+            .env("REX_GPU_RESOLUTION_SCALE_X", scale)
+            .env("REX_GPU_RESOLUTION_SCALE_Y", scale)
             .env("XE_METAL_UPSCALING", self.effect)
             .env("RINKSIDE_FPS_CAP", self.fps.to_string());
     }

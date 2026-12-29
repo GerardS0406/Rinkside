@@ -2105,12 +2105,11 @@ impl App {
                 s.set_int("window_width", w);
                 s.set_int("window_height", h);
             }
-            // Metal supports integer draw scales only.
-            "render" if cfg!(target_os = "macos") => {
-                s.set_int("supersampling", if i == 1 { 2 } else { 1 });
-            }
+            #[cfg(target_os = "macos")]
+            "render" => Graphics::set_render_index(s, i),
             // 0 = 720p, 1 = 1080p (1.5x, render_1080p), 2 = 1440p (2x
             // supersampling); same keys as nhl_settings.h SaveRenderResolutionIndex.
+            #[cfg(not(target_os = "macos"))]
             "render" => {
                 s.set_bool("render_1080p", i == 1);
                 s.set_int("supersampling", if i == 2 { 2 } else { 1 });
@@ -3103,10 +3102,9 @@ impl App {
     fn refresh_graphics(&mut self) {
         let gs = self.game_settings().clone();
         #[cfg(target_os = "macos")]
-        let (fps, effect, (w, h), display) = {
-            let g = Graphics::read(&gs);
-            (g.fps, g.effect.to_owned(), g.size, g.display)
-        };
+        let graphics = Graphics::read(&gs);
+        #[cfg(target_os = "macos")]
+        let (fps, effect, (w, h), display) = (graphics.fps, graphics.effect.to_owned(), graphics.size, graphics.display);
         #[cfg(not(target_os = "macos"))]
         let (fps, effect, (w, h), display) = {
             let fps = gs.int("fps_cap", -1); // uncapped unless chosen (nhl_settings.h)
@@ -3149,7 +3147,7 @@ impl App {
         #[cfg(target_os = "macos")]
         let engine = {
             let choices = Engine::available();
-            let selected = Graphics::read(&gs).engine;
+            let selected = graphics.engine;
             (choices.len() > 1, choices.iter().position(|&e| e == selected).unwrap_or(0), false)
         };
         #[cfg(not(target_os = "macos"))]
@@ -3161,7 +3159,7 @@ impl App {
         let key = format!(
             "{engine:?}/{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{layout}/{sony}/{switch_pad}/{pad_raw:?}/{}/{}/{hud:?}",
             gs.int("supersampling", 1),
-            gs.bool("render_1080p", false),
+            if cfg!(target_os = "macos") { gs.bool("macos_metal4_1080p", false) } else { gs.bool("render_1080p", false) },
             gs.int("anisotropic", 5),
             gs.bool("fxaa", false),
             self.mic_names.join("\n"),
@@ -3177,6 +3175,9 @@ impl App {
         v.display_index = display;
         #[cfg(target_os = "macos")]
         {
+            let heights = graphics.engine.render_heights();
+            v.mac_resolutions = heights.iter().map(|h| format!("{h}p ({} × {h})", h * 16 / 9)).collect();
+            v.render_index = heights.iter().position(|&h| h == graphics.render_height).unwrap_or(0) as i32;
             v.mac_engines = Engine::available().iter().map(|e| e.name().to_string()).collect();
         }
         v.engine_available = engine.0;
@@ -3192,15 +3193,16 @@ impl App {
         };
         v.window_sizes = sizes;
         v.window_size_index = size_index as i32;
-        v.render_index = if cfg!(target_os = "macos") {
-            (gs.int("supersampling", 1) == 2) as i32
-        } else if gs.bool("render_1080p", false) {
-            1
-        } else if gs.int("supersampling", 1) >= 2 {
-            2
-        } else {
-            0
-        };
+        #[cfg(not(target_os = "macos"))]
+        {
+            v.render_index = if gs.bool("render_1080p", false) {
+                1
+            } else if gs.int("supersampling", 1) >= 2 {
+                2
+            } else {
+                0
+            };
+        }
         let names = App::upscale_names(&effect);
         v.upscale_index = EFFECTS.iter().position(|&e| e == effect).unwrap_or(names.len() - 1) as i32;
         v.upscale_names = names;

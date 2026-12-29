@@ -45,8 +45,18 @@ def sustained_play(match):
         yield line
 
 
+def check_system_fit(text):
+    # A stale SDK presenter can reduce 1080p to 720p before macOS enlarges it.
+    if 'Live Metal4 Direct ready 1080p' not in text:
+        return
+    for size in re.findall(r'system fit drawable (\d+)x(\d+) for (\d+)x(\d+)', text):
+        width, height, window_w, window_h = map(int, size)
+        if window_w >= 1920 and window_h >= 1080 and (width < 1920 or height < 1080):
+            raise ValueError(f'1080p reduced to {width}x{height}. Rebuild the patched Metal presenter.')
+
+
 def summarize(log, fps, resolution, vsync=False):
-    dimensions = "2560x1440" if resolution == 1440 else "1280x720"
+    dimensions = f"{resolution * 16 // 9}x{resolution}"
     text = log.read_text(errors='replace')
     frames = [(int(n), int(live), int(us)) for n, live, us in
               re.findall(r'MacFrame (\d+) live=(\d+) .*?total=(\d+)', text)]
@@ -64,6 +74,7 @@ def summarize(log, fps, resolution, vsync=False):
     sync = 'on' if vsync else 'off'
     if not pacing or f'display sync {sync}' not in text or f'guest output {dimensions}' not in text:
         raise ValueError(f'Expected {resolution}p, sync {sync}, {cap}')
+    check_system_fit(text)
     if any(error in text for error in ('Metal4 Direct warning', 'Metal4 present failed', 'Metal GPU FAULT')):
         raise ValueError('Rendering error in ' + str(log))
     if any(re.search(r'missed=[1-9]|bad=[1-9]|ok=0|#(?!1 )\d+ shown=0', line)
@@ -141,6 +152,7 @@ def play(client, log, seconds, watch_intro, fps, winter_classic):
             raise RuntimeError(f'Requested Direct renderer unavailable, see {log}')
         if 'Metal4 Direct warning' in text or 'Metal4 present failed' in text or 'Metal GPU FAULT' in text:
             raise RuntimeError(f'Renderer error, see {log}')
+        check_system_fit(text)
         return key in text
 
     def wait(key, timeout, button=None, interval=0.3):
@@ -217,7 +229,7 @@ def main():
     parser.add_argument('--seconds', type=int, default=70)
     parser.add_argument('--mode', choices=['metal', 'metal4', 'starter', 'baseline'], default='starter')
     parser.add_argument('--repeat', action='store_true')
-    parser.add_argument('--resolution', type=int, choices=[720, 1440], default=720)
+    parser.add_argument('--resolution', type=int, choices=[720, 1080, 1440], default=720)
     parser.add_argument('--winter-classic', action='store_true', help='2011 Winter Classic, Washington at Pittsburgh')
     parser.add_argument('--watch-intro', action='store_true', help='Let the entire pre-faceoff presentation play')
     limit = parser.add_mutually_exclusive_group()
@@ -230,6 +242,8 @@ def main():
     parser.add_argument('--metal4-profile', type=Path, help='Reuse just the Metal 4 inventory from an earlier test')
     parser.add_argument('--capture', help='Comma-separated frame numbers for guest output screenshots')
     args = parser.parse_args()
+    if args.resolution == 1080 and args.mode != 'metal4':
+        parser.error('1080p requires --mode metal4')
     if args.legacy_pacing and args.mode != 'metal4':
         parser.error('--legacy-pacing requires --mode metal4')
     if args.metal4_profile and args.mode != 'metal4':
@@ -255,6 +269,8 @@ def main():
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS='1', NHL_PROFILE_NAME='PlayerTest', NHL_PROFILE_ID='SaveCheck',
                RINKSIDE_DISPLAY_MODE='0', RINKSIDE_WINDOW_WIDTH='1280', RINKSIDE_FPS_CAP=str(args.fps),
                XE_METAL_DISPLAY_SYNC='1' if args.vsync else '0', REX_GPU_RESOLUTION_SCALE_X=scale, REX_GPU_RESOLUTION_SCALE_Y=scale)
+    if args.resolution == 1080:
+        env['RINKSIDE_METAL4_1080P'] = '1'
     if args.legacy_pacing:
         env['RINKSIDE_METAL4_LEGACY_PACING'] = '1'
     if args.capture:

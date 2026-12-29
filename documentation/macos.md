@@ -153,7 +153,7 @@ constructed packets with the game's screen shaders. It exercises clip-space
 triangles, 16-bit and 32-bit indices, color masks and tiled RGBA8 textures
 on single-sample targets. It also drives the live renderer without a game
 window, switching from resolved depth to streaming color textures over
-eight 2560 × 1440 frames. It verifies every pixel after the presenter queue
+eight frames each at 720p, 1080p and 1440p. It verifies every pixel after the presenter queue
 has consumed the frames. Game-specific lighting and video cadence still
 require match testing.
 
@@ -239,7 +239,8 @@ python3 tools/e2e/macos_direct.py --app "$APP" --game out/game --user "$USER_DIR
 ```
 
 The rig uses separate profiles and defaults to 720p with V-Sync off.
-Pass `--resolution 1440` for a 2560 × 1440 guest render. The rig checks
+Pass `--resolution 1440` for 2560 × 1440 or use `--mode metal4 --resolution 1080`
+for 1920 × 1080. The rig checks
 the presenter log for the selected resolution. Pass `--watch-intro` to
 play the full pre-faceoff presentation without the usual skip input. The
 pre-faceoff measurement includes scene loading from the loading screen
@@ -265,7 +266,7 @@ Look for `Metal4 protected` messages with `RINKSIDE_DIRECT_TIMES=1`.
 The same option records pipeline preparation times for new draws. Times
 include translation, library compilation and linking on the GPU worker.
 Ordinary Metal 4 launches log a summary every five seconds. Look for
-`Metal4 1440p swaps/s` or `Metal4 720p swaps/s` in the game log. This
+`Metal4 1440p swaps/s`, `Metal4 1080p swaps/s` or `Metal4 720p swaps/s` in the game log. This
 counts guest swaps, including menus. Each sample includes the worst
 interval, intervals over 50 ms, draw load, optimized draws and resolves,
 total pipeline preparation time, average CPU wait for frame resources,
@@ -278,7 +279,7 @@ A long frame alone cannot identify which operation stalled.
 
 On clean exit the renderer saves newly observed pipeline descriptions and
 the local guest programs in `direct_shaders/metal4-720-v1.bin` or its
-1440p equivalent under the profile or settings root. The next launch adds
+1080p or 1440p equivalent under the profile or settings root. The next launch adds
 these to the verified game list. This is a local warmup inventory. Metal
 still builds the pipeline states at launch. Use `--repeat` to run twice
 in the same isolated profile and compare `Metal4 inventory` lines.
@@ -478,7 +479,7 @@ app directly still uses its own defaults.
 | V-Sync | Synchronizes Metal presentation with the display. Enabled by default, independent of the guest clock and frame cap. |
 | Display | Windowed is resizable. Borderless fills the current desktop. Fullscreen opens a macOS Space and is the default. |
 | Window size | Sets the initial size in points. On a 2× Retina display, 640 × 360 points gives a 1280 × 720 window. At 1280 × 720 points the window has 2560 × 1440 pixels. Resizing leaves the render resolution unchanged. |
-| Render resolution | 720p by default or 1440p with a 2× draw scale on both axes. Higher resolution increases memory and GPU load. The PC 1.5× Vulkan path for rendering at exactly 1080p is unavailable on Metal. |
+| Render resolution | All Mac renderers offer 720p (default) and 1440p. Native Metal 4 Direct also offers 1080p (1920 × 1080) at 1.5× on each axis. Changing renderers preserves the 1080p choice for Metal 4 and uses the last integer scale for the other two. |
 | Upscaling | System fit (default) lets macOS scale the finished frame. Bilinear and MetalFX Spatial draw into a full display resolution buffer. MetalFX adds a sharpening and scaling pass that can lower FPS. 1:1 centers the original pixels in larger windows. All modes shrink the image to fit smaller windows. |
 
 For higher frame rates, start with **720p** and **System fit**. Metal
@@ -486,6 +487,12 @@ draws the picture and any letterboxing into a buffer sized for the render
 resolution. Core Animation scales that buffer to the window. A taller screen
 keeps narrow bars above and below the 16:9 picture. Previously saved choices
 stay in effect, including **Off (native size)**, now labeled **1:1 (borders)**.
+
+For a direct 1080p launch, set `RINKSIDE_METAL4_1080P=1` with the Metal 4
+helper and leave both SDK scale values at 1. The renderer scales the
+attachments, shader coordinates and resolves. System fit uses a 1920 × 1080
+drawable for a 16:9 window that can fit it. Reapply the Mac SDK patches and
+rebuild the presenter before packaging an existing checkout.
 
 For pixel-for-pixel 1440p, select **1440p** and **1:1 (borders)** on
 a display with at least 2560 × 1440 available pixels. A 1080p window with
@@ -971,7 +978,7 @@ KosmicKrisp keep their existing presentation behavior.
 Metal 4 can start the arena work before the guest asks to present it.
 After the last tile of the guest's 1280 × 720 multisample color image,
 the renderer can submit one early batch on the existing queue. The guest
-dimensions are the same for 720p and 1440p. The next frame qualifies if
+dimensions are the same at all three render resolutions. The next frame qualifies if
 the previous scene was ready more than 1 ms before swap and the earlier
 GPU work had finished by then. The renderer checks the completion event
 without waiting. This works independently of FPS, display sync and the

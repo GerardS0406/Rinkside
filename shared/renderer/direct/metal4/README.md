@@ -36,7 +36,7 @@ launch still uses the original Metal driver, including when the helper is
 absent. Check both launcher settings after restarting. Use the same resolution,
 V-Sync, frame limit and scene for performance runs.
 
-## 1440p presentation check without a window
+## 720p, 1080p and 1440p presentation checks without a window
 
 Run the live command reader through the Metal 4 backend and the presenter's
 queue. An uninitialized attachment, missed clear, wrong depth swizzle or

@@ -243,6 +243,7 @@ pub struct View {
     pub display_index: i32,
     /// Available Mac helpers in menu order. The PC selector has two fixed choices.
     pub mac_engines: Vec<String>,
+    pub mac_resolutions: Vec<String>,
     pub engine_available: bool,
     pub engine_index: i32,
     pub engine_failed: bool,

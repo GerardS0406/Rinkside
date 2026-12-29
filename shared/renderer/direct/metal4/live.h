@@ -12,7 +12,7 @@ namespace nhl::direct::metal4 {
 // One instance on the guest GPU worker. All encoder accesses are serialized.
 class Live final : public CommandReader::Sink {
  public:
-  explicit Live(uint32_t scale);
+  explicit Live(uint32_t outputHeight);
   ~Live();
   void Warm(const std::filesystem::path& dir);
   void Prepare(const KnownPipelines& inventory);
@@ -27,9 +27,12 @@ class Live final : public CommandReader::Sink {
     uint64_t pipelineUs{}, waitUs{};
     uint64_t frames{}, draws{}, errors{}, uploads{}, reads{}, copies{}, inlineResolves{}, tileResolves{}, opaqueDraws{};
   } counts;
-  const uint32_t scale;
+  // Scale endpoints, then subtract, so adjacent odd rectangles share an edge.
+  uint32_t Pixels(uint32_t value) const { return (value * scaleHalves_ + 1) / 2; }
 
  private:
+  const uint32_t scaleHalves_;
+  const float scale;
   using Image = id<MTLTexture>;
   using State = id<MTLRenderPipelineState>;
   using Sampler = id<MTLSamplerState>;

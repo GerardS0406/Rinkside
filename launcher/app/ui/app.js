@@ -1799,7 +1799,7 @@
       sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
       sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
       sel.render.set(S.apple_silicon
-        ? ["720p (1280 × 720)", "1440p (2560 × 1440)"]
+        ? S.mac_resolutions
         : ["720p (console)", "1080p (sharper)", "1440p (sharpest)"], S.render_index);
       sel.upscale.set(S.upscale_names, S.upscale_index);
       sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);

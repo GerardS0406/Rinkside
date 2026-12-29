@@ -124,9 +124,11 @@ void CheckPixels(id<MTLDevice> device, metal4::Pipelines& cache, const KnownPipe
 }
 // Send guest packets through the actual two-frame renderer and mailbox handoff.
 // Reuse the guest addresses while the preceding frame can still be on the GPU.
-void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known, unsigned layers = 0, bool split = false) {
+void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known, unsigned layers = 0, bool split = false,
+                       uint32_t height = 1440) {
   constexpr uint32_t w = 1280, h = 720, samples = 2, shadow = 0x400000, front = 0x800000;
-  constexpr uint32_t frames = 8, width = 2 * w, height = 2 * h;
+  constexpr uint32_t frames = 8;
+  const uint32_t width = height * 16 / 9;
   auto queue = [device newCommandQueue];
   auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
                                                                  width:width
@@ -136,7 +138,7 @@ void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known, unsign
   desc.usage = MTLTextureUsageRenderTarget;
   std::array<id<MTLTexture>, frames> output{};
   std::vector<uint8_t> memory(front + w * (h + 32) * 4);
-  metal4::Live live(2);
+  metal4::Live live(height);
   KnownPipelines screen;
   for (auto hash : {0x8d0e57cb6c375ccfull, 0x15aff4727ddac678ull}) screen.shaders.emplace(hash, known.shaders.at(hash));
   screen.pipelines.push_back({0x8d0e57cb6c375ccfull, 0x15aff4727ddac678ull, 1, -1, 65535, 0, 0x10001, 0x2f, 2, 0});
@@ -279,7 +281,8 @@ void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known, unsign
         throw std::runtime_error("presentation mismatch");
       }
   }
-  printf("live 2560x1440 frames=%u opaque=%llu inline=%llu tiles=%llu verified_pixels=%u\n", frames, live.counts.opaqueDraws,
+  printf("live %ux%u frames=%u opaque=%llu inline=%llu tiles=%llu verified_pixels=%u\n", width, height, frames,
+         live.counts.opaqueDraws,
          live.counts.inlineResolves, live.counts.tileResolves, width * height * frames);
 }
 }  // namespace
@@ -325,7 +328,7 @@ int main(int argc, char** argv) {
       printf("warm=%zu\n", cache.size());
       CheckPixels(device, cache, known, false);
       CheckPixels(device, cache, known, true);
-      CheckPresentation(device, known);
+      for (auto height : {720u, 1080u, 1440u}) CheckPresentation(device, known, 0, false, height);
     } catch (const std::exception& e) {
       fprintf(stderr, "%s\n", e.what());
       return 1;
