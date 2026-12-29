@@ -114,6 +114,11 @@ that library and its license. Players do not need Homebrew or a separate USB dri
    # Open the RinkSide Launcher.app printed by the build.
    ```
 
+   The usual local build automatically bundles both Native Metal and
+   [Native Metal 4 Direct](#native-metal-4-direct) with a macOS 26 or newer
+   SDK. Older SDKs produce a Native Metal launcher. Check the `Bundled` line
+   in the build log before distributing an update.
+
    The first build generates hundreds of C++ files, then configures CMake again to include them. Use `NHL_BUILD_JOBS=4` to
    limit compiler parallelism. Subsequent builds reuse the SDK and generated
    sources. The app is signed locally with an ad hoc signature. Never upload
@@ -122,25 +127,23 @@ that library and its license. Players do not need Homebrew or a separate USB dri
 ### Native Metal 4 Direct
 
 This experimental renderer uses the [Direct command reader](renderer-direct.md),
-game shader inventory and texture decoder. It requires macOS 26 or newer,
-a Metal 4 GPU, Xcode with a macOS 26 SDK or newer, CMake, Ninja, glslang
-and SPIRV-Cross. The normal launcher and its deployment target are unchanged.
-The check can run without building the Mac app or installing its SDK.
+game shader inventory and texture decoder. Building it requires the macOS 26
+SDK or newer. Check with `xcrun --sdk macosx --show-sdk-version`.
+[Apple lists Xcode 26.3](https://developer.apple.com/xcode/system-requirements)
+as compatible with macOS 15.6 and including the macOS 26.2 SDK. Running
+the helper or GPU check requires macOS 26 or newer and a Metal 4 GPU.
 
-From the checkout with the game link from step 1, run the following commands.
-Skip the Homebrew install if the dependencies are already available.
+The first build downloads pinned glslang and SPIRV-Cross archives, verifies
+their SHA-256 hashes, builds static libraries under `out/metal4` and bundles
+their licenses. Subsequent builds reuse these files. For offline builds with
+both libraries installed under one prefix, set `RINKSIDE_METAL4_PREFIX`
+to the directory containing `include` and `lib`.
 
-```bash
-brew install cmake ninja glslang spirv-cross
-tools/e2e/macos_metal4.sh
-```
-
-The script also accepts the path to the game's `_compiled/shaders` directory
-as its first argument. For local dependencies under one prefix, set
-`RINKSIDE_METAL4_PREFIX` to the directory containing `include` and `lib`.
-The script checks for a sibling `../tools/shaders` installation before using
-Homebrew. See `out/metal4/linked.txt` for linked libraries and
-`out/metal4/validation.log` for the GPU, pipeline counts and pixel results.
+To exercise the GPU without building the game or installing ReXGlue, use the
+game link from step 1 and run `tools/e2e/macos_metal4.sh`. It also accepts
+a path to the game's `_compiled/shaders` directory as its first argument.
+See `out/metal4/linked.txt` for linked libraries and `out/metal4/validation.log`
+for the GPU, pipeline counts and pixel results.
 
 The shader compiler uses GLSL and SPIR-V as intermediate formats, then emits
 Metal Shading Language 4.0. Native Metal 4 handles pipeline creation,
@@ -229,15 +232,27 @@ which can differ from the number of source bytes copied.
 
 Player lighting, intro pacing and replay stalls remain under review.
 
-Build the normal Mac game first. Retain its Ninja build tree. Supply a
-prefix containing the glslang and SPIRV-Cross headers and libraries.
-Run from the checkout root.
+#### Local packaging
 
-```bash
-python3 tools/build/macos/metal4.py --prefix "$PWD/../tools/shaders"
-export RINKSIDE_METAL4_APP="$PWD/out/metal4/RinkSide Metal 4.app"
-bash launcher/build-macos.sh "$PWD/out/macos/RinkSide.app"
-```
+Keep the Ninja build tree in `out/macos`. After the first game build, run
+`bash launcher/build-macos.sh` from the checkout root to rebuild the launcher
+and Metal 4 helper using the existing Native Metal game. The packaging
+script refreshes the helper from that game's SDK objects and checks the
+game executable against the original before signing. It prints the final
+launcher path on stdout and build diagnostics on stderr.
+
+| Build setting | Packaging behavior |
+| --- | --- |
+| `RINKSIDE_METAL4=auto` (default) | Include both helpers with the standard local game and SDK 26+. An error building Metal 4 stops packaging. |
+| `RINKSIDE_METAL4=1` | Require both helpers, including when packaging on an older SDK or from a standalone bundle. |
+| `RINKSIDE_METAL4=0` | Include only Native Metal. |
+| `RINKSIDE_METAL4_APP` | Use this matching prebuilt helper instead of rebuilding it, unless disabled with `0`. |
+
+A standalone game copied outside the normal build tree defaults to Native
+Metal alone. Supply an absolute path in `RINKSIDE_METAL4_APP` to pair it with
+a prebuilt helper. The `RINKSIDE_GAME_ONLY=1` build stops before assembling
+the launcher. The same automatic selection applies when subsequently
+running `launcher/package-macos.sh` against the standard local game.
 
 Use **Settings → Graphics → Graphics engine**. On macOS 26 or later
 the launcher lists the available helpers. Native Metal stays the default

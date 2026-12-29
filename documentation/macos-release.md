@@ -6,6 +6,21 @@ access and publishes no application, artifact, tag, release or feed.
 Do not use **Release** as a dry run. Its existing Windows job publishes
 to the shared server and the Linux job uploads to the release.
 
+## Building on a maintainer's Mac
+
+Follow the [local build instructions](macos.md#build). On Apple Silicon with
+the macOS 26 SDK or newer, `tools/build/macos/build.sh` automatically packages
+both renderers. No hosted runner is needed. To require Metal 4 in every release
+from this checkout, run `RINKSIDE_METAL4=1 tools/build/macos/build.sh`.
+The last line gives the path of the complete launcher to distribute. A
+standalone game bundle lacks the launcher and its renderer selection.
+
+The [packaging options](macos.md#local-packaging) also apply when assembling
+an update with `launcher/package-macos.sh`. Both helpers must match the
+launcher version and build number. The signing script signs each helper and
+its libraries before signing the launcher. The feed follows the launcher's
+macOS 15 minimum. Only the optional helper requires macOS 26.
+
 ## How the jobs fit together
 
 - **Mac checks** runs on pushes to `master`, `staging` and `macos-apple-silicon`
@@ -21,12 +36,6 @@ to the shared server and the Linux job uploads to the release.
   build timeout or caching compilation cannot affect that queue.
   The signed game's `nhllegacy` executable uses the audio input entitlement
   for opt-in voice chat. Both bundles declare microphone usage.
-- The release workflow currently packages Native Metal. For a dual-renderer
-  build, supply the matching signed [Metal 4 helper](macos.md#native-metal-4-direct)
-  in `RINKSIDE_METAL4_APP` when packaging each update. Both game helpers must
-  match the launcher version and build number. The signing script signs each
-  helper and its libraries before signing the launcher. The feed follows the
-  launcher's macOS 15 minimum. Only the optional helper requires macOS 26.
   The offline rehearsal checks both minimums with stand-ins. With a real
   game path it tests the Native Metal package alone.
 - [Release Mac](../.github/workflows/release-macos.yml) runs only in

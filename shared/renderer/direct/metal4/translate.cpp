@@ -2,7 +2,7 @@
 
 #include <glslang/Include/glslang_c_interface.h>
 #include <glslang/Public/resource_limits_c.h>
-#include <spirv_cross/spirv_msl.hpp>
+#include <spirv_msl.hpp>
 #include <memory>
 #include <stdexcept>
 

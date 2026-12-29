@@ -32,7 +32,7 @@ else
 fi
 cp launcher/macos/Info.plist "$game/Contents/"
 codesign --force --sign - "$game"
-unset RINKSIDE_METAL4_APP
+unset RINKSIDE_METAL4 RINKSIDE_METAL4_APP
 if [[ $# == 1 ]]; then
     # Exercise both deployment targets without requiring a Metal 4 host.
     export RINKSIDE_METAL4_APP="$work/RinkSide Metal 4.app"

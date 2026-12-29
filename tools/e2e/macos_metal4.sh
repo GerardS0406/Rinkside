@@ -10,19 +10,12 @@ if [[ ! -d "$shaders" ]]; then
 fi
 
 prefix="${RINKSIDE_METAL4_PREFIX:-}"
-if [[ -z "$prefix" && -d "$PWD/../tools/shaders/include/glslang" ]]; then
-    prefix="$PWD/../tools/shaders"
-fi
 if [[ -n "$prefix" ]]; then
-    search="$prefix"
     export DYLD_LIBRARY_PATH="$prefix/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
-else
-    search="$(brew --prefix glslang);$(brew --prefix spirv-cross)"
 fi
-
 cmake -S shared/renderer/direct/metal4 -B "$build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$search"
-cmake --build "$build"
+    -DCMAKE_BUILD_TYPE=Release -DRINKSIDE_METAL4_PREFIX="$prefix"
+cmake --build "$build" --target metal4_check --parallel "${NHL_BUILD_JOBS:-6}"
 otool -L "$build/metal4_check" > "$build/linked.txt"
 if grep -Ei 'libvulkan|moltenvk' "$build/linked.txt"; then
     echo "Unexpected Vulkan dependency in Metal 4 build" >&2
