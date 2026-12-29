@@ -166,11 +166,11 @@ shared event orders the
 presenter after the corresponding render. CPU equipment readbacks still
 wait for completion. Startup prepares known pipelines from
 local game data and can take longer on a cold shader cache. The current
-inventory covers 315 shared pipelines and 56 additional Metal 4 pipelines
+inventory covers 315 shared pipelines and 59 additional Metal 4 pipelines
 from gameplay including Winter Classic. The latter cover snow, glass,
-crowd, arena lighting and player effects. This moves first-use work to
-startup at both resolutions. Clear, copy and resolve helpers also compile
-at startup.
+crowd, arena lighting, player effects and post-processing seen during
+stoppages. This moves first-use work to startup at both resolutions.
+Clear, copy and resolve helpers also compile at startup.
 
 To refresh the Metal 4 supplement, run
 `python3 tools/build/known_pipelines.py out/game /path/to/metal4-1440-v1.bin --metal4-extra`.
@@ -239,8 +239,11 @@ pre-faceoff measurement includes scene loading from the loading screen
 exit to the first live frame. The other samples start with live play.
 For the outdoor arena, add `--winter-classic --watch-intro`. The rig
 selects Washington at Pittsburgh in 2011 and checks the historical
-team ID and both CPU assignments. Allow about 100 seconds for the
-full presentation before puck drop. Use a fresh test profile to check
+team ID and both CPU assignments. The rig allows at least 24 seconds
+from the first logged frame before starting the Winter Classic menu
+sequence. Uncapped startup can reach the frame threshold while the
+logos are still playing. Allow about 100 seconds for the full presentation
+before puck drop. Use a fresh test profile to check
 for new `DirectTime` pipeline entries in the log. The report measures
 guest frame times separately from Metal display timestamps.
 Use `--fps 60` to test the 60 FPS cap. Omitting both `--fps` and
@@ -998,6 +1001,15 @@ game input sampling, simulation and panel response. The summary skips the
 first second after live play begins, counts missing presentation timestamps
 separately and reports long gaps between displayed frames. The legacy test
 sets `RINKSIDE_METAL4_LEGACY_PACING=1` for that process only.
+
+For a sustained run, use `--uncapped --seconds 360` in place of `--fps 60`.
+Starting at two minutes of match time, the report also groups live frames
+by elapsed minute since puck drop. Stoppages advance the clock and leave
+fewer seconds of live play in that minute. Each row gives the live sample
+length, FPS, p99 frame time and count of frames over 50 ms. Metal 4 also
+logs the macOS thermal states observed across the whole interval, including
+stoppages. These are system readings. Changes in scene complexity or other
+work on the Mac can affect FPS even within one thermal state.
 
 With an explicit FPS cap, the render thread requests macOS
 user-interactive scheduling priority at its first D3D swap. This helps it

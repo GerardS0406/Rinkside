@@ -10,6 +10,41 @@ import tempfile
 import time
 
 
+def sustained_play(match):
+    """Group live frames by elapsed match time, keeping stoppages on the clock."""
+    minute = 60_000_000
+    elapsed = 0
+    windows = []
+    # Keep the thermal readings in log order. Their five-second samples
+    # cover the whole window, whereas only live frames enter the FPS.
+    for live, total, thermal in re.findall(
+            r'MacFrame \d+ live=([01]) .*?total=(\d+)|Metal4 \d+p swaps/s=.*?thermal=(\w+)', match):
+        if thermal:
+            if windows and thermal not in windows[-1][1]:
+                windows[-1][1].append(thermal)
+            continue
+        while len(windows) <= elapsed // minute:
+            windows.append(([], []))
+        if live == '1':
+            windows[-1][0].append(int(total))
+        elapsed += int(total)
+    for i, (times, states) in enumerate(windows):
+        start = i * minute
+        end = min(start + minute, elapsed)
+        line = f'{start / 1e6:.0f}–{end / 1e6:.1f}s  '
+        seconds = sum(times) / 1e6
+        if seconds:
+            times.sort()
+            line += (f'{seconds:.1f}s live  {len(times)} frames  {len(times) / seconds:.1f} FPS  '
+                     f'p99 {times[int(.99 * len(times))] / 1000:.1f} ms  '
+                     f'{sum(us > 50000 for us in times)} over 50 ms')
+        else:
+            line += 'no live play'
+        if states:
+            line += '  thermal ' + ', '.join(states)
+        yield line
+
+
 def summarize(log, fps, resolution, vsync=False):
     dimensions = "2560x1440" if resolution == 1440 else "1280x720"
     text = log.read_text(errors='replace')
@@ -57,7 +92,7 @@ def summarize(log, fps, resolution, vsync=False):
                            f'longest {max(costs) / 1000:.1f} ms')
     # Core Animation reports a zero timestamp for an unpresented drawable.
     # Ignore the first second after puck drop to let pre-match callbacks drain.
-    match = text.partition(f'MacFrame {frames[0][0]} live=1 ')[2]
+    match = text[text.index(f'MacFrame {frames[0][0]} live=1 '):]
     leads = [int(us) for us in re.findall(r'Metal4 early scene frame=\d+ lead_us=(\d+)', match)]
     if leads:
         summary.append(f'Early scene submissions  {len(leads)}  '
@@ -89,6 +124,9 @@ def summarize(log, fps, resolution, vsync=False):
                        f'longest {max(t for _, t in waits) / 1000:.1f} ms')
     summary.append('Transitions between live play and stoppages ' +
                    str(sum(a[1] != b[1] for a, b in zip(frames, frames[1:]))))
+    if sum(us for _, _, us in frames) >= 120_000_000:
+        summary.append('Live play by minute since puck drop')
+        summary.extend(sustained_play(match))
     report = '\n'.join(summary) + '\n'
     log.with_suffix('.txt').write_text(report)
     print(report, flush=True)
@@ -120,7 +158,14 @@ def play(client, log, seconds, watch_intro, fps, winter_classic):
 
     # Allow the same startup time at lower caps without delaying faster runs.
     startup_frames = 24 * min(fps, 120) if fps > 0 else 2880
+    # Uncapped logos can pass 2,880 swaps in three seconds. The Winter
+    # Classic menu sequence needs the same startup time as a capped game.
+    if winter_classic:
+        wait('MacFrame 2 ', 255)
+        menu_ready = time.monotonic() + 24
     wait(f'MacFrame {startup_frames} ', 255)
+    if winter_classic:
+        time.sleep(max(0, menu_ready - time.monotonic()))
     press('start')
     time.sleep(2.5)
     press('start')
