@@ -370,6 +370,26 @@ pub fn apply_mods(install: &Path, plan: &Plan) -> Result<usize, String> {
     Ok(files.len())
 }
 
+/// Lays one more file over the mods', as a mod's (`remove_mods` takes it out); a mod's own file
+/// at the same path stays.
+pub fn lay_file(install: &Path, rel: &str, data: &[u8]) -> Result<(), String> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if laid_by_mods(install, rel) {
+        return Ok(());
+    }
+    let target = join_rel(&mods_dir(install), rel).ok_or("bad file name")?;
+    let err = |e: std::io::Error| format!("can't write {}: {e}", target.display());
+    if target.exists() {
+        let keep = covered_file(install, rel).ok_or("bad file name")?;
+        std::fs::create_dir_all(keep.parent().unwrap()).map_err(err)?;
+        std::fs::rename(&target, &keep).map_err(err)?;
+    }
+    std::fs::create_dir_all(target.parent().unwrap()).map_err(err)?;
+    let mut list = std::fs::OpenOptions::new().create(true).append(true).open(manifest(install)).map_err(err)?;
+    writeln!(list, "{rel}").map_err(err)?;
+    std::fs::write(&target, data).map_err(err)
+}
+
 /// Takes out everything mods wrote and puts back the pack files they covered.
 pub fn remove_mods(install: &Path) {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());

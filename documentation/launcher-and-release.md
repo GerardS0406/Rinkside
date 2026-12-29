@@ -50,6 +50,7 @@ report still includes the launcher history.
 | Roster pack binary format | `packs::read_pack` (magic `NHLRPAK1`), produced by `tools/content/roster_pack.py` / `tools/content/art_pack.py` |
 | HTTP client used for the server | `launcher/core/src/http.rs`: `request`, `get_to`, `retrying`, `download_resuming` |
 | The game's own settings file (`nhl_enhancements.ini`) | `launcher/core/src/game_settings.rs`: `GameSettings` |
+| Graphics mod switch (files changed in `_compiled`, backups) | `launcher/core/src/graphics_mod.rs`: `set`, `keep`, `add_offline_script`; what changes in each file: `graphics_mod/recipes.rs` |
 | Microphone list for voice chat setting | `launcher/core/src/audio_devices.rs`: `microphones` |
 | Move the install to another folder | `launcher/core/src/mover.rs`: `target_for`, `move_install` |
 | Launcher behaviour (what every button does) | `launcher/app/src/app.rs`: `App::call` (actions) and `App::tick` |
@@ -126,6 +127,7 @@ reporting, and online queue/lobby/match statuses take priority. Unknown offline 
 | `<install>/game/_compiled/` | Unpacked game archives (loose tree). |
 | `<install>/game/_mods/` | Overlay the game serves first: `rosterpack.json`, `artpacks.json`, and the pack files. While mods are laid down also `modfiles.txt` (the mods' files) and `.covered/` (pack files a mod covered). |
 | `<install>/mods/<id>/` | The launcher's mod library (Mods page): `mod.json` (name, version, author, description), `files/...` (or the mod's own subfolders) mirroring `_compiled`, roster saves. `my-music/` is the Music page's songs. Not the game's own `<install>/game/mods/` (documentation/game/mods.md). |
+| `<install>/graphics-backup/` | While the Graphics mod is on: `files/...` the originals of the files it changed in `_compiled`, `files.txt` the SHA-256 of what it wrote, `version.txt`, `on.txt`. |
 | `<install>/rinkside-music/` | The launcher's copy (hard links) of RinkSide's pack music, so a song can go back to it. |
 | `<config dir>/music-preview/`, `<config dir>/tools/vgmstream/` | Music page: decoded previews (served to the window through Tauri's asset protocol), and vgmstream-cli downloaded from its GitHub release the first time a song is played. |
 | `<launcher folder>/tools/sx/sx.exe` | Optional: EA's Sound eXchange for converting .wav songs (not shipped; the player can pick one, `sx_path`). |
@@ -250,6 +252,27 @@ Ported from the community launcher fork (sean6on5/rinkside-launcher-test, branch
   several slots. The bank has a 4 GB limit and the launcher also keeps the individual replacement
   streams locally for rebuilding. No tracks are transferred to other players. **Restore all** removes
   My music and the replacement streams, leaving the original source files alone.
+
+#### `graphics_mod.rs` (Settings > Graphics > Graphics mod)
+Off by default. Makes a new look from the player's own files; nothing of the game is in the repo.
+- `recipes.rs` says what changes in each of 150 files of `_compiled`. Each recipe knows its original by SHA-256
+  (`originals.txt`), so another version of a file is left alone, and no result is larger than its original
+  (a match load has little memory to spare):
+  - `attribdb/renddb.{bin,vlt}`, `shaders/env_glass.fxo`: numbers (`light_values.txt`): light, exposure, ice, snow, skin and gear.
+  - `shaders/env_ice*.fxo`, `shaders/crowd_{rigid,skin}.fxo`: new instructions put between copied pieces of the player's own
+    shader (`shaders.txt`): even ice wear, calmer seats, shading on the fans. No extra draws, no memory writes.
+  - `rendering/icesurface/`: cleaner lines, new skate marks (drawn from a fixed seed). `rendering/crowd/`: darker, clearer
+    pictures. `rendering/jersey/texlib_1_999.rx2`: a softer line on the back (`back_line.rs`).
+- `set(on)`: each original goes to `<install>/graphics-backup/` before its file is replaced (write beside, then rename);
+  Off puts them all back and removes the folder. A file an update replaced since is a new original. `renddb.bin` with the
+  ice shaders, and `crowd_skin.fxo` with the crowd pictures, change all or none.
+- `keep` runs before each game and changes files an update put back. `outdated` / `update`: at start, a launcher with
+  another `recipes::VERSION` makes the files again from the originals. Raise it with any change to a recipe.
+- `add_offline_script`: contact shadows on players need a changed `scrape/default.scrape`, which adds a drawing step, so it
+  is only laid in `_mods` (listed in `modfiles.txt`) for games started offline. It stays there after the game, like a mod's
+  files; the next start's `mods::remove_mods` takes it out before an online game, also in a launcher without this switch.
+- The changed files are in `_compiled`, so the mod does not turn online play off (documentation/game/mods.md, "Online").
+- E2E: `node tools/e2e/graphics_mod_test.mjs <launcher exe> <run dir> <installed game root>`.
 
 #### `paths.rs`
 `config_dir` (creates it; `RINKSIDE_CONFIG_DIR` override), `data_dir`, `prefix_dir`,
@@ -440,7 +463,7 @@ card's "GM Connected league roster" picker, shown when signed in on the 2026-27 
 asked once per sign-in and on opening Install; Delete asks for a second click, then `DELETE /api/gmc/leagues/<id>`),
 `play_online`, `play_offline`, `report_problem`, `refresh_profile`,
 `open_leaderboard`, `open_kofi` (the yellow "Buy us a coffee" button in the top bar, left of the account chip; opens https://ko-fi.com/rinksidedevs), `accept_friend`, `remove_friend`, `add_friend`, `refresh_friends`,
-`set_graphic`, `set_voice_input`, `set_voice_enabled`, `set_runner`, `check_updates`,
+`set_graphic`, `set_voice_input`, `set_voice_enabled`, `set_graphics_mod`, `set_runner`, `check_updates`,
 `set_auto_update`, `discord_login`, `discord_link`, `discord_reset`, `discord_cancel`,
 `discord_unlink`, `sign_out`, `set_staging`, `change_username`, `change_password`.
 Unknown actions are logged.

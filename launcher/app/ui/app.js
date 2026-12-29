@@ -1221,6 +1221,7 @@
     goalCards: gfxSwitch("#goalCardsSwitch", "goal_cards"),
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
+  const gfxModSwitch = Switch($("#gfxModSwitch"), (on) => call("set_graphics_mod", { on }));
   const voiceSwitch = Switch($("#voiceSwitch"), (on) => call("set_voice_enabled", { on }));
 
   // --- Advanced controller settings (the game's pad_* keys, shared/input/pad_tuning.h) ---
@@ -1788,6 +1789,8 @@
       graphicsReady = true;
     }
     show($("#gfxSec"), S.installed);
+    show($("#gfxModRow"), !S.apple_silicon);
+    gfxModSwitch.set(S.graphics_mod, !S.graphics_mod_busy && !S.game_running && !S.launch_busy);
     if (S.installed) {
       sel.fps.set(S.apple_silicon
         ? ["Mac default", "30 fps", "60 fps", "90 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"]
