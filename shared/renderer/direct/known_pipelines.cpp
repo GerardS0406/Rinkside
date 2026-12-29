@@ -3,6 +3,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <system_error>
 
@@ -24,13 +25,34 @@ struct ListedShader {
   uint64_t hash;
   const char* file;
   uint32_t offset, size, stage, first_fetch, fetches, first_unused, unused;
+  uint32_t export_offset = 0, export_slot = 0;  // Optional compacted interpolator destination.
 };
 
 #include "known_pipelines.inc"
+#ifdef RINKSIDE_METAL4
+namespace extra {
+#include "metal4/extra_pipelines.inc"
+}
+#endif
+
+struct Inventory {
+  std::span<const ListedShader> shaders;
+  std::span<const ListedFetch> fetches;
+  std::span<const uint32_t> unused;
+  std::span<const KnownPipeline> pipelines;
+};
+
+constexpr Inventory kInventories[] = {
+    {kListedShaders, kListedFetches, kListedUnused, kListedPipelines},
+#ifdef RINKSIDE_METAL4
+    {extra::kListedShaders, extra::kListedFetches, extra::kListedUnused, extra::kListedPipelines},
+#endif
+};
 
 uint32_t Swap(uint32_t v) { return SwapEndian(v, 2); }
 
-bool ReadProgram(const std::vector<char>& file, const ListedShader& listed, ShaderCode& code) {
+bool ReadProgram(const std::vector<char>& file, const ListedShader& listed,
+                 const Inventory& inventory, ShaderCode& code) {
   if (!listed.size || size_t(listed.offset) + listed.size > file.size()) return false;
   std::vector<uint32_t> words(listed.size / 4);
   std::memcpy(words.data(), file.data() + listed.offset, listed.size);
@@ -38,15 +60,16 @@ bool ReadProgram(const std::vector<char>& file, const ListedShader& listed, Shad
     if (offset / 4 < words.size()) words[offset / 4] = (words[offset / 4] & ~Swap(mask)) | Swap(value);
   };
   for (uint32_t i = 0; i < listed.fetches; ++i) {
-    const ListedFetch& fetch = kListedFetches[listed.first_fetch + i];
+    const ListedFetch& fetch = inventory.fetches[listed.first_fetch + i];
     set(fetch.offset, 0x3FFFF000, fetch.stream);
     set(fetch.offset + 4, 0x403F3FFF, fetch.format);
     set(fetch.offset + 8, 0x007FFFFF, fetch.stride);
   }
   for (uint32_t i = 0; i < listed.unused; ++i) {
-    const uint32_t offset = kListedUnused[listed.first_unused + i];
+    const uint32_t offset = inventory.unused[listed.first_unused + i];
     set(offset, ~0u, 0xC8000000), set(offset + 4, ~0u, 0), set(offset + 8, ~0u, 0x02000000);
   }
+  if (listed.export_offset) set(listed.export_offset, 0xf, listed.export_slot);
   if (HashWords(words.data(), words.size(), listed.stage) != listed.hash) return false;
   for (uint32_t& word : words) word = Swap(word);
   code = {ShaderStage(listed.stage), listed.hash, std::move(words)};
@@ -87,25 +110,31 @@ bool KnownPipelines::Load(const std::filesystem::path& path) {
   return true;
 }
 
-size_t ListedPipelineCount() { return std::size(kListedPipelines); }
+size_t ListedPipelineCount() {
+  size_t count = 0;
+  for (const auto& inventory : kInventories) count += inventory.pipelines.size();
+  return count;
+}
 
 size_t KnownPipelines::AddFromGame(const std::filesystem::path& shader_folder) {
   std::string open;
   std::vector<char> file;
-  for (const ListedShader& listed : kListedShaders) {
-    if (shaders.contains(listed.hash)) continue;
-    if (open != listed.file) file = ReadAll(shader_folder / (open = listed.file));
-    ShaderCode code;
-    if (ReadProgram(file, listed, code)) shaders.emplace(listed.hash, std::move(code));
-  }
   auto key = [](const KnownPipeline& p) { return std::string(reinterpret_cast<const char*>(&p), sizeof(p)); };
   std::unordered_map<std::string, bool> have;
   for (const KnownPipeline& p : pipelines) have[key(p)] = true;
   size_t added = 0;
-  for (const KnownPipeline& p : kListedPipelines) {
-    if (!shaders.contains(p.vertex) || (p.pixel && !shaders.contains(p.pixel)) || !have.emplace(key(p), true).second) continue;
-    pipelines.push_back(p);
-    ++added;
+  for (const auto& inventory : kInventories) {
+    for (const ListedShader& listed : inventory.shaders) {
+      if (shaders.contains(listed.hash)) continue;
+      if (open != listed.file) file = ReadAll(shader_folder / (open = listed.file));
+      ShaderCode code;
+      if (ReadProgram(file, listed, inventory, code)) shaders.emplace(listed.hash, std::move(code));
+    }
+    for (const KnownPipeline& p : inventory.pipelines) {
+      if (!shaders.contains(p.vertex) || (p.pixel && !shaders.contains(p.pixel)) || !have.emplace(key(p), true).second) continue;
+      pipelines.push_back(p);
+      ++added;
+    }
   }
   return added;
 }

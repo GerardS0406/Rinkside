@@ -166,8 +166,23 @@ shared event orders the
 presenter after the corresponding render. CPU equipment readbacks still
 wait for completion. Startup prepares known pipelines from
 local game data and can take longer on a cold shader cache. The current
-inventory covers 315 pipelines, including additional pre-faceoff and
-replay shaders. Clear, copy and resolve helpers also compile at startup.
+inventory covers 315 shared pipelines and 56 additional Metal 4 pipelines
+from gameplay including Winter Classic. The latter cover snow, glass,
+crowd, arena lighting and player effects. This moves first-use work to
+startup at both resolutions. Clear, copy and resolve helpers also compile
+at startup.
+
+To refresh the Metal 4 supplement, run
+`python3 tools/build/known_pipelines.py out/game /path/to/metal4-1440-v1.bin --metal4-extra`.
+Use a clean-exit recording made with the current build so it includes the
+existing inventory. Pass additional recordings together if needed. Only
+commit the generated `metal4/extra_pipelines.inc` metadata. Game programs
+stay local. Each program must match its recorded hash after reconstruction.
+A vertex pass can also move one remaining interpolator to another slot
+after dropping unused outputs. The supplement records its byte offset and
+destination slot. No shader instructions are stored.
+Check `metal4_check out/game/_compiled/shaders` for a complete inventory,
+successful linking and reuse on the second pass.
 
 At startup Metal 4 also specializes opaque multisampled draws so hidden
 pixels can be rejected before shading. The general pipeline still handles
@@ -222,6 +237,12 @@ the presenter log for the selected resolution. Pass `--watch-intro` to
 play the full pre-faceoff presentation without the usual skip input. The
 pre-faceoff measurement includes scene loading from the loading screen
 exit to the first live frame. The other samples start with live play.
+For the outdoor arena, add `--winter-classic --watch-intro`. The rig
+selects Washington at Pittsburgh in 2011 and checks the historical
+team ID and both CPU assignments. Allow about 100 seconds for the
+full presentation before puck drop. Use a fresh test profile to check
+for new `DirectTime` pipeline entries in the log. The report measures
+guest frame times separately from Metal display timestamps.
 Use `--fps 60` to test the 60 FPS cap. Omitting both `--fps` and
 `--uncapped` selects 120 FPS. For visual checks run separately with
 `MTL_DEBUG_LAYER=1` and `--capture 2000,4000,6000,8000`. Inspect the

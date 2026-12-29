@@ -37,6 +37,8 @@ def summarize(log, fps, resolution, vsync=False):
     waits = [(int(n), int(us)) for n, us in re.findall(r'DirectTime (\d+) .*?pipeline=(\d+)', text)
              if int(n) >= frames[0][0] - 3]
     summary = [f'{log.name} at {resolution}p, {cap}, V-Sync {sync}. Both teams have no humans.']
+    if 'team-for-side setter first called (side 0, team 218,' in text:
+        summary.append('2011 Winter Classic, Washington at Pittsburgh')
     for label, group in [('pre-faceoff', intro), ('whole sample', frames), ('live', [f for f in frames if f[1]]),
                          ('stoppages', [f for f in frames if not f[1]])]:
         times = sorted(us for _, _, us in group)
@@ -88,7 +90,7 @@ def summarize(log, fps, resolution, vsync=False):
     print(report, flush=True)
 
 
-def play(client, log, seconds, watch_intro, fps):
+def play(client, log, seconds, watch_intro, fps, winter_classic):
     def seen(key):
         if client.poll() is not None:
             raise RuntimeError(f'Game exited unexpectedly, see {log}')
@@ -119,7 +121,16 @@ def play(client, log, seconds, watch_intro, fps):
     time.sleep(2.5)
     press('start')
     time.sleep(7)
-    wait('team-for-side native first called', 65, 'a', 2.3)
+    if winter_classic:
+        # Play > Quick Modes > Winter Classic, then move from Philadelphia
+        # 2012 to Pittsburgh 2011. Use the original historical matchup.
+        for button, delay in [('a', 3), ('down', .6), ('down', .6), ('a', 3),
+                              ('down', .6), ('down', .6), ('a', 3), ('left', 1), ('a', 1)]:
+            press(button)
+            time.sleep(delay)
+        wait('team-for-side native first called', 20)
+    else:
+        wait('team-for-side native first called', 65, 'a', 2.3)
     # Always move to Away, then one slot right to the neutral position.
     for delay, key in [(8, 'left'), (.9, 'left'), (.9, 'right'), (1.2, 'a')]:
         time.sleep(delay)
@@ -131,6 +142,8 @@ def play(client, log, seconds, watch_intro, fps):
     time.sleep(.7)
     press('a')
     wait('team-for-side setter first called', 15)
+    if winter_classic and not seen('team-for-side setter first called (side 0, team 218,'):
+        raise RuntimeError('Expected the 2011 Winter Classic matchup')
     time.sleep(2.6)
     wait('[chat] match on (loading screen)', 70, 'a', 2.6)
     wait('loading hub ', 150)
@@ -156,6 +169,7 @@ def main():
     parser.add_argument('--mode', choices=['metal', 'metal4', 'starter', 'baseline'], default='starter')
     parser.add_argument('--repeat', action='store_true')
     parser.add_argument('--resolution', type=int, choices=[720, 1440], default=720)
+    parser.add_argument('--winter-classic', action='store_true', help='2011 Winter Classic, Washington at Pittsburgh')
     parser.add_argument('--watch-intro', action='store_true', help='Let the entire pre-faceoff presentation play')
     limit = parser.add_mutually_exclusive_group()
     limit.add_argument('--uncapped', dest='fps', action='store_const', const=-1)
@@ -214,7 +228,7 @@ def main():
             stdout=out, stderr=subprocess.STDOUT,
         ) as client:
             try:
-                play(client, log, args.seconds, args.watch_intro, args.fps)
+                play(client, log, args.seconds, args.watch_intro, args.fps, args.winter_classic)
             finally:
                 if client.poll() is None:
                     client.stdin.write(b'quit\n')
