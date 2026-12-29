@@ -69,6 +69,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 - `lobby_pictures.h` (2): 825AF500, 825AF628
 - `online/otp_card.cpp` (7): 82465270, 82478EB8, 8247AE78, 826EF6F8, 8326ED88, 8326EDE8, 832D6D90
 - `menu_probe.cpp` (4): 826FBD68, 828A0360, 82996650, 8299B4A8
+- `shared/gameplay/skater_overall.cpp` (2): 82A5D530, 82A61210
 - `pro_unlocks.cpp` (9): 82958E68, 82966270, 82A392B0, 82A5E638, 82ABC138, 82BC1740, 82BC2238, 82BC2B48, 82BC2B98
 - `script_stack_guard.cpp` (6): 82483F48, 82485268, 82489A18, 8248CC38, 8249F0C0, 8249F160
 - `spectate_ui.cpp` (4): 824963E8, 824968A8, 82496950, 82497A98

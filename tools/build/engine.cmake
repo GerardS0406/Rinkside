@@ -45,6 +45,7 @@ list(APPEND RINKSIDE_CORE_SOURCES
 
     shared/gameplay/anim_object_guard.cpp
     shared/gameplay/animation_blend.cpp
+    shared/gameplay/skater_overall.cpp
 
     shared/media/womens_commentary.cpp
 
