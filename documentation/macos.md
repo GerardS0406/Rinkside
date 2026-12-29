@@ -74,6 +74,9 @@ and release and uses the same profile roots as a standalone launch.
 Use a dedicated checkout on Apple Silicon with Xcode, CMake 3.25 or newer, Ninja,
 Git, Python 3 and Rust 1.92 or newer. The deployment target is macOS 15. The SDK and compiler must
 support C++23. The SDK builds its own SDL and audio dependencies.
+The Mac build script downloads the pinned libusb 1.0.29 source archive on first
+use, verifies its SHA-256 and builds an ARM64 dylib for SDL. The game includes
+that library and its license. Players do not need Homebrew or a separate USB driver.
 
 1. Use your own supported disc and an existing extracted RinkSide installation.
    Its game folder should contain `default.xex`, the original archives and
@@ -488,6 +491,28 @@ Choose **Play Offline** for regular play. The window title shows the guest
 frame submissions per second over the last second. It counts completed
 `VdSwap` calls. The display can show fewer distinct frames. The simulation
 tick rate and the FPS counter measure different things.
+
+### Controllers
+
+All Mac renderers share the SDL gamepad driver. For a wired GameSir in XInput
+mode, the gamepad may appear as an Xbox 360 controller even when macOS exposes
+only the keyboard interface to HID. SDL uses the bundled libusb backend for
+the Xbox USB interface. DualShock 4, DualSense and Switch Pro use SDL’s existing
+controller support. Connect a wireless controller in macOS before playing.
+A saved Bluetooth pairing alone does not mean the controller is connected.
+
+Look for `SDL gamepad opened` in the game log to see the device name, USB IDs
+and SDL player index. The subsequent `New controller connected to user` entry
+shows the game assignment. The optional `gamecontrollerdb.txt` file is for extra
+mappings. SDL includes standard mappings.
+
+After building, run `tools/e2e/macos_gamepads.sh "/path/to/RinkSide.app"` with
+`REXSDK_DIR` set. It loads the game’s actual input module, lists any physical
+pads and checks virtual Xbox One, DualShock 4, DualSense and Switch Pro
+connections, buttons, sticks, triggers and removal. It also checks a pad
+connected before driver startup and a duplicate connection event. Results
+go to `out/macos-gamepads/results.txt`. Test actual USB or Bluetooth transport
+with the corresponding hardware.
 
 The Mac uses the [PC controller settings](../shared/input/pad_tuning.h) in
 `nhl_enhancements.ini` in the current profile. That includes stick curves,
