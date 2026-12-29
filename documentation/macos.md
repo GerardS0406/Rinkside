@@ -958,6 +958,22 @@ Direct Play keeps its own simulation clock. Controller polling, the GPU
 resource ring and its completion fences are unchanged. Native Metal and
 KosmicKrisp keep their existing presentation behavior.
 
+Metal 4 can start the arena work before the guest asks to present it.
+After the last tile of the guest's 1280 × 720 multisample color image,
+the renderer can submit one early batch on the existing queue. The guest
+dimensions are the same for 720p and 1440p. The next frame qualifies if
+the previous scene was ready more than 1 ms before swap and the earlier
+GPU work had finished by then. The renderer checks the completion event
+without waiting. This works independently of FPS, display sync and the
+guest clock. Both batches share a frame allocator and retain resources
+through the final completion event. The two display buffers are unchanged.
+
+Enable `RINKSIDE_DIRECT_TIMES=1` to see `Metal4 early scene` markers.
+The Mac test rig reports the number of early batches and median lead
+time during the match. Lead time measures how early work was sent to
+Metal. Use the separate presentation intervals to evaluate smoothness
+and check for long gaps under load.
+
 Run `tools/build/macos/prepare-sdk.sh` before rebuilding. It also upgrades
 SDKs that previously limited this change to 60 FPS. Confirm
 `MetalPresenter: Metal 4 drawable count 2` in the log.

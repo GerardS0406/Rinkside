@@ -2,6 +2,7 @@
 #import <Metal/Metal.h>
 #include "pipeline.h"
 #include "guest_geometry.h"
+#include <chrono>
 #include <functional>
 #include <cstdlib>
 #include <unordered_set>
@@ -71,6 +72,10 @@ class Live final : public CommandReader::Sink {
   Frame frames_[2]{};
   Frame* frame_ = &frames_[0];
   void Submit();
+  void CommitBatch();
+  void SceneResolved();
+  std::chrono::steady_clock::time_point sceneReady_{};
+  bool overlapScene_ = false;
   void Wait(Frame& frame);
   id<MTLSharedEvent> event_;
   id<MTL4ArgumentTable> table_, vsTable_;

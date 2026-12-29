@@ -190,15 +190,30 @@ void Live::Finish() {
 void Live::Submit() {
   if (!active_) return;
   EndPass();
-  [frame_->resources commit];
-  [commands_ endCommandBuffer];
-  id<MTL4CommandBuffer> batch[] = {commands_};
-  [queue_ commit:batch count:1];
+  CommitBatch();
   ++serial_;
   [queue_ signalEvent:event_ value:serial_];
   active_ = false;
   frame_->submitted = serial_;
   resident_.clear();
+}
+void Live::CommitBatch() {
+  [frame_->resources commit];
+  [commands_ endCommandBuffer];
+  id<MTL4CommandBuffer> batch[] = {commands_};
+  [queue_ commit:batch count:1];
+}
+void Live::SceneResolved() {
+  if (!active_ || sceneReady_ != std::chrono::steady_clock::time_point{}) return;
+  sceneReady_ = std::chrono::steady_clock::now();
+  if (!overlapScene_) return;
+
+  // Continue encoding on the same queue without resetting the allocator,
+  // upload cursor, snapshots or residency. Only Submit signals the final
+  // event, so the CPU cannot recycle resources after just the first batch.
+  CommitBatch();
+  [commands_ beginCommandBufferWithAllocator:frame_->allocator];
+  [commands_ useResidencySet:frame_->resources];
 }
 void Live::Wait(Frame& frame) {
   if (!frame.submitted) return;
@@ -558,6 +573,10 @@ void Live::Copy(const CommandReader& state) {
     [encoder_ drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     EndPass();
   }
+  // The guest uses the same unscaled surface for both output resolutions.
+  // Wait for the final tile so both halves can run in the same GPU batch.
+  if (!depth && samples > 1 && pitch == 1280 && rows == 720 && left + w == pitch && top + h == rows)
+    SceneResolved();
   ++counts.copies;
   // The CPU reads back and compresses per-player equipment before reusing the address.
   uint32_t n = w * h * 4;
@@ -854,6 +873,17 @@ void Live::Encode(const CommandReader& state, const DrawCommand& draw) {
 }
 void Live::Swap(uint32_t address, uint32_t, uint32_t) {
   shown_ = address & kMemoryMask & ~4095u;
+  // Use the last frame's actual slack. A busy GPU benefits from keeping
+  // commands together. Never wait for the previous frame to make this decision.
+  const auto lead = sceneReady_ == std::chrono::steady_clock::time_point{}
+                        ? std::chrono::steady_clock::duration::zero()
+                        : std::chrono::steady_clock::now() - sceneReady_;
+  const bool submittedEarly = overlapScene_ && sceneReady_ != std::chrono::steady_clock::time_point{};
+  overlapScene_ = lead > std::chrono::milliseconds(1) && event_.signaledValue >= serial_;
+  sceneReady_ = {};
+  if (trace_ && submittedEarly)
+    fprintf(stderr, "Metal4 early scene frame=%llu lead_us=%lld\n", counts.frames + 1,
+            (long long)std::chrono::duration_cast<std::chrono::microseconds>(lead).count());
   ++counts.frames;
   if (trace_ && (traceCounts_.depthViews || traceCounts_.uploadedDepth || traceCounts_.depthCopies))
     fprintf(stderr, "Metal4 depth frame=%llu copies=%u views=%u memory=%u equal=%u pending=%zu\n", counts.frames,

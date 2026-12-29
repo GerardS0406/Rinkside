@@ -58,6 +58,10 @@ def summarize(log, fps, resolution, vsync=False):
     # Core Animation reports a zero timestamp for an unpresented drawable.
     # Ignore the first second after puck drop to let pre-match callbacks drain.
     match = text.partition(f'MacFrame {frames[0][0]} live=1 ')[2]
+    leads = [int(us) for us in re.findall(r'Metal4 early scene frame=\d+ lead_us=(\d+)', match)]
+    if leads:
+        summary.append(f'Early scene submissions  {len(leads)}  '
+                       f'median time before swap {statistics.median(leads) / 1000:.1f} ms')
     events = [(int(sent), int(shown)) for sent, shown in
               re.findall(r'MacPresent submit=(\d+) shown=(\d+)', match)]
     if 'Metal 4 drawable count 2' in text:
