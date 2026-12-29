@@ -222,8 +222,8 @@ the presenter log for the selected resolution. Pass `--watch-intro` to
 play the full pre-faceoff presentation without the usual skip input. The
 pre-faceoff measurement includes scene loading from the loading screen
 exit to the first live frame. The other samples start with live play.
-Omit `--uncapped`
-for the 120 FPS pacing check. For visual checks run separately with
+Use `--fps 60` to test the 60 FPS cap. Omitting both `--fps` and
+`--uncapped` selects 120 FPS. For visual checks run separately with
 `MTL_DEBUG_LAYER=1` and `--capture 2000,4000,6000,8000`. Inspect the
 printed profile directory for frames and the timing report.
 
@@ -929,6 +929,33 @@ Geometry emulation and memory exports keep their synchronous paths.
 Run `prepare-sdk.sh` before rebuilding an existing SDK checkout.
 
 ### Gameplay frame pacing
+
+With **Metal 4 Direct**, **60 FPS** and **V-Sync off**, the Mac presenter
+requests two CAMetalLayer drawables to limit the number of frames waiting for
+display. Confirm `MetalPresenter: Metal 4 drawable count 2` in the log.
+The GPU resource buffers, controller polling, guest swap limiter and simulation
+timing are unchanged. Other caps, V-Sync on, Direct Play, Native Metal and
+KosmicKrisp retain their previous presentation settings.
+
+To compare both queue depths, use a built launcher and an isolated test user
+with the first-run prompts completed. Run each command on the same display,
+with the same profile inventory if using `--metal4-profile`. Leave the window
+visible throughout each sample.
+
+```bash
+python3 tools/e2e/macos_direct.py --app "$APP" --game out/game --user "$USER_DIR" --mode metal4 --resolution 1440 --fps 60 --legacy-pacing
+python3 tools/e2e/macos_direct.py --app "$APP" --game out/game --user "$USER_DIR" --mode metal4 --resolution 1440 --fps 60
+```
+
+The rig enables `RINKSIDE_FRAME_TIMES=1` and saves a report next to the log.
+`MacFrame` measures game submissions. `MacPresent` uses microseconds of system
+uptime to measure the interval from the present command to the drawable’s
+reported presentation time. This interval excludes the physical controller,
+game input sampling, simulation and panel response. The summary skips the
+first second after live play begins, counts missing presentation timestamps
+separately and reports long gaps between displayed frames. The legacy test
+sets `RINKSIDE_METAL4_LEGACY_PACING=1` for that process only.
+
 
 With an explicit FPS cap, the render thread requests macOS
 user-interactive scheduling priority at its first D3D swap. This helps it
