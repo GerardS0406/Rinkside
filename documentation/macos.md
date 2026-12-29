@@ -166,10 +166,10 @@ shared event orders the
 presenter after the corresponding render. CPU equipment readbacks still
 wait for completion. Startup prepares known pipelines from
 local game data and can take longer on a cold shader cache. The current
-inventory covers 315 shared pipelines and 59 additional Metal 4 pipelines
+inventory covers 315 shared pipelines and 61 additional Metal 4 pipelines
 from gameplay including Winter Classic. The latter cover snow, glass,
-crowd, arena lighting, player effects and post-processing seen during
-stoppages. This moves first-use work to startup at both resolutions.
+crowd, arena lighting, player effects including hair, and post-processing
+seen during stoppages. This moves first-use work to startup at both resolutions.
 Clear, copy and resolve helpers also compile at startup.
 
 To refresh the Metal 4 supplement, run
@@ -202,7 +202,14 @@ retain untouched tiles and avoid opening an extra source pass unless it
 needs initialization or a pending clear. A depth resolve from this frame
 takes precedence over stale guest bytes when an overlapping page changes.
 Streaming textures reuse allocations only after the GPU finishes reading
-them. Player lighting, intro pacing and replay stalls remain under review.
+them. For linear textures starting at the left edge with a whole number
+of 16-byte groups per row, Metal 4 copies the visible row directly into
+the upload buffer. It converts guest byte order in the same pass. The
+384 × 160 and 384 × 64 RGBA32Float textures used in play take this path.
+Cropped rows with a horizontal offset, shorter final groups and tiled
+images keep their existing unpacking paths. This work happens before
+submission and does not change the frame limiter or number of drawables.
+Player lighting, intro pacing and replay stalls remain under review.
 
 Build the normal Mac game first. Retain its Ninja build tree. Supply a
 prefix containing the glslang and SPIRV-Cross headers and libraries.
