@@ -163,7 +163,7 @@ shared event orders the
 presenter after the corresponding render. CPU equipment readbacks still
 wait for completion. Startup prepares known pipelines from
 local game data and can take longer on a cold shader cache. The current
-inventory covers 301 pipelines, including additional pre-faceoff and
+inventory covers 315 pipelines, including additional pre-faceoff and
 replay shaders. Clear, copy and resolve helpers also compile at startup.
 
 At startup Metal 4 also specializes opaque multisampled draws so hidden
@@ -174,8 +174,10 @@ can increase the first launch time.
 
 For full-size color targets that previously ended in a whole-image copy,
 Metal can resolve the samples as the pass ends. The destination is a spare
-texture until the actual copy matches. Partial copies and changed layouts
-use the general copy path and keep the original samples.
+texture until the actual copy matches. Partial color copies of two-sample targets can resolve just the changed
+rectangle with a compute dispatch when the destination permits shader
+writes. Other layouts retain the general copy path. The log reports full
+and partial fast paths as `inline/swap` and `tiles/swap` respectively.
 
 Full clears use Metal attachment load actions when possible. Resolves
 retain untouched tiles and avoid opening an extra source pass unless it
@@ -1214,6 +1216,22 @@ playback about 43 ms more protection against a stalled producer and adds
 the same amount of potential audio delay. To compare with the prior
 128 ms queue, launch with `RINKSIDE_AUDIO_QUEUE_FRAMES=24`. The SDL
 device buffer still requests one period per pull.
+
+The [Mac audio patch](../tools/sdk/rexglue-metal-audio.patch) gives a
+draining 32-period stream a bounded fallback during pauses and window
+changes. After the queue has reached 28 periods, falling to 20 or fewer
+allows up to seven extra periods (about 37 ms) before the usual fade to
+silence. Each extension uses two overlapping windows with the same timing
+across channels. Only original periods return credits to the producer.
+Steady playback uses the existing queue depth. During recovery the sound
+can stretch briefly. A longer interruption may still be audible.
+
+After preparing the SDK and building the Mac game, run
+`tools/e2e/macos_audio.sh`. It compiles the SDK mixer with an offline output
+device, simulates a producer missing 36 or 37 pulls, and verifies steady
+playback, credit counts, long stalls, split device pulls and stream reuse.
+Results go to `out/macos-audio/results.txt`. The test does not exercise
+CoreAudio hardware, game thread scheduling or the macOS window manager.
 
 Every two seconds the app checks the cumulative underrun counter. A change adds
 an `NHL audio:` entry to the normal session log with the most recent swap

@@ -124,7 +124,7 @@ void CheckPixels(id<MTLDevice> device, metal4::Pipelines& cache, const KnownPipe
 }
 // Send guest packets through the actual two-frame renderer and mailbox handoff.
 // Reuse the guest addresses while the preceding frame can still be on the GPU.
-void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known, unsigned layers = 0) {
+void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known, unsigned layers = 0, bool split = false) {
   constexpr uint32_t w = 1280, h = 720, samples = 2, shadow = 0x400000, front = 0x800000;
   constexpr uint32_t frames = 8, width = 2 * w, height = 2 * h;
   auto queue = [device newCommandQueue];
@@ -236,7 +236,7 @@ void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known, unsign
         Packet(reader, 0x36, {(4 << 16) | (2 << 6) | 6});
         reader.SetRegister(0x2202, 0);
       }
-      if (!layers && i == frames - 1) {
+      if (split || (!layers && i == frames - 1)) {
         // Two half-width stores into one guest picture must use the fallback.
         // A second source read needs the multisample contents preserved.
         const float half[] = {0, 0, w / 2, 0, 0, h};
@@ -258,7 +258,9 @@ void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known, unsign
     printf("1440p packets layers=%u swaps=%u ms_per_swap=%.4f\n", layers, frames * repeats, ms / (frames * repeats));
   }
   const auto expectedOpaque = layers ? uint64_t(layers) * batches * frames : frames / 2;
-  const auto expectedResolves = layers ? batches * frames - 1 : frames - 2;
+  const auto expectedResolves = split ? 0u : layers ? batches * frames - 1 : frames - 2;
+  const auto expectedTiles = split ? batches * frames * 2 : layers ? 0u : 2u;
+  if (live.counts.tileResolves != expectedTiles) throw std::runtime_error("missing tiled resolves");
   if (live.counts.opaqueDraws != expectedOpaque || live.counts.inlineResolves != expectedResolves) {
     fprintf(stderr, "opaque=%llu resolves=%llu\n", live.counts.opaqueDraws, live.counts.inlineResolves);
     throw std::runtime_error("unexpected fast path coverage");
@@ -277,8 +279,8 @@ void CheckPresentation(id<MTLDevice> device, const KnownPipelines& known, unsign
         throw std::runtime_error("presentation mismatch");
       }
   }
-  printf("live 2560x1440 frames=%u opaque=%llu inline=%llu verified_pixels=%u\n", frames, live.counts.opaqueDraws,
-         live.counts.inlineResolves, width * height * frames);
+  printf("live 2560x1440 frames=%u opaque=%llu inline=%llu tiles=%llu verified_pixels=%u\n", frames, live.counts.opaqueDraws,
+         live.counts.inlineResolves, live.counts.tileResolves, width * height * frames);
 }
 }  // namespace
 
@@ -295,6 +297,10 @@ int main(int argc, char** argv) {
       fflush(stdout);
       if (!added || added != ListedPipelineCount()) throw std::runtime_error("incomplete local shader inventory");
       if (bench) {
+        if (std::getenv("RINKSIDE_BENCH_SPLIT")) {
+          CheckPresentation(device, known, 1, true);
+          return 0;
+        }
         for (auto layers : {1u, 4u}) {
           @autoreleasepool {
             CheckPresentation(device, known, layers);

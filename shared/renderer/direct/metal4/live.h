@@ -24,7 +24,7 @@ class Live final : public CommandReader::Sink {
   std::function<void()> present;
   struct {
     uint64_t pipelineUs{}, waitUs{};
-    uint64_t frames{}, draws{}, errors{}, uploads{}, reads{}, copies{}, inlineResolves{}, opaqueDraws{};
+    uint64_t frames{}, draws{}, errors{}, uploads{}, reads{}, copies{}, inlineResolves{}, tileResolves{}, opaqueDraws{};
   } counts;
   const uint32_t scale;
 
@@ -77,6 +77,7 @@ class Live final : public CommandReader::Sink {
   id<MTL4RenderCommandEncoder> encoder_;
   id<MTLBuffer> quads_;
   id<MTLLibrary> effects_;
+  id<MTLComputePipelineState> resolveTile_;
   std::map<Target, Image> targets_;
   std::vector<Clear> clears_;
   void QueueClear(Clear clear);

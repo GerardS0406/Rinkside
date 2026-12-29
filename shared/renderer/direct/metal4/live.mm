@@ -25,6 +25,13 @@ fragment float4 resolveColor(float4 pos [[position]], texture2d_ms<float,access:
   for(uint i=0;i<src.get_num_samples();++i)c+=src.read(xy,i);
   return c/float(src.get_num_samples());
 }
+kernel void resolveTile(uint2 xy [[thread_position_in_grid]],
+                        texture2d_ms<float,access::read> src [[texture(0)]],
+                        texture2d<float,access::write> dst [[texture(1)]],
+                        constant uint4& p [[buffer(0)]]) {
+  uint2 at=xy+p.xy;
+  dst.write((src.read(at,0)+src.read(at,1))*0.5f,xy+p.zw);
+}
 fragment float copyDepth(float4 pos [[position]], depth2d<float,access::read> src [[texture(0)]],
                          constant int4* p [[buffer(0)]]) {return src.read(uint2(int2(pos.xy)+p[0].xy));}
 fragment float resolveDepth(float4 pos [[position]], depth2d_ms<float,access::read> src [[texture(0)]],
@@ -80,6 +87,12 @@ Live::Live(uint32_t factor)
     if (![device_ supportsTextureSampleCount:samples]) continue;
     for (auto name : {"clearColor", "clearDepth", "clearDepthColor"}) Effect(name, samples);
   }
+  auto kernel = [MTL4LibraryFunctionDescriptor new];
+  kernel.library = effects_;
+  kernel.name = @"resolveTile";
+  auto compute = [MTL4ComputePipelineDescriptor new];
+  compute.computeFunctionDescriptor = kernel;
+  resolveTile_ = [cache_.compiler() newComputePipelineStateWithDescriptor:compute compilerTaskOptions:nil error:nil];
   fprintf(stderr, "Metal4 Direct device=%s scale=%u\n", device_.name.UTF8String, scale);
 }
 Live::~Live() {
@@ -227,6 +240,7 @@ void Live::Pass(Image color, Image depth, const CommandReader* guest, bool overw
                                                                       height:color.height
                                                                    mipmapped:NO];
         desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+        desc.usage |= MTLTextureUsageShaderWrite;
         desc.storageMode = MTLStorageModeShared;
         spareColor_ = [device_ newTextureWithDescriptor:desc];
       }
@@ -473,6 +487,7 @@ void Live::Copy(const CommandReader& state) {
                                  mipmapped:NO];
     d.storageMode = MTLStorageModeShared;
     d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+    if (!depth && samples == 2 && resolveTile_) d.usage |= MTLTextureUsageShaderWrite;
     p = {};
     p.image = [device_ newTextureWithDescriptor:d];
     Check(p.image != nil, "resolve allocation failed");
@@ -501,6 +516,33 @@ void Live::Copy(const CommandReader& state) {
     spareColor_ = old;
     p.views.clear();
     ++counts.inlineResolves;
+  } else if (!whole && !depth && samples == 2 && resolveTile_ && (p.image.usage & MTLTextureUsageShaderWrite)) {
+    // A partial render attachment would load the earlier tiles again.
+    // Dispatch just the rectangle in guest coordinates, scaled once.
+    ++counts.tileResolves;
+    EndPass();
+    Begin();
+    Keep(source);
+    Keep(p.image);
+    auto args = Bind(0, 16);
+    args[0] = box.left * scale;
+    args[1] = box.top * scale;
+    args[2] = left * scale;
+    args[3] = top * scale;
+    [table_ setTexture:source.gpuResourceID atIndex:0];
+    [table_ setTexture:p.image.gpuResourceID atIndex:1];
+    auto compute = [commands_ computeCommandEncoder];
+    Check(compute != nil, "failed to start tiled resolve");
+    [compute barrierAfterQueueStages:MTLStageFragment | MTLStageDispatch
+                        beforeStages:MTLStageDispatch
+                   visibilityOptions:MTL4VisibilityOptionDevice];
+    [compute setComputePipelineState:resolveTile_];
+    [compute setArgumentTable:table_];
+    [compute dispatchThreads:MTLSizeMake(w * scale, h * scale, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
+    [compute barrierAfterStages:MTLStageDispatch
+              beforeQueueStages:MTLStageFragment | MTLStageVertex
+              visibilityOptions:MTL4VisibilityOptionDevice];
+    [compute endEncoding];
   } else {
     Pass(p.image, nil, nullptr, whole);
     Keep(source);

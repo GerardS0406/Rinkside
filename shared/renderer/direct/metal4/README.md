@@ -71,3 +71,8 @@ Each workload warms eight frames and measures 128 more. Compare the
 medians across several alternating runs. Cold pipeline creation occurs
 before the timed batches. Use the regular check for alpha rejection,
 split copies, resolved output and pipeline inventory validation.
+
+
+Set `RINKSIDE_BENCH_SPLIT=1` for a single-layer timing run with two
+half-width copies per frame. This exercises the two-sample compute
+resolve. Check the `tiles` count and the readback in addition to timing.

@@ -444,9 +444,10 @@ class DirectCommandProcessor final : public CommandProcessor,
         case NSProcessInfoThermalStateCritical: thermal = "critical"; break;
       }
       REXLOG_INFO("Metal4 {}p swaps/s={:.1f} worst_ms={:.1f} over50={} draws/swap={:.0f} opaque/swap={:.0f} "
-                  "inline/swap={:.1f} pipeline_ms={:.1f} wait_ms/swap={:.2f} thermal={} low_power={}",
+                  "inline/swap={:.1f} tiles/swap={:.1f} pipeline_ms={:.1f} wait_ms/swap={:.2f} thermal={} low_power={}",
                   renderer->scale * 720, frames / seconds, worst_ms, slow_swaps, (c.draws - previous.draws) / frames,
                   (c.opaqueDraws - previous.opaqueDraws) / frames, (c.inlineResolves - previous.inlineResolves) / frames,
+                  (c.tileResolves - previous.tileResolves) / frames,
                   (c.pipelineUs - previous.pipelineUs) / 1000., (c.waitUs - previous.waitUs) / (1000. * frames),
                   thermal, int(NSProcessInfo.processInfo.lowPowerModeEnabled));
     }
