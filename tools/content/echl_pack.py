@@ -1,6 +1,7 @@
 """Build the ECHL overlay from an expanded save and local uniform sources."""
 
 import argparse
+from datetime import date
 import hashlib
 import json
 import os
@@ -382,7 +383,7 @@ def screen(game):
     u.write(out / path.relative_to(game / "_mods"), menu.modify(path, extend))
 
 
-def overlay(game, suite_dir, roster):
+def overlay(game, suite_dir, roster, roster_date=None):
     sys.path.insert(0, str(suite_dir))
     import workshop_leagues as wl
     from legacy import (
@@ -448,6 +449,19 @@ def overlay(game, suite_dir, roster):
     assigned = {
         q.get(BIO, i, "game_id") for i in q.rows(BIO) if q.get(BIO, i, "team") in ids
     }
+    if roster_date:
+        import echl_menus
+
+        shift = json.loads((suite_dir / "blues.json").read_bytes())["birth_year_shift"]
+        births = {team: {} for team in ids}
+        for player, i in q.index(BIO, "game_id").items():
+            if player in assigned:
+                births[q.get(BIO, i, "team")][player] = date(
+                    1900 + shift + q.get(BIO, i, "year"),
+                    1 + q.get(BIO, i, "month"),
+                    1 + q.get(BIO, i, "day"),
+                )
+        echl_menus.roster_ages(game, out, roster_date, births)
     for t in [BIO, SKATER, GOALIE, EQUIPMENT, GOALIE_EQUIPMENT]:
         have = d.index(t, "game_id")
         for p, i in q.index(t, "game_id").items():
@@ -488,6 +502,11 @@ def main():
         parser.add_argument(
             "--" + flag, required=True, type=lambda s: Path(s).resolve()
         )
+    parser.add_argument(
+        "--roster-date",
+        type=date.fromisoformat,
+        help="Show ECHL ages as of YYYY-MM-DD in Player Info",
+    )
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     if args.out == args.game or args.game in args.out.parents:
@@ -495,7 +514,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     config = (args.game, args.workshop, args.assets, args.out)
     init(*config)
-    overlay(args.game, args.suite, args.roster)
+    overlay(args.game, args.suite, args.roster, args.roster_date)
     screen(args.game)
     import echl_menus
 

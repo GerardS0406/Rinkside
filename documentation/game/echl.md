@@ -15,6 +15,12 @@ checks the base database and each modified menu against known hashes before usin
 * `--suite` points at the Roster Suite Python sources, including the equipment capacity fix.
 * `--roster` supplies the expanded RosterFile from the roster build. It must already contain
   all 30 teams and their players. The compiler does not fetch or rate players.
+* Optional `--roster-date YYYY-MM-DD` calculates ages for ECHL Player Info at that
+  cutoff using the save birthdays and Roster Suite's `blues.json` birth year shift.
+  The stock popup receives season ages without birthdays. Only the front-end
+  popup for the matching team and player IDs uses the calculated value. Rebuild
+  the overlay with the save when updating dates or assignments. Career modes
+  keep the game's own age and development calculations.
 * `--assets` contains the extracted echl/ tree, logos/CODE.png files, league.png and the
   menu-preview.png mannequin used for Hometown Remix. The club codes and two exact
   diffuse files per club are in [the manifest](../../tools/content/data/echl.json).
@@ -24,7 +30,7 @@ checks the base database and each modified menu against known hashes before usin
 
 ```powershell
 python tools/content/echl_pack.py --game $game --workshop $workshop --suite $suite `
-  --assets $assets --roster $roster --out out/echl-release
+  --assets $assets --roster $roster --roster-date 2026-12-29 --out out/echl-release
 ```
 
 ## Menu and art integration
@@ -62,8 +68,10 @@ skater growth speeds on load.
 
 In Customize, check Team Rosters, both sides of Player Movement, Edit Lines
 and Jersey Numbers in Roster Management. Check Edit Player in Creation Zone.
-Verify the ECHL label and the first and last clubs. Switch back to PWHL to
-check that both lists still work.
+Verify the ECHL label and the first and last clubs. Open Player Info for
+a player whose birthday falls between the season start and roster date.
+Check age, nationality flag and position. Switch back to PWHL and check a
+player there to confirm the regular popup still works.
 
 Use matching overlays on both clients for local online tests. The shared
 selector affects team choices and leaves online roster loading unchanged.

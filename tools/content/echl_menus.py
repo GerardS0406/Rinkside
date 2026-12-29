@@ -178,3 +178,50 @@ def league_label(game, output):
     if loc.db.verify():
         raise ValueError("Invalid English team labels")
     path.write_bytes(loc.db.d)
+
+
+def roster_ages(game, output, snapshot, ages):
+    """Display age on the roster date in the ECHL Player Info popup only.
+
+    ION exposes a season age, not a birth date. Keep the original age on
+    the Apt stack unless both IDs match this save in a non-career screen.
+    """
+    import menu, uniforms
+
+    rel = Path("fe/ion/game/screens/playerinfo/23_playerinfopopup.big")
+    path = game / "_compiled" / rel
+    if (game / "_mods" / rel).exists() or hashlib.sha256(
+        path.read_bytes()
+    ).hexdigest() != (
+        "5d7c304291473c92c00c2470776357e30b4439b0e11826052911035708e651ca"
+    ):
+        raise ValueError("Unrecognized Player Info popup")
+
+    def display(data, instructions):
+        site = 0x398A  # getPlayerInfoObject, just after m_playerData.AGE
+        code = menu.Code(site, data)
+        # STATE == _global.Notification.eState.STATE_NONE
+        code.emit(bytes.fromhex("ae80 b901 af06 af09 af0d 49 12"))
+        done = [code.jump(0x9D)]
+        for team, players in sorted(ages.items()):
+            code.emit(b"\xae\x5b" + menu.num(team) + b"\x49\x12")
+            skip_team = code.jump(0x9D)
+            for player, born in sorted(players.items()):
+                age = (
+                    snapshot.year
+                    - born.year
+                    - ((snapshot.month, snapshot.day) < (born.month, born.day))
+                )
+                if not 0 < age < 100:
+                    raise ValueError(f"Invalid age for ECHL player {player}")
+                code.emit(b"\xae\x5e" + menu.num(player) + b"\x49\x12")
+                skip_player = code.jump(0x9D)
+                code.emit(b"\x17" + menu.num(age))
+                done.append(code.jump(0x99))
+                code.here(skip_player)
+            code.here(skip_team)
+        for branch in done:
+            code.here(branch)
+        return {site: code}
+
+    uniforms.write(output / rel, menu.modify(path, display))
