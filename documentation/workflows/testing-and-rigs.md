@@ -428,7 +428,7 @@ Needs Python 3 (`py`), the dev build, and the Blaze server built with the .NET 8
 | `-StartSlot b` | only start slot b (`out\online-test\blaze-b`, core 16768, api 8083, callback 3941, provider 3738, relays 17650-17700) beside a running `-Slots` rig |
 | `$env:RINKSIDE_OBSERVER_ALIAS=1` | Blaze `ObserverAliasSlot: true` (observers get index 12 so a full 12-player lobby can be watched) |
 | `$env:RINKSIDE_VERSUS_PEER=1` | Blaze `VersusOnGameServer: false` (set by `otp_match.ps1 -PeerTunnel`) |
-| `$env:RINKSIDE_PEER_FAR_MS=<n>` | Blaze `PeerFarMs: <n>` (`otp_match.ps1 -Direct` sets 0: peer hosted whenever the direct probe answers) |
+| `$env:RINKSIDE_PEER_FAR_MS=<n>` | Blaze `PeerFarMs: <n>` (`otp_match.ps1 -Direct` sets 0: peer hosted whenever the direct probe answers); this or `RINKSIDE_TEST_PING_MS` also writes `PeerOnlyOutsideNorthAmerica: false`, as every copy's address is loopback, of no region |
 | `$env:RINKSIDE_TEST_PING_MS=<n>` | Blaze `TestPingMs: <n>` (Rust): the ping `createGame` takes the host to have, 60 or more makes a two-player lobby peer hosted |
 
 The slot port table in the script mirrors `online/blazeserver/Slots.cs`. After start it prints each player's rank,
@@ -756,6 +756,11 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
 `--blaze target/release/rinkside-blaze.exe` after `cargo build --release -p rinkside-blaze` (results so far:
 [../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) sections 6 to 9).
 
+- `peer --match <rinkside-match> [--blaze EXE] [--out DIR]` (about a minute, no game copies): which matches are peer
+  hosted, with a real match server and tunnel and scripted games that have accounts, tickets, tunnel sockets and pings of their own; each
+  signs in from a loopback address that `IpRegionsFile` maps to a region. NA+NA, NA+EU both ways, EU+EU, EU+South America, unknown,
+  direct slower, gone or not needed, HUT, a lobby, a lobby one player left, no game server, the rule off, the built-in and a missing table.
+  `peer.json`, each server's log and config, `regions.txt`. Needs `rinkside-relay` beside the Blaze exe.
 - `conformance [--blaze EXE] [--out DIR]` (about 200 s, 227 checks): server A (redirector, observer key, slot `a`, drain file,
   redirect target file) is checked for the redirect (no file, port, ip:port, bad file), routing errors
   (`ERR_COMPONENT_NOT_FOUND`, `ERR_COMMAND_NOT_FOUND`, an SDK stub), the game's sign-in (preAuth, xboxLogin with its

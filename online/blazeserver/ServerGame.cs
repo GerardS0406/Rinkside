@@ -178,12 +178,15 @@ public class ServerGame
     public const double PeerLoadAndIntroSeconds = 45;
     // Made by matchmaking (not a hosted or invited game): HUT Online Seasons' games.
     public bool Matchmade { get; private set; }
+    // Made peer hosted, not for want of a game server instance (CreateAsync).
+    public bool AskedPeer { get; private set; }
     private int _topologyReported;
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
         var game = new ServerGame(creator, request, zamboniTopology);
-        if (zamboniTopology == ZamboniTopology.PeerHosted) return game;
+        game.AskedPeer = zamboniTopology == ZamboniTopology.PeerHosted;
+        if (game.AskedPeer) return game;
 
         var reserveResponse = await GameServerCommunicator.Link.ReserveInstance(creator, new ReserveInstanceCommand(new ReserveRequest(game.ReplicatedGameData.mGameId, Guid.Parse(game.ReplicatedGameData.mUUID), zamboniTopology, request.mGameProtocolVersionString, request.mSlotCapacities[0] + request.mSlotCapacities[1], Program.ZamboniConfig.CoreServerZProtocolPort)));
 

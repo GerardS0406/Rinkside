@@ -24,6 +24,8 @@
 //!   dbpool      [--blaze <exe>] [--out <dir>]: PostgreSQL connections open in a rush and close after it, under a minute (dbpool.rs)
 //!   leaders     --match <rinkside-match> [--blaze <exe>] [--out <dir>] [--hold <s>]: the leaderboards by week, month and all
 //!               time and the leaders' names, with a real match server (leaders.rs)
+//!   peer        --match <rinkside-match> [--blaze <exe>] [--out <dir>]: which matches are peer hosted, by the players' regions
+//!               and pings, with a real match server and its tunnel, about a minute (peer.rs)
 //!   hold        --redirector <ip:port> --name <tag> --xuid <n> --until <file>: two players in a match on a server already
 //!               running, until the file exists (hold.rs; tools/deploy/test/switch.sh)
 //!   queuecompat --blaze <A> --blaze2 <B> [--out <dir>]: a result queue folder left by A drained by B and the reverse
@@ -48,6 +50,7 @@ mod leaders;
 mod lobby;
 mod metrics;
 mod midmatch;
+mod peer;
 mod pg;
 mod proto;
 mod resultchecks;
@@ -134,14 +137,16 @@ fn main() {
             write("conformance.json", &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
         }
-        "leaders" => {
+        "leaders" | "peer" => {
             let Some(server) = arg(&args, "--match").and_then(|p| std::path::absolute(p).ok()).filter(|p| p.is_file()) else {
-                eprintln!("leaders needs --match <rinkside-match>");
+                eprintln!("{cmd} needs --match <rinkside-match>");
                 std::process::exit(2);
             };
-            let r = leaders::run(&exe, &server, &out, arg(&args, "--hold").and_then(|s| s.parse().ok()).unwrap_or(0));
-            println!("leaders: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
-            write("leaders.json", &r);
+            let r = if cmd == "peer" { peer::run(&exe, &server, &out) } else {
+                leaders::run(&exe, &server, &out, arg(&args, "--hold").and_then(|s| s.parse().ok()).unwrap_or(0))
+            };
+            println!("{cmd}: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
+            write(&format!("{cmd}.json"), &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
         }
         "dbpool" => {
@@ -218,7 +223,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rinkside-blaze-harness conformance|results|hutpacks|hutawards|hutcards|hutmarket|hutreset|bench|baseline|dbcompat|queuecompat|eashlstats|dbpool [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--hut] [--hut-packs 3] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
+            eprintln!("usage: rinkside-blaze-harness conformance|results|hutpacks|hutawards|hutcards|hutmarket|hutreset|bench|baseline|dbcompat|queuecompat|eashlstats|dbpool|leaders|peer [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--hut] [--hut-packs 3] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
             std::process::exit(2);
         }
     }

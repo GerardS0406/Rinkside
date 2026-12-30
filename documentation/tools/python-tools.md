@@ -33,6 +33,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | English play-by-play and replay pronouns | [`tools/content/womens_commentary.py`](../game/pwhl.md#english-commentary-for-women) |
 | Soundtrack pack / loading-loop banks | `tools/content/music_pack.py`, `tools/content/abk_convert.py` |
 | HUT player, jersey and logo cards SQL for the Blaze server (jersey and logo cards alone: `team_cards`) | `tools/content/hut_cards.py` |
+| Which region an IP address is in (peer hosted or not) | `tools/content/ip_regions.py` |
 | GM Connected league template (30 and 32 teams) | `tools/content/gmc_template.py`, `tools/content/gmc_template32.py` |
 | GM Connected 32-team game DB and code patch | `tools/content/gmc32_db.py`, `tools/codegen/gmc32_gen.py`, `tools/codegen/gmc32_sites.py` |
 | Crash guards inside game functions (writes `shared/runtime/guard_patched.gen.cpp`; rerun after a change to the sites or the generated code) | `tools/codegen/guard_patch_gen.py`, `tools/codegen/guard_patch_sites.py` |
@@ -197,6 +198,9 @@ Online, players only match with the same roster, so the roster pack's SHA-256s a
 
 ### tools/content/hut_cards.py
 - Builds Hockey Ultimate Team player cards from the roster: a card id is the player's roster game id (a card whose player the roster lacks stops HUT at "Loading Hockey Ultimate Team"). Position (C 0, LW 1, RW 2, D 3, G 4), country, the roster's overall and five card ratings that are means of its ratings (a Legacy card: weighted like the NHL 12 card set, `OVERALL`, `OFFSETS`); `pack_odds` keeps the packs' odds. Keeps legends cards when the roster has them. A card of the previous set (`--keep-from`, default the `--out` file before the run) that the new set drops (its player off a club roster after an update) is kept when the player is one of NHL Legacy's own (the original `_compiled` roster has him under that id and name; not one a roster pack added) and the roster still has him: owners keep the card; previous team, the roster's ratings (`kept_cards`). Writes a `pg_dump`-style file (`CREATE TABLE` + `COPY`) for `fcc_playercards`, default `online/zamboni/ZamboniUltimateTeam/Static/fcc12_playercards.sql`; also kit uniforms for every team (`kit_uniforms`, `write_kit_uniforms`), jersey and logo cards by art id (`art_ids`, `team_cards`; a logo card is `6000000 + art id`) and the teams' leagues (`leagues`, `write_leagues`, `fcc12_leagues.sql`); see documentation/servers/zamboni-hut.md, Static card data. CLI: `--game <game> --puckpeak <repo> [--out file] [--photos-only]`. Consumers: `online/blazeserver/UltimateTeamHost.cs`, `online/zamboni/ZamboniUltimateTeam/HutCardFactory.cs`. `roster_default.py link_card_players` links card players to the roster.
+
+### tools/content/ip_regions.py
+- Makes the Blaze servers' table of which part of the world an IPv4 address is in (`online/rust/crates/blazeserver/data/ip-regions.txt`, built into both), from ip-location-db's `user-country` data (PDDL 1.0; SHA-256 checked). `python tools/content/ip_regions.py [--csv FILE]`; `--look ADDRESS` tells an address's region. Run every few months. Consumers: documentation/servers/blaze.md, "Players' regions".
 
 ### tools/content/gmc_template.py, gmc_template32.py (GM Connected league template)
 - documentation/online/gm-connected.md describes the service; these produce its template. A new GM Connected league is a copy of the server's template (the game asks `competition/add?usetemplate=1` then downloads every team and player); EA's is gone so it is built from the roster DB.
