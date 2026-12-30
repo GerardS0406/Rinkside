@@ -466,6 +466,7 @@ impl Standing {
         serde_json::json!({"team": self.name, "division": s.division, "season": s.season, "points": s.points(),
             "w": s.wins, "l": s.losses, "otl": s.otl, "gf": s.goals_for, "ga": s.goals_against,
             "all_w": self.wins, "all_l": self.losses, "all_otl": self.otl,
+            "all_gf": s.past_goals_for + s.goals_for, "all_ga": s.past_goals_against + s.goals_against,
             "titles": s.titles, "promotions": s.promotions, "best_division": if s.best_division < 0 { s.division } else { s.best_division.min(s.division) }})
     }
 }

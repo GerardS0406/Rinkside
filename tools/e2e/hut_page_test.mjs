@@ -103,6 +103,7 @@ try {
   check("signed out: no coins, no My team", await run(`document.querySelector("#coins").hidden && document.querySelector("#mine").hidden`));
   check("leaderboard: a column says whose team it is", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Player"); return h > 0 && [...document.querySelectorAll("#view tbody tr")].map((r) => r.cells[h].innerText).sort().join() === "game_seller,other_buyer,web_buyer"; })()`));
   check("signed out: the title, no team of one's own", await run(`document.querySelector("#title").offsetHeight > 0 && document.querySelector("#club").hidden`));
+  check("leaderboard: goals of every season", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Goals"); return [...document.querySelectorAll("#view tbody tr")].find((r) => /web_buyer/.test(r.innerText)).cells[h].innerText; })()`) === "1,205-36");
   await shot("teams-light", "#top");
   await click('[data-tab="auctions"]');
   check("auctions: cards with prices", await until(`document.querySelectorAll("[data-auction]").length > 1`), await text("[data-count]"));
@@ -246,7 +247,10 @@ try {
     const headers = Object.fromEntries(["authorization", "content-type"].filter((h) => q.headers[h]).map((h) => [h, q.headers[h]]));
     const r = await fetch(site + q.url.slice(9), { method: q.method, headers, body: sent.length ? Buffer.concat(sent) : undefined });
     let b = Buffer.from(await r.arrayBuffer());
-    if (/html/.test(r.headers.get("content-type"))) b = Buffer.from(b.toString().replace('<base href="/">', '<base href="/rinkside/">'));
+    // As zamboni.gg does: the page's own `location.pathname` is replaced by the address without the folder.
+    const RS = '(typeof __rsPath==="function"?__rsPath():location.pathname)';
+    if (/html|javascript/.test(r.headers.get("content-type"))) b = Buffer.from(b.toString().replaceAll("location.pathname", RS).replace('<base href="/">', '<base href="/rinkside/">')
+      .replace("<head>", '<head><script>window.__rsPath = () => new URL(location.href).pathname.replace(/^\\/rinkside(?=\\/|$)/, "") || "/";</script>'));
     a.writeHead(r.status, { "Content-Type": r.headers.get("content-type") || "text/plain" }).end(b);
   });
   await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
@@ -255,6 +259,27 @@ try {
   check("in a folder: a team opened by its address", await until(`document.querySelectorAll("#view .part").length === 2`), await run("location.pathname"));
   await click('[data-tab="packs"]');
   check("in a folder: tabs, addresses and pictures", await until(`document.querySelectorAll("[data-pack]").length >= 5 && [...document.querySelectorAll(".pack img")].every((i) => i.complete && i.naturalWidth > 0)`) && (await run("location.pathname")) === "/rinkside/hut/packs", await run("location.pathname"));
+  const here = (path, shows) => until(`location.href === ${JSON.stringify(there + path)} && (${shows})`);
+  await run(`localStorage.setItem("rs-session", ${JSON.stringify(JSON.stringify({ token: me.token, username: "web_buyer" }))})`);
+  await cdp("Page.navigate", { url: there + "/hut" });
+  const board = `document.querySelectorAll("#view tbody tr").length === 3`, myCards = `!!document.querySelector("#collection")`;
+  check("in a folder: the leaderboard", await here("/hut", board));
+  for (const [name, button, path, shows] of [
+    ["the Auction house tab", '[data-tab="auctions"]', "/hut/auctions", `!!document.querySelector("[data-in=sq]")`],
+    ["the Packs tab", '[data-tab="packs"]', "/hut/packs", `document.querySelectorAll("[data-pack]").length >= 5`],
+    ["the Leaderboard tab", '[data-tab="teams"]', "/hut", board],
+    ["the My team tab", "#mine", "/hut/team/web_buyer", myCards],
+    ["Open packs", '#club a[href$="hut/packs"]', "/hut/packs", `document.querySelectorAll("[data-pack]").length >= 5`],
+    ["My collection", "#clubCards", "/hut/team/web_buyer", myCards],
+    ["back to the Leaderboard", '[data-tab="teams"]', "/hut", board],
+    ["Sell a card", "#club [data-pick]", "/hut/team/web_buyer", `/Pick a card to sell/.test(document.querySelector("#collection")?.innerText)`],
+    ["the Leaderboard once more", '[data-tab="teams"]', "/hut", board],
+    ["a team's name", '#view a.team[href$="game_seller"]', "/hut/team/game_seller", `document.querySelector("#view h2")?.innerText === "Seller HC"`],
+  ]) check(`in a folder: ${name} opens`, await click(button) && await here(path, shows), await run("location.href"));
+  await run("history.back()");
+  check("in a folder: Back returns to the leaderboard", await here("/hut", board));
+  await click('#view td.who a[href$="game_seller"]');
+  check("in a folder: a player's name opens their profile", await here("/player/game_seller", `/game_seller/.test(document.title)`), await run("document.title + ' ' + location.href"));
   proxy.close(); proxy.closeAllConnections();
   check("no script errors", !errors.length, errors.join(" | "));
 } finally {
