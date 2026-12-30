@@ -68,7 +68,7 @@ struct Call {
       const auto number = call.ctx.r3.u32;
       if (number && number <= 99) line.number = number;
     }
-    line.duration = flags == 4 ? "Five minutes" : flags == 2 ? "Four minutes" : "Minor penalty";
+    line.duration = flags == 4 ? "Major penalty" : flags == 2 ? "Four minutes" : "Minor penalty";
     // Indices match the game's penalty name table at 0x839C9A20.
     static constexpr const char* names[] = {
         "", "abuse of officials", "attempt to injure", "boarding", "charging", "checking from behind",
