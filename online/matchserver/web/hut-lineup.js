@@ -120,7 +120,8 @@ window.HutLineup = (() => {
   }
   const STAR = "M10 1l2.7 6 6.5.6-4.9 4.3 1.5 6.4L10 14.9 4.2 18.3l1.5-6.4L.8 7.6 7.3 7z";
   /** The game's stars for a star rating: half a star for about every four points from 55 up. */
-  const starsOf = (r) => Math.min(5, Math.max(0.5, Math.round((r - 45) / 5) / 2));
+  /** The game's own (sub_82F7AAE0): half a star for every three points above 60. */
+  const starsOf = (r) => Math.min(5, Math.max(0, Math.floor((r - 60) / 3) / 2));
   const stars = (n) => `<span class="stars" role="img" aria-label="${n} of 5 stars">${[1, 2, 3, 4, 5].map((i) => `<svg viewBox="0 0 20 20"><path d="${STAR}" class="off"/><path d="${STAR}" class="on" style="clip-path:inset(0 ${100 - 100 * Math.min(1, Math.max(0, n - i + 1))}% 0 0)"/></svg>`).join("")}</span>`;
   const bar = (name, n) => `<div class="chem"><p>${name}</p><span class="bar"><i style="width:${n}%"></i></span><b>${n}</b></div>`;
 
