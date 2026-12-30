@@ -104,7 +104,8 @@ impl Hut {
         }))
     }
 
-    /// A text field the game left out is stored empty, as C# does.
+    /// A text field the game left out is stored empty, as C# does. A club that has its name keeps it: the game sends the one it read
+    /// at its login, and the website may have changed it since (web_team.rs).
     pub async fn set_gamer_info(&self, g: &GamerInfo, user: i64) -> R<()> {
         let t = |s: &Option<String>| s.clone().unwrap_or_default();
         self.db.exec("INSERT INTO hut_gamer_info (user_id, custom_tactics, team_formation, kick_takers, lineup, \
@@ -112,9 +113,11 @@ impl Hut {
                 tournaments, tppl, trophies) \
             VALUES ($1::bigint, $2, $3::int, $4, $5, $6, $7, $8::int, $9::int, $10, $11::int, $12, $13, $14::int, $15) \
             ON CONFLICT (user_id) DO UPDATE SET custom_tactics = EXCLUDED.custom_tactics, team_formation = EXCLUDED.team_formation, \
-                kick_takers = EXCLUDED.kick_takers, lineup = EXCLUDED.lineup, logo_url = EXCLUDED.logo_url, team_name = EXCLUDED.team_name, \
+                kick_takers = EXCLUDED.kick_takers, lineup = EXCLUDED.lineup, logo_url = EXCLUDED.logo_url, \
+                team_name = COALESCE(NULLIF(hut_gamer_info.team_name, ''), EXCLUDED.team_name), \
                 playoffs_qualified = EXCLUDED.playoffs_qualified, playoff_won = EXCLUDED.playoff_won, quick_tactics = EXCLUDED.quick_tactics, \
-                special_packs_bought = EXCLUDED.special_packs_bought, team_abbreviation = EXCLUDED.team_abbreviation, \
+                special_packs_bought = EXCLUDED.special_packs_bought, \
+                team_abbreviation = COALESCE(NULLIF(hut_gamer_info.team_abbreviation, ''), EXCLUDED.team_abbreviation), \
                 tournaments = EXCLUDED.tournaments, tppl = EXCLUDED.tppl, trophies = EXCLUDED.trophies",
             args![user, t(&g.custom_tactics), g.team_formation as i32, t(&g.kick_takers), t(&g.lineup), t(&g.logo_url), t(&g.team_name),
                 g.playoffs_qualified as i32, g.playoff_won as i32, t(&g.quick_tactics), g.special_packs_bought as i32,
@@ -236,9 +239,15 @@ impl Hut {
 
     // ---- names ----
 
+    /// Held until the transaction ends: one club is named at a time, so that two cannot both find a name free.
+    pub async fn lock_names(&self, tx: &impl Q) -> R<()> {
+        tx.exec("SELECT pg_advisory_xact_lock(103)", &[]).await?;
+        Ok(())
+    }
+
     /// The player's own reservation (a club creation that did not finish) does not count.
-    pub async fn team_name_available(&self, name: &str, user: i64) -> R<bool> {
-        let r = self.db.rows("SELECT COUNT(*) FROM hut_name_reservations WHERE LOWER(team_name) = LOWER($1) \
+    pub async fn team_name_available(&self, c: &impl Q, name: &str, user: i64) -> R<bool> {
+        let r = c.rows("SELECT COUNT(*) FROM hut_name_reservations WHERE LOWER(team_name) = LOWER($1) \
             AND set_free = false AND user_id <> $2::bigint", &[name, &user.to_string()]).await?;
         Ok(r[0].get::<_, i64>(0) == 0)
     }
@@ -252,8 +261,8 @@ impl Hut {
         Ok(r.len() == 1)
     }
 
-    pub async fn insert_name_reservation(&self, user: i64, user_name: &str, team: &str, abbreviation: &str) -> R<()> {
-        self.db.exec("INSERT INTO hut_name_reservations (user_id, user_name, team_name, team_abbreviation) VALUES ($1::bigint, $2, $3, $4)",
+    pub async fn insert_name_reservation(&self, c: &impl Q, user: i64, user_name: &str, team: &str, abbreviation: &str) -> R<()> {
+        c.exec("INSERT INTO hut_name_reservations (user_id, user_name, team_name, team_abbreviation) VALUES ($1::bigint, $2, $3, $4)",
             &[&user.to_string(), user_name, team, abbreviation]).await?;
         Ok(())
     }
@@ -685,6 +694,8 @@ impl Hut {
             130..=135 => one(CardSubType((q.collection_search_card_type.0 - 130) as i16)),
             136 => Some(super::FIELD_PLAYER_TYPES.to_vec()),
             1 => Some(super::PLAYER_TYPES.to_vec()),
+            // Golden Tickets: there are none here.
+            15 => Some(vec![]),
             6 => Some(super::consumable_types()),
             110 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_OFFLINE),
             111 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_ONLINE),
@@ -863,9 +874,10 @@ impl Hut {
                     SELECT $1::bigint, $2::int, $3::int, $4::int[], $5::bigint, $6, $7::bigint[], $8::int, $9::int, $10::int, $11::int, \
                         NOT EXISTS (SELECT 1 FROM hut_squad_info WHERE user_id = $1::bigint) WHERE $12::int = 0"), &a).await?
             } else {
-                // Only a squad of the caller's that exists: a new squad always takes the next id.
+                // Only a squad of the caller's that exists: a new squad always takes the next id. Its name stays: squadRename changes
+                // it, and the one sent here can be from before the website renamed the team.
                 self.db.rows(&with_coach("UPDATE hut_squad_info SET chemistry = $2::int, formation_id = $3::int, lines = $4::int[], \
-                        manager = $5::bigint, squad_name = $6, players = $7::bigint[], rating_def = $8::int, rating_gk = $9::int, \
+                        manager = $5::bigint, squad_name = COALESCE(NULLIF(squad_name, ''), $6), players = $7::bigint[], rating_def = $8::int, rating_gk = $9::int, \
                         rating_off = $10::int, star_rating = $11::int \
                     WHERE squad_id = $12::int AND user_id = $1::bigint"), &a).await?
             }

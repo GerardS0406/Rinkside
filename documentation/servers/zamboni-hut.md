@@ -94,7 +94,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 |---|---|---|---|
 | 101 | login | `LoginRequestAsync` | club name and abbreviation from gamer info (no club: `DLRW` and `COND` 1, day 1 announced). The day's first login pays the daily reward (`HutDailyReward.Claim`) and sends its streak day as `DLRW` (`mDailyRewardDay`), which has the hub show its HUT REWARDS popup; every login sends the days received so far as `COND` (`mConsecutiveDays`), which lights that day's card (see Key flows) |
 | 102 | logout | `LogoutRequestAsync` | no-op |
-| 103 | gamerSetInfo | `SetGamerInfoRequestAsync` | creating a club: checks the name is free (`IsTeamNameAvailable`, own unfinished reservation does not count), reserves it, saves gamer info |
+| 103 | gamerSetInfo | `SetGamerInfoRequestAsync` | creating a club: checks the name is free (`IsTeamNameAvailable`, own unfinished reservation does not count), reserves it, saves gamer info. For a club that exists the name and abbreviation stay as stored (Rust server; see The website's HUT tab) |
 | 104 | gamerGetInfo | `GetGamerInfoRequestAsync` | club info; `CARDHOUSE_ERR_NO_PLAYER_INFO` if none |
 | 106 | getConfig | `GetConfigRequestAsync` | `HutConfig.ClientConfig()`: the client list `CFGL` (144 entries): the Game Awards slots 27-50 and 138 from `Awards`, and the auction house and Consumables pile slots (`HutConfig.ClientValueSlots`: 52-59, 63-79, 103) from `Values`; every other slot 0. See Config files |
 | 108 | resetUser | `ResetUserRequestAsync` | `HutManager.HardDelete(userId)`; refuses with `CARDHOUSE_ERR_DELETE_LAST_SQUAD` while the user has active trades or offers |
@@ -375,6 +375,18 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   (left by older servers). Search filters map the client's search enums to
   sub-type lists (see the switch in `SearchTradesAsync`); star of the week and legends are the card's
   design (below): `(db_id >> 28) & 7` 1 and 2.
+- **Search screen filters** (`searchcard.big`; Rust `trade.rs` `category_and_quality`, C# `CategoryAndQuality`): the game filters
+  nothing itself, it shows what `ISSearch` returns. -1 is Any in every field. Item Level is 1 bronze, 2 silver, 3 gold (not
+  `CardLevel`), and is matched as the card is drawn (`Grade`), so a gold search has gold Legacy cards and legends too. Player
+  searches (`sub_82F912B0`) and staff ones send it in `LEV` and the category in `CAT`; **training, healing, contracts and team information send
+  them swapped** (level in `CAT`, type in `LEV`: the script passes the level first, `sub_82F91520`, `sub_82F91620`, `sub_82F91720` and
+  `sub_82F91820` take the first for the category, `sub_82F94A88` and `sub_82FB93F0` copy both into the request). Categories start at 8, so
+  the servers tell the two apart by value. `NAT` is `fcc_playercards.nation` (0 is Canada; 999 is Rest of the World: any but the 11 the
+  screen names). Not searched on: the player type (`STYL`; the server's card data has none, so that row still finds every type). Until 2026-12-29
+  the servers ignored `LEV` and `NAT`: Gold showed every card, an item type every item, and an item level was refused
+  ("ISSearch category 3 not implemented"). My Collection and the line-up card picker have no level or nationality in
+  their request (`sub_82FBB9F0` sends `LEV` as given, and no script gives one): position is its card search type, then league and team. Golden Tickets (`CTYP` 7, card search 15) are an
+  empty list. Check: `rinkside-blaze-harness hutmarket`, "search filters".
 - **Squads**: `HutManager.GetSquad(userId, id, makeActive)` can flip the active squad in the same statement; it
   assembles players from the owner's sticker-book cards (one query), the active logo/kits/stadium and the
   manager card. `GetSquadList` is the light list (`SquadSmall`: id, name, chemistry, formation, rating; active
@@ -401,6 +413,36 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
 - **Account reset** (`HutManager.HardDelete(userId)`): one transaction, refuses if the user has active trades
   (state 1) or active/winning offers (states 1, 7), deletes rows from all `hut_*` tables of the user and marks the
   team name deleted in `hut_name_reservations`.
+
+### The website's HUT tab (Rust server only)
+
+The match server's `/api/hut/...` asks Blaze's API port (`/<id>/hut/...`, observer key). What everybody may see is read in
+`hut/site.rs`; what a signed-in player does is in `hut/web.rs`, `hut/web_sell.rs` and `hut/web_team.rs`. There is no second copy of anything:
+the same rows and the same locks as the game's calls, so the two cannot disagree.
+
+- **Coins** move only through `insert_offer`, `insert_trade_on` and `open_pack_on`, which the game's calls use too. Money is taken
+  by one conditional update (never below zero); a trade's row is locked while a bid is placed.
+- **Asking twice** changes nothing: a bid or buy-out that already went through is answered again (`landed`), a pack order is
+  kept in `hut_pack_opens` with its cards for a day, and the same listing answers the auction that is already up.
+- **Quick sell** (`web_sell.rs quick`) pays the price the game's `discardCard` pays, only when it is the price the page showed. The card goes
+  and the coins come in one transaction, so two sales of one card, here and in the game, pay once. Not for a card in the lineup or in use.
+- **A pack on the website and in the game at once** opens one: within 3 s of a pack opened on the one, the other refuses,
+  unpaid (`pack_turn`, under a lock on the club). The game's own packs one after another never wait.
+- **The game's screens' rules are the server's here**: New Items hold 40 cards and the Trade Pile 30 (the client does not show
+  more: guest `sub_82FA0CB0`), the price steps, floors and ceilings of `hut-config.yml` 52-58 and 76, 1 hour to 3 days, and
+  no card in the lineup, no coach, logo, jersey or arena in use, no trophy.
+- **A team's name and abbreviation** can be changed here only (`web_team.rs`): the game has no screen for it. The rules are its
+  creation screen's (`fcc_createclub`: 5 to 13 characters, abbreviation 3), no name another team has, and the match server's word
+  filter. The game reads both at its login (each entry to HUT), so it shows the new ones from then on; an opponent's `squadLoad` has
+  them at once. It also sends back the ones it remembers (`gamerSetInfo` after the starter pack and the tutorial), so
+  `set_gamer_info` keeps the stored ones of a club that has them. A lineup still named after the team (the game names the first one so,
+  and My Team shows it) follows; `squadSave` keeps a lineup's stored name, as the game renames one with `squadRename`. The reservation in `hut_name_reservations` moves with the
+  name (the old one is free), and one lock covers every naming, here and in the game (`lock_names`).
+- **What the game sees**: each change raises the club's version counters, so the game reads its decks again the next time it
+  asks. CardHouse has no notification from the server: a screen already open in the game shows a change made on the website
+  when it next asks, not by itself. Its actions always meet the current state.
+
+Test: `rinkside-blaze-harness hutsite` and `tools/e2e/hut_page_test.mjs` (../workflows/testing-and-rigs.md).
 
 ## Config files (working directory; copied from `hut/` of the Blaze build)
 
@@ -739,7 +781,7 @@ user id. Types such as `CardState`, `DeckType` are in `Structs/` below.
 Notes: `ISSearchRequest` tags are `CAT` (CardSubTypeSearchParameter), `CTYP` (CardSearchTypeParameter), `FORM`, `IRET`
 include retired, `LEAG`, `LEV`, `MACR`/`MICR` max/min credits, `MAXB`/`MINB` max/min buy price, `MYTR` my trades,
 `NUMR`, `NOAC` non-active, `PLRT` (SpecialPlayerTypeParameter), `POS`, `STRT`, `TEAM`, `UID`, `ZONE`; `NAT`, `RTNG`
-and `STYL` are NHL Legacy additions that the server does not search on (comment in the file). The `NumericRequest`
+(always 0) and `STYL` (player type, not searched on) are NHL Legacy additions. What each holds: Search screen filters, above. The `NumericRequest`
 commands are plain "user id only" calls.
 
 ### `Responses/` (server to client structs)
@@ -835,11 +877,11 @@ Enums (numeric values are what the client sends; several files carry an "ids not
 |---|---|
 | `AiGroup` | 0 all, 1-5 up to N stars, 6 international (tournament AI) |
 | `CardHouseGameResult` | win, loss, OT, disc, quit, DNF win (friend games) |
-| `CardLevel` | 6 invalid, 7 bronze, 8 silver, 9 gold, 10 all |
-| `CardSearchTypeParameter` | auction card type: -1 any, 1 players, 2 head coach, 3 team info, 4 training, 5 contracts, 6 arenas, 8 healing |
+| `CardLevel` | 6 invalid, 7 bronze, 8 silver, 9 gold, 10 all (`stickerBookSearch`, whose default is 10; an auction search sends 1-3) |
+| `CardSearchTypeParameter` | auction card type: -1 any, 1 players, 2 head coach, 3 team info, 4 training, 5 contracts, 6 arenas, 7 Golden Tickets (none here), 8 healing |
 | `CardState` (byte) | 1 free, 2 in game, 3 in card sell, 4 online swap, 5 improved sale, 6 part of offer, 100 active badge, 101 home kit, 102 away kit, 104 stadium, 255 search active |
 | `CardSubType` (short) | 0-5 player positions (C, LW, RW, LD, RD, GK), 7-10 staff, 11-14 custom kit/stadium/badge/arena, 51-78 training; healing 95-98 and 211-214 and contract 86/201 appear in `UltimateTeamHost` SQL; read the enum for the rest |
-| `CardSubTypeSearchParameter` | auction sub-filters: logos 12, jerseys 13, head coach 8, training player/goalie/position 15-17, captaincy 18, Change Team 19, duration 22, healing 23-26 |
+| `CardSubTypeSearchParameter` | auction sub-filters: logos 12, jerseys 13, head coach 8, training player/goalie/position 15-17, captaincy 18, Change Team 19, duration 22, healing 26 torso, 27 arms, 28 legs, 29 any injury (the game's `eAuctionCategory`) |
 | `CollectionSearchType` | sticker book tabs (all, player, staff, kit, badge, stadium, trophy kinds, healing, contract, training, per-position 130-136, star of the week 137, legend 138) |
 | `DeckType` (uint) | 1 squad, 2 training, 3 gameplay, 4 active, 5 escrow, 6 unassigned, 7 sticker book, 8 inbox, 9 general |
 | `ElgType` | tournament eligibility rule kind (min/max/exact star rating, leagues, teams, players per league/team, offense/defense/goalie/toughness/chemistry rating, age), paired with `Elg1Data`/`Elg2Data` |

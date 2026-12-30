@@ -454,6 +454,21 @@ impl Standing {
     pub fn board(&self) -> (String, Vec<String>) {
         season_columns(&self.season, self.wins, self.losses, self.otl)
     }
+
+    /// Whether the club ever finished an Online Seasons game (the all-time record counts Single Player's too).
+    pub fn played(&self) -> bool {
+        self.season.games() > 0 || self.season.season > 1
+    }
+
+    /// The website's row (site.rs): this season's record, the all-time one and what the seasons brought.
+    pub fn json(&self) -> Json {
+        let s = &self.season;
+        serde_json::json!({"team": self.name, "division": s.division, "season": s.season, "points": s.points(),
+            "w": s.wins, "l": s.losses, "otl": s.otl, "gf": s.goals_for, "ga": s.goals_against,
+            "all_w": self.wins, "all_l": self.losses, "all_otl": self.otl,
+            "all_gf": s.past_goals_for + s.goals_for, "all_ga": s.past_goals_against + s.goals_against,
+            "titles": s.titles, "promotions": s.promotions, "best_division": if s.best_division < 0 { s.division } else { s.best_division.min(s.division) }})
+    }
 }
 
 /// A club's place this season (OSDK seasonal play getMySeasonDetails, the club summary card's

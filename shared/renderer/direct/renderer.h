@@ -268,7 +268,7 @@ class Renderer : public CommandReader::Sink {
   Shader* GetShader(const ShaderCode& code, const ConvertOptions& options, bool now = true);
   void Convert(Shader& shader);
   VkShaderModule Compile(Shader& shader);
-  VkPipeline GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel);
+  VkPipeline GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, bool warm = false);
   VkPipeline MakePipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel);
   void Queue(const std::array<uint32_t, 6>& key, Pipeline& pipeline, bool first);
   void Work();

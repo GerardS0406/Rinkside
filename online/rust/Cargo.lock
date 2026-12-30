@@ -1174,6 +1174,7 @@ dependencies = [
  "rinkside-blaze-proto",
  "rinkside-node",
  "serde_json",
+ "socket2",
  "ureq",
  "windows-sys 0.61.2",
 ]

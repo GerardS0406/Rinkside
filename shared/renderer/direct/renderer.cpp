@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "guest_geometry.h"
 
 #include <algorithm>
 #include <bit>
@@ -67,74 +68,6 @@ VkComponentMapping Swizzle(uint32_t swizzle, const uint8_t (&stored)[4], bool sw
     }
   }
   return {out[0], out[1], out[2], out[3]};
-}
-
-struct Rect { int32_t left, top, right, bottom; };
-
-int32_t Signed15(uint32_t value) { return int32_t(value << 17) >> 17; }
-
-Rect WindowOffset(const CommandReader& state) {
-  const uint32_t v = state.Register(0x2080);
-  return {Signed15(v), Signed15(v >> 16), 0, 0};
-}
-
-Rect Scissor(const CommandReader& state) {
-  const uint32_t tl = state.Register(0x2081), br = state.Register(0x2082);
-  Rect r{int32_t(tl & 0x3FFF), int32_t(tl >> 16 & 0x3FFF), int32_t(br & 0x3FFF), int32_t(br >> 16 & 0x3FFF)};
-  if (!(tl >> 31)) {
-    const Rect offset = WindowOffset(state);
-    r.left += offset.left, r.right += offset.left;
-    r.top += offset.top, r.bottom += offset.top;
-  }
-  const uint32_t screen_tl = state.Register(0x200E), screen_br = state.Register(0x200F);
-  r.left = std::max({r.left, Signed15(screen_tl), 0});
-  r.top = std::max({r.top, Signed15(screen_tl >> 16), 0});
-  r.right = std::max(std::min({r.right, Signed15(screen_br), int32_t(state.Register(0x2000) & 0x3FFF)}), r.left);
-  r.bottom = std::max(std::min(r.bottom, Signed15(screen_br >> 16)), r.top);
-  return r;
-}
-
-// Vertices of a rectangle draw or a copy, in target pixels.
-Rect RectangleFrom(const CommandReader& state, uint32_t stride, float* rest) {
-  const uint32_t* fetch = state.registers() + reg::kFetchConstants;
-  const uint32_t at = fetch[0] & kMemoryMask & ~3u;
-  float v[3][7] = {};
-  if (at + 3 * stride * 4 <= kMemorySize)
-    for (uint32_t i = 0; i < 3; ++i)
-      for (uint32_t k = 0; k < stride; ++k) {
-        uint32_t word;
-        std::memcpy(&word, state.memory() + at + (i * stride + k) * 4, 4);
-        v[i][k] = Float(SwapEndian(word, fetch[1] & 3));
-      }
-  const float half = state.Register(0x2302) & 1 ? 0.0f : 0.5f;
-  auto edge = [&](float value) { return int32_t(std::ceil(value + half - 0.5f)); };
-  Rect r{edge(std::min({v[0][0], v[1][0], v[2][0]})), edge(std::min({v[0][1], v[1][1], v[2][1]})),
-         edge(std::max({v[0][0], v[1][0], v[2][0]})), edge(std::max({v[0][1], v[1][1], v[2][1]}))};
-  if (rest)
-    for (uint32_t k = 2; k < stride; ++k) rest[k - 2] = v[0][k];
-  if (state.Register(0x2205) >> 16 & 1) {
-    const Rect offset = WindowOffset(state);
-    r.left += offset.left, r.right += offset.left;
-    r.top += offset.top, r.bottom += offset.top;
-  }
-  const Rect scissor = Scissor(state);
-  r.left = std::clamp(r.left, scissor.left, scissor.right);
-  r.right = std::clamp(r.right, scissor.left, scissor.right);
-  r.top = std::clamp(r.top, scissor.top, scissor.bottom);
-  r.bottom = std::clamp(r.bottom, scissor.top, scissor.bottom);
-  return r;
-}
-
-uint32_t SamplesX(uint32_t samples) { return samples == 4 ? 2 : 1; }
-uint32_t SamplesY(uint32_t samples) { return samples >= 2 ? 2 : 1; }
-
-// Bytes a texture's levels can occupy, for noticing changes.
-void TextureRange(const TextureDescription& t, uint32_t first, uint32_t last, uint32_t& address, uint32_t& size) {
-  TextureLevel a, b;
-  address = size = 0;
-  if (!GetTextureLevel(t, first, a) || !GetTextureLevel(t, last, b)) return;
-  address = a.address;
-  size = uint32_t(std::min<uint64_t>(uint64_t(b.address) + uint64_t(b.layer_bytes) * t.layers, kMemorySize) - a.address);
 }
 
 }  // namespace
@@ -1302,15 +1235,18 @@ void Renderer::Queue(const std::array<uint32_t, 6>& key, Pipeline& pipeline, boo
   work_ready_.notify_one();
 }
 
+
 // Key: vertex shader, pixel shader, blend control, write mask | has colour, samples, primitive class.
-VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel) {
+VkPipeline Renderer::GetPipeline(const std::array<uint32_t, 6>& key, Shader* vertex, Shader* pixel, bool warm) {
   std::unique_ptr<Pipeline>& entry = pipelines_[key];
   if (!entry) {
     entry = std::make_unique<Pipeline>();
     entry->vertex = vertex;
     entry->pixel = pixel;
     ++counts_.pipelines;
+    if (warm) Queue(key, *entry, false);
   }
+  if (warm) return VK_NULL_HANDLE;
   if (entry->state == Pipeline::kQueued && !entry->wanted) {
     entry->wanted = true;
     ++counts_.late;
@@ -1633,23 +1569,7 @@ bool Renderer::GetIndices(const CommandReader& state, const DrawCommand& draw, I
   index_used_ = at + bytes;
   ++counts_.index_conversions;
   if (host_.watch) host_.watch(draw.index_base, bytes, false);
-  const uint8_t* from = state.memory() + draw.index_base;
-  uint8_t* to = index_heap_.data + at;
-  if (draw.index_bytes == 2) {
-    for (uint32_t i = 0; i < draw.index_count; ++i) {
-      uint16_t v;
-      std::memcpy(&v, from + i * 2, 2);
-      if (draw.index_endian == 1 || draw.index_endian == 2) v = uint16_t(v >> 8 | v << 8);
-      std::memcpy(to + i * 2, &v, 2);
-    }
-  } else {
-    for (uint32_t i = 0; i < draw.index_count; ++i) {
-      uint32_t v;
-      std::memcpy(&v, from + i * 4, 4);
-      v = SwapEndian(v, draw.index_endian);
-      std::memcpy(to + i * 4, &v, 4);
-    }
-  }
+  CopyIndices(draw, state.memory() + draw.index_base, index_heap_.data + at);
   return out = indices_[{draw.index_base, draw.index_count, draw.index_bytes, draw.index_endian}] = {index_heap_.buffer, at, version, version_}, true;
 }
 

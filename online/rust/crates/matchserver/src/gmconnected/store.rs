@@ -79,6 +79,10 @@ const SCHEMA: &str = "
         persona INTEGER NOT NULL, PRIMARY KEY (league, mail, persona));
     CREATE TABLE IF NOT EXISTS gmc_votes (league INTEGER NOT NULL, mail INTEGER NOT NULL,
         persona INTEGER NOT NULL, PRIMARY KEY (league, mail, persona));
+    CREATE TABLE IF NOT EXISTS gmc_results (league INTEGER NOT NULL, game TEXT NOT NULL, home TEXT NOT NULL, home_gm INTEGER,
+        away TEXT NOT NULL, away_gm INTEGER, home_score INTEGER NOT NULL, away_score INTEGER NOT NULL,
+        overtime INTEGER NOT NULL, created REAL NOT NULL);
+    CREATE INDEX IF NOT EXISTS gmc_results_created ON gmc_results (created);
 ";
 
 fn connect(path: &std::path::Path) -> R<Connection> {

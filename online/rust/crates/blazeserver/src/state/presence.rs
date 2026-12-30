@@ -96,6 +96,13 @@ fn games(srv: &Server, gm: &Gm) -> Vec<Json> {
             return None;
         }
         players.sort_by_key(|n| n.to_lowercase());
+        // Who plays where, from the lineup at the last faceoff. Without Club Rules an entry is only the join order.
+        let club_rules = g.attr("ClubRules") == Some("1");
+        let seats: serde_json::Map<String, Json> = g.mid.held().filter_map(|(id, seat)| {
+            let name = g.humans().find(|p| p.id() == id)?.name.clone();
+            let side = if seat.team == 0 { "home" } else { "away" };
+            Some((name, json!({"side": side, "position": club_rules.then(|| format!("{:?}", seat.seat))})))
+        }).collect();
         let d = &g.data;
         let caps: u32 = d.slot_capacities.iter().flatten().map(|&c| c as u32).sum();
         Some(json!({
@@ -106,6 +113,7 @@ fn games(srv: &Server, gm: &Gm) -> Vec<Json> {
             "capacity": if d.slot_capacities.as_ref().is_some_and(|c| !c.is_empty()) { caps } else { d.max_player_capacity as u32 },
             "players": players,
             "clubs": null,
+            "seats": seats,
             "join": super::midmatch_flow::join_info(srv, g),
         }))
     }).collect()

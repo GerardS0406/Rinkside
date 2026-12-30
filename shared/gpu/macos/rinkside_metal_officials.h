@@ -1,16 +1,7 @@
 // Included by the Metal command processor. The SDK builds as a separate
 // dylib, so the title supplies its own memory and local settings at launch.
 #pragma once
-#include <atomic>
-#include <bit>
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
-#include <rex/kernel/heap.h>
-#include "officials_host.h"
-#include "../../gameplay/skater_state.h"
-#include "../../renderer/core/officials.h"
-
-static std::atomic<const OfficialsHost*> officials_host{nullptr};
+#include "metal_officials_common.h"
 
 extern "C" void RinkSideInstallOfficials(const OfficialsHost* host) {
   officials_host.store(host, std::memory_order_release);

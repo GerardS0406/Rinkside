@@ -110,6 +110,7 @@ internal class GameManager : GameManagerBase.Server
         // A club game is its two clubs' lobbies, never open to a third.
         if (Rule(queued, "OSDK_gameMode") == "5") return false;
         if (game.ServerPlayers.ContainsKey(queued.ServerPlayer.UserIdentification.mAccountId)) return false;
+        if (RegionRefuses(game, queued.ServerPlayer)) return false;
         // A Versus lobby whose opponent left team select may have nobody at the controller.
         if (game.ServerPlayers.Values.Any(p => p.LeftInTeamSelectAt != null)) return false;
         if (data.mGameAttribs == null ||
@@ -221,13 +222,27 @@ internal class GameManager : GameManagerBase.Server
           request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity > 2) &&
         OnGameServer(Rule(request, "OSDK_gameMode"));
 
-    // Peer hosted when either player is far from the server (PeerWhenFaster, PeerFarMs) and the direct
-    // path is no longer than the way through it; else the game server. Takes up to a few seconds.
+    // PeerOnlyOutsideNorthAmerica keeps this player out of the game: a two-player game peer hosted
+    // because both its players were outside North America (PeerIfFar), one of whom left. Another
+    // player's place there is only for one who is outside it too.
+    private static bool RegionRefuses(ServerGame game, ServerPlayer player) =>
+        Program.ZamboniConfig.PeerOnlyOutsideNorthAmerica && game.AskedPeer && game.ReplicatedGameData.mMaxPlayerCapacity == 2 &&
+        OnGameServer(game.ReplicatedGameData.mGameAttribs?.GetValueOrDefault("OSDK_gameMode")) &&
+        !Regions.OutsideNorthAmerica(Regions.Of(player));
+
+    // Peer hosted when both players are outside North America (PeerOnlyOutsideNorthAmerica), either is
+    // far from the server (PeerWhenFaster, PeerFarMs) and the direct path is no longer than the way through it; else the game server. Takes up to a few seconds.
     private static async Task<ZamboniTopology> PeerIfFar(ServerPlayer a, ServerPlayer b, ZamboniTopology topology)
     {
         var config = Program.ZamboniConfig;
         if (!config.PeerWhenFaster || string.IsNullOrEmpty(config.MatchServerUrl)) return topology;
         var (nameA, nameB) = (a.UserIdentification.mName, b.UserIdentification.mName);
+        var (regionA, regionB) = (Regions.Of(a), Regions.Of(b));
+        if (config.PeerOnlyOutsideNorthAmerica && !(Regions.OutsideNorthAmerica(regionA) && Regions.OutsideNorthAmerica(regionB)))
+        {
+            Logger.Info($"match: {nameA} vs {nameB}: regions {regionA}/{regionB}, peer hosted only outside North America -> game server");
+            return topology;
+        }
         var probe = await ResultForwarder.PeerProbe(a.UserIdentification.mExternalId, b.UserIdentification.mExternalId);
         // No direct answer from a pair that would play peer hosted with one: the pings of one probe can all be lost
         // while the routers open. A second probe that cannot run leaves the first one's answer.
@@ -239,12 +254,12 @@ internal class GameManager : GameManagerBase.Server
         }
         if (!probe.Ok)
         {
-            Logger.Info($"match: {nameA} vs {nameB}: no direct probe ({probe.Why}), game server");
+            Logger.Info($"match: {nameA} vs {nameB}: no direct probe ({probe.Why}), regions {regionA}/{regionB} -> game server");
             return topology;
         }
         var peer = PlaysDirect(probe.Direct, probe.ServerA, probe.ServerB, config.PeerFarMs);
         Logger.Info($"match: {nameA} vs {nameB}: direct {probe.Direct} ms, server {probe.ServerA}/{probe.ServerB} ms, " +
-                    $"far {config.PeerFarMs} -> {(peer ? "peer hosted" : "game server")}");
+                    $"far {config.PeerFarMs}, regions {regionA}/{regionB} -> {(peer ? "peer hosted" : "game server")}");
         return peer ? ZamboniTopology.PeerHosted : topology;
     }
 
@@ -428,6 +443,12 @@ internal class GameManager : GameManagerBase.Server
             Observers.Spectatable(serverGame, Program.ZamboniConfig, DateTimeOffset.UtcNow))
             return Spectate(serverGame, joiner);
         Slots.RefuseNewGame(joiner?.UserIdentification.mName, "joinGame");
+        if (joiner != null && RegionRefuses(serverGame, joiner))
+        {
+            Logger.Info($"{joiner.UserIdentification.mName}: joinGame {serverGame.ReplicatedGameData.mGameId} refused (region {Regions.Of(joiner)}, " +
+                        "the game is peer hosted: only outside North America)");
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_ENTRY_CRITERIA_FAILED);
+        }
 
         // Joining a match in progress changes a relay game's roster mid-match, re-sends Ready and
         // restarts everyone's lag grace, yet the relay admits such a joiner on purpose (1448ff3).
