@@ -271,6 +271,9 @@ pub struct View {
     pub voice_input_index: i32,
     /// Voice chat on (the game's `voice`; on unless turned off).
     pub voice_enabled: bool,
+    /// The graphics mod is on (rinkside_core::graphics_mod), or being switched.
+    pub graphics_mod: bool,
+    pub graphics_mod_busy: bool,
     /// Advanced controller settings (the game's `pad_*` keys, shared/input/pad_tuning.h): every
     /// integer key with its value (its default when unset), plus the remap list
     /// (empty = each input is itself) and "ignore extra controllers".

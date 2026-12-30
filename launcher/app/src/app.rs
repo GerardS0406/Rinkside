@@ -30,7 +30,7 @@ const PAD_REMAP_USER: &str = "user";
 /// holding it with no marker recorded yet is the launcher's own.
 const PAD_POWERA_REMAP: &str = "B,Y,A,X,LB,RB,LT,RT,L3,R3,BACK,START,DPAD_UP,DPAD_DOWN,DPAD_LEFT,DPAD_RIGHT";
 use rinkside_core::runner::{self, Runner};
-use rinkside_core::{launch, launcher_log, mods, mover, music, packs, paths, playtime, roster_saves, updater};
+use rinkside_core::{graphics_mod, launch, launcher_log, mods, mover, music, packs, paths, playtime, roster_saves, updater};
 
 use crate::gmc_leagues;
 use crate::gmc_roster;
@@ -205,6 +205,10 @@ pub struct App {
     roster_progress: Arc<packs::Progress>,
     /// Adding or removing a mod in the library: what to tell the player, or what went wrong.
     mods_job: Job<Result<String, String>>,
+    /// The Graphics mod switch at work on the game's files: what to say after.
+    graphics_mod_job: Job<String>,
+    /// At start: see whether an older launcher made the graphics mod's files.
+    graphics_mod_check: bool,
     /// The Music page's work: reading the songs, converting, playing, writing.
     music_job: Job<Result<MusicDone, String>>,
     /// The slots the next picked song goes into.
@@ -386,6 +390,8 @@ impl App {
             art_progress: Arc::default(),
             roster_progress: Arc::default(),
             mods_job: Job::default(),
+            graphics_mod_job: Job::default(),
+            graphics_mod_check: true,
             music_job: Job::default(),
             music_targets: Vec::new(),
             music_staged: None,
@@ -1469,6 +1475,7 @@ impl App {
             || self.moving.busy()
             || self.update.busy()
             || self.mods_job.busy()
+            || self.graphics_mod_job.busy()
             || self.music_job.busy()
     }
 
@@ -1571,12 +1578,15 @@ impl App {
         if self.cfg.classic_rosters {
             self.launch_online = false;
             self.launch.run(move || {
+                graphics_mod::keep(&install);
                 let enabled: Vec<&str> = enabled.iter().map(String::as_str).collect();
-                LaunchPrep {
+                let prep = LaunchPrep {
                     runtime: updater::ensure_vc_runtime(&server, &install, &update_token),
                     mods: mods::apply_mods(&install, &mods::Plan { enabled, roster_mod: &roster_mod }),
                     ..LaunchPrep::new()
-                }
+                };
+                graphics_mod::add_offline_script(&install);
+                prep
             });
             return;
         }
@@ -1609,6 +1619,7 @@ impl App {
             prep.runtime = updater::ensure_vc_runtime(&server, &install, &update_token);
             // The syncs see only the packs' own files; mods go on top after them.
             mods::remove_mods(&install);
+            graphics_mod::keep(&install);
             // Every game starts with the server's rosters, and its pictures
             // unless turned off (only what changed is downloaded).
             if art {
@@ -1622,6 +1633,9 @@ impl App {
             }
             let enabled: Vec<&str> = enabled.iter().map(String::as_str).collect();
             prep.mods = mods::apply_mods(&install, &mods::Plan { enabled, roster_mod: "" });
+            if !online {
+                graphics_mod::add_offline_script(&install);
+            }
             // Online, the game proves the account with a game ticket (tunnel, Blaze sign-in).
             if !token.is_empty() {
                 let body = json!({"version": version, "platform": platform});
@@ -2461,6 +2475,7 @@ impl App {
             "set_graphic" => self.set_graphic(&text("key"), int("index")),
             "set_voice_input" => self.set_voice_input(int("index")),
             "set_voice_enabled" => self.set_voice_enabled(flag("on")),
+            "set_graphics_mod" => self.set_graphics_mod(flag("on")),
             "set_controller" => self.set_controller(args.get("values").unwrap_or(&Value::Null)),
             "set_runner" => {
                 let index = int("index");
@@ -2716,6 +2731,15 @@ impl App {
         self.view.playtime_recent_secs = self.playtime.recent_seconds(SystemTime::now()).saturating_add(live);
         self.view.playtime_text = playtime::format_hours(self.view.playtime_secs);
         self.view.playtime_recent_text = playtime::format_hours(self.view.playtime_recent_secs);
+        if let Some(msg) = self.graphics_mod_job.take() {
+            launcher_log::line(&msg);
+            self.toast(msg);
+        }
+        self.update_graphics_mod();
+        self.view.graphics_mod_busy = self.graphics_mod_job.busy();
+        if !self.view.graphics_mod_busy {
+            self.view.graphics_mod = graphics_mod::is_on(&PathBuf::from(&self.cfg.install_dir));
+        }
         self.view.launch_busy = self.busy_with_game_files();
         self.view.launch_offline = self.launch.busy() && !self.launch_online;
         self.view.server_host = rinkside_core::config::shown_host(&self.cfg.server);
@@ -3353,6 +3377,31 @@ impl App {
         self.sync_pad_remap();
         // The answer to this call carries the saved values (a preset's name, "Custom").
         self.refresh_graphics();
+    }
+
+    /// Once the game's files are free: the graphics mod an older launcher put on is made again.
+    fn update_graphics_mod(&mut self) {
+        if !self.graphics_mod_check || !self.cfg.installed() || self.game_running() || self.busy_with_game_files() {
+            return;
+        }
+        self.graphics_mod_check = false;
+        let install = self.install_path();
+        if !graphics_mod::outdated(&install) {
+            return;
+        }
+        self.toast("Updating the graphics mod: up to a minute");
+        self.graphics_mod_job.run(move || graphics_mod::update(&install).unwrap_or_else(|e| format!("Graphics mod: {e}")));
+    }
+
+    fn set_graphics_mod(&mut self, on: bool) {
+        if !self.mods_can_change() {
+            return;
+        }
+        let install = self.install_path();
+        if on {
+            self.toast("Making the graphics mod from your game files: up to a minute");
+        }
+        self.graphics_mod_job.run(move || graphics_mod::set(&install, on).unwrap_or_else(|e| format!("Graphics mod: {e}")));
     }
 
     /// Voice chat on or off (the game's `voice`, which its F1 menu also switches).
