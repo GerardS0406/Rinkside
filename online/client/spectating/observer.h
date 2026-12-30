@@ -159,7 +159,6 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued);
 // faceoff. InStep: it has their state again.
 bool OutOfStep();
 void InStep();
-uint32_t LiveTick();  // the newest relay tick received
 void JoinReset();  // at StartMatch
 // The skip check's start on X's first frame: sets the capturing copy's counter and staged flags;
 // false on every other frame.
