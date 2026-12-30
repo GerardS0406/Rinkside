@@ -3,6 +3,6 @@
 
 struct PPCContext;
 namespace nhl::career {
-void NewLeague();
+void NewLeague(PPCContext& ctx, uint8_t* base);
 void BeforeLeagueLoad(PPCContext& ctx, uint8_t* base);
 }

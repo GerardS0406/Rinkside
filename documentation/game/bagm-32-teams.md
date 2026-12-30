@@ -222,8 +222,18 @@ one in the roster's free-agent list lost his rights (9).
 
 ## Expansion roster players in new offline careers
 
-`offline/franchise/career_roster.cpp` runs once between the 32-team setup and the first league
-reader, before Live Start. It checks for ECHL and NCAA men's clubs in the expansion slots.
+`offline/franchise/career_roster.cpp` runs in two stages during 32-team setup, before Live Start.
+Both stages check for ECHL and NCAA men's clubs in the expansion slots.
+
+1. When the setup loop finishes, add missing eligible players from NCAA men's clubs, the ECHL
+   and the expansion WHL club. The first player list needs these keys to resolve names in the
+   draft recap without a save and reload. This stage uses Legacy's opening season (2015)
+   because league state 13 is still empty. Do not prefill other leagues. In particular,
+   Legacy imports some European rights holders itself after this hook.
+2. On the first league read, use state 13 for the season, reconcile rights and growth and
+   build the rookie board. Check unique roster IDs as well as unique league player indices.
+   Empty IDs for generated players can repeat.
+
 It uses the active roster export, including loaded roster changes. The new dynasty is edited in a
 private buffer, checked against table capacities, sealed, imported and read back. Failed verification
 restores the original. Loading an existing career does not arm the import. GM Connected uses its own template.
@@ -256,6 +266,8 @@ restores the original. Loading an existing career does not arm the import. GM Co
   compare the first selections with the draft board in the opening save.
 - Restore roster growth fields and numeric potential before the league reader. For values below
   overall, use overall as the floor and, through age 23, at least the roster tier's lower bound.
+  If the stock setup includes a player inactive in exhibition, copy growth for that existing
+  entry only. Do not insert an inactive player or alter their rights.
   Generated prospects keep the game's growth model. Subsequent development and trades belong to the career.
 
 To check with the expansion database, use `tools/e2e/bagm_rights_check.ps1` with a clean profile,

@@ -217,7 +217,7 @@ void DraftBoard(Db& db, Rows& bio, Ratings& skaters, Ratings& goalies, int year)
   REXLOG_INFO("[career-roster] draft board {} returning, {} added", used, board.size() - used);
 }
 
-void Apply(Db& r, Db& d) {
+void Apply(Db& r, Db& d, bool seed) {
   Rows teams(r, "ttOk"), players(r, "cPbu"), bio(d, "MMxP"), states(d, "WRGI");
   Index clubs;
   for (int i = 0; i < teams.size(); ++i) clubs[teams.get(i, "qEfv")] = teams.get(i, "jjMx");
@@ -225,13 +225,21 @@ void Apply(Db& r, Db& d) {
   int season = 0;
   for (int i = 0; i < states.size(); ++i)
     if (!states.get(i, "IjBZ") && states.get(i, "zXpZ") == 13) season = int(states.get(i, "XfbS")) - 1900;
+  if (seed) {
+    // Before the game publishes state 13, it has already allocated the club players.
+    // Use Legacy's opening season for initial eligibility only.
+    if (bio.size() == 0 || Rows(d, "cpwZ").size()) return;
+    season = 115;
+  }
   if (season <= 0 || season > 250) throw std::runtime_error("Missing first season");
   Ratings skaters(r, d, false), goalies(r, d, true);
   auto existing = bio.by("zIBw"); // roster id plus one, zero is a fictional player
   int next = UniqueKeys(d, bio, skaters, goalies);
   int rights = 0, pool = 0, echl = 0, growth = 0, added = 0;
   for (int i = 0; i < players.size(); ++i) {
-    if (!players.get(i, "NYKk")) continue;
+    // A player who is inactive in exhibition can still be on a GM club.
+    // Sync that player's growth only. Never add an inactive player or change their contract.
+    bool active = players.get(i, "NYKk") != 0;
     int id = players.get(i, "zIBw"), club = int(players.get(i, "BSXd")) - 1;
     int league = clubs.contains(club) ? clubs.at(club) : -1;
     if (league == 16 || league == 19) continue;
@@ -248,8 +256,12 @@ void Apply(Db& r, Db& d) {
     auto& ratings = goalie ? goalies : skaters;
     auto it = existing.find(id + 1);
     bool insert = it == existing.end();
+    if (!active && insert) continue;
     // Keep all rights, including unsigned prospects the stock import misses
     // when their roster link is unavailable or a European club is not simulated.
+    // Only seed expansion clubs. Legacy still imports European prospects
+    // between this point and the first league read, including rights holders.
+    if (seed && (!insert || !(college || league == 17 || club == 251))) continue;
     if (insert && !draft && !owned) continue;
     int b;
     if (insert) {
@@ -270,6 +282,7 @@ void Apply(Db& r, Db& d) {
       ratings.growth(id, key, age);
       ++growth;
     }
+    if (!active) continue;
     // Do not move a signed player between clubs. A farm club over its player
     // limit can leave a signed player unattached, and unsigned farm players
     // can be assigned artificial one-year deals by the stock setup.
@@ -308,19 +321,25 @@ void Apply(Db& r, Db& d) {
       ++rights;
     }
   }
-  DraftBoard(d, bio, skaters, goalies, season + 1);
+  if (!seed) DraftBoard(d, bio, skaters, goalies, season + 1);
   REXLOG_INFO("[career-roster] season {}, {} league rows, added {} (college rights {}, draft {}, ECHL {}), growth {}",
               season + 1900, bio.size(), added, rights, pool, echl, growth);
 }
 }  // namespace
 
-void NewLeague() {
+static void Import(PPCContext&, uint8_t*, bool);
+
+void NewLeague(PPCContext& ctx, uint8_t* base) {
   staleRookies = 0;
   pending = true;
+  if (nhl_gmc32_offline) Import(ctx, base, true);
 }
 
 void BeforeLeagueLoad(PPCContext& ctx, uint8_t* base) {
-  if (!std::exchange(pending, false) || !nhl_gmc32_offline) return;
+  if (std::exchange(pending, false) && nhl_gmc32_offline) Import(ctx, base, false);
+}
+
+static void Import(PPCContext& ctx, uint8_t* base, bool seed) {
   try {
     auto roster = rosters::ExportRosterSave(ctx, base);
     auto original = rosters::ExportDynasty(ctx, base);
@@ -330,7 +349,7 @@ void BeforeLeagueLoad(PPCContext& ctx, uint8_t* base) {
     if (!Parse(roster, r, &why) || !Parse(edited, d, &why) || !ChainOk(r) || !ChainOk(d))
       throw std::runtime_error("Invalid export " + why);
     int oldCount = Rows(d, "cpwZ").size();
-    Apply(r, d);
+    Apply(r, d, seed);
     Seal(d);
     if (edited == original) return;
     if (!rosters::ImportDynasty(ctx, base, edited)) throw std::runtime_error("Import failed");
