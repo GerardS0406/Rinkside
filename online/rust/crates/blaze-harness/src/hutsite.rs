@@ -128,8 +128,8 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
 
         // ---- who may ask ----
         let anyone = Web { site: site.clone(), token: "wrong".into() };
-        for what in ["me", "bid", "open", "keep", "quote", "sell"] {
-            let r = anyone.post(what, json!({"user": id(0), "trade": 1, "credits": 1, "pack": 60, "cost": 750, "order": "aaaaaaaaaaaa"}));
+        for what in ["me", "bid", "open", "keep", "quote", "sell", "rename"] {
+            let r = anyone.post(what, json!({"user": id(0), "trade": 1, "credits": 1, "pack": 60, "cost": 750, "order": "aaaaaaaaaaaa", "name": "Stolen HC", "abbr": "STL"}));
             report.check(&format!("not signed in: {what} is refused"), r.0 == 401, format!("{r:?}"));
         }
         let r = ureq::post(&format!("{}/hut/me", blaze.api)).send_json(json!({"user": id(0)}));
@@ -300,6 +300,55 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         report.check("listing: a full Trade Pile takes no more", r.0 == 409 && error(&r).contains("full"), format!("{r:?} card {last}"));
         pg.sql("DELETE FROM hut_cards WHERE db_id = -1")?;
 
+        // ---- the team's name ----
+        let rename = |w: &Web, name: &str, abbr: &str| w.post("rename", json!({"name": name, "abbr": abbr}));
+        let named = |i: usize| pg.sql(&format!("SELECT team_name || '/' || team_abbreviation FROM hut_gamer_info WHERE user_id = {}", id(i))).unwrap_or_default().trim().to_string();
+        let info = |name: &str, abbr: &str| Struct::new().with("INFO", Struct::new().with("NAME", name).with("TMAB", abbr));
+        let first = named(0);
+        let lineups = || pg.sql(&format!("SELECT string_agg(squad_name, ',' ORDER BY squad_id) FROM hut_squad_info WHERE user_id = {}", id(0))).unwrap_or_default().trim().to_string();
+        pg.sql(&format!("UPDATE hut_squad_info SET squad_name = 'Buyer HC' WHERE user_id = {0}; INSERT INTO hut_squad_info (user_id, squad_name, active, manager) VALUES ({0}, 'Second line', false, 0)", id(0)))?;
+        for (why, name, abbr) in [("four characters", "Buy1", "BUY"), ("fourteen characters", "Buyer Hockey 1", "BUY"), ("other symbols", "Buyer <b>", "BUY"), ("only spaces", "       ", "BUY"),
+            ("two letters for an abbreviation", "Buyer Team", "BU"), ("a symbol in the abbreviation", "Buyer Team", "B-Y"), ("another team's name in other letters", "sELLER hc", "BUY"),
+            ("a bad word", "Bull Shit HC", "BUY"), ("a bad abbreviation", "Buyer Team", "ass")] {
+            let r = rename(&buyer, name, abbr);
+            report.check(&format!("name: {why} is refused"), r.0 == 409 && !error(&r).is_empty() && named(0) == first, format!("{r:?}"));
+        }
+        let r = rename(&nobody, "Nobody HC", "NOB");
+        report.check("name: a player without a team makes none", r.0 == 409 && n("SELECT COUNT(*) FROM hut_gamer_info") == 3, format!("{r:?}"));
+        let r = [rename(&buyer, "  New  Buyers ", "nbh"), rename(&buyer, "New Buyers", "NBH")];
+        report.check("name: changed, and the same again is fine", r.iter().all(|x| *x == (200, json!({"team": "New Buyers", "abbr": "NBH"}))) && named(0) == "New Buyers/NBH", format!("{r:?} {}", named(0)));
+        let l = ch(&mut games[0].0, "login", Struct::new())?;
+        report.check("name: the game gets it at its next entry to HUT", l.body.str("NAME") == Some("New Buyers") && l.body.str("ABBR") == Some("NBH"), format!("{:?} {:?}", l.body.str("NAME"), l.body.str("ABBR")));
+        let squad = ch(&mut games[2].0, "squadLoad", Struct::new().with("UID", id(0)).with("SQID", n(&format!("SELECT squad_id FROM hut_squad_info WHERE user_id = {} LIMIT 1", id(0)))))?;
+        report.check("name: an opponent's game sees it", format!("{:?}", squad.body).contains("New Buyers"), format!("{}", squad.error));
+        let r = ch(&mut games[0].0, "gamerSetInfo", info("Buyer HC", "HUT"))?;
+        report.check("name: the game sending back the one it remembers changes nothing", r.error == 0 && named(0) == "New Buyers/NBH", named(0));
+        let dressed = games[0].2[..20].to_vec();
+        squad_save(&mut games[0].0, n(&format!("SELECT MIN(squad_id) FROM hut_squad_info WHERE user_id = {}", id(0))), "Buyer HC", 1, &[1, 2, 3], &dressed)?;
+        report.check("name: the lineup named after the team follows, another keeps its name, and a save in the game undoes neither", lineups() == "New Buyers,Second line", lineups());
+        let (m, c) = (buyer.post("me", json!({})).1, get(&format!("{site}/api/hut/clubs"))?.to_string());
+        report.check("name: the owner's page and the leaderboard have it at once", m["team"] == "New Buyers" && m["abbr"] == "NBH" && c.contains("New Buyers") && c.contains("NBH") && !c.contains("Buyer HC"), m.to_string());
+        let (mut fresh, _) = sign(blaze.core, ("name_taker", xuid("name_taker")))?;
+        let r = ch(&mut fresh, "gamerSetInfo", info("NEW buyers", "TKR"))?;
+        report.check("name: the game can't make a team with it", r.error == 2_295_908 && n("SELECT COUNT(*) FROM hut_gamer_info") == 3, format!("{}", r.error));
+        let r = rename(&other, "Buyer HC", "OTH");
+        report.check("name: the old one is free", r.0 == 200, format!("{r:?}"));
+        report.check("name: one reservation a team, its own", n("SELECT COUNT(*) FROM hut_name_reservations") == 3 && n("SELECT COUNT(*) FROM hut_name_reservations r JOIN hut_gamer_info g USING (user_id, team_name)") == 3, "");
+        // Two websites and a new team in the game want one name at the same moment, five times over.
+        std::thread::sleep(Duration::from_millis(10_200));
+        let mut each = Vec::new();
+        for i in 0..5 {
+            let name = format!("Wanted {i}");
+            let jobs: Vec<Box<dyn FnOnce() -> (u16, Json) + Send>> = [&buyer, &other].into_iter().map(|w| { let (w, name) = (w.clone(), name.clone());
+                Box::new(move || w.post("rename", json!({"name": name, "abbr": "WNT"}))) as Box<dyn FnOnce() -> (u16, Json) + Send> }).collect();
+            let t = std::thread::spawn(move || at_once(jobs));
+            let g = ch(&mut fresh, "gamerSetInfo", info(&name, "TKR"))?;
+            let r = t.join().unwrap();
+            each.push((r.iter().filter(|x| x.0 == 200).count() + (g.error == 0) as usize, n(&format!("SELECT COUNT(*) FROM hut_gamer_info WHERE team_name = '{name}'"))));
+            pg.sql(&format!("DELETE FROM hut_gamer_info WHERE user_id = {0}; DELETE FROM hut_name_reservations WHERE user_id = {0}", xuid("name_taker")))?;
+        }
+        report.check("name: three wanting one at the same moment: one gets it", each.iter().all(|x| *x == (1, 1)), format!("{each:?}"));
+
         // ---- what everybody sees ----
         let c = ureq::get(&format!("{site}/api/hut/clubs")).call().map_err(e)?;
         let etag = c.header("ETag").unwrap_or("").to_string();
@@ -335,7 +384,10 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
 
         if hold > 0 {
             std::fs::write(out.join("pg.txt"), pg.conn_string()).map_err(e)?;
-            // Something to look at: coins, and auctions of every kind.
+            // Something to look at: logos, seasons, coins, and auctions of every kind.
+            for i in 0..3 {
+                pg.sql(&format!("INSERT INTO hut_cards (user_id, state_id, deck_type, sub_type, db_id, rating, team_id) VALUES ({}, 100, 7, 13, 0, 60, {})", id(i), [27, 0, 9][i]))?;
+            }
             pg.sql(&format!("UPDATE hut_general_info SET pucks = 23450 WHERE user_id = {}", id(0)))?;
             std::thread::sleep(Duration::from_secs(10));
             for (w, g) in [(&seller, &games[1]), (&other, &games[2])] {

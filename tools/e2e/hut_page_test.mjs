@@ -70,11 +70,21 @@ try {
   check("leaderboard: every team", await until(`document.querySelectorAll("#view tbody tr").length === 3`), (await text("#view")).slice(0, 200));
   check("the card database is at the top", await run(`(() => { const a = document.querySelector('a[href*="rinkside-hut-db"]'); return !!a && a.getBoundingClientRect().top < 500; })()`));
   check("signed out: no coins, no My team", await run(`document.querySelector("#coins").hidden && document.querySelector("#mine").hidden`));
+  check("leaderboard: a column says whose team it is", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Player"); return h > 0 && [...document.querySelectorAll("#view tbody tr")].map((r) => r.cells[h].innerText).sort().join() === "game_seller,other_buyer,web_buyer"; })()`));
+  check("signed out: the title, no team of one's own", await run(`document.querySelector("#title").offsetHeight > 0 && document.querySelector("#club").hidden`));
   await shot("teams-light", "#top");
   await click('[data-tab="auctions"]');
   check("auctions: cards with prices", await until(`document.querySelectorAll("[data-auction]").length > 1`), await text("[data-count]"));
   await click("[data-auction]");
   check("signed out: an auction asks to sign in", await until(`/Sign in/.test(document.querySelector("#sheet").innerText)`));
+
+  // Signed in without a team: everything public, nothing of one's own.
+  const none = await login("no_club");
+  await run(`localStorage.setItem("rs-session", ${JSON.stringify(JSON.stringify({ token: none.token, username: "no_club" }))})`);
+  await cdp("Page.navigate", { url: site + "/hut" });
+  await until(`document.querySelectorAll("#view tbody tr").length === 3 && /no_club/.test(document.querySelector("#account").innerText)`); await sleep(1200);
+  check("no team: the leaderboard and the database, and nothing for a team", await run(`document.querySelector("#title").offsetHeight > 0 && !!document.querySelector(".database").offsetHeight && ["#club", "#mine", "#coins", "[data-rename]", "[data-pick]"].every((s) => !document.querySelector(s).getClientRects().length)`), await text(".tabs-row"));
+  await shot("no-team", "#top");
 
   // Signed in.
   const me = await login("web_buyer"), other = await login("other_buyer");
@@ -83,8 +93,22 @@ try {
   check("signed in: the coins are shown", await until(`!document.querySelector("#coins").hidden && /\\d/.test(document.querySelector("#coins").innerText)`), await coins());
   const server = async () => (await call("hut/me", me.token, {})).coins;
   check("the coins are the server's", (await coins()) === (await server()));
+  check("my team is at the top: name, abbreviation, logo, player", await until(`document.querySelector("#clubName").innerText.length > 4 && document.querySelector("#clubAbbr").innerText.length === 3 && !!document.querySelector("#clubLogo .mark-pic") && /web_buyer/.test(document.querySelector("#clubLine").innerText) && document.querySelector("#club").getBoundingClientRect().top < 250`), (await text("#club")).replace(/\s+/g, " "));
   await until(`document.querySelectorAll("[data-auction]").length > 1`);
   await shot("auctions-light", "#top");
+
+  // The team's name.
+  await click("[data-rename]"); await until(`!!document.querySelector("#sheet [data-named]")`);
+  const type = (field, value) => run(`(() => { const i = document.querySelector('#sheet [name="${field}"]'); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await type("team", "Seller HC"); await type("abbr", "pgw");
+  check("name: shown as it is typed", (await text("[data-name]")) === "Seller HC" && (await text("[data-abbr]")) === "PGW");
+  await run(`document.querySelector("#sheet [data-named]").requestSubmit()`);
+  check("name: another team's is refused, with the reason", await until(`/Another team/.test(document.querySelector("#sheet .said")?.innerText || "")`), await text("#sheet .said"));
+  check("name: what was typed is still there", await run(`document.querySelector('#sheet [name="team"]').value === "Seller HC"`));
+  await type("team", "Page Wings"); await sleep(300); await shot("rename-sheet", "#sheet");
+  await run(`document.querySelector("#sheet [data-named]").requestSubmit()`);
+  check("name: saved, and at the top at once", await until(`!!document.querySelector("#sheet .said.good") && document.querySelector("#clubName").innerText === "Page Wings" && document.querySelector("#clubAbbr").innerText === "PGW"`), await text("#sheet .said"));
+  await click("#sheet [data-close]");
 
   // A bid, and a buy-out that asks twice.
   let had = await coins();
@@ -121,6 +145,8 @@ try {
   await click("#stage [data-done]");
 
   // The team, and a listing.
+  await run("scrollTo(0, 0)"); await click("#clubCards");
+  check("my collection: goes to the cards", await until(`(() => { const c = document.querySelector("#collection"); return !!c && Math.abs(c.getBoundingClientRect().top) < 200; })()`));
   await click("#mine");
   check("my team: lineup and collection", await until(`document.querySelectorAll("#view .part").length === 2 && document.querySelectorAll("#view [data-card]").length > 25`), await text("#view .club-head"));
   const sorted = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => { const m = new Map(d.cards.map((c) => [c[7], c])); const l = [...document.querySelectorAll("#view .part:last-child [data-card]")].map((b) => m.get(+b.dataset.card)).filter((c) => c[1] <= 5).map((c) => c[2]); return l.length > 5 && l.every((x, i) => !i || l[i - 1] >= x); })`);
@@ -144,6 +170,17 @@ try {
   await run(`(() => { const s = document.querySelector("[data-in=skind]"); s.value = "mine"; s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   check("sell: it is among my auctions", await until(`/Your auction/.test(document.querySelector("#view").innerText)`));
 
+  // From the top of the page to a price in three presses.
+  await click("#club [data-pick]");
+  check("sell a card: my cards without the lineup and the listed ones", await until(`/Pick a card/.test(document.querySelector("#collection h3")?.innerText || "") && !/Up for auction/.test(document.querySelector("#collection .cards").innerText)`)
+    && await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => { const used = new Set(d.squad.players.map((i) => d.cards[i][7])); const l = [...document.querySelectorAll("#collection [data-card]")]; return l.length > 0 && l.every((b) => !used.has(+b.dataset.card)); })`));
+  await sleep(500); await shot("sell-pick", "#collection");
+  await click("#collection [data-card]");
+  check("sell a card: a press on one asks for its price", await until(`!!document.querySelector("#sheet [data-list]") || /using this card/.test(document.querySelector("#sheet").innerText)`), (await text("#sheet .fine")));
+  await click("#sheet [data-close]"); await click("[data-picked]");
+  check("sell a card: back to the whole collection", await until(`document.querySelector("#collection h3").innerText === "Collection"`));
+  await shot("team-top", "#top");
+
   // Someone else buys it while this page is just left open.
   const trade = await fetch(`${site}/api/hut/auctions`).then((r) => r.json()).then((d) => d.auctions.find((a) => a.seller === "web_buyer"));
   had = await coins();
@@ -157,7 +194,7 @@ try {
   check("phone: the menu reaches every tab", await run(`document.querySelector(".links").offsetHeight > 0`));
   for (const [tab, name] of [["teams", "Leaderboard"], ["auctions", "Auctions"], ["packs", "Packs"], ["mine", "My team"]]) {
     await click(`[data-tab="${tab}"]`); await sleep(700);
-    await shot(`phone-${tab}`, tab === "mine" ? "#view" : ".database");
+    await shot(`phone-${tab}`, tab === "mine" ? "#view" : tab === "teams" ? "#top" : ".database");
     check(`phone: ${name} does not scroll sideways`, await run(`document.documentElement.scrollWidth <= innerWidth`), await run(`document.documentElement.scrollWidth + " of " + innerWidth`));
   }
   await cdp("Emulation.clearDeviceMetricsOverride");
