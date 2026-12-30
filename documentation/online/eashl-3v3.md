@@ -383,6 +383,23 @@ Start another three-minute period at each horn until then,
 even if one team leads. In Periods a lead at the third horn wins. A tie starts
 sudden death, with extra periods until the next goal and no shootout.
 
+### Offline rematches
+
+Rematch reuses the arena and bypasses the rink builder. The native reset
+in `8341CA80` calls `8331E470` with return address `8341CC50`. On this path
+an offline Threes game runs the same `BeginMatch` as a new rink. It keeps
+the confirmed lineup, difficulty and scoring options. It clears the final
+result, pending score animation and previous puck ownership, starts a new
+puck queue and allows a contested opening draw even after a first-period win.
+
+To check, finish a first-to-five game and choose Rematch twice. Each game
+should show the same target, a 0–0 score, 3:00 and an ordinary opening puck.
+Use `NHL_TEST_WHISTLE=178` to stop play at 2:58 and check that play restarts.
+With `NHL_TEST_THREES_SEED=29` and MoneyPuck on, three unanswered goals
+give one, two and two points. Check that the third one ends each game.
+
+### Puck queue and presentation
+
 With MoneyPuck off every goal counts once, the shadow keeps its ordinary colour
 and the queue is hidden. With it on, the large left puck under the score is in play. The smaller three preview the next
 goals from left to right. A grey puck adds one and always opens the game. Orange

@@ -10,6 +10,7 @@ namespace nhl::arcade {
 inline constexpr float kWidth = 22.86f, kLength = 51.816f;
 inline constexpr float kLogoSize = 10.44f;
 
+void BeginMatch(uint8_t* base);
 bool UsePlayerBoards();
 bool ResizePlayerBoards(std::vector<uint8_t>& bytes);
 bool ResizeVenue(std::vector<uint8_t>& bytes, bool ice);

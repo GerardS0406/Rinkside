@@ -841,16 +841,21 @@ extern "C" REX_FUNC(sub_8289F930) {
   }
 }
 
+// A rematch keeps the arena and confirmed lineup. Its score, puck queue
+// and first contested draw must start fresh even if both games end in period 0.
+void nhl::arcade::BeginMatch(uint8_t* base) {
+  lastDrawPeriod = ~0u;
+  restart_team = last_team = -1;
+  StartScore();
+  ApplyMatchRules(base);
+}
+
 // The rink builder derives board planes, rounded corners and AI limits from
 // the selected preset. The international override is only needed during construction.
 extern "C" REX_FUNC(sub_83405FD0) {
-  lastDrawPeriod = ~0u;
-  last_team = -1;
-  restart_team = -1;
   Resize(ctx, base, nhl::online::ArcadeThrees());
   if (!resized) return __imp__sub_83405FD0(ctx, base);
-  nhl::arcade::StartScore();
-  ApplyMatchRules(base);
+  nhl::arcade::BeginMatch(base);
   constexpr uint32_t international = 0x83AC8AA0;
   const uint32_t wide = REX_LOAD_U32(international);
   REX_STORE_U32(international, std::bit_cast<uint32_t>(kWidth));

@@ -43,6 +43,7 @@
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/match/match_rules.h"
 #include "online/client/match/team_play_lines.h"
+#include "shared/gameplay/arcade_threes.h"
 #include "shared/gameplay/skater_state.h"
 #include "offline/threes/lineup.h"
 #include "offline/pwhl/pwhl.h"
@@ -687,7 +688,10 @@ extern "C" REX_FUNC(sub_8331E470) {
 #ifndef NHL_OFFLINE_ONLY
   nhl::pwhl::EndJailbreak();
 #endif
+  // The in-place rematch reset (8341CA80) skips the rink builder.
+  const bool rematch = ctx.lr == 0x8341CC50 && nhl::threes::Active();
   __imp__sub_8331E470(ctx, base);
+  if (rematch) nhl::arcade::BeginMatch(base);
 }
 
 // Lines are chosen (sub_833C25B8) at every faceoff and line change. In EASHL 3 on 3 the strength
