@@ -51,11 +51,12 @@ struct Call {
     Announcement line;
     line.team = team ? "Visiting team" : "Home team";
     if (table && REX_LOAD_U32(entry + 12) == slot) {
+      // Roster slots 24 and 25 are STL and SJS. The favorite-team menu reverses them.
       static constexpr const char* markets[] = {
           "Anaheim", "Winnipeg", "Boston", "Buffalo", "Calgary", "Carolina", "Chicago", "Colorado",
           "Columbus", "Dallas", "Detroit", "Edmonton", "Florida", "Los Angeles", "Minnesota", "Montreal",
           "Nashville", "New Jersey", "Islanders", "Rangers", "Ottawa", "Philadelphia", "Utah", "Pittsburgh",
-          "San Jose", "Saint Louis", "Tampa Bay", "Toronto", "Vancouver", "Washington"};
+          "Saint Louis", "San Jose", "Tampa Bay", "Toronto", "Vancouver", "Washington"};
       const unsigned club = REX_LOAD_U16(table + 4);
       if (club < std::size(markets)) line.team = markets[club];
       // Same accessor as the jersey stamp, including alternate lineups.
