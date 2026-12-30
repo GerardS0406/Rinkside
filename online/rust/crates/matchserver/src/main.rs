@@ -34,6 +34,7 @@ mod pyjson;
 mod ratelimit;
 mod records;
 mod release;
+mod results;
 mod restart;
 mod spectate;
 mod telemetry;

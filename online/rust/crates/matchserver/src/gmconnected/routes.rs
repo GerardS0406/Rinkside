@@ -1980,6 +1980,7 @@ fn stats_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A {
                     }
                     record.set("gameId", value.gd("gameid", &game).clone());
                     record.set("competitionid", J::Int(league));
+                    super::results::note(db, league, &str_of(record.g("gameId")), &record)?;
                     db.put(league, "gamestats", vec![record])?;
                 } else if (&**key == "gamestats" || &**key == "gamestat") && matches!(value, J::Obj(_) | J::Arr(_)) {
                     let gs = if let J::Arr(a) = value { (**a).clone() } else { vec![value.clone()] };

@@ -103,6 +103,12 @@ impl HutSite {
         Err(Error::Api(503, "Hockey Ultimate Team isn't available".into()))
     }
 
+    /// The newest finished online games (results.rs); none when Blaze has no answer. Blocking.
+    pub fn games(&self) -> Vec<Value> {
+        let Some(Some((body, _))) = self.answer("games") else { return Vec::new() };
+        serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["games"].as_array().cloned()).unwrap_or_default()
+    }
+
     /// The answer to `/api/hut/<what>`. Blocking.
     pub fn page(&self, what: &str, if_none_match: &str) -> Result<Resp, Error> {
         let what = match what.strip_prefix("club/") {
@@ -158,7 +164,7 @@ impl HutSite {
         }
         let before = self.changes.load(Ordering::SeqCst);
         let got = self.fetch(what);
-        let ttl = if got.is_none() { RETRY } else { crate::listings::floor(if what == "clubs" { CLUBS_TTL } else { TTL }) };
+        let ttl = if got.is_none() { RETRY } else { crate::listings::floor(if matches!(what, "clubs" | "games") { CLUBS_TTL } else { TTL }) };
         let mut a = kept.answer.lock().unwrap();
         a.1 = (self.changes.load(Ordering::SeqCst) == before).then(|| Instant::now() + ttl);
         if got.is_some() {

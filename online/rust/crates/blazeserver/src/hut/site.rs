@@ -99,6 +99,25 @@ pub async fn club(hut: &Hut, player: &str) -> R<Option<Json>> {
     Ok(Some(json!({"player": r.get::<_, String>("name"), "team": col::<String>(r, "team_name"), "squad": squad, "cards": cards})))
 }
 
+/// The newest finished online games between two players. One dropped before a goal decided it has no winner, and is left out.
+pub async fn games(hut: &Hut) -> R<Json> {
+    // The reports bring these columns: none before the first HUT game.
+    let cols = hut.db.columns("reports_hut").await?;
+    if !["scor", "home"].iter().all(|c| cols.contains(*c)) {
+        return Ok(json!({"games": []}));
+    }
+    let overtime = if hut.db.columns("games").await?.contains("ovrt") { "COALESCE(g.ovrt::text, '0') NOT IN ('0', 'false')" } else { "false" };
+    let rows = hut.db.rows(&format!("SELECT h.scor::int AS hs, a.scor::int AS vs, EXTRACT(EPOCH FROM h.created_at::timestamptz)::float8 AS at, \
+            {overtime} AS ot, hk.name AS hp, ak.name AS ap, hg.team_name AS ht, ag.team_name AS at_team \
+        FROM reports_hut h JOIN reports_hut a ON a.game_id = h.game_id AND a.user_id <> h.user_id AND a.home::text IN ('0', 'false') \
+        LEFT JOIN games g ON g.game_id = h.game_id LEFT JOIN known_users hk ON hk.blaze_id = h.user_id LEFT JOIN known_users ak ON ak.blaze_id = a.user_id \
+        LEFT JOIN hut_gamer_info hg ON hg.user_id = h.user_id LEFT JOIN hut_gamer_info ag ON ag.user_id = a.user_id \
+        WHERE h.home::text IN ('1', 'true') AND h.scor <> a.scor ORDER BY h.created_at DESC LIMIT 25"), &[]).await?;
+    let side = |r: &Row, team: &str, player: &str| json!({"team": r.get::<_, Option<String>>(team), "player": r.get::<_, Option<String>>(player)});
+    Ok(json!({"games": rows.iter().map(|r| json!({"home": side(r, "ht", "hp"), "away": side(r, "at_team", "ap"), "home_score": r.get::<_, i32>("hs"),
+        "away_score": r.get::<_, i32>("vs"), "overtime": r.get::<_, bool>("ot"), "created": r.get::<_, f64>("at")})).collect::<Vec<_>>()}))
+}
+
 /// The open auctions, those ending first first. Those whose time ran out are settled first, as for a search in the game: somebody
 /// who won one here has the card at once.
 pub async fn auctions(hut: &Hut) -> R<Json> {

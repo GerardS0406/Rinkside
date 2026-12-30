@@ -870,6 +870,9 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         out.insert("players_online".into(), json!(listings::online_names(app).1.len()));
         return ok(obj(out));
     }
+    if get_ && path == "/api/results" {
+        return ok(tokio::task::block_in_place(|| crate::results::recent(app))?);
+    }
     if get_ && path == "/api/status" {
         return ok(status_json(app));
     }
