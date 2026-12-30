@@ -1,8 +1,8 @@
-//! "Graphics mod" (Settings > Graphics): better ice, crowd, glass, snow, player light and gear,
+//! "Enhanced graphics" (Settings > Graphics), online and offline: better ice, crowd, glass, snow, player light and gear,
 //! made on this PC from the player's own game files (graphics_mod/recipes.rs has what changes in each).
 //!
 //! It changes the files in game\_compiled itself: the picture packs in _mods still go on top,
-//! and it isn't a mod of the Mods page, which would keep online play off. Before a file is changed, its original is copied to
+//! and it isn't a mod of the Mods page: online play stays on. Before a file is changed, its original is copied to
 //! <install>\graphics-backup\; Off puts every original back and removes that folder.
 //!
 //! `files.txt` there lists each changed file with the hash of what this switch wrote. That
@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::{join_rel, launcher_log, mods};
+use crate::{join_rel, launcher_log};
 
 mod back_line;
 mod image;
@@ -26,7 +26,7 @@ const LIST: &str = "files.txt";
 /// The version of the recipes that made the files.
 const VERSION: &str = "version.txt";
 
-/// One file the mod changes.
+/// One file it changes.
 struct Recipe {
     /// Its path in _compiled.
     rel: String,
@@ -41,7 +41,7 @@ struct Applied {
     changed: usize,
     /// Files that already were.
     kept: usize,
-    /// Files left as they are: missing, or not a version the mod knows.
+    /// Files left as they are: missing, or not a version it knows.
     skipped: Vec<String>,
 }
 
@@ -61,65 +61,43 @@ pub fn is_on(install: &Path) -> bool {
     backup_dir(install).join(MARK).is_file()
 }
 
-/// Turns the mod on or off: what to tell the player.
+/// Turns it on or off: what to tell the player.
 pub fn set(install: &Path, on: bool) -> Result<String, String> {
-    // The last game's mods, with the offline script if it had one.
-    mods::remove_mods(install);
     if on {
         put_on(install)
     } else {
-        restore(install).map(|n| format!("Graphics mod off: {n} original files put back"))
+        restore(install).map(|n| format!("Enhanced graphics off: {n} original files put back"))
     }
 }
 
 fn put_on(install: &Path) -> Result<String, String> {
     let done = apply(install, &recipes::recipes(), &recipes::together(), recipes::VERSION)?;
-    let mut msg = format!("Graphics mod on ({} files)", done.changed + done.kept);
+    let mut msg = format!("Enhanced graphics on ({} files)", done.changed + done.kept);
     if !done.skipped.is_empty() {
         msg += &format!(". {} files aren't the version it knows and were left alone", done.skipped.len());
-        launcher_log::line(format!("graphics mod: left alone: {}", done.skipped.join(", ")));
+        launcher_log::line(format!("enhanced graphics: left alone: {}", done.skipped.join(", ")));
     }
     Ok(msg)
 }
 
-/// Whether the mod is on as an older launcher made it.
+/// Whether it is on, as an older launcher made it.
 pub fn outdated(install: &Path) -> bool {
     made_by_another(install, recipes::VERSION)
 }
 
 /// Makes it as this launcher does.
 pub fn update(install: &Path) -> Result<String, String> {
-    put_on(install).map(|msg| msg.replacen("Graphics mod on", "Graphics mod updated", 1))
+    put_on(install).map(|msg| msg.replacen("Enhanced graphics on", "Enhanced graphics updated", 1))
 }
 
 /// Before each game: it stays on after an update put the game's own files back.
 pub fn keep(install: &Path) {
     if is_on(install) {
-        launcher_log::line(put_on(install).unwrap_or_else(|e| format!("graphics mod: {e}")));
+        launcher_log::line(put_on(install).unwrap_or_else(|e| format!("enhanced graphics: {e}")));
     }
 }
 
-/// For a game started offline, after the mods are laid down: contact shadows on players during
-/// play. That script adds a drawing step, so it goes in as a mod's file: it's taken out before
-/// the next game, and the game keeps online play off if it is ever still there.
-pub fn add_offline_script(install: &Path) {
-    if !is_on(install) {
-        return;
-    }
-    let made = join_rel(&compiled(install), recipes::OFFLINE_ONLY)
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| recipes::offline_script(&b));
-    match made {
-        Some(b) => {
-            if let Err(e) = mods::lay_file(install, recipes::OFFLINE_ONLY, &b) {
-                launcher_log::line(format!("graphics mod: contact shadows left out: {e}"));
-            }
-        }
-        None => launcher_log::line("graphics mod: contact shadows left out (the script isn't the version it knows)"),
-    }
-}
-
-/// Whether the mod is on with files another version of the recipes made.
+/// Whether it is on with files another version of the recipes made.
 fn made_by_another(install: &Path, version: &str) -> bool {
     is_on(install) && std::fs::read_to_string(backup_dir(install).join(VERSION)).map_or(true, |v| v != version)
 }
@@ -157,13 +135,13 @@ fn paths(install: &Path, rel: &str) -> Result<(PathBuf, PathBuf), String> {
     Ok((file, saved))
 }
 
-/// Switches the mod on, or makes sure it still is (after an update). The files of each
+/// Switches it on, or makes sure it still is (after an update). The files of each
 /// `together` group are changed all or none, in that order (`restore` takes later paths off first).
 /// Files from another `version` of the recipes that come out differently now are made again.
 fn apply(install: &Path, recipes: &[Recipe], together: &[Vec<String>], version: &str) -> Result<Applied, String> {
     write_whole(
         &backup_dir(install).join(MARK),
-        b"The graphics mod is on. Originals of the changed files are in files\\.\r\n",
+        b"Enhanced graphics is on. Originals of the changed files are in files\\.\r\n",
     )?;
     let mut list = read_list(install);
     if made_by_another(install, version) {
@@ -311,7 +289,7 @@ fn restore_file(install: &Path, rel: &str, written: &str) -> Result<bool, String
     Ok(true)
 }
 
-/// Switches the mod off: every original back, then the backups go. How many files. On an
+/// Switches it off: every original back, then the backups go. How many files. On an
 /// error the backups all stay, and Off can be tried again.
 fn restore(install: &Path) -> Result<usize, String> {
     let mut n = 0;

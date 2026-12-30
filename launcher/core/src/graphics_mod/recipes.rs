@@ -1,4 +1,4 @@
-//! What the graphics mod changes in each game file, made from the player's own copy of it
+//! What Enhanced graphics changes in each game file, made from the player's own copy of it
 //! (graphics_mod.rs writes and puts back the files). Nothing of the game is in here: only
 //! numbers, picture filters, new shader instructions and skate marks drawn from scratch.
 //!
@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use super::image::{Edge, Image};
 use super::{back_line, noise, rx2, Recipe};
 
-/// SHA-256 and path of each file the mod changes.
+/// SHA-256 and path of each changed file.
 const ORIGINALS: &str = include_str!("originals.txt");
 /// Lighting, exposure, ice, snow, skin and gear values, and the rink glass's reflections: which
 /// file (renddb.bin, renddb.vlt or env_glass.fxo), offset, new bytes, the number.
@@ -19,7 +19,7 @@ const LIGHT: &str = include_str!("light_values.txt");
 const CUTS_SIZE: usize = 2048;
 /// Which version of the look this is. A new number whenever anything here changes: files made
 /// by another version are then made again from the originals.
-pub const VERSION: &str = "1";
+pub const VERSION: &str = "2";
 /// The changed shaders, as pieces of the player's own ("copy", from, length) and new bytes.
 const SHADERS: &str = include_str!("shaders.txt");
 /// The ice programs read their settings (how far, how much) from the first.
@@ -34,14 +34,12 @@ pub fn together() -> Vec<Vec<String>> {
     vec![ICE.iter().map(|r| r.to_string()).collect(), pictures.chain([FANS]).map(str::to_string).collect()]
 }
 
-/// The script that lists the game's drawing steps. It adds a step during play (contact
-/// shadows), where the others only change pictures and light values, so it isn't one of
-/// `recipes`: it is only ever used in games started offline.
-pub const OFFLINE_ONLY: &str = "scrape/default.scrape";
+/// The script that lists the game's drawing steps: contact shadows during play too.
+const DRAWING: &str = "scrape/default.scrape";
 
-/// Every file changed whether the game is played online or not.
+/// Every changed file, the same online and offline: only what is drawn changes, never the match.
 pub fn recipes() -> Vec<Recipe> {
-    originals().filter(|(_, rel)| *rel != OFFLINE_ONLY).map(|(sha, rel)| recipe(sha, rel)).collect()
+    originals().map(|(sha, rel)| recipe(sha, rel)).collect()
 }
 
 fn originals() -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -55,12 +53,6 @@ fn recipe(sha: &'static str, rel: &'static str) -> Recipe {
     }
 }
 
-/// The offline-only drawing script from the player's own; None when it isn't the original.
-pub fn offline_script(b: &[u8]) -> Option<Vec<u8>> {
-    let (sha, rel) = originals().find(|(_, rel)| *rel == OFFLINE_ONLY)?;
-    (recipe(sha, rel).make)(b)
-}
-
 fn make(rel: &str, b: &[u8]) -> Option<Vec<u8>> {
     match rel {
         "attribdb/renddb.bin" => light(b, "bin"),
@@ -69,7 +61,7 @@ fn make(rel: &str, b: &[u8]) -> Option<Vec<u8>> {
         "shaders/env_glass.fxo" => light(b, "glass"),
         _ if rel.starts_with("shaders/") => shader(rel, b),
         "rendering/jersey/texlib_1_999.rx2" => back_line::soften(b),
-        OFFLINE_ONLY => contact_shadows(b),
+        DRAWING => contact_shadows(b),
         "rendering/icesurface/ice_lines_0_cm.rx2" => ice_lines(b),
         "rendering/icesurface/ice_normal_nm.rx2" => ice_normal(b),
         "rendering/icesurface/ice_spec_sm.rx2" => ice_shine(b),

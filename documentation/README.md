@@ -270,7 +270,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Build caches and junction view | build-and-sdk.md | `tools/build/build_view.ps1`, `tools/build/_env.bat` |
 | Launcher settings file | launcher-and-release.md | `launcher/core/src/config.rs` (`launcher.json`) |
 | Env vars the launcher gives the game | launcher-and-release.md | `launcher/core/src/launch.rs` `game_env`; `launcher/app/src/app.rs` `App::start_game` |
-| Graphics mod switch (ice, crowd, light, jerseys) | launcher-and-release.md | `launcher/core/src/graphics_mod.rs`, `graphics_mod/recipes.rs` |
+| Enhanced graphics switch (ice, crowd, light, jerseys) | launcher-and-release.md | `launcher/core/src/graphics_mod.rs`, `graphics_mod/recipes.rs` |
 | Launcher self-update | launcher-and-release.md | `launcher/core/src/updater.rs` `run_update` |
 | Installer from a disc image | launcher-and-release.md | `launcher/builder/src/install.rs`, `xdvdfs.rs` |
 | The player's setup download | launcher-and-release.md | `launcher/setup/` |
