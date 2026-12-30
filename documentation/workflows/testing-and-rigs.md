@@ -331,6 +331,16 @@ and stops at the first thing wrong (a copy out of step, a join that never comes 
 the top of `tools/e2e/rig/churn.ps1`; `watch`, `cameras`, `dropin`, `unwatch` and `room` cover spectating. A whistle every 45 s of play (`NHL_TEST_WHISTLE`) brings joiners in quickly;
 `-Env "NHL_TEST_SLOTS=4,NHL_DEDICATED_TEST_SLOTS=4"` reaches the reuse of a leaver's slot in a few joins.
 
+A joiner's teams and lines: `-Copies 3 -BlazeApi -Churn "join 3 H:LW; wait 330" -Picks "LD,RW" -ChangeTeams 3 -Budget 900 -Env "NHL_TEST_WHISTLE_MINOR=1"`
+calls a minor at each whistle, so the joiner plays short-handed faceoffs. The Before runs are without the fix and must fail with `sync mismatch`:
+
+| Case | Before | After |
+|---|---|---|
+| Joined after the first faceoff | add `NHL_JOIN_LINES=0` to `-Env` | as above |
+| Joined before it | the same, and `$env:NHL_TEST_P3_ENV="NHL_TEST_JOIN_OPENING=1,NHL_JOIN_TEAMS=0"` | `$env:NHL_TEST_P3_ENV="NHL_TEST_JOIN_OPENING=1"` |
+
+`-Churn` needs `-BlazeApi` with the Rust servers: without it Blaze has no observer key and refuses every join ("this match takes no joins").
+
 The copies show the game's own screens, as players have them: `otp_match.ps1` and `three_humans.ps1` set
 `NHL_FULLSCREEN_MENU=0`, and Player2 joins from Player1's actions in the room's list (**Join Game Session**). Only the
 switches that drive the RinkSide full-screen lobby turn it on: `-PointerMenu`, `-CustomLobby`, `-SessionGrid` and
