@@ -148,12 +148,9 @@ uint16_t RelayPort();
 // `queued` records in the OCUQ.
 // kPushAgain: push it, keep it queued. kSkip: drop it, a player leaving in it leaves in the next one pushed.
 enum class JoinAct { kPush, kDrop, kHold, kPushAgain, kSkip };
-// The records a joiner leaves out between X and R. A copy takes one or two there, by its frame-skip counter
-// (646 faceoffs, 2026-12-29); the players' take one for every record of a pause, which must not be played.
-inline uint32_t PausedRecords(uint32_t x, uint32_t r, uint32_t skip_counter) {
-  const uint32_t own = skip_counter ? 2 : 1;
-  return r > x + 2 ? r - x - own : 0;
-}
+// The records a joiner leaves out between X and R. A copy takes one or two there (646 faceoffs, 2026-12-29); the
+// players' take one for every record of a pause, which must not be played.
+inline uint32_t PausedRecords(uint32_t x, uint32_t r) { return r > x + 2 ? r - x - 1 : 0; }
 JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued);
 // This spectator's match is another than the players' (observer_feed.cpp): JoinGate has it start again from their next
 // faceoff. InStep: it has their state again.

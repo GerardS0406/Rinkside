@@ -489,6 +489,17 @@ restored at once and then played the paused records as if play were on: 740 reco
 looked up under the wrong number (`no stream checkpoint for X 6279 (newest 5539 ...): kept ours`), so nothing put him
 back in step. The checkpoint has both numbers, and the joiner now leaves the paused records out (`PausedRecords`,
 `JoinAct::kSkip`; `[join] the players paused between X ...`). A player who left during the pause leaves in the next record.
+How many records a copy takes from X to R (one or two) depends on the flags in them, and the skip counter does not tell it
+after a pause: the joiner is given the players' R again and again until it has restored, then goes on from the record after.
+
+Rig: `otp_match.ps1 -Copies 3 -BlazeApi -Picks "LD,RW" -ChangeTeams 3 -Churn "paused 1; wait 22; press 3 H:LW; wait 60" -Env "NHL_TEST_FACEOFF_PAUSE=3"`
+(`press` must come late enough that the joiner starts from the paused faceoff: its log has the `[join] the players paused` line).
+
+| Run | Joiner | Result |
+|---|---|---|
+| pb3 | without the fix | out of step from the first records after the faceoff |
+| pf3 | left out by the skip counter | one record too many left in, out of step |
+| pf4, pf5 | as above | PASS: no compared record differed, later faceoffs match |
 
 ### The joiner's own player
 

@@ -88,6 +88,7 @@ std::optional<nhl::c1::Checkpoint> g_c1;
 std::atomic<bool> g_entry_pending{false}, g_force_pending{false}, g_restore_pending{false};
 uint32_t g_x_index = 0;  // this copy's record index at X's first frame
 uint32_t g_paused = 0;   // the feeder's thread: records still to leave out after X (PausedRecords)
+bool g_at_r = false;     // the feeder's thread: after them, on the players' R until this copy has restored
 // Until when a spectator's intermission screens get A taps (steady ms; sim thread writes).
 std::atomic<int64_t> g_confirm_until{0};
 constexpr uint32_t kXWindow = 48;  // records either side of X's index searched for X
@@ -228,9 +229,6 @@ void Load(uint8_t* base, uint32_t mgr) {
   REXLOG_INFO("[join] R: checkpoint X {} R {} loaded ({} archive bytes, {} of {} controllers); here X {} R {} "
               "({} records apart, the players' {})",
               c.x, c.r, c.archive.size(), matched, c.controllers.size(), g_x_index, own_r, own_r - g_x_index, c.r - c.x);
-  if (c.r > c.x + 2 && own_r - g_x_index != c.r - c.x - nhl::observer::PausedRecords(c.x, c.r, c.skip_counter))
-    REXLOG_ERROR("[join] R came {} records after X, not as many as were left in: this copy is off the players' records",
-                 own_r - g_x_index);
   nhl::probe::SetStreamIndex(c.r);  // digests line up with the players' indices from here
 }
 
@@ -245,6 +243,7 @@ void JoinReset() {
   if (!g_on) return;
   g_step = Step::kPreGame;
   g_n_first = g_hold_logged = g_paused = 0;
+  g_at_r = false;
   g_at = g_at_n = 0;
   g_trail = {};
   g_c1.reset();
@@ -253,7 +252,8 @@ void JoinReset() {
 
 // X is the next record the sim takes.
 static JoinAct StartAtX() {
-  g_paused = PausedRecords(g_c1->x, g_c1->r, g_c1->skip_counter);
+  g_paused = PausedRecords(g_c1->x, g_c1->r);
+  g_at_r = g_paused != 0;
   if (g_paused)
     REXLOG_INFO("[join] the players paused between X {} and R {}: leaving out {} records", g_c1->x, g_c1->r, g_paused);
   g_step = Step::kAtX;
@@ -287,6 +287,13 @@ static JoinAct ResyncGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t q
 JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
   if (g_paused) {
     --g_paused;
+    return JoinAct::kSkip;
+  }
+  if (g_at_r) {
+    // One record or two to the restore, by the flags in them (run pf3: one, with a counter that says two at a plain
+    // faceoff). So R goes in until this copy has restored, and the next record is the players' next.
+    if (g_step == Step::kAtX) return queued ? JoinAct::kHold : JoinAct::kPushAgain;
+    g_at_r = false;
     return JoinAct::kSkip;
   }
   if (!g_on || g_step == Step::kAtX) return JoinAct::kPush;
