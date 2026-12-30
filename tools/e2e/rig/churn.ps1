@@ -12,6 +12,7 @@
 #   repause <n>                        opens the pause menu, resumes, and must open it again
 #   chat <n>                           says a line, which everybody else who plays must get
 #   pause <n>                          START right after the next goal (NHL_TEST_GOALS), and leaves the pause open
+#   paused <n>                         the match must stand still at a faceoff there (NHL_TEST_FACEOFF_PAUSE)
 #   break <seconds>                    the next intermission must begin within that long
 #   skip <n>                           the players press A through the next intermission; its screen must be gone from
 #                                      spectator <n> once play goes on
@@ -418,6 +419,10 @@ function Churn {
                 $null = (LogFrom $n $from) -match "Handle_OnlineOverlay :: sAction = SHOW sData = (\S+)"
                 Say "pause overlay $($Matches[1]) on Player$n"
                 $script:churnHold[$n] = $false
+            }
+            "paused" {
+                $n = [int]$rest; $from = LogSize $n
+                ChurnUntil "pause" 120 { (LogFrom $n $from) -match "\[test-events\] record \d+: pause at faceoff" }
             }
             "live" {   # play goes on for everybody who plays
                 $playing = PlayingNow; $from = @{}; foreach ($m in $playing) { $from[$m] = LogSize $m }
