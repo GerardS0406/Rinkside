@@ -21,8 +21,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// What a signed-in player asks: their coins, a bid or buy-out, a pack, New Items to the collection, what a card sells for, a listing, their team's name.
-pub const OWN: [&str; 7] = ["me", "bid", "open", "keep", "quote", "sell", "rename"];
+/// What a signed-in player asks: their coins, a bid or buy-out, a pack, New Items to the collection, what a card sells for, a listing, a quick sale, their team's name.
+pub const OWN: [&str; 8] = ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename"];
 /// Every club's cards are counted for it.
 const CLUBS_TTL: Duration = Duration::from_secs(15);
 const TTL: Duration = Duration::from_secs(4);

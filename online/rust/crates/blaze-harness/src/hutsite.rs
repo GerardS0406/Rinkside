@@ -131,7 +131,7 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
 
         // ---- who may ask ----
         let anyone = Web { site: site.clone(), token: "wrong".into() };
-        for what in ["me", "bid", "open", "keep", "quote", "sell", "rename"] {
+        for what in ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename"] {
             let r = anyone.post(what, json!({"user": id(0), "trade": 1, "credits": 1, "pack": 60, "cost": 750, "order": "aaaaaaaaaaaa", "name": "Stolen HC", "abbr": "STL"}));
             report.check(&format!("not signed in: {what} is refused"), r.0 == 401, format!("{r:?}"));
         }
@@ -173,6 +173,69 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         report.check("listing: it is in the seller's own list in the game", trade(&mine, t1).is_some(), "");
         let r = ch(&mut games[1].0, "discardCard", Struct::new().with("CID", spare[0]))?;
         report.check("listing: the game can't quick sell a listed card", r.error != 0 && n(&format!("SELECT COUNT(*) FROM hut_cards WHERE card_id = {}", spare[0])) == 1, "");
+        // ---- quick sell (each on a card made for it, and the coins and cards counted) ----
+        let quick = |w: &Web, card: i64, price: i64| w.post("quick", json!({"card": card, "price": price}));
+        let make = |deck: i64, sub: i64, price: i64| n(&format!("WITH i AS (INSERT INTO hut_cards (user_id, db_id, sub_type, rating, rare_flag, team_id, deck_type, state_id, discard_price) \
+            SELECT user_id, db_id, {sub}, rating, rare_flag, team_id, {deck}, 1, {price} FROM hut_cards WHERE card_id = {} RETURNING card_id) SELECT card_id FROM i", spare[0]));
+        let gone = |c: i64| n(&format!("SELECT COUNT(*) FROM hut_cards WHERE card_id = {c}")) == 0;
+        let coins = || n(&format!("SELECT pucks FROM hut_general_info WHERE user_id = {}", id(1)));
+        // The site takes 20 actions in 10 s from a player.
+        let rest = || std::thread::sleep(Duration::from_millis(10_200));
+        rest();
+        let had = coins();
+        let q = seller.post("quote", json!({"card": spare[1]}));
+        report.check("quick sell: the quote has the game's price", q.0 == 200 && q.1["quick"] == 1 && q.1["quick_why"].is_null(), format!("{q:?}"));
+        for (why, r) in [
+            ("someone else's card", quick(&buyer, spare[1], 1)), ("a card in the lineup", quick(&seller, dressed, 1)), ("a listed card", quick(&seller, spare[0], 1)),
+            ("another price than the card's", quick(&seller, spare[1], 100_000)), ("a card that isn't there", quick(&seller, 99_999_999, 1)), ("without a club", quick(&nobody, spare[1], 1)),
+        ] {
+            report.check(&format!("quick sell: {why} is refused"), r.0 == 409, format!("{r:?}"));
+        }
+        report.check("quick sell: a price below zero is refused", quick(&seller, spare[1], -5).0 == 400, "");
+        report.check("quick sell: the refused ones sold and paid nothing", coins() == had && !gone(spare[1]) && !gone(dressed) && !gone(spare[0]), "");
+        let mut paid = 0;
+        for (deck, name) in [(7, "the collection"), (6, "New Items"), (5, "the Trade Pile")] {
+            let c = make(deck, 0, 240);
+            let versions = || pg.sql(&format!("SELECT row_to_json(v)::text FROM hut_version_info v WHERE user_id = {}", id(1))).unwrap_or_default();
+            let (v, r) = (versions(), quick(&seller, c, 240));
+            paid += 240;
+            report.check(&format!("quick sell: a card of {name} goes for its price, and the game is told"), c > 0 && r == (200, json!({"coins": 240})) && gone(c) && coins() == had + paid
+                && deck_credits(&mut games[1].0)? == had + paid && versions() != v, format!("{c} {r:?} {}", coins()));
+        }
+        let c = make(7, 13, 0);
+        let r = quick(&seller, c, 0);
+        report.check("quick sell: a logo goes for nothing, as in the game", r == (200, json!({"coins": 0})) && gone(c) && coins() == had + paid, format!("{r:?}"));
+        let c = make(7, 0, 240);
+        let r = at_once((0..6).map(|_| { let w = seller.clone(); Box::new(move || w.post("quick", json!({"card": c, "price": 240}))) as Box<dyn FnOnce() -> (u16, Json) + Send> }).collect());
+        paid += 240;
+        report.check("quick sell: six presses at once sell it once", r.iter().filter(|x| x.0 == 200).count() == 1 && gone(c) && coins() == had + paid, format!("{r:?} {}", coins()));
+        rest();
+        for i in 0..6 {
+            let c = make(7, 0, 240);
+            let w = seller.clone();
+            let t = std::thread::spawn(move || w.post("quick", json!({"card": c, "price": 240})));
+            let g = ch(&mut games[1].0, "discardCard", Struct::new().with("CID", c).with("CRED", 240))?;
+            let r = t.join().unwrap();
+            paid += 240;
+            report.check(&format!("quick sell: the game and the website at once pay once ({})", i + 1), (r.0 == 200) != (g.error == 0) && gone(c) && coins() == had + paid,
+                format!("{r:?} {} {}", g.error, coins()));
+        }
+        for i in 0..6 {
+            let c = make(7, 0, 240);
+            let w = seller.clone();
+            let r = at_once(vec![Box::new({ let w = w.clone(); move || w.post("quick", json!({"card": c, "price": 240})) }) as Box<dyn FnOnce() -> (u16, Json) + Send>,
+                Box::new(move || w.post("sell", json!({"card": c, "start": 200, "price": 600, "hours": 1})))]);
+            let up = n(&format!("SELECT COUNT(*) FROM hut_trade_info WHERE card_id = {c} AND trade_state = 1"));
+            let sold = r[0].0 == 200;
+            paid += if sold { 240 } else { 0 };
+            report.check(&format!("quick sell: and a listing at once: one of them ({})", i + 1), sold != (r[1].0 == 200) && gone(c) == sold && up == !sold as i64 && coins() == had + paid, format!("{r:?} {up}"));
+            pg.sql(&format!("DELETE FROM hut_trade_info WHERE card_id = {c}; DELETE FROM hut_cards WHERE card_id = {c}"))?;
+        }
+        // The totals below are of the auctions: the coins this made go again.
+        pg.sql(&format!("UPDATE hut_general_info SET pucks = pucks - {paid} WHERE user_id = {}", id(1)))?;
+        rest();
+        report.check("quick sell: every coin and card accounted for", money() == coins0 && all_cards() == cards0, format!("{} of {coins0}", money()));
+
         // The website and the game list one card at once.
         let race = spare[1];
         let (w, before) = (seller.clone(), n("SELECT COUNT(*) FROM hut_trade_info"));

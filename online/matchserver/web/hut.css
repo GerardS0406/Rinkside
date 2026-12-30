@@ -161,7 +161,8 @@ a.team:hover b { text-decoration: underline; text-underline-offset: .2em; }
 .part { margin-top: 56px; }
 .part-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 #collection { scroll-margin-top: 90px; }
-.part > .picks { margin-top: 18px; }
+.part > .picks { margin-top: 18px; } .part > .which { margin-top: 14px; }
+.count-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 16px; } .count-row .count { margin-top: 0; }
 .line-name { margin: 22px 0 10px; font-size: 14px; font-weight: 700; color: var(--ink-2); }
 
 /* --- Cards: a tile holds a card, and what this page says of it --- */

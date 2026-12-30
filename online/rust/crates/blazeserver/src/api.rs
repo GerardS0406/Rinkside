@@ -126,7 +126,7 @@ async fn hut_page(srv: &Server, what: &str) -> (u16, String) {
     }
 }
 
-/// `POST /<id>/hut/me`, `/bid`, `/open`, `/keep`, `/quote`, `/sell` and `/rename`: the club of the player `user` (the match server knows who is signed in) in
+/// `POST /<id>/hut/me`, `/bid`, `/open`, `/keep`, `/quote`, `/sell`, `/quick` and `/rename`: the club of the player `user` (the match server knows who is signed in) in
 /// hut::web. 409 {"error"} is a refusal to show the player; 404 a route this build does not have.
 async fn hut_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
     use crate::hut::{web, web_sell, web_team};
@@ -140,6 +140,10 @@ async fn hut_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
         "quote" => web_sell::quote(hut, user, int("card").unwrap_or(0)).await,
         "sell" => match (int("card"), price("start"), price("price"), int("hours")) {
             (Some(card), Some(start), Some(buy), Some(hours)) => web_sell::sell(hut, user, card, start, buy, hours).await,
+            _ => return (400, String::new()),
+        },
+        "quick" => match (int("card"), int("price").and_then(|p| i32::try_from(p).ok()).filter(|p| *p >= 0)) {
+            (Some(card), Some(price)) => web_sell::quick(hut, user, card, price).await,
             _ => return (400, String::new()),
         },
         "bid" => match (int("trade"), price("credits")) {

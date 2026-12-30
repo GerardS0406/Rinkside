@@ -93,7 +93,7 @@
   }
 
   // --- Leaderboard ---
-  const filters = { q: "", division: "" }, shop = { q: "", kind: "", tier: "", sort: "ending" }, book = { kind: "", shown: PAGE, sell: false, go: false };
+  const filters = { q: "", division: "" }, shop = { q: "", kind: "", tier: "", sort: "ending" }, book = { kind: "", shown: PAGE, sell: false, free: false, go: false };
   const record = (w, l, o) => `${w}-${l}-${o}`;
   const teamCell = (c) => `<a class="team" ${c.player ? `href="${teamHref(c.player)}" data-go` : ""}>${logo(c.logo, c.abbr || c.team)}<span><b>${esc(c.team)}</b><small>${esc(c.player || "No longer here")}</small></span></a>`;
   const playerCell = (c) => (c.player ? `<a href="player/${encodeURIComponent(c.player)}">${esc(c.player)}</a>` : `<span class="fine">No longer here</span>`);
@@ -125,15 +125,16 @@
     const coach = d.squad?.coach != null ? cards[d.squad.coach] : null;
     // Copies of a card are one tile with a count, but for one up for trade or new.
     const mine = isMe(d.player) && !!myTeam(), dressed = new Set([...(d.squad?.players || []), d.squad?.coach]);
-    if (!mine) book.sell = false;
-    const pool = book.sell ? cards.filter((c, i) => c.mark !== 1 && !dressed.has(i)) : cards;
+    if (!mine) book.sell = book.free = false;
+    cards.forEach((c, i) => { c.used = mine && dressed.has(i); });
+    const pool = cards.filter((c) => !(book.sell && c.mark === 1) && !(book.free && c.used));
     const groups = new Map();
-    for (const c of pool) { const k = `${c.db}/${c.mark}/${c.team}`; const g = groups.get(k); if (g) { g.n++; g.fresh ||= fresh.has(c.id); } else groups.set(k, { c, n: 1, fresh: fresh.has(c.id) }); }
+    for (const c of pool) { const k = `${c.db}/${c.mark}/${c.team}/${c.used}`; const g = groups.get(k); if (g) { g.n++; g.fresh ||= fresh.has(c.id); } else groups.set(k, { c, n: 1, fresh: fresh.has(c.id) }); }
     const collection = [...groups.values()].sort((a, b) => best(a.c, b.c));
     const kinds = Object.keys(KINDS).map((k) => [k, pool.filter((c) => c.kind === k).length]).filter(([, n]) => n);
     if (book.kind && !kinds.some(([k]) => k === book.kind)) book.kind = "";
     const shown = collection.filter(({ c }) => !book.kind || c.kind === book.kind);
-    const tag = (c, n) => [n > 1 ? `<span class="tag">${n} copies</span>` : "", c.mark === 1 ? `<span class="tag sale">Up for auction</span>` : c.mark === 2 ? `<span class="tag new">New item</span>` : c.mark === 3 ? `<span class="tag">Trade Pile</span>` : ""].join("");
+    const tag = (c, n) => [c.used ? `<span class="tag">In your lineup</span>` : "", n > 1 ? `<span class="tag">${n} copies</span>` : "", c.mark === 1 ? `<span class="tag sale">Up for auction</span>` : c.mark === 2 ? `<span class="tag new">New item</span>` : c.mark === 3 ? `<span class="tag">Trade Pile</span>` : ""].join("");
     const waiting = cards.filter((c) => c.mark === 2).length;
     document.title = `${d.team} | HUT | RinkSide`;
     frame(key, `<div data-body></div>`);
@@ -144,8 +145,8 @@
       <div><dt>This season</dt><dd>${record(row.w, row.l, row.otl)}</dd><small>${plural(row.points, "point")}, goals ${row.gf}-${row.ga}</small></div><div><dt>All time</dt><dd>${record(row.all_w, row.all_l, row.all_otl)}</dd><small>goals ${num(row.all_gf)}-${num(row.all_ga)} online</small></div>
       <div><dt>Won</dt><dd>${row.titles + row.cups}</dd><small>${plural(row.titles, "division title")}, ${plural(row.cups, "cup")}</small></div><div><dt>Lineup</dt><dd>${row.lineup ?? "–"}</dd><small>average rating</small></div></dl>` : ""}
       <section class="part"><h3>Lineup</h3>${lineup.length ? line("Forwards", (c) => c.pos < 3) + line("Defense", (c) => c.pos === 3 || c.pos === 4) + line("Goalies", (c) => c.pos === 5) + (coach ? `<p class="line-name">Coach</p><div class="cards">${tile(coach)}</div>` : "") : `<p class="note">No lineup set.</p>`}</section>
-      <section class="part" id="collection"><div class="part-head"><h3>${book.sell ? "Pick a card to sell" : "Collection"}</h3>${mine ? `<button type="button" class="pill${book.sell ? " line" : ""}" ${book.sell ? "data-picked>Show all my cards" : "data-pick>Sell a card"}</button>` : ""}</div>
-      ${book.sell ? `<p class="fine">Cards in your lineup or already up for auction aren't shown.</p>` : ""}${waiting && mine && !book.sell ? `<p class="keep"><span>${plural(waiting, "card")} in New Items.</span><button type="button" class="pill" data-keep>Send to collection</button></p>` : ""}
+      <section class="part" id="collection"><div class="part-head"><h3>${book.sell ? "Pick a card to sell" : "Collection"}</h3>${mine ? `<button type="button" class="pill${book.sell ? " line" : ""}" ${book.sell ? "data-picked>Done selling" : "data-pick>Sell a card"}</button>` : ""}</div>
+      ${book.sell ? `<p class="fine">Pick one to auction it or quick sell it. Cards already up for auction aren't shown.</p>` : ""}${mine ? `<div class="picks which" role="group" aria-label="Which cards"><button type="button" data-free="" aria-pressed="${!book.free}">All my cards</button><button type="button" data-free="1" aria-pressed="${book.free}">Not in my lineup</button></div>` : ""}${waiting && mine && !book.sell ? `<p class="keep"><span>${plural(waiting, "card")} in New Items.</span><button type="button" class="pill" data-keep>Send to collection</button></p>` : ""}
       <div class="picks" role="group" aria-label="Kind of card"><button type="button" data-kind="" aria-pressed="${!book.kind}">All<small>${num(pool.length)}</small></button>${kinds.map(([k, n]) => `<button type="button" data-kind="${k}" aria-pressed="${book.kind === k}">${KINDS[k]}<small>${num(n)}</small></button>`).join("")}</div>
       <div class="cards">${shown.slice(0, book.shown).map(({ c, n, fresh }) => tile(c, tag(c, n), fresh)).join("")}</div>${shown.length > book.shown ? `<button type="button" class="pill line more" data-more>Show more (${num(shown.length - book.shown)})</button>` : ""}</section>`);
     if (book.go) { book.go = false; $("#collection").scrollIntoView({ block: "start" }); }
@@ -168,13 +169,14 @@
     const list = all.filter(({ a, c }) => (!q || c.text.includes(q) || fold(a.seller).includes(q)) && (!shop.tier || c.tier === +shop.tier) && (shop.kind === "" || (shop.kind === "mine" ? myBid(a.id) || me?.listed?.includes(a.id) : shop.kind === c.kind)));
     list.sort({ ending: (x, y) => x.a.ends - y.a.ends, best: (x, y) => best(x.c, y.c), cheap: (x, y) => price(x.a) - price(y.a), dear: (x, y) => price(y.a) - price(x.a) }[shop.sort]);
     frame("auctions", `<div class="filters"><label class="field"><span class="sr">Find a card or seller</span>${GLASS}<input data-in="sq" autocomplete="off" spellcheck="false" placeholder="Find a card, team or seller"></label>
-      <select data-in="skind" aria-label="Kind of card"></select><select data-in="stier" aria-label="Level"></select><select data-in="ssort" aria-label="Order"></select></div><p class="count" data-count></p><div data-body></div>`);
+      <select data-in="skind" aria-label="Kind of card"></select><select data-in="stier" aria-label="Level"></select><select data-in="ssort" aria-label="Order"></select></div><div class="count-row"><p class="count" data-count></p><button type="button" class="pill" data-pick data-list-mine hidden>Sell one of my cards</button></div><div data-body></div>`);
+    $("[data-list-mine]", view).hidden = !myTeam();
     options($("[data-in=skind]", view), [["", "All cards"], ...(me?.club ? [["mine", "My bids and auctions"]] : []), ...Object.entries(KINDS).filter(([k]) => all.some(({ c }) => c.kind === k))], shop.kind);
     options($("[data-in=stier]", view), [["", "All levels"], [3, "Gold"], [2, "Silver"], [1, "Bronze"]], shop.tier);
     options($("[data-in=ssort]", view), SORTS, shop.sort);
     $("[data-count]", view).textContent = plural(list.length, "auction") + (d.total > d.auctions.length ? ` of ${num(d.total)}` : "");
     body(list.length ? `<div class="cards">${list.slice(0, shop.shown || PAGE).map(({ a, c }) => `<button type="button" class="tile" data-auction="${a.id}">${face(c)}<span class="price"><span>${a.bid ? "Bid" : "Starts at"}</span><span>Buy now</span><b>${num(price(a))}</b><b>${a.buy > 0 ? num(a.buy) : "–"}</b><span class="left" data-ends="${a.ends}">${left(a.ends)}</span></span>${stand(a)}</button>`).join("")}</div>${list.length > (shop.shown || PAGE) ? `<button type="button" class="pill line more" data-more>Show more (${num(list.length - (shop.shown || PAGE))})</button>` : ""}`
-      : `<p class="note">${all.length ? "No auction matches." : "Nothing is up for auction right now. List one of yours: open it in My team."}</p>`);
+      : `<p class="note">${all.length ? "No auction matches." : "Nothing is up for auction right now."}</p>`);
   }
 
   // --- Packs: the store's own pictures, a wrapper with a random player over it ---
@@ -230,7 +232,7 @@
   }
   function show() {
     at = where();
-    book.kind = ""; book.shown = PAGE; book.sell = book.go = false; shop.shown = PAGE;
+    book.kind = ""; book.shown = PAGE; book.sell = book.free = book.go = false; shop.shown = PAGE;
     document.title = { teams: "HUT", auctions: "Auction house | HUT", packs: "Packs | HUT", team: "HUT" }[at.tab] + " | RinkSide";
     document.querySelectorAll("[data-tab]").forEach((a) => {
       const on = a.dataset.tab === (at.tab === "team" ? (isMe(at.name) && myTeam() ? "mine" : "teams") : at.tab);
@@ -277,7 +279,7 @@
     if (!act) return;
     const put = (html) => { if (act.dataset.html !== html) { act.dataset.html = html; const v = $("input", act)?.value; act.innerHTML = html; if (v && $("input", act)) $("input", act).value = v; } };
     const busy = open.asking ? "disabled" : "", poor = (n) => me.coins < n;
-    if (open.card) return put(open.good && open.done ? "" : open.quote ? sellForm() : `<button type="button" class="pill wide" data-sell ${open.asking || !me?.club || open.card.mark === 1 ? "disabled" : ""}>${open.card.mark === 1 ? "Up for auction" : open.card.mark === 3 ? "List it again" : "Put up for auction"}</button>${open.card.mark > 1 ? `<button type="button" class="pill line wide" data-keep-one ${open.asking ? "disabled" : ""}>Send to collection</button>` : ""}`);
+    if (open.card) return put(open.good && open.done ? (open.listed ? `<a class="pill line wide" href="hut/auctions" data-go>Go to the auction house</a>` : "") : open.quick ? quickForm() : open.quote ? sellForm() : `<button type="button" class="pill wide" data-sell ${open.asking || !me?.club || open.card.mark === 1 ? "disabled" : ""}>${open.card.mark === 1 ? "Up for auction" : open.card.mark === 3 ? "List it again" : "Put up for auction"}</button>${open.card.mark === 1 ? "" : `<button type="button" class="pill line wide" data-quick ${open.asking || !me?.club ? "disabled" : ""}>Quick sell</button>`}${open.card.mark > 1 ? `<button type="button" class="pill line wide" data-keep-one ${open.asking ? "disabled" : ""}>Send to collection</button>` : ""}`);
     if (open.pack) {
       const p = open.pack, coins = $("[data-coins]", sheet);
       if (coins && me) coins.textContent = num(me.coins);
@@ -317,26 +319,48 @@
   /** My collection with only the cards that can be sold; one press on a card then asks for its price. */
   function pickToSell() {
     if (at.tab !== "team" || !isMe(at.name)) { history.pushState(null, "", new URL(teamHref(signedIn.username), document.baseURI)); show(); }
-    Object.assign(book, { sell: true, go: true, kind: "", shown: PAGE });
+    Object.assign(book, { sell: true, free: true, go: true, kind: "", shown: PAGE });
     draw();
   }
   // Listing a card: the prices start where the market is.
   const snap = (n, q, low) => Math.min(q.max, Math.max(low, Math.round(n / q.step) * q.step));
   function sellForm() {
     const q = open.quote, set = open.set || {}, going = q.average || q.last, buy = snap(going || q.cheapest || q.min_buy * 2, q, q.min_buy), busy = open.asking ? "disabled" : "";
-    if (q.why) return `<p class="said">${esc(q.why)}</p>`;
+    const quickly = `<button type="button" class="pill line wide" data-quick ${busy}>Quick sell for ${plural(q.quick, "coin")} instead</button>`;
+    if (q.why) return `<p class="said">${esc(q.why)}</p>${q.quick_why ? "" : quickly}`;
     const amount = (name, label, low, value) => `<label><span>${label}</span><span class="step"><button type="button" data-step="-1" aria-label="Lower" ${busy}>&minus;</button><input name="${name}" type="number" inputmode="numeric" min="${low}" max="${q.max}" step="${q.step}" value="${value}" ${busy}><button type="button" data-step="1" aria-label="Higher" ${busy}>+</button></span></label>`;
     return `<form data-list class="sell"><p class="fine">${going ? `Sells for about ${num(going)}.` : "Not sold lately."} ${q.up ? `${num(q.up)} up now${q.cheapest ? `, from ${num(q.cheapest)}` : ""}.` : "None up right now."} At most ${num(q.max)}.</p>
       ${amount("start", "Starting price", q.min, set.start || snap(buy * 0.7, q, q.min))}${amount("price", "Buy Now price", q.min_buy, set.price || buy)}
       <fieldset><legend>Time</legend><div class="picks">${q.hours.map((h) => `<label><input type="radio" name="hours" value="${h}" ${h === +(set.hours || 24) ? "checked" : ""} ${busy}><span>${h < 48 ? `${h} h` : `${h / 24} days`}</span></label>`).join("")}</div></fieldset>
-      <button class="pill wide" ${busy}>${open.asking ? "Listing" : "Put up for auction"}</button><p class="fine">It can't be taken back before the time is up. Unsold, it waits in your Trade Pile.</p></form>`;
+      <button class="pill wide" ${busy}>${open.asking ? "Listing" : "Put up for auction"}</button><p class="fine">It can't be taken back before the time is up. Unsold, it waits in your Trade Pile.</p>${quickly}</form>`;
+  }
+  /** The game pays for the card at once, and it is gone: asked again before it goes. */
+  function quickForm() {
+    const q = open.quote, busy = open.asking ? "disabled" : "";
+    if (!q) return `<p class="fine">Asking for the price.</p>`;
+    if (q.quick_why) return `<p class="said">${esc(q.quick_why)}</p>`;
+    return `<p class="about">The game buys this card for <b>${plural(q.quick, "coin")}</b> right away. It's gone for good.</p>
+      <button type="button" class="pill wide sure" data-quick-yes ${busy}>${open.asking ? "Selling" : `Yes, quick sell for ${plural(q.quick, "coin")}`}</button><button type="button" class="pill line wide" data-quick-no ${busy}>Keep it</button>`;
+  }
+  async function quickSell() {
+    const o = open;
+    if (o.asking) return;
+    Object.assign(o, { asking: true, said: "" }); sheetState();
+    const r = await own("quick", { card: o.card.id, price: o.quote.quick });
+    o.asking = false;
+    if (r.ok) Object.assign(o, { good: true, done: true, said: `Sold for ${plural(r.data.coins, "coin")}.` });
+    else Object.assign(o, { good: false, quick: false, quote: null, said: r.data.error && r.status < 500 ? r.data.error : LOST });
+    await refreshMe();
+    if (open === o) sheetDraw();
+    refresh();
   }
   async function quote() {
     const o = open;
+    if (o.asking) return;
     o.asking = true; o.said = ""; sheetState();
     const r = await own("quote", { card: o.card.id });
     o.asking = false;
-    if (r.ok) o.quote = r.data; else { o.good = false; o.said = r.data.error || "That didn't work. Try again."; }
+    if (r.ok) o.quote = r.data; else { o.good = o.quick = false; o.said = r.data.error || "That didn't work. Try again."; }
     if (open === o) r.ok ? sheetState() : sheetDraw();
   }
   async function list(form) {
@@ -353,7 +377,7 @@
       if (open === o) sheetDraw();
       return;
     }
-    Object.assign(o, { good: true, done: true, said: `Up for auction at ${num(body.start)}, Buy Now ${num(body.price)}.` });
+    Object.assign(o, { good: true, done: true, listed: true, said: `Up for auction at ${num(body.start)}, Buy Now ${num(body.price)}.` });
     if (open === o) sheetDraw();
     refresh();
   }
@@ -463,7 +487,11 @@
     if ("keepOne" in d) keep(b, open.card.id);
     if ("sell" in d) quote();
     if ("pick" in d) pickToSell();
-    if ("picked" in d) { book.sell = false; book.shown = PAGE; draw(); }
+    if ("quick" in d) { Object.assign(open, { quick: true, said: "" }); sheetDraw(); if (!open.quote) quote(); }
+    if ("quickNo" in d) sheet.close();
+    if ("quickYes" in d) quickSell();
+    if ("free" in d) { book.free = !!d.free; book.shown = PAGE; draw(); }
+    if ("picked" in d) { book.sell = book.free = false; book.shown = PAGE; draw(); }
     if ("rename" in d && me?.club) openSheet({ name: { team: me.team, abbr: me.abbr } });
     if ("step" in d) { const i = $("input", b.parentElement); +d.step > 0 ? i.stepUp() : i.stepDown(); }
     if ("buy" in d) { if (open.sure) bid(open.auction.buy, true); else { open.sure = true; sheetState(); } }

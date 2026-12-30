@@ -210,7 +210,32 @@ try {
   await sleep(500); await shot("sell-pick", "#collection");
   await click("#collection [data-card]");
   check("sell a card: a press on one asks for its price", await until(`!!document.querySelector("#sheet [data-list]") || /using this card/.test(document.querySelector("#sheet").innerText)`), (await text("#sheet .fine")));
-  await click("#sheet [data-close]"); await click("[data-picked]");
+  await click("#sheet [data-close]");
+  await click('[data-free=""]');
+  check("sell a card: all my cards, with the lineup's marked", await until(`/In your lineup/.test(document.querySelector("#collection .cards").innerText)`));
+  await shot("sell-all", "#collection");
+  await click('[data-free="1"]');
+  check("sell a card: only those not in my lineup", await until(`!/In your lineup/.test(document.querySelector("#collection .cards").innerText) && document.querySelectorAll("#collection [data-card]").length > 0`));
+
+  // From the auction house: to one's own cards, and one quick sold.
+  await click('[data-tab="auctions"]'); await until(`!!document.querySelector("[data-list-mine]")`); await sleep(300); await shot("auctions-sell", "#view");
+  check("auction house: has a button to sell one's own", await run(`document.querySelector("[data-list-mine]").offsetHeight > 0`));
+  await click("[data-list-mine]");
+  check("auction house: it opens my cards to pick one", await until(`location.pathname.endsWith("/hut/team/web_buyer") && /Pick a card to sell/.test(document.querySelector("#collection h3")?.innerText || "")`));
+  const mineNow = () => run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => d.cards.map((c) => c[7]))`);
+  const doomed = await run(`+document.querySelector("#collection [data-card]").dataset.card`), purse = await coins();
+  await click("#collection [data-card]");
+  await until(`!!document.querySelector("#sheet [data-list] [data-quick]")`); await fits("sell popup with quick sell");
+  await click("#sheet [data-quick]"); await until(`!!document.querySelector("#sheet [data-quick-yes]")`);
+  await fits("quick sell popup"); await shot("quick-sell", "#sheet");
+  const paid = await run(`+document.querySelector("#sheet .about b").innerText.replace(/\\D/g, "")`);
+  check("quick sell: asks first, with the price", paid > 0 && (await mineNow()).includes(doomed) && (await coins()) === purse, `${paid}`);
+  await run(`(() => { const b = document.querySelector("#sheet [data-quick-yes]"); b.click(); b.click(); })()`);
+  check("quick sell: sold", await until(`/Sold for/.test(document.querySelector("#sheet .said.good")?.innerText || "")`), await text("#sheet .said"));
+  check("quick sell: the coins are in at once, paid once", (await coins()) === purse + paid, `${purse} + ${paid} -> ${await coins()}`);
+  await click("#sheet [data-close]");
+  check("quick sell: the card is gone here and on the server", !(await mineNow()).includes(doomed) && await until(`!document.querySelector('#collection [data-card="${doomed}"]')`));
+  await click("[data-picked]");
   check("sell a card: back to the whole collection", await until(`document.querySelector("#collection h3").innerText === "Collection"`));
   await shot("team-top", "#top");
 
