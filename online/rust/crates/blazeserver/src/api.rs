@@ -125,10 +125,10 @@ async fn hut_page(srv: &Server, what: &str) -> (u16, String) {
     }
 }
 
-/// `POST /<id>/hut/me`, `/bid`, `/open`, `/keep`, `/quote` and `/sell`: the club of the player `user` (the match server knows who is signed in) in
+/// `POST /<id>/hut/me`, `/bid`, `/open`, `/keep`, `/quote`, `/sell` and `/rename`: the club of the player `user` (the match server knows who is signed in) in
 /// hut::web. 409 {"error"} is a refusal to show the player; 404 a route this build does not have.
 async fn hut_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
-    use crate::hut::{web, web_sell};
+    use crate::hut::{web, web_sell, web_team};
     let Some(hut) = srv.hut.get() else { return (503, String::new()) };
     let int = |k: &str| j[k].as_i64();
     let price = |k: &str| int(k).and_then(|c| i32::try_from(c).ok()).filter(|c| *c > 0);
@@ -147,6 +147,10 @@ async fn hut_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
         },
         "open" => match (int("pack"), int("cost"), j["order"].as_str().filter(|o| (8..=64).contains(&o.len()))) {
             (Some(pack), Some(cost), Some(order)) => web::open(hut, user, pack, cost, order).await,
+            _ => return (400, String::new()),
+        },
+        "rename" => match (j["name"].as_str(), j["abbr"].as_str()) {
+            (Some(name), Some(abbreviation)) => web_team::rename(hut, user, name, abbreviation).await,
             _ => return (400, String::new()),
         },
         _ => return (404, String::new()),

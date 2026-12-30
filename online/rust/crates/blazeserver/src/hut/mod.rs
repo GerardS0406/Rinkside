@@ -19,6 +19,7 @@ pub mod seasons;
 pub mod site;
 pub mod web;
 pub mod web_sell;
+pub mod web_team;
 pub mod statics;
 pub mod store;
 pub mod trade;

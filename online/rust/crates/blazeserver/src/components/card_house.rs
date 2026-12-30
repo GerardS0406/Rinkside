@@ -262,10 +262,14 @@ impl Ctx<'_> {
     async fn set_gamer_info(&self, q: GamerSetInfoRequest) -> A {
         if self.hut.gamer_info(self.user).await?.is_none() {
             let Some(name) = q.gamer_info.team_name.clone() else { return other("gamerSetInfo without a team name") };
-            if !self.hut.team_name_available(name.trim(), self.user).await? {
+            let mut c = self.hut.db.checkout().await?;
+            let tx = c.transaction().await?;
+            self.hut.lock_names(&tx).await?;
+            if !self.hut.team_name_available(&tx, name.trim(), self.user).await? {
                 return code(hut::ERR_NAME_EXISTS);
             }
-            self.hut.insert_name_reservation(self.user, self.name, &name, q.gamer_info.team_abbreviation.as_deref().unwrap_or_default()).await?;
+            self.hut.insert_name_reservation(&tx, self.user, self.name, &name, q.gamer_info.team_abbreviation.as_deref().unwrap_or_default()).await?;
+            tx.commit().await?;
         }
         self.hut.set_gamer_info(&q.gamer_info, self.user).await?;
         Ok(NumericResponse::default().to_struct())

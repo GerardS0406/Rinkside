@@ -21,8 +21,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// What a signed-in player asks: their coins, a bid or buy-out, a pack, New Items to the collection, what a card sells for, a listing.
-pub const OWN: [&str; 6] = ["me", "bid", "open", "keep", "quote", "sell"];
+/// What a signed-in player asks: their coins, a bid or buy-out, a pack, New Items to the collection, what a card sells for, a listing, their team's name.
+pub const OWN: [&str; 7] = ["me", "bid", "open", "keep", "quote", "sell", "rename"];
 /// Every club's cards are counted for it.
 const CLUBS_TTL: Duration = Duration::from_secs(15);
 const TTL: Duration = Duration::from_secs(4);
@@ -62,7 +62,12 @@ impl HutSite {
     /// `what` (OWN) for the player whose game signs in as `user`. Blocking.
     pub fn own(&self, what: &str, user: u64, asked: &Map<String, Value>) -> Result<Value, Error> {
         let mut body = Map::new();
-        for k in ["trade", "credits", "buy", "pack", "cost", "order", "card", "start", "price", "hours"] {
+        // Blaze has the other rules of a name; the words are the usernames' (namefilter.rs).
+        let words = |k: &str| asked.get(k).and_then(Value::as_str).unwrap_or("").replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        if what == "rename" && ["name", "abbr"].iter().any(|k| crate::namefilter::bad_word(&words(k)).is_some()) {
+            return Err(Error::Api(409, "That name isn't allowed. Pick another.".into()));
+        }
+        for k in ["trade", "credits", "buy", "pack", "cost", "order", "card", "start", "price", "hours", "name", "abbr"] {
             if let Some(v) = asked.get(k) {
                 body.insert(k.into(), v.clone());
             }

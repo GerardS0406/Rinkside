@@ -34,7 +34,7 @@ pub fn no<T>(why: &str) -> R<Result<T, String>> {
 
 pub const NO_TEAM: &str = "Make your team in the game's Hockey Ultimate Team first.";
 
-/// The club's coins, New Items and standing or beaten bids; `{"club": false}` for a player without one.
+/// The club's name, coins, New Items and standing or beaten bids; `{"club": false}` for a player without one.
 pub async fn me(hut: &Hut, user: i64) -> R<Json> {
     hut.settle_expired_trades().await;
     let bids = format!("SELECT DISTINCT ON (t.trade_id) t.trade_id, o.offer_state, o.credits FROM hut_offer_info o \
@@ -46,7 +46,8 @@ pub async fn me(hut: &Hut, user: i64) -> R<Json> {
     let Some(general) = general.filter(|_| starter) else { return Ok(json!({"club": false})) };
     let a = [u.as_str()];
     let (bids, listed, new) = tokio::try_join!(hut.db.rows(&bids, &a), hut.db.rows(listed, &a), hut.db.rows(&new, &a))?;
-    Ok(json!({"club": true, "coins": general.credits, "new_items": new[0].get::<_, i64>(0), "new_items_max": NEW_ITEMS, "bid_step": hut.files.values.get(BID_STEP_SLOT).copied().unwrap_or(1).max(1),
+    let named = super::web_team::named(hut, user).await?;
+    Ok(json!({"club": true, "team": named[0], "abbr": named[1], "logo": named[2], "coins": general.credits, "new_items": new[0].get::<_, i64>(0), "new_items_max": NEW_ITEMS, "bid_step": hut.files.values.get(BID_STEP_SLOT).copied().unwrap_or(1).max(1),
         "listed": listed.iter().map(|r| r.get::<_, i64>(0)).collect::<Vec<_>>(),
         "bids": bids.iter().map(|r| json!({"id": r.get::<_, i64>("trade_id"), "bid": col::<i32>(r, "credits"), "leading": col::<i32>(r, "offer_state") == 7}))
             .collect::<Vec<_>>()}))
