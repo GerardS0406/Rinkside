@@ -14,6 +14,7 @@
 #include "online/client/spectating/midjoin_controls.h"
 #include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/midjoin_teams.h"
+#include "online/client/spectating/team_lines.h"
 
 struct PPCContext;
 
@@ -88,6 +89,9 @@ struct Checkpoint {
   std::vector<std::pair<uint32_t, std::array<int8_t, 29>>> chemistry;
   // The match's teams and jerseys, behind the tag "TMS1" at the end (midjoin_teams.h).
   nhl::midjoin::MatchTeams teams;
+  // EASHL and Team Play: both teams' lines and the lineup manager's rosters (team_lines.h), behind the tag "LNS1" at
+  // the very end.
+  nhl::midjoin::TeamLines lines;
   // The main RNG at R, behind the tag "RNG1" at the end (online/client/netplay/sim_rng.cpp).
   nhl::det::SimRngState rng;
 };
