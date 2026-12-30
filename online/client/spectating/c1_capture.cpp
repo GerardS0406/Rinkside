@@ -67,6 +67,7 @@
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/midjoin_pro.h"
 #include "online/client/spectating/observer.h"
+#include "online/client/match/match_rules.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
 
@@ -564,6 +565,7 @@ constexpr char kGaussTag[4] = {'G', 'A', 'U', '1'};
 constexpr uint32_t kGauss = 0x83C87110;  // u8: one is kept; +4 float: it
 constexpr char kStoppageTag[4] = {'S', 'T', 'P', '1'};
 constexpr char kTeamsTag[4] = {'T', 'M', 'S', '1'};
+constexpr char kLinesTag[4] = {'L', 'N', 'S', '1'};
 constexpr char kControlsTag[4] = {'C', 'T', 'L', '1'};
 constexpr char kChemistryTag[4] = {'C', 'H', 'M', '1'};
 constexpr uint32_t kChemistryAt = 0x54C;  // in a player object: what sub_83502318 adds to each of his 29 ratings
@@ -808,6 +810,11 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
       for (const int8_t v : values) out.push_back(uint8_t(v));
     }
   }
+  if (!c.lines.empty()) {
+    out.insert(out.end(), kLinesTag, kLinesTag + 4);
+    Put32(out, uint32_t(c.lines.size()));
+    out.insert(out.end(), c.lines.begin(), c.lines.end());
+  }
   return out;
 }
 
@@ -948,6 +955,14 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
       if (r.ok) c.chemistry.emplace_back(object, values);
     }
   }
+  if (r.ok && r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kLinesTag, 4) == 0) {
+    r.at += 4;
+    const uint32_t size = r.U32();
+    if (size == nhl::midjoin::kTeamLinesSize && r.at + size <= bytes.size()) {
+      c.lines.assign(bytes.begin() + r.at, bytes.begin() + r.at + size);
+      r.at += size;
+    }
+  }
   return c;
 }
 
@@ -956,6 +971,7 @@ void TakeRatings(PPCContext& ctx, uint8_t* base, const Checkpoint& c) {
   for (const auto& [object, bits] : c.scales)
     if (object < 40) g_agreed_scales[object] = bits;
   AgreeRatings(base, c);
+  nhl::midjoin::TakeTeamLines(base, c.lines, c.x);
   ScalesAtRestore(ctx, base);
 }
 
@@ -1171,6 +1187,7 @@ nhl::c1::Checkpoint Take(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t 
   c.pros = nhl::midjoin::SeatedPros();
   c.left = nhl::midjoin::LeftSkaters();
   c.teams = nhl::midjoin::TeamsOfMatch();
+  if (nhl::online::TeamPlayGame()) c.lines = nhl::midjoin::ReadTeamLines(base);
   return c;
 }
 
@@ -1221,6 +1238,7 @@ std::string Differences(const nhl::c1::Checkpoint& a, const nhl::c1::Checkpoint&
   part("pros", a.pros == b.pros);
   part("left", a.left == b.left);
   part("penalties", a.penalties == b.penalties);
+  part("lines", a.lines == b.lines);
   part("gauss", a.gauss == b.gauss);
   part("stoppage", a.stoppage == b.stoppage);
   part("rng", a.rng.ticks == b.rng.ticks && a.rng.words == b.rng.words);

@@ -39,6 +39,20 @@ const TRADE: &str = "t.trade_id AS t_trade_id, t.user_id AS t_user_id, t.card_id
 
 type Bumps = Vec<(i64, Version)>;
 
+/// The nationalities the Search screen names (fcc_playercards.nation: Canada, USA, Finland, Norway, Sweden, Russia,
+/// Austria, Czech Republic, Germany, Slovakia, Switzerland); the rest are its Rest of the World.
+const NATIONS: [i32; 11] = [0, 14, 67, 68, 69, 76, 78, 82, 85, 95, 97];
+const REST_OF_THE_WORLD: i32 = 999;
+
+/// What a search asks for: (category, quality), below 1 for any. A quality (the screen's Item Level) is 1 bronze,
+/// 2 silver, 3 gold; the categories it offers are from 8. Player and staff searches send them in CAT and LEV;
+/// training, healing, contracts and team information the other way round (their screen passes the quality first,
+/// and sub_82F91520 and its likes take the first for the category).
+fn category_and_quality(q: &ISSearchRequest) -> (i32, i32) {
+    let (cat, lev) = (q.category.0, q.level);
+    if (1..=3).contains(&cat) || lev > 3 { (lev, cat) } else { (cat, lev) }
+}
+
 fn ended(s: TradeState) -> bool {
     s == TradeState::CARDHOUSE_TRADESTATE_CLOSED || s == TradeState::CARDHOUSE_TRADESTATE_EXPIRED
 }
@@ -111,6 +125,8 @@ impl Hut {
             4 => Some(types(&super::training_types())),
             5 => Some(one(201)),
             6 => Some(one(12)),
+            // Golden Tickets: there are none here.
+            7 => Some(types(&[])),
             8 => Some(types(&super::HEALING_TYPES)),
             -1 => None,
             t => return other(format!("ISSearch card type {t} not implemented")),
@@ -118,9 +134,11 @@ impl Hut {
         if let Some(t) = by_type {
             add(&mut sql, " AND c.sub_type = ANY(#::smallint[])", t);
         }
-        // Formation and field zone (NHL 12's search) are not searched on.
-        if q.category.0 >= 1 {
-            let t = match q.category.0 {
+        // Formation and field zone (NHL 12's search) are not searched on, nor is the player type (STYL): no card
+        // data here has it.
+        let (category, quality) = category_and_quality(q);
+        if category >= 1 {
+            let t = match category {
                 8 => one(7),
                 12 => one(13),
                 13 => one(11),
@@ -131,13 +149,23 @@ impl Hut {
                 18 => sub_types(&[CardSubType(79), CardSubType(80)]),
                 19 => one(super::CHANGE_TEAM.0),
                 22 => one(82),
-                26 => one(214),
-                23 => one(211),
-                24 => one(212),
-                25 => one(213),
+                26 => one(211),
+                27 => one(212),
+                28 => one(213),
+                29 => one(214),
                 c => return other(format!("ISSearch category {c} not implemented")),
             };
             add(&mut sql, " AND c.sub_type = ANY(#::smallint[])", t);
+        }
+        if quality >= 1 {
+            // The quality each card is drawn with: super::grade.
+            add(&mut sql, " AND (CASE WHEN c.rating >= 80 OR (c.rating = 0 AND c.rare_flag <> 0) THEN 3 \
+                WHEN c.rating >= 70 THEN 2 ELSE 1 END) = #::int", quality.to_string());
+        }
+        if q.nation == REST_OF_THE_WORLD {
+            add(&mut sql, " AND c.db_id IN (SELECT carddbid FROM fcc_playercards WHERE nation <> ALL(#::int[]))", arr(NATIONS));
+        } else if q.nation >= 0 {
+            add(&mut sql, " AND c.db_id IN (SELECT carddbid FROM fcc_playercards WHERE nation = #::int)", q.nation.to_string());
         }
         match q.special_player_type_parameter {
             SpecialPlayerTypeParameter::STARS_OF_THE_WEEK_PLAYER => sql += " AND (c.db_id >> 28) & 7 = 1",
@@ -172,7 +200,8 @@ impl Hut {
         if q.max_buy_price > 0 {
             add(&mut sql, " AND t.buy_out_price <= #::int AND t.buy_out_price > 0", q.max_buy_price.to_string());
         }
-        sql += " ORDER BY expire_time ASC";
+        // The trade's id too: listings that end in the same second keep their order from page to page.
+        sql += " ORDER BY expire_time ASC, t.trade_id ASC";
         // A page at most: each listing costs a few lookups.
         let page = if q.num_retrieve > 0 && q.num_retrieve <= MAX_SEARCH_PAGE { q.num_retrieve } else { MAX_SEARCH_PAGE };
         add(&mut sql, " LIMIT #::int", page.to_string());

@@ -33,6 +33,8 @@ struct KnownPipelines {
   size_t AddFromGame(const std::filesystem::path& shader_folder);
 };
 
+size_t ListedPipelineCount();
+
 bool SaveKnownPipelines(const std::filesystem::path& file, const std::vector<const ShaderCode*>& shaders,
                         const std::vector<KnownPipeline>& pipelines);
 // Under another name first, so that nobody reads half a file.

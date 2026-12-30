@@ -121,6 +121,8 @@ pub struct Game {
     /// Minted observer names not signed in yet (upper-cased), with when (they hold a place).
     pub pending_observers: HashMap<String, Instant>,
     pub topology: Topology,
+    /// Made peer hosted, not for want of a game server instance (create_linked).
+    pub asked_peer: bool,
     /// The game server instance (host, port) of a relayed or dedicated game.
     pub instance: Option<(String, u16)>,
     /// Made by matchmaking (only such Versus games are ranked).
@@ -612,6 +614,7 @@ pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: To
         observers: Vec::new(),
         pending_observers: HashMap::new(),
         topology: asked,
+        asked_peer: peer,
         instance: None,
         matchmade,
         expected: Vec::new(),
