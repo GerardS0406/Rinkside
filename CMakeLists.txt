@@ -137,7 +137,9 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # In-game enhancements/settings overlay (Guide-button toggle + perf HUD +
     # supersampling). VK-gated: it reads the Vulkan fps tap and is only created
     # under NHL_VK_BACKEND. Uses the SDK ImGui drawer (rexui/imgui, already linked).
-    target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_overlay.cpp shared/renderer/core/nhl_overlay_lobbies.cpp)
+    target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_overlay.cpp shared/renderer/core/nhl_overlay_lobbies.cpp
+                                    shared/renderer/core/nhl_overlay_hut.cpp shared/renderer/core/nhl_overlay_hut_lineup.cpp
+                                    online/client/hut/hut_site.cpp online/client/hut/hut_pictures.cpp)
     # In-game text chat box (online/client/social/chat.h); same drawer and input gate.
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_chat_overlay.cpp online/client/ui/nhl_join_chooser.cpp
                                     online/client/ui/nhl_spectator_menu.cpp)
@@ -342,7 +344,7 @@ if(NHLLEGACY_BUILD_TRACE_TOOLS AND WIN32)
     add_subdirectory(tools/replay)
 endif()
 
-set_source_files_properties(offline/franchise/live_data.cpp shared/frontend/favorite_schedule.cpp online/client/profile/name_tags.cpp online/client/profile/account.cpp online/client/social/discord_presence.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
+set_source_files_properties(offline/franchise/live_data.cpp shared/frontend/favorite_schedule.cpp online/client/profile/name_tags.cpp online/client/profile/account.cpp online/client/hut/hut_site.cpp online/client/social/discord_presence.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
 target_link_libraries(nhllegacy PRIVATE winhttp bcrypt)
 # timeBeginPeriod (shared/performance/cpu_affinity.cpp).
 target_link_libraries(nhllegacy PRIVATE winmm)
