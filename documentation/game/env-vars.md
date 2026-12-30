@@ -255,6 +255,9 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_PROBE_STATICS` | `1`: after each faceoff's restore the game's global data and what it points at go to `probe_statics_<pid>.bin`, for `tools/analysis/statics_diff.py`. Slow; rigs only | `online/client/diagnostics/probe_digest.cpp` |
 | `NHL_PROBE_INPUT_TRACE` | `1` with `NHL_PROBE=1`: first 32 live A ticks per match log game time, index, main-RNG hash and raw OCUQ input record; off by default | `online/client/diagnostics/probe_digest.cpp` |
 | `NHL_C1_AGREE` | `0` turns off faceoff agreement (default on) | `online/client/spectating/c1_capture.cpp` |
+| `NHL_JOIN_LINES` | `0` leaves each copy its own lines and lineup manager at a faceoff instead of the checkpoint's (default on; rigs) | `online/client/spectating/team_lines.cpp` |
+| `NHL_TEST_JOIN_OPENING` | Rig only, `1`: a joining copy sets its match up as if there were no checkpoint yet, as one that joins before the first faceoff does | `online/client/spectating/observer.cpp` |
+| `NHL_JOIN_TEAMS` | `0`: a copy that joins before the first faceoff does not wait for the players' two teams (default on; rigs) | `online/client/spectating/team_records.cpp` |
 | `NHL_C1_DIR` | Directory for C1 faceoff checkpoint files | `online/client/spectating/c1_capture.cpp`, `online/client/spectating/observer_join.cpp` |
 | `NHL_C1_TEST_SKEW` | `<hexaddr>[:<hexmask>]`: test skew of the gameplay LCG at a tick | `online/client/spectating/c1_capture.cpp` |
 | `NHL_LIVE_JOIN` | `0` turns off the observer's live join at a faceoff (default on) | `online/client/spectating/observer_join.cpp` |
