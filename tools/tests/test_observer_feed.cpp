@@ -30,6 +30,12 @@ int main() {
   const uint8_t other[] = {2, 0, 0, 0, 0, 0, 0, 0};
   assert(!ParseTick(other, sizeof other, f));
 
+  // A joiner's start: nothing to leave out at a plain faceoff, whichever its skip counter.
+  assert(PausedRecords(2839, 2840, 0) == 0 && PausedRecords(9191, 9193, 2) == 0 && PausedRecords(9191, 9192, 2) == 0);
+  // Game 13621, 2026-12-30: paused for 741 records. The one record left in is R itself.
+  assert(PausedRecords(3455, 4196, 0) == 740 && 3455 + 740 + 1 == 4196);
+  assert(PausedRecords(3455, 4196, 2) == 739);
+
   SlotRules rules;
   // Frame 7: slot 1 has never sent a real input, so the start gate is shut and nobody's counts
   // (sub_83210B60: saved, not posted), however often slot 0 sends or repeats.

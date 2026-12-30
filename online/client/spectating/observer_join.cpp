@@ -87,6 +87,7 @@ uint32_t g_hold_logged = 0;
 std::optional<nhl::c1::Checkpoint> g_c1;
 std::atomic<bool> g_entry_pending{false}, g_force_pending{false}, g_restore_pending{false};
 uint32_t g_x_index = 0;  // this copy's record index at X's first frame
+uint32_t g_paused = 0;   // the feeder's thread: records still to leave out after X (PausedRecords)
 // Until when a spectator's intermission screens get A taps (steady ms; sim thread writes).
 std::atomic<int64_t> g_confirm_until{0};
 constexpr uint32_t kXWindow = 48;  // records either side of X's index searched for X
@@ -227,6 +228,9 @@ void Load(uint8_t* base, uint32_t mgr) {
   REXLOG_INFO("[join] R: checkpoint X {} R {} loaded ({} archive bytes, {} of {} controllers); here X {} R {} "
               "({} records apart, the players' {})",
               c.x, c.r, c.archive.size(), matched, c.controllers.size(), g_x_index, own_r, own_r - g_x_index, c.r - c.x);
+  if (c.r > c.x + 2 && own_r - g_x_index != c.r - c.x - nhl::observer::PausedRecords(c.x, c.r, c.skip_counter))
+    REXLOG_ERROR("[join] R came {} records after X, not as many as were left in: this copy is off the players' records",
+                 own_r - g_x_index);
   nhl::probe::SetStreamIndex(c.r);  // digests line up with the players' indices from here
 }
 
@@ -240,7 +244,7 @@ void JoinReset() {
   g_match_runs = false;
   if (!g_on) return;
   g_step = Step::kPreGame;
-  g_n_first = g_hold_logged = 0;
+  g_n_first = g_hold_logged = g_paused = 0;
   g_at = g_at_n = 0;
   g_trail = {};
   g_c1.reset();
@@ -248,6 +252,10 @@ void JoinReset() {
 }
 
 JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
+  if (g_paused) {
+    --g_paused;
+    return JoinAct::kSkip;
+  }
   if (!g_on || g_step == Step::kAtX || g_step == Step::kLive) return JoinAct::kPush;
   // Asked again for a record it held: counted once.
   if (n != g_at_n) {
@@ -307,6 +315,8 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
 #else
   REXLOG_INFO("[join] X {}, records up to it: {:08x}", g_c1->x, fmt::join(g_trail, " "));
 #endif
+  g_paused = PausedRecords(g_c1->x, g_c1->r, g_c1->skip_counter);
+  if (g_paused) REXLOG_INFO("[join] the players paused between X {} and R {}: leaving out {} records", g_c1->x, g_c1->r, g_paused);
   g_step = Step::kAtX;
   g_entry_pending = true;
   return JoinAct::kPush;

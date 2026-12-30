@@ -483,6 +483,13 @@ everybody's 0x10 with the right byte), waited four minutes, then started at the 
 the game's own; `tools/tests/test_observer_feed.cpp` covers it and `-LateFirstInput` on the rig makes it happen.
 The rig fails a joiner that misses a faceoff ("every joiner found its first faceoff").
 
+**A pause between X and R.** The players' copies restore one or two records after X, but if somebody has the game
+paused they take a record a tick for as long as the pause lasts (game 13621, 2026-12-30: X 3455, R 4196). The joiner
+restored at once and then played the paused records as if play were on: 740 records early, with every later faceoff
+looked up under the wrong number (`no stream checkpoint for X 6279 (newest 5539 ...): kept ours`), so nothing put him
+back in step. The checkpoint has both numbers, and the joiner now leaves the paused records out (`PausedRecords`,
+`JoinAct::kSkip`; `[join] the players paused between X ...`). A player who left during the pause leaves in the next record.
+
 ### The joiner's own player
 
 A joiner plays with their own EASHL player for the position they took: ratings, name, number, height, equipment

@@ -332,6 +332,7 @@ size_t g_blanks = 0;
 // whose human left in the records dropped on the way to the starting checkpoint (PushEarlyDrops).
 Record g_parked{};
 uint32_t g_early_drops = 0;
+uint32_t g_skipped_drops = 0;  // whose human left in a pause's records (JoinAct::kSkip): leaves in the next one
 uint32_t g_gone = 0;  // of those, all so far: the merge no longer waits for them
 int g_admit_logs = 0;  // midjoin: the first merges with a joined slot
 
@@ -610,7 +611,7 @@ void ResetFeed() {
   g_pushed_n = 0;
   NoteBehind(0);
   g_stuck_logged = g_over = false;
-  g_early_drops = g_gone = 0;
+  g_early_drops = g_skipped_drops = g_gone = 0;
   g_started = true;
   JoinReset();
   {
@@ -676,24 +677,27 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
     // Live join (observer_join.cpp): the pre-game one record at a time, then nothing before X.
     const JoinAct act = JoinGate(base, g_queue[slots[0]].front().n, merged, QueuedRecords(base, ocuq));
     if (act == JoinAct::kHold) break;
-    if (act == JoinAct::kDrop) {
+    if (act == JoinAct::kDrop || act == JoinAct::kSkip) {
+      uint32_t& drops = act == JoinAct::kSkip ? g_skipped_drops : g_early_drops;
       for (uint32_t i : slots) {
         if (REX_LOAD_U16(merged + 0xA) & (1u << i)) {
-          g_early_drops |= 1u << i;
+          drops |= 1u << i;
           nhl::midjoin::FeedForget(int32_t(i));  // came and left before the checkpoint: never seated here
         }
         g_queue[i].pop_front();
       }
-      g_gone |= g_early_drops;
+      g_gone |= drops;
       std::erase_if(slots, [](uint32_t i) { return (g_gone >> i) & 1; });
       if (slots.empty()) break;
       continue;
     }
+    if (g_skipped_drops) REX_STORE_U16(merged + 0xA, uint16_t(REX_LOAD_U16(merged + 0xA) | g_skipped_drops));
     PPCContext c = GuestCall(ctx, base);
     c.r3.u64 = ocuq;
     c.r4.u64 = merged;
     sub_8313DA90(c, base);
     if (!(c.r3.u32 & 0xFF)) break;  // full: the same heads go next time
+    g_skipped_drops = 0;
     g_pushed_n = g_queue[slots[0]].front().n;
     if (slots.size() > 2 && g_admit_logs < 40) {
       ++g_admit_logs;

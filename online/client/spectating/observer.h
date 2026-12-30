@@ -146,7 +146,14 @@ uint16_t RelayPort();
 // Live join at the latest faceoff (observer_join.cpp; NHL_LIVE_JOIN=0 turns it off): what the
 // feeder does with the merged record of relay tick n at guest `merged` before pushing it, with
 // `queued` records in the OCUQ.
-enum class JoinAct { kPush, kDrop, kHold, kPushAgain };  // kPushAgain: push it, keep it queued
+// kPushAgain: push it, keep it queued. kSkip: drop it, a player leaving in it leaves in the next one pushed.
+enum class JoinAct { kPush, kDrop, kHold, kPushAgain, kSkip };
+// The records a joiner leaves out between X and R. A copy takes one or two there, by its frame-skip counter
+// (646 faceoffs, 2026-12-29); the players' take one for every record of a pause, which must not be played.
+inline uint32_t PausedRecords(uint32_t x, uint32_t r, uint32_t skip_counter) {
+  const uint32_t own = skip_counter ? 2 : 1;
+  return r > x + 2 ? r - x - own : 0;
+}
 JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued);
 void JoinReset();  // at StartMatch
 // The skip check's start on X's first frame: sets the capturing copy's counter and staged flags;
