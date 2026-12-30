@@ -782,6 +782,18 @@ every league), of the type the game's own `processtick` lists (`waiver_request`)
 reached a mailbox. It is listed to every member: the game names member 1 for every waiver, and any GM may claim it.
 From 2026-12-12 to 2026-12-20 it was listed only to the commissioner, so no other GM could claim one.
 
+Game setup (`sub_82A35DF0`) also checks both rosters (`sub_82A281C8`). A salary cap problem or too few healthy
+players can trigger automatic roster moves. Sending a player down can call `sub_82967BA8` → `sub_8312C9D8` →
+`sub_8312A1F0` (`waiver/add`) under the opposing GM's ticket. The game retries a 403 three times in total and
+shows connection error 2 (`82B08D94` / `82B08ED8`). Those addresses are shared by several requests.
+
+When a non-commissioner GM posts a single waiver for a player whose `bio.proTeamID` matches a CPU team, the
+service answers `200 {}` without creating mail or changing the roster. This lets the game finish local cleanup
+without making the player available for claims. The last active GM leaving or being kicked makes the team CPU.
+A pending join leaves it CPU. A remaining co-GM or a new GM keeps the other team's waiver request at 403.
+The GM's own waivers and the commissioner's advance still create normal mail. The HTTP regression check is
+`gmc.waiver_cpu_game` on both servers.
+
 A GM claims a waiver with `waiver/<id>/accept` (empty body). It was unhandled, so claimed players stayed on their
 teams (player report 2026-12-20; four claims in the prod log that day, each `gmc: unhandled waiver/<id>/accept`). The
 service now stores a claim: a `waiver_accept` mail (the game's own type, mailbox type 8) with `senderId` and
