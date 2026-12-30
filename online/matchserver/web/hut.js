@@ -124,17 +124,17 @@
     const line = (name, test) => { const l = lineup.filter(test); return l.length ? `<p class="line-name">${name}</p><div class="cards">${l.map((c) => tile(c)).join("")}</div>` : ""; };
     const coach = d.squad?.coach != null ? cards[d.squad.coach] : null;
     // Copies of a card are one tile with a count, but for one up for trade or new.
-    const mine = isMe(d.player) && !!myTeam(), dressed = new Set([...(d.squad?.players || []), d.squad?.coach]);
+    const mine = isMe(d.player) && !!myTeam(), dressed = new Set([...(d.squad?.players || []), d.squad?.coach]), scratched = new Set(d.squad?.scratches);
     if (!mine) book.sell = book.free = false;
-    cards.forEach((c, i) => { c.used = mine && dressed.has(i); });
+    cards.forEach((c, i) => { c.used = mine && dressed.has(i); c.out = mine && scratched.has(i); });
     const pool = cards.filter((c) => !(book.sell && c.mark === 1) && !(book.free && c.used));
     const groups = new Map();
-    for (const c of pool) { const k = `${c.db}/${c.mark}/${c.team}/${c.used}`; const g = groups.get(k); if (g) { g.n++; g.fresh ||= fresh.has(c.id); } else groups.set(k, { c, n: 1, fresh: fresh.has(c.id) }); }
+    for (const c of pool) { const k = `${c.db}/${c.mark}/${c.team}/${c.used}/${c.out}`; const g = groups.get(k); if (g) { g.n++; g.fresh ||= fresh.has(c.id); } else groups.set(k, { c, n: 1, fresh: fresh.has(c.id) }); }
     const collection = [...groups.values()].sort((a, b) => best(a.c, b.c));
     const kinds = Object.keys(KINDS).map((k) => [k, pool.filter((c) => c.kind === k).length]).filter(([, n]) => n);
     if (book.kind && !kinds.some(([k]) => k === book.kind)) book.kind = "";
     const shown = collection.filter(({ c }) => !book.kind || c.kind === book.kind);
-    const tag = (c, n) => [c.used ? `<span class="tag">In your lineup</span>` : "", n > 1 ? `<span class="tag">${n} copies</span>` : "", c.mark === 1 ? `<span class="tag sale">Up for auction</span>` : c.mark === 2 ? `<span class="tag new">New item</span>` : c.mark === 3 ? `<span class="tag">Trade Pile</span>` : ""].join("");
+    const tag = (c, n) => [c.used ? `<span class="tag">In your lineup</span>` : c.out ? `<span class="tag">Scratched</span>` : "", n > 1 ? `<span class="tag">${n} copies</span>` : "", c.mark === 1 ? `<span class="tag sale">Up for auction</span>` : c.mark === 2 ? `<span class="tag new">New item</span>` : c.mark === 3 ? `<span class="tag">Trade Pile</span>` : ""].join("");
     const waiting = cards.filter((c) => c.mark === 2).length;
     document.title = `${d.team} | HUT | RinkSide`;
     frame(key, `<div data-body></div>`);
@@ -512,7 +512,8 @@
     open.name[e.target.name] = e.target.value;
     $("[data-name]", sheet).textContent = open.name.team; $("[data-abbr]", sheet).textContent = open.name.abbr;
   });
-  sheet.addEventListener("close", () => { open = null; });
+  // This comes late: another card may be open by then.
+  sheet.addEventListener("close", () => { if (!sheet.open) open = null; });
   setInterval(() => document.querySelectorAll("[data-ends]").forEach((s) => { const e = +s.dataset.ends; s.textContent = left(e); s.classList.toggle("soon", e - now() < 300); }), 1000);
   addEventListener("popstate", show);
   document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(timer); else refresh(); });

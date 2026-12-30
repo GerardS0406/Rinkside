@@ -426,6 +426,9 @@ the same rows and the same locks as the game's calls, so the two cannot disagree
   kept in `hut_pack_opens` with its cards for a day, and the same listing answers the auction that is already up.
 - **Quick sell** (`web_sell.rs quick`) pays the price the game's `discardCard` pays, only when it is the price the page showed. The card goes
   and the coins come in one transaction, so two sales of one card, here and in the game, pay once. Not for a card in the lineup or in use.
+- **Scratched players** (places 21 and up of a squad) can be listed and quick sold: the sale empties their place (0), as the game takes a
+  card out of the squad before it sells it. The 20 dressed players and the coach cannot.
+- **While a deploy drains the old slot**, the match server asks it last, so the website is on the new build at once.
 - **A pack on the website and in the game at once** opens one: within 3 s of a pack opened on the one, the other refuses,
   unpaid (`pack_turn`, under a lock on the club). The game's own packs one after another never wait.
 - **The game's screens' rules are the server's here**: New Items hold 40 cards and the Trade Pile 30 (the client does not show

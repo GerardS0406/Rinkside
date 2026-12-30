@@ -185,9 +185,12 @@ try {
   check("my team: best cards first", sorted);
   await shot("team-light", "#view");
   const spare = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => { const used = new Set(d.squad.players); return d.cards.findIndex((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0) >= 0 ? d.cards.find((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0)[7] : 0; })`);
+  const scratched = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => d.cards[d.squad.scratches[0]]?.[7] || 0)`);
+  check("my team: a scratched player is marked, and is the one put up for auction next", scratched > 0 && scratched === spare, `${scratched} ${spare}`);
   await run(`document.querySelector('#view [data-kind="players"]')?.click()`);
   for (let i = 0; i < 5 && !(await run(`!!document.querySelector('#view .part:last-child [data-card="${spare}"]')`)); i++) { await click("#view [data-more]"); await sleep(200); }
   await click(`#view .part:last-child [data-card="${spare}"]`); await until(`!!document.querySelector("#sheet [data-sell]")`);
+  check("my team: the mark says Scratched", /Scratched/.test(await text(`#view [data-card="${spare}"]`)));
   await fits("card popup");
   await click("#sheet [data-sell]");
   check("sell: a form with a price guide", await until(`!!document.querySelector("#sheet [data-list]")`), (await text("#sheet .fine")));
@@ -216,6 +219,10 @@ try {
   await shot("sell-all", "#collection");
   await click('[data-free="1"]');
   check("sell a card: only those not in my lineup", await until(`!/In your lineup/.test(document.querySelector("#collection .cards").innerText) && document.querySelectorAll("#collection [data-card]").length > 0`));
+  // One popup closed and the next one opened at once: the second still works.
+  await run(`(() => { const [a, b] = document.querySelectorAll("#collection [data-card]"); a.click(); document.querySelector("#sheet [data-close]").click(); b.click(); })()`);
+  check("popups: one opened right after another closed still works", await until(`document.querySelector("#sheet").open && !!document.querySelector("#sheet [data-list]")`, 6000));
+  await click("#sheet [data-close]");
 
   // From the auction house: to one's own cards, and one quick sold.
   await click('[data-tab="auctions"]'); await until(`!!document.querySelector("[data-list-mine]")`); await sleep(300); await shot("auctions-sell", "#view");
