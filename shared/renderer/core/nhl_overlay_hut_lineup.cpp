@@ -279,9 +279,9 @@ struct Draw {
     ImGui::Dummy(ImVec2(w, ImGui::GetFontSize()));
   }
 
-  // The game's stars for a star rating: half a star for about every four points from 55 up.
+  // The game's stars for a star rating: half a star for every three points above 60 (sub_82F7AAE0).
   void Stars(int rating) const {
-    const float n = std::clamp(std::round(float(rating - 45) / 5) / 2, 0.5f, 5.0f), r = Px(10), gap = Px(5), all = 5 * 2 * r + 4 * gap;
+    const float n = std::clamp(float((rating - 60) / 3) / 2, 0.0f, 5.0f), r = Px(10), gap = Px(5), all = 5 * 2 * r + 4 * gap;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (ImGui::GetContentRegionAvail().x - all) / 2));
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImDrawList* d = ImGui::GetWindowDrawList();
@@ -584,9 +584,11 @@ int DrawLineup(rex::ui::ImGuiDrawer* drawer, const hut_site::Site& site) {
   // The team, the ice, the player; in a narrow menu the ice comes first.
   const float gap = Px(14), side = Px(172);
   const bool narrow = inner < Px(700);
-  const float ice_w = narrow ? inner - Px(12) : inner - 2 * side - 2 * gap - Px(12);
+  const float room = narrow ? inner - Px(12) : inner - 2 * side - 2 * gap - Px(12);
+  // A whole line is in sight at once.
+  const float ice_w = std::min(room, std::max(Px(400), (window->InnerRect.GetHeight() - Px(80)) / 0.86f));
   const ImVec2 at(top.x + pad, ImGui::GetCursorScreenPos().y + Px(8));
-  const ImVec2 ice(at.x + (narrow ? 0 : side + gap) + Px(6), at.y + Px(6)), ice_size(ice_w, ice_w * 0.86f);
+  const ImVec2 ice(at.x + (narrow ? 0 : side + gap) + Px(6) + (room - ice_w) / 2, at.y + Px(6)), ice_size(ice_w, ice_w * 0.86f);
   draw.Ice(page, ice, ice_size);
   float bottom = ice.y + ice_size.y + Px(6);
   const float sides_y = narrow ? bottom + gap : at.y, side_w = narrow ? (inner - gap) / 2 : side;

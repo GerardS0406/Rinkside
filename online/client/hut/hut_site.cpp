@@ -77,7 +77,8 @@ void SetTeam(Card& c, const CardSet* set, int team) {
   if (t == teams->end()) return;
   c.team_name = Text(*t, "n");
   c.team_short = Text(*t, "a");
-  c.league = Text(At(List(set->all, "leagues"), size_t(std::max(0, Int(*t, "l")))));
+  if (const auto leagues = set->all.find("leagues"); leagues != set->all.end() && leagues->is_object())
+    c.league = Text(*leagues, std::to_string(Int(*t, "l")).c_str());
   if (const std::string hex = Text(At(List(*t, "c"), 0)); hex.size() == 7) c.team_color = uint32_t(std::strtoul(hex.c_str() + 1, nullptr, 16));
   if (Int(*t, "p")) c.team_picture = "/hut-picture/teams/" + std::to_string(team) + ".png";
 }
