@@ -49,6 +49,16 @@ try {
     writeFileSync(join(dir, name + ".png"), Buffer.from(r.result.data, "base64"));
   };
   const click = (selector) => run(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b || b.disabled) return false; b.click(); return true; })()`);
+  // A card's popup shows all it has without scrolling: a laptop's window, a low one, a phone.
+  const fits = async (name) => {
+    for (const [width, height] of [[1280, 720], [1280, 600], [390, 760]]) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 }); await sleep(250);
+      const [has, room] = await run(`[document.querySelector("#sheet").scrollHeight, document.querySelector("#sheet").clientHeight]`);
+      check(`${name}: no scrolling at ${width} x ${height}`, has <= room, `${has} in ${room}`);
+      await shot(`${name.replace(/ /g, "-")}-${width}x${height}`, "#sheet", 200);
+    }
+    await cdp("Emulation.clearDeviceMetricsOverride"); await sleep(200);
+  };
   const text = (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.innerText || ""`);
   const coins = async () => +(await text("#coins")).replace(/\D/g, "");
   const call = (path, token, body) => fetch(`${site}/api/${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
@@ -113,7 +123,7 @@ try {
   // A bid, and a buy-out that asks twice.
   let had = await coins();
   await click("[data-auction]"); await until(`!!document.querySelector("#sheet [data-bid] button")`);
-  await sleep(300); await shot("auction-sheet", "#sheet");
+  await sleep(300); await shot("auction-sheet", "#sheet"); await fits("auction popup");
   await run(`document.querySelector("#sheet [data-bid]").requestSubmit()`);
   check("bid: taken, and said so", await until(`!!document.querySelector("#sheet .said.good")`), await text("#sheet .said"));
   check("bid: the coins go down at once", await until(`+document.querySelector("#coins").innerText.replace(/\\D/g, "") < ${had}`), `${had} -> ${await coins()}`);
@@ -156,9 +166,10 @@ try {
   await run(`document.querySelector('#view [data-kind="players"]')?.click()`);
   for (let i = 0; i < 5 && !(await run(`!!document.querySelector('#view .part:last-child [data-card="${spare}"]')`)); i++) { await click("#view [data-more]"); await sleep(200); }
   await click(`#view .part:last-child [data-card="${spare}"]`); await until(`!!document.querySelector("#sheet [data-sell]")`);
+  await fits("card popup");
   await click("#sheet [data-sell]");
   check("sell: a form with a price guide", await until(`!!document.querySelector("#sheet [data-list]")`), (await text("#sheet .fine")));
-  await sleep(300); await shot("sell-sheet", "#sheet");
+  await sleep(300); await shot("sell-sheet", "#sheet"); await fits("sell popup");
   await run(`document.querySelector('#sheet [name=start]').value = 200; document.querySelector('#sheet [name=price]').value = 450; document.querySelector('#sheet [data-list] [data-step="1"]').click()`);
   check("sell: + goes up a step", await run(`document.querySelector('#sheet [name=start]').value === "250"`));
   await run(`document.querySelector("#sheet [data-list]").requestSubmit()`);

@@ -244,10 +244,12 @@
   const factList = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
   const plain = (c) => facts(c).map(([k, v]) => [k, esc(v)]);
   const said = () => (open.said ? `<p class="said ${open.good ? "good" : ""}" role="status">${esc(open.said)}</p>` : "");
+  /** A card, and beside it what can be done with it: all in view without scrolling. */
+  const duo = (c, side) => `<div class="duo">${face(c)}<div class="duo-side">${side}${factList(plain(c))}</div>${has(c) ? `<a class="pill line wide" href="${link(c)}">See it in the card database</a>` : ""}</div>`;
   function openSheet(what) { open = what; sheetDraw(); if (!sheet.open) sheet.showModal(); }
   function sheetDraw() {
     if (!open) return;
-    if (open.card) sheet.innerHTML = `${CLOSE}${face(open.card)}${said()}${open.mine ? "<div data-act></div>" : ""}${factList(plain(open.card))}${has(open.card) ? `<a class="pill line wide" href="${link(open.card)}">See it in the card database</a>` : ""}`;
+    if (open.card) sheet.innerHTML = `${CLOSE}${duo(open.card, `${said()}${open.mine ? "<div data-act></div>" : ""}`)}`;
     if (open.name) {
       const t = open.name;
       sheet.innerHTML = `${CLOSE}<h3>Team name</h3><div class="named">${logo(me.logo, t.abbr)}<p><b data-name>${esc(t.team)}</b><span class="abbr" data-abbr>${esc(t.abbr)}</span></p></div>${said()}
@@ -261,7 +263,7 @@
     }
     if (open.auction) {
       const a = open.auction, c = read(a.card);
-      sheet.innerHTML = `${CLOSE}${face(c)}<div data-price></div>${said()}<div data-act></div>${factList(plain(c))}${has(c) ? `<a class="pill line wide" href="${link(c)}">See it in the card database</a>` : ""}`;
+      sheet.innerHTML = `${CLOSE}${duo(c, `<div data-price></div>${said()}<div data-act></div>`)}`;
     }
     sheetState();
   }
