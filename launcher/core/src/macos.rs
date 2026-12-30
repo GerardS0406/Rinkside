@@ -248,6 +248,13 @@ pub fn newest_game_log(cfg: &Config) -> Option<PathBuf> {
     newest_log_in(&dirs::data_dir()?.join("RinkSide Mac"), cfg.id_name())
 }
 
+/// The log folders of every profile the game ran as on this Mac.
+pub fn game_log_dirs() -> Vec<PathBuf> {
+    let Some(root) = dirs::data_dir().map(|d| d.join("RinkSide Mac")) else { return Vec::new() };
+    let online = std::fs::read_dir(root.join("Online")).into_iter().flatten().flatten().map(|e| e.path());
+    std::iter::once(root.clone()).chain(online).filter(|p| !p.is_symlink()).map(|p| p.join("logs")).collect()
+}
+
 fn newest_log_in(root: &std::path::Path, id: &str) -> Option<PathBuf> {
     let valid = !matches!(id, "" | "." | "..") && !id.contains(['/', '\\']);
     let online = valid.then(|| root.join("Online").join(id.to_lowercase()));
