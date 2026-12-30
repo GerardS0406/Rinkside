@@ -41,13 +41,13 @@ fn xuid(name: &str) -> u64 {
 }
 
 #[derive(Clone)]
-struct Web {
+pub struct Web {
     site: String,
     token: String,
 }
 
 impl Web {
-    fn post(&self, what: &str, body: Json) -> (u16, Json) {
+    pub fn post(&self, what: &str, body: Json) -> (u16, Json) {
         let r = ureq::post(&format!("{}/api/hut/{what}", self.site)).set("Authorization", &format!("Bearer {}", self.token)).timeout(Duration::from_secs(20)).send_json(body);
         match r {
             Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r.into_json().unwrap_or(Json::Null)),
@@ -64,18 +64,18 @@ fn get(url: &str) -> Result<Json, String> {
 }
 
 /// `n` requests at the same moment.
-fn at_once<T: Send + 'static>(jobs: Vec<Box<dyn FnOnce() -> T + Send>>) -> Vec<T> {
+pub fn at_once<T: Send + 'static>(jobs: Vec<Box<dyn FnOnce() -> T + Send>>) -> Vec<T> {
     let gate = std::sync::Arc::new(std::sync::Barrier::new(jobs.len()));
     let all: Vec<_> = jobs.into_iter().map(|j| { let g = gate.clone(); std::thread::spawn(move || { g.wait(); j() }) }).collect();
     all.into_iter().map(|t| t.join().unwrap()).collect()
 }
 
-pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
+pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) -> Json {
     let report = Report::default();
     let started = Instant::now();
     report.section("HUT on the website", || {
         let fake = FakeMatch::start().map_err(e)?;
-        let pg = Pg::start("hutsite")?;
+        let pg = Pg::start(if lineup { "hutlineup" } else { "hutsite" })?;
         pg.reset().and_then(|_| dbchecks::seed_hut(&pg))?;
         let blaze = dbchecks::start(exe, &out.join("blaze"), &pg, &fake, &["HutStartingCredits: 50000", "GameReportTrust: Off", &format!("ObserverKey: {KEY}")])?;
         let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
@@ -139,6 +139,10 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         pg.sql(&format!("INSERT INTO user_settings (user_id, config_key, config_value) VALUES ({}, 'HutSeason', json_build_object('Season', 3, \
             'Division', 9, 'Wins', 1, 'GoalsFor', 5, 'GoalsAgainst', 2, 'PastWins', 9, 'PastGoalsFor', 1200, 'PastGoalsAgainst', 34)::text)", id(0)))?;
         let n = |q: &str| pg.sql(q).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(-1);
+        if lineup {
+            let stranger = games[1].2[0];
+            return crate::hutsite_lineup::lineup(&report, &pg, &other, &nobody, &mut games[2].0, id(2), stranger);
+        }
         // Coins in purses and in standing bids; every card.
         let money = || n("SELECT (SELECT SUM(pucks) FROM hut_general_info) + (SELECT COALESCE(SUM(credits), 0) FROM hut_offer_info WHERE offer_state IN (1, 7))");
         let all_cards = || n("SELECT COUNT(*) FROM hut_cards");
@@ -149,7 +153,7 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
 
         // ---- who may ask ----
         let anyone = Web { site: site.clone(), token: "wrong".into() };
-        for what in ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename"] {
+        for what in ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename", "lineup", "dress"] {
             let r = anyone.post(what, json!({"user": id(0), "trade": 1, "credits": 1, "pack": 60, "cost": 750, "order": "aaaaaaaaaaaa", "name": "Stolen HC", "abbr": "STL"}));
             report.check(&format!("not signed in: {what} is refused"), r.0 == 401, format!("{r:?}"));
         }
