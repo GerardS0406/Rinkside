@@ -17,7 +17,7 @@ use super::lineup::{Cards, Player, Squad, DRESSED};
 use super::lineup_math::{line_chemistry, link, ratings, salary, team_chemistry, PLAYERS};
 use super::site::NAME;
 use super::web::{no, Told, NO_TEAM};
-use super::{col, Hut, R};
+use super::{code, col, Hut, ERR_UNKNOWN, R};
 use crate::args;
 use crate::db::{arr, Q};
 use crate::log::log_info;
@@ -86,6 +86,27 @@ impl Club {
         self.coaches.get(&self.coach).copied().unwrap_or_default()
     }
 
+    async fn best(&mut self, hut: &Hut, tx: &impl Q, user: i64) -> R<()> {
+        let (places, coach) = hut.best(tx, user).await?;
+        self.squad.places = places;
+        self.coach = coach.unwrap_or(self.coach);
+        // The Line Assistant takes the best of all 30 by their rating: without the reserves nobody who cannot play gets in.
+        let reserves = self.squad.places[DRESSED..].to_vec();
+        self.squad.places[DRESSED..].fill(0);
+        self.squad.build(&self.cards);
+        self.squad.places[DRESSED..].copy_from_slice(&reserves);
+        Ok(())
+    }
+
+    async fn save(&self, tx: &impl Q, user: i64) -> R<()> {
+        let r = ratings(&self.cards, &self.squad, &self.boosts());
+        tx.exec(&format!("UPDATE hut_squad_info SET players = $3::bigint[], lines = $4::int[], manager = $5::bigint, chemistry = $6::int, \
+                rating_off = $7::int, rating_def = $8::int, rating_gk = $9::int, star_rating = $10::int, site_rev = {SITE_REV} \
+            WHERE user_id = $1::bigint AND squad_id = $2::int"), args![user, self.squad_id, arr(self.squad.places), arr(self.squad.lines), self.coach,
+            team_chemistry(&self.cards, &self.squad), r.offence, r.defence, r.goalies, r.star]).await?;
+        Ok(())
+    }
+
     fn json(&self, live: Option<&str>) -> Json {
         let (s, c) = (&self.squad, &self.cards);
         let r = ratings(c, s, &self.boosts());
@@ -133,10 +154,7 @@ pub async fn dress(hut: &Hut, user: i64, j: &Json, live: Option<&str>) -> R<Told
         }
         "coach" => Err("This card isn't in your collection any more."),
         "best" => {
-            let (places, coach) = hut.best(&tx, user).await?;
-            club.squad.places = places;
-            club.coach = coach.map_or(club.coach, |c| c.0);
-            club.squad.build(&club.cards);
+            club.best(hut, &tx, user).await?;
             Ok(())
         }
         _ => Err("The website asked for something it can't do. Reload the page."),
@@ -144,16 +162,25 @@ pub async fn dress(hut: &Hut, user: i64, j: &Json, live: Option<&str>) -> R<Told
     if let Err(why) = done {
         return no(why);
     }
-    let r = ratings(&club.cards, &club.squad, &club.boosts());
-    tx.exec(&format!("UPDATE hut_squad_info SET players = $3::bigint[], lines = $4::int[], manager = $5::bigint, chemistry = $6::int, \
-            rating_off = $7::int, rating_def = $8::int, rating_gk = $9::int, star_rating = $10::int, site_rev = {SITE_REV} \
-        WHERE user_id = $1::bigint AND squad_id = $2::int"), args![user, club.squad_id, arr(club.squad.places), arr(club.squad.lines), club.coach,
-        team_chemistry(&club.cards, &club.squad), r.offence, r.defence, r.goalies, r.star]).await?;
+    club.save(&tx, user).await?;
     tx.commit().await?;
     hut.coaches.lock().unwrap().insert(user, club.boosts());
     let dressed = club.squad.places[..DRESSED].iter().filter(|p| **p != 0).count();
     log_info!("HutWeb", "{user} changed the lineup on the website ({}, {dressed} dressed)", j["op"].as_str().unwrap_or(""));
     Ok(Ok(club.json(live)))
+}
+
+/// Equip Best Team pressed in the game, which reads the squad next. The lines too: it refuses to make its own while a slot is empty.
+pub async fn equip_best(hut: &Hut, user: i64) -> R<()> {
+    let mut c = hut.db.checkout().await?;
+    let tx = c.transaction().await?;
+    tx.query("SELECT 1 FROM hut_general_info WHERE user_id = $1 FOR UPDATE", &[&user]).await?;
+    let Some(mut club) = read(&tx, user, true).await? else { return code(ERR_UNKNOWN) };
+    club.best(hut, &tx, user).await?;
+    club.save(&tx, user).await?;
+    tx.commit().await?;
+    hut.coaches.lock().unwrap().insert(user, club.boosts());
+    Ok(())
 }
 
 /// The time of the website's change to a squad, later than any before it.

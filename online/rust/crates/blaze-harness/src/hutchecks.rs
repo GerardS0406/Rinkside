@@ -1372,6 +1372,11 @@ fn equip_best(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(),
     report.check("HUT: equip best: nobody twice, no second card of a player, nobody up for trade; who cannot play is no better than a reserve",
         set(&full).len() == full.len() && !full.contains(&twin) && !full.contains(&out[2]) && out[..2].iter().all(|o| !places[..20].contains(o)),
         format!("twin {twin} out {out:?} places {places:?}"));
+    // The game makes its own lines of them, but not while one has an empty slot (the squad above had one player in the lines).
+    let lines: Vec<i64> = pg.sql(&format!("SELECT array_to_string(lines, ' ') FROM hut_squad_info WHERE user_id = {id} AND active"))?
+        .split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    report.check("HUT: equip best: every slot of the lines has a player of its own",
+        lines.len() >= 52 && lines.iter().take(52).all(|l| (0..20).contains(l)) && set(&lines[..18]).len() == 18, format!("lines {lines:?}"));
     report.check("HUT: equip best: only the club's own cards, never another club's better ones",
         theirs.len() == 7 && !full.is_empty() && full.iter().chain([&manager]).all(|p| !theirs.contains(p))
             && n(pg, &format!("SELECT count(*) FROM hut_squad_info s, unnest(s.players || s.manager) p JOIN hut_cards h ON h.card_id = p \
