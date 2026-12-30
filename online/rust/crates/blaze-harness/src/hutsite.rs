@@ -77,7 +77,7 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         let fake = FakeMatch::start().map_err(e)?;
         let pg = Pg::start("hutsite")?;
         pg.reset().and_then(|_| dbchecks::seed_hut(&pg))?;
-        let blaze = dbchecks::start(exe, &out.join("blaze"), &pg, &fake, &["HutStartingCredits: 50000", &format!("ObserverKey: {KEY}")])?;
+        let blaze = dbchecks::start(exe, &out.join("blaze"), &pg, &fake, &["HutStartingCredits: 50000", "GameReportTrust: Off", &format!("ObserverKey: {KEY}")])?;
         let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
         let udp = std::net::UdpSocket::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
         let key = out.join("observer.key");
@@ -364,6 +364,36 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         for page in ["/hut", "/hut/auctions", "/hut/team/web_buyer", "/hut.js", "/hut-cards.js", "/hut.css", "/packs/wrapper-0.webp"] {
             report.check(&format!("page {page}"), ureq::get(&format!("{site}{page}")).call().is_ok_and(|r| r.status() == 200), "");
         }
+
+        // ---- results ----
+        let results = || get(&format!("{site}/api/results")).map(|r| r["results"].as_array().cloned().unwrap_or_default());
+        report.check("results: none before a game", results()?.is_empty(), "");
+        let (cb, cs) = (&mut games[0].0, id(1) as u64);
+        let line = |name: &str, score: i32, home: bool| dbchecks::player_line(name, score, home, 20);
+        for (game, home, away) in [(880_001u128, 2, 5), (880_002, 0, 0)] {
+            let r = cb.call("GameReportingComponent.submitGameReport", &dbchecks::game_report(game, "gameType6",
+                vec![(id(0) as u64, line(NAMES[0], home, true)), (cs, line(NAMES[1], away, false))])).map_err(e)?;
+            report.check("results: the game's report is taken", r.error == 0, format!("{}", r.error));
+        }
+        // Against the CPU: one line.
+        cb.call("GameReportingComponent.submitGameReport", &dbchecks::game_report(880_003, "gameType6", vec![(id(0) as u64, line(NAMES[0], 4, true))])).map_err(e)?;
+        ureq::post(&format!("{site}/api/server/club-game")).set("X-Server-Key", "harness-key").send_json(json!({"game_id": "club-1", "overtime": true,
+            "home": {"id": 11, "name": "Harbour Kings", "score": 3}, "away": {"id": 12, "name": "Night Owls", "score": 4}})).map_err(e)?;
+        let deadline = Instant::now() + Duration::from_secs(25);
+        let mut all = results()?;
+        while !all.iter().any(|g| g["mode"] == "hut") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(500));
+            all = results()?;
+        }
+        let hut: Vec<&Json> = all.iter().filter(|g| g["mode"] == "hut").collect();
+        let teams = |i: usize| pg.sql(&format!("SELECT team_name FROM hut_gamer_info WHERE user_id = {}", id(i))).unwrap_or_default().trim().to_string();
+        report.check("results: a HUT game with both teams, players and the score; not the undecided one, nor one against the CPU",
+            hut.len() == 1 && hut[0]["home"] == json!({"team": teams(0), "player": NAMES[0]}) && hut[0]["away"] == json!({"team": teams(1), "player": NAMES[1]})
+            && hut[0]["home_score"] == 2 && hut[0]["away_score"] == 5 && hut[0]["overtime"] == false, format!("{hut:?}"));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(e)?.as_secs_f64();
+        report.check("results: a HUT game's time is now, whatever the database's time zone", hut.first().and_then(|g| g["created"].as_f64()).is_some_and(|t| (now - t).abs() < 120.0), "");
+        report.check("results: a club game beside it, newest first", all.iter().any(|g| g["mode"] == "eashl" && g["home"]["team"] == "Harbour Kings" && g["away_score"] == 4 && g["overtime"] == true)
+            && all.windows(2).all(|w| w[0]["created"].as_f64() >= w[1]["created"].as_f64()), format!("{all:?}"));
 
         // ---- as big as it may get ----
         if hold == 0 {

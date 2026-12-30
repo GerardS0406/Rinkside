@@ -67,13 +67,34 @@ try {
   // Whatever this PC has set for animations.
   await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
 
-  // The home page: a tab each.
+  // The home page, and a page each for Versus and EASHL.
+  const shown = (id) => run(`!!document.querySelector("${id}")?.offsetHeight`);
   await cdp("Page.navigate", { url: site + "/" });
-  await until(`document.querySelectorAll("#board tr").length > 0 && document.querySelector("#eashl")`);
+  await until(`document.querySelectorAll("#recent .score small").length > 0`);
   check("home: Versus, EASHL and HUT have their own tabs", /Versus\s+EASHL\s+HUT/.test(await text("#nav")), (await text("#nav")).replace(/\s+/g, " "));
-  check("home: Versus has the ranked board and results, EASHL its players and clubs", await run(`!!document.querySelector("#versus #board") && !document.querySelector("#versus #pros") && !!document.querySelector("#eashl #pros") && !!document.querySelector("#eashl #clubtable") && !!document.querySelector("#results #recent")`));
-  check("home: links to the old sections still land", await run(`["standings", "leaderboard", "clubs", "results"].every((i) => document.getElementById(i))`));
-  await shot("home-versus", "#versus"); await shot("home-eashl", "#eashl");
+  check("home: no leaderboard under Lobbies, only the cards to them", await shown("#lobbies") && !(await shown("#board")) && !(await shown("#pros")) && !(await shown("#clubtable"))
+    && await run(`document.querySelectorAll("#lobbies .tops a").length === 3`));
+  check("results: HUT and EASHL games in the table", await run(`/HUT/.test(document.querySelector("#recent").innerText) && /EASHL/.test(document.querySelector("#recent").innerText)`), (await text("#recent")).replace(/\s+/g, " "));
+  await shot("home-lobbies", "#lobbies"); await shot("home-results", "#results");
+  await click('#resultModes [data-v="hut"]');
+  check("results: the HUT button shows HUT games only", await run(`document.querySelectorAll("#recent tr").length === 1 && /HUT/.test(document.querySelector("#recent").innerText)`));
+  await click('#resultModes [data-v="gmc"]');
+  check("results: a mode without games says so", /No GM Connected games yet/.test(await text("#recent")), await text("#recent"));
+  await click('.tops a[href="#versus"]');
+  check("the Versus card opens the Versus page, at its top", await until(`location.hash === "#versus" && document.querySelector("#board").offsetHeight > 0 && scrollY === 0`) && !(await shown("#lobbies")) && !(await shown("#eashl")));
+  await shot("home-versus", "#versus", 1200);
+  await click('#nav a[href="#eashl"]');
+  check("the EASHL tab shows only EASHL", await until(`document.querySelector("#pros").offsetHeight > 0`) && !(await shown("#versus")) && !(await shown("#lobbies"))
+    && await run(`document.querySelector('#nav a[aria-current]').innerText === "EASHL"`));
+  await shot("home-eashl", "#eashl");
+  await run("history.back()");
+  check("Back returns to Versus", await until(`document.querySelector("#board").offsetHeight > 0 && document.querySelector("#eashl").offsetHeight === 0`));
+  await click('#nav a[href="#lobbies"]');
+  check("the Lobbies tab goes from there to the lobbies", await until(`Math.abs(document.querySelector("#lobbies").getBoundingClientRect().top - 80) < 120`), await run(`document.querySelector("#lobbies").getBoundingClientRect().top + ""`));
+  for (const [hash, box] of [["standings", "#board"], ["leaderboard", "#board"], ["clubs", "#clubtable"], ["results", "#recent"]]) {
+    await cdp("Page.navigate", { url: "about:blank" }); await cdp("Page.navigate", { url: `${site}/#${hash}` });
+    check(`home: a link to #${hash} still lands`, await until(`document.querySelector("${box}")?.offsetHeight > 0`));
+  }
 
   // Signed out.
   await cdp("Page.navigate", { url: site + "/hut" });
