@@ -229,6 +229,14 @@ try {
     await shot(`phone-${tab}`, tab === "mine" ? "#view" : tab === "teams" ? "#top" : ".database");
     check(`phone: ${name} does not scroll sideways`, await run(`document.documentElement.scrollWidth <= innerWidth`), await run(`document.documentElement.scrollWidth + " of " + innerWidth`));
   }
+  // The results on a phone, with the longest team name there is.
+  await cdp("Page.navigate", { url: site + "/#results" });
+  await until(`document.querySelectorAll("#recent .score small").length > 0`);
+  await run(`document.querySelector("#recent .side").textContent = "Columbus Blue Jackets"`);
+  check("phone: a long team name stays clear of the score, in a low row", await run(`(() => { const row = document.querySelector("#recent tr"), r = document.createRange();
+    r.selectNodeContents(row.querySelector(".side")); return r.getBoundingClientRect().right <= row.querySelector(".score").getBoundingClientRect().left && row.offsetHeight <= 100; })()`),
+    await run(`document.querySelector("#recent tr").offsetHeight + " px"`));
+  await shot("phone-results", "#results");
   await cdp("Emulation.clearDeviceMetricsOverride");
 
   // Under another address's folder, as zamboni.gg/rinkside/ shows the site: only the page's <base> tells it.
