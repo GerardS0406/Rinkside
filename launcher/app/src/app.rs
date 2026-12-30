@@ -63,7 +63,7 @@ const PAD_BUTTONS: [&str; 16] = [
 /// Historical automatic Switch face-button mapping.  Kept only to recognise and remove
 /// old launcher-generated settings; player-created Custom mappings use the same format.
 #[cfg(target_os = "macos")]
-use rinkside_core::macos::{Graphics, EFFECTS, FPS_CAPS, WINDOW_SIZES};
+use rinkside_core::macos::{Engine, Graphics, EFFECTS, FPS_CAPS, WINDOW_SIZES};
 #[cfg(target_os = "macos")]
 const EFFECT_NAMES: [&str; 4] = ["System fit (fast)", "Bilinear", "MetalFX Spatial", "1:1 (borders)"];
 
@@ -2087,7 +2087,7 @@ impl App {
 
     fn set_graphic(&mut self, key: &str, index: i32) {
         #[cfg(target_os = "macos")]
-        if !self.cfg.installed() || !matches!(key, "fps" | "display" | "size" | "render" | "upscale" | "vsync") {
+        if !self.cfg.installed() || !matches!(key, "engine" | "fps" | "display" | "size" | "render" | "upscale" | "vsync") {
             return;
         }
         let i = index.max(0) as usize;
@@ -2105,17 +2105,23 @@ impl App {
                 s.set_int("window_width", w);
                 s.set_int("window_height", h);
             }
-            // Metal supports integer draw scales only.
-            "render" if cfg!(target_os = "macos") => {
-                s.set_int("supersampling", if i == 1 { 2 } else { 1 });
-            }
+            #[cfg(target_os = "macos")]
+            "render" => Graphics::set_render_index(s, i),
             // 0 = 720p, 1 = 1080p (1.5x, render_1080p), 2 = 1440p (2x
             // supersampling); same keys as nhl_settings.h SaveRenderResolutionIndex.
+            #[cfg(not(target_os = "macos"))]
             "render" => {
                 s.set_bool("render_1080p", i == 1);
                 s.set_int("supersampling", if i == 2 { 2 } else { 1 });
             }
+            #[cfg(target_os = "macos")]
+            "engine" => {
+                if let Some(engine) = Engine::available().get(i) {
+                    engine.save(s);
+                }
+            }
             // 0 = the standard engine, 1 = the new one (documentation/renderer-direct.md).
+            #[cfg(not(target_os = "macos"))]
             "engine" => {
                 s.set_bool("direct_renderer", i == 1);
                 s.set_bool("direct_renderer_failed", false);
@@ -3096,10 +3102,9 @@ impl App {
     fn refresh_graphics(&mut self) {
         let gs = self.game_settings().clone();
         #[cfg(target_os = "macos")]
-        let (fps, effect, (w, h), display) = {
-            let g = Graphics::read(&gs);
-            (g.fps, g.effect.to_owned(), g.size, g.display)
-        };
+        let graphics = Graphics::read(&gs);
+        #[cfg(target_os = "macos")]
+        let (fps, effect, (w, h), display) = (graphics.fps, graphics.effect.to_owned(), graphics.size, graphics.display);
         #[cfg(not(target_os = "macos"))]
         let (fps, effect, (w, h), display) = {
             let fps = gs.int("fps_cap", -1); // uncapped unless chosen (nhl_settings.h)
@@ -3139,7 +3144,13 @@ impl App {
             gs.bool("hud_details", false),
             gs.bool("goal_cards", true),
         );
-        // The new engine needs its shader compiler beside the game (not in ARM64 and Mac builds).
+        #[cfg(target_os = "macos")]
+        let engine = {
+            let choices = Engine::available();
+            let selected = graphics.engine;
+            (choices.len() > 1, choices.iter().position(|&e| e == selected).unwrap_or(0), false)
+        };
+        #[cfg(not(target_os = "macos"))]
         let engine = (
             Path::new(&self.cfg.install_dir).join("shaderc_shared.dll").is_file(),
             gs.bool("direct_renderer", false),
@@ -3148,7 +3159,7 @@ impl App {
         let key = format!(
             "{engine:?}/{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{layout}/{sony}/{switch_pad}/{pad_raw:?}/{}/{}/{hud:?}",
             gs.int("supersampling", 1),
-            gs.bool("render_1080p", false),
+            if cfg!(target_os = "macos") { gs.bool("macos_metal4_1080p", false) } else { gs.bool("render_1080p", false) },
             gs.int("anisotropic", 5),
             gs.bool("fxaa", false),
             self.mic_names.join("\n"),
@@ -3162,6 +3173,13 @@ impl App {
         let v = &mut self.view;
         v.fps_index = FPS_CAPS.iter().position(|&c| c == fps).unwrap_or(0) as i32;
         v.display_index = display;
+        #[cfg(target_os = "macos")]
+        {
+            let heights = graphics.engine.render_heights();
+            v.mac_resolutions = heights.iter().map(|h| format!("{h}p ({} × {h})", h * 16 / 9)).collect();
+            v.render_index = heights.iter().position(|&h| h == graphics.render_height).unwrap_or(0) as i32;
+            v.mac_engines = Engine::available().iter().map(|e| e.name().to_string()).collect();
+        }
         v.engine_available = engine.0;
         v.engine_index = engine.1 as i32;
         v.engine_failed = engine.2;
@@ -3175,15 +3193,16 @@ impl App {
         };
         v.window_sizes = sizes;
         v.window_size_index = size_index as i32;
-        v.render_index = if cfg!(target_os = "macos") {
-            (gs.int("supersampling", 1) == 2) as i32
-        } else if gs.bool("render_1080p", false) {
-            1
-        } else if gs.int("supersampling", 1) >= 2 {
-            2
-        } else {
-            0
-        };
+        #[cfg(not(target_os = "macos"))]
+        {
+            v.render_index = if gs.bool("render_1080p", false) {
+                1
+            } else if gs.int("supersampling", 1) >= 2 {
+                2
+            } else {
+                0
+            };
+        }
         let names = App::upscale_names(&effect);
         v.upscale_index = EFFECTS.iter().position(|&e| e == effect).unwrap_or(names.len() - 1) as i32;
         v.upscale_names = names;
