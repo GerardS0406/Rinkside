@@ -26,7 +26,8 @@ struct Team {
 std::array<Team, 2> teams;
 std::array<std::array<int, 6>, 2> confirmed{};
 std::mutex lineupMutex;
-std::atomic<bool> active{false};
+enum class Phase { Off, Selecting, Confirmed };
+std::atomic<Phase> phase{Phase::Off};
 thread_local std::optional<std::string> reply;
 // Snapshot Side Select while it still exists. The intermission movie
 // has no side selector, and a controller number is not a team number.
@@ -165,7 +166,10 @@ std::string Card(int idx, char key) {
 
 int Difficulty() { return difficulty.load(); }
 
-bool Active() { return active.load() && !nhl::online::InOnlineGame(); }
+// The animation bank opens before team select. Only the collision geometry
+// needs this early signal. Gameplay still requires a confirmed lineup.
+bool Selecting() { return phase.load() == Phase::Selecting && !nhl::online::InOnlineGame(); }
+bool Active() { return phase.load() == Phase::Confirmed && !nhl::online::InOnlineGame(); }
 
 bool TakeText(std::string& text) {
   if (!reply) return false;
@@ -223,12 +227,12 @@ void Menu(std::string_view event) {
       teams[s].picks = confirmed[s];
     return;
   }
-  if (event == "reset") {
-    active = false;
+  if (event == "reset" || event == "select") {
+    phase = event == "select" ? Phase::Selecting : Phase::Off;
     return;
   }
   if (event == "new") {
-    active = false;
+    phase = Phase::Selecting;
     sides.fill(2);
     editor = 0;
     intermission = false;
@@ -246,7 +250,7 @@ void Menu(std::string_view event) {
       const auto& p = confirmed[s];
       REXLOG_INFO("[threes] team {} C {} W {} D {} G {} bench {} {}", s, p[0], p[1], p[2], p[3], p[4], p[5]);
     }
-    active = true;
+    phase = Phase::Confirmed;
     return;
   }
   if (event.starts_with("input ")) {

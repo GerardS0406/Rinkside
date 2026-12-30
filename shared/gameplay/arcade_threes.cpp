@@ -54,8 +54,13 @@ constexpr uint32_t kGoals[] = {
     0x83C77AA8, 0x83C826F4, 0x83C8801C, 0x83C8F28C, 0x83C9323C, 0x83C97D40,
     0x83CA9E84, 0x83CB3EA0, 0x83CB953C, 0x83CC211C, 0x83CC6AB4, 0x83CCE838,
     0x83CD341C, 0x83CDC754, 0x83CEF324, 0x83CF4C14, 0x83CF8494, 0x83D25028};
-constexpr uint32_t kLengthPreset = 0x83AC8AA4;
-std::array<uint32_t, std::size(kEnds) + std::size(kGoals) + 1> saved{};
+// The movement predictor (83386A38), skater targets (834F1F90, 8353F760)
+// and trajectory queries (835BC3A8, 835E2BD0) compute their own end planes
+// from full-length presets. Each copy has the NHL width eight bytes earlier.
+constexpr uint32_t kRinkLengths[] = {
+    0x83AC8AA4, 0x83ABBC2C, 0x83AE0E4C, 0x83AE4E34, 0x83AE83F0, 0x83AF2F7C,
+    0x83AFC1D4, 0x83B020BC, 0x83B10038, 0x83B13258, 0x83B13EFC};
+std::array<uint32_t, std::size(kEnds) + std::size(kGoals) + 2 * std::size(kRinkLengths)> saved{};
 // 8383D818 initializes gDisableStickBoards. 83412C40 uses the live byte
 // to mask out stick contact with the boards, independently of body contact.
 constexpr uint32_t kDisableStickBoards = 0x83C90290 + 29;
@@ -72,7 +77,10 @@ void Resize(PPCContext& ctx, uint8_t* base, bool arcade) {
   };
   if (arcade) saved_stick_setting = REX_LOAD_U8(kDisableStickBoards);
   REX_STORE_U8(kDisableStickBoards, arcade ? 0 : saved_stick_setting);
-  set(kLengthPreset, kLength);
+  for (auto addr : kRinkLengths) {
+    set(addr - 8, kWidth);
+    set(addr, kLength);
+  }
   for (auto addr : kEnds) set(addr, kLength / 2);
   for (auto addr : kGoals) set(addr, 27.1526f - kEndInset);
   // Rebuild the rectangles around the goal mouth, the net anchor (used
@@ -86,13 +94,35 @@ void Resize(PPCContext& ctx, uint8_t* base, bool arcade) {
   resized = arcade;
 }
 constexpr uint32_t kSettings = 0x83C1D218;  // match-local, installed by 828AE490, freed by 8289F930
-// The style tables (8331BA24) index High Impact, Simulation and Hardcore
-// Simulation in that order. Offline only, use the picker skill (8331B890).
-// Online skill comes from the session. Never write either to the profile.
+
+// The style index (8331BA24) selects tuning tables. Play Now also copies
+// individual settings when its style picker changes. Threes skips that
+// picker, so apply the same preset to the live match, never to the profile.
+// Compare Play Now at puck drop with all three styles on the same skill.
+// Only overwrite fields that vary by preset. In particular, +60 tracks
+// the style too, and Hardcore alters fields Simulation leaves unchanged.
+constexpr uint32_t kGameSpeed = 76;  // 83403AE8
+constexpr uint32_t kGameStyle = 348;
+struct PresetField {
+  uint32_t offset;  // bytes from the match settings pointer
+  uint32_t value;
+};
+constexpr PresetField kHighImpact[] = {
+    {60, 0}, {kGameSpeed, 5}, {80, 3}, {84, 0}, {88, 2}, {92, 2}, {96, 1},
+    {104, 5}, {108, 6}, {112, 6}, {116, 6}, {120, 6},
+    {132, 3}, {136, 6}, {140, 5}, {144, 5}, {148, 5}, {152, 6},
+    {156, 5}, {160, 6}, {164, 5}, {168, 5}, {172, 2},
+    {228, 0}, {240, 6}, {244, 6}, {248, 3}, {252, 0}, {256, 5}, {260, 6},
+    {264, 1}, {268, 1}, {272, 2}, {276, 6}, {280, 6},
+    {296, 5}, {300, 5}, {304, 6}, {312, 2}, {320, 4}, {324, 3},
+    {332, 0}, {336, 0}, {340, 0}, {kGameStyle, 0}, {356, 1}, {360, 1}, {376, 6}, {380, 6},
+};
+
+// Offline skill comes from the picker (8331B890). Club skill comes from the session.
 void ApplyMatchRules(uint8_t* base) {
   if (const uint32_t settings = REX_LOAD_U32(kSettings)) {
     if (nhl::threes::Active()) REX_STORE_U32(settings, nhl::threes::Difficulty());
-    REX_STORE_U32(settings + 348, 0);  // High Impact
+    for (auto [offset, value] : kHighImpact) REX_STORE_U32(settings + offset, value);
     REX_STORE_U32(settings + 12, 0);   // 834877D8, offside
     REX_STORE_U32(settings + 16, 0);   // 834874C0, icing
   }
@@ -103,7 +133,6 @@ constexpr uint32_t kGame = 0x83C87508;
 constexpr uint32_t kLastWhistle = 0x83C1D220 + 12;  // 83326280, 2 = goal
 constexpr uint32_t kPuck = 0x83C1D274;
 constexpr uint32_t kTeam = 48, kIndex = 57;
-constexpr uint32_t kPlayers = 0x83C1D318;  // indexed by playback object ID
 constexpr uint32_t kClubs = 0x83C1D26C;
 constexpr uint32_t kDraw = kGame + 12;
 // +432 is the period ID. Penalty shots temporarily replace it with a
@@ -122,6 +151,16 @@ bool Attempt(uint8_t* base) {
 
 uint32_t Slot(uint8_t* base, int team, int slot) {
   return REX_LOAD_U32(kGame + 216 + 4 * (6 * team + slot));
+}
+
+// The same animation jobs also run for goalies and the bench.
+bool ActiveSkater(uint8_t* base, uint32_t player) {
+  if (!player) return false;
+  const unsigned team = REX_LOAD_U8(player + kTeam);
+  if (team > 1) return false;
+  for (int slot = 1; slot <= 5; ++slot)
+    if (player == Slot(base, team, slot)) return true;
+  return false;
 }
 
 // The same position slots as overtime.cpp. The club may skate either handedness.
@@ -168,47 +207,6 @@ void WriteFloat(uint8_t* base, uint32_t addr, float value) {
   REX_STORE_U32(addr, std::bit_cast<uint32_t>(value));
 }
 
-constexpr float kCornerRadius = 8.5344f;  // 28 ft
-constexpr float kSide = kWidth / 2 - kCornerRadius;
-constexpr float kEnd = kLength / 2 - kCornerRadius;
-
-float ContactRadius(float dz) {
-  return kCornerRadius - (0.78f + 0.20f * std::min(1.f, std::abs(dz) / kCornerRadius));
-}
-
-// A pin can release several successive animation samples towards centre.
-// Measure from the previous contact, not the proposed endpoint. Bound just
-// the separating component so a skater can still carry speed along the wall.
-struct BoardRelease {
-  static constexpr float kRange = 5.f;
-  float nx = 0, nz = 0, clearance = kCornerRadius, maxStep = 0;
-
-  BoardRelease(uint8_t* base, uint32_t body) {
-    const float x = ReadFloat(base, body + 64), z = ReadFloat(base, body + 72);
-    const float dx = x - std::clamp(x, -kSide, kSide), dz = z - std::clamp(z, -kEnd, kEnd);
-    const float d2 = dx * dx + dz * dz;
-    constexpr float edge = kCornerRadius - kRange;
-    if (d2 <= edge * edge) return;
-    const float distance = std::sqrt(d2);
-    nx = dx / distance;
-    nz = dz / distance;
-    clearance = kCornerRadius - distance;
-    // v² = v0² + 2as, in metres per 30 Hz tick. Allow a small bounce
-    // (2.4 m/s) and a full skating stride as the player leaves the wall.
-    const float gap = std::max(0.f, ContactRadius(dz) - distance);
-    maxStep = std::sqrt(0.08f * 0.08f + 2.f * 0.014f * gap);
-  }
-
-  bool Limit(uint8_t* base, uint32_t addr, float originX = 0, float originZ = 0) const {
-    const float vx = ReadFloat(base, addr), vz = ReadFloat(base, addr + 8);
-    const float excess = (originX - vx) * nx + (originZ - vz) * nz - maxStep;
-    if (!(excess > 0)) return false;
-    WriteFloat(base, addr, vx + nx * excess);
-    WriteFloat(base, addr + 8, vz + nz * excess);
-    return true;
-  }
-};
-
 // SetVelocity also recomputes horizontal speed and heading.
 void RefreshVelocity(PPCContext& ctx, uint8_t* base, uint32_t body) {
   PPCContext scratch = ctx;
@@ -217,32 +215,6 @@ void RefreshVelocity(PPCContext& ctx, uint8_t* base, uint32_t body) {
   sub_8358CAC8(scratch, base);
 }
 
-// The skater's contact radius includes room to lean. Project both animation
-// samples onto the rounded rink and remove only the outward component of
-// motion. Otherwise the next stride can reuse the pre-contact speed.
-void ConstrainSkater(PPCContext& ctx, uint8_t* base, uint32_t body) {
-  for (const uint32_t offset : {0x30u, 0x40u}) {
-    const uint32_t pos = body + offset;
-    const float x = ReadFloat(base, pos), z = ReadFloat(base, pos + 8);
-    const float dx = x - std::clamp(x, -kSide, kSide), dz = z - std::clamp(z, -kEnd, kEnd);
-    const float limit = ContactRadius(dz);
-    const float squared = dx * dx + dz * dz;
-    if (!(squared > limit * limit)) continue;
-    const float distance = std::sqrt(squared);
-    const float nx = dx / distance, nz = dz / distance;
-    const float push = distance - limit;
-    WriteFloat(base, pos, x - nx * push);
-    WriteFloat(base, pos + 8, z - nz * push);
-    if (offset != nhl::trajectory::kPosition) continue;
-    const uint32_t vel = body + nhl::trajectory::kVelocity;
-    const float vx = ReadFloat(base, vel), vz = ReadFloat(base, vel + 8);
-    const float outward = vx * nx + vz * nz;
-    if (outward <= 0) continue;
-    WriteFloat(base, vel, vx - nx * outward);
-    WriteFloat(base, vel + 8, vz - nz * outward);
-    RefreshVelocity(ctx, base, body);
-  }
-}
 // The draw holds the formation before the skating jobs run. Discard
 // motion accumulated by those jobs too. 833B7730 stamps the release tick
 // in draw+40. Ramp to skating speed over the first strides after release.
@@ -265,156 +237,271 @@ void LimitStride(PPCContext& ctx, uint8_t* base, uint32_t body, float maximum) {
   }
 }
 
-void ResolveSkater(PPCContext& ctx, uint8_t* base, uint32_t body, uint32_t animationVelocity = 0) {
-  const BoardRelease release(base, body);
-  if (release.clearance < BoardRelease::kRange) {
-    release.Limit(base, body + 48, ReadFloat(base, body + 64), ReadFloat(base, body + 72));
-    if (release.Limit(base, body + 80)) RefreshVelocity(ctx, base, body);
-    // A stale velocity can be restored even when the pose didn't move.
-    if (animationVelocity) release.Limit(base, animationVelocity);
+// Keep an extra three inches beyond the normal nine-inch skating clearance.
+// These insets apply to skaters only, never to the shared rink planes.
+constexpr float kHipRadius = .3048f;
+constexpr float kShoulderRadius = .127f;
+
+// Read the same live corner centres and side plane as the guest rink.
+// The straight sections and rounded corners share one distance test.
+struct Boards {
+  explicit Boards(uint8_t* base)
+      : side(ReadFloat(base, 0x83C84988)), end(ReadFloat(base, 0x83C8497C)),
+        radius(ReadFloat(base, 0x83C8495C) - side) {}
+
+  bool Clip(float x, float z, float& tx, float& tz, float inset = 0) const {
+    const float dx = x - std::clamp(x, -side, side);
+    const float dz = z - std::clamp(z, -end, end);
+    const float d2 = dx * dx + dz * dz;
+    const float limit = radius - inset;
+    if (d2 <= limit * limit) return false;
+    const float scale = limit / std::sqrt(d2) - 1.f;
+    tx += dx * scale;
+    tz += dz * scale;
+    return true;
   }
-  ConstrainSkater(ctx, base, body);
-  if (release.clearance < 1.5f) LimitStride(ctx, base, body, 0.50f);
-}
 
-bool OnIceSkater(uint8_t* base, uint32_t body) {
-  if (REX_LOAD_U32(body) != nhl::trajectory::kSkelVtable) return false;
-  const uint32_t player = REX_LOAD_U32(body + 0xC0);
-  if (!player || REX_LOAD_U8(player + kIndex) >= 40) return false;
-  const unsigned team = REX_LOAD_U8(player + kTeam);
-  if (team > 1) return false;
-  const uint32_t club = REX_LOAD_U32(kClubs + 4 * team);
-  for (int slot = 1; club && slot < 7; ++slot)
-    if (REX_LOAD_U32(club + 424 + 4 * slot) == player) return true;
-  return false;
-}
+  float side, end, radius;
+};
 
-// Playback can already have the uncorrected release queued. During separation
-// keep its root between the two physical samples along the normal. Leave the
-// interpolation along the wall and the relative bone transforms alone.
-void AlignRelease(uint8_t* base, unsigned id, uint32_t root, float& tx, float& tz) {
-  const uint32_t player = REX_LOAD_U32(kPlayers + 4 * id);
-  const uint32_t body = player ? REX_LOAD_U32(player + 32) : 0;
-  if (!body || !OnIceSkater(base, body)) return;
-  const BoardRelease wall(base, body);
-  if (wall.clearance >= BoardRelease::kRange) return;
-  auto separation = [&](uint32_t pos) {
-    return (ReadFloat(base, body + 64) - ReadFloat(base, pos)) * wall.nx +
-           (ReadFloat(base, body + 72) - ReadFloat(base, pos + 8)) * wall.nz;
-  };
-  const float step = separation(body + 48);
-  if (step < 0) return;
-  const float visual = separation(root);
-  const float excess = visual - std::clamp(visual, -0.02f, step + 0.02f);
-  tx = excess * wall.nx;
-  tz = excess * wall.nz;
+// The whistle stops the clock before the hit finishes. Both GAME_ON
+// and GOOF_OFF still publish the on-ice skaters' animation roots.
+bool SkatersOnIce(PlayState state) {
+  return state.sitcom == 4 || state.sitcom == 5;
 }
 
 }  // namespace
 
-// Both the collision job (8342CAE8) and animation update (83357F60)
-// publish a copy of the pose root through SetPosition. Waiting for AI0
-// leaves the pose outside the wall and feeds that error into recovery.
+// A hit can publish world-space animation without a board test. Reject
+// positions beyond the glass and impossible steps out of a pin. The
+// normal contact pass owns skating velocity, body radii and pair contact.
 extern "C" REX_FUNC(sub_8358C8C8) {
   const uint32_t body = ctx.r3.u32;
   __imp__sub_8358C8C8(ctx, base);
   if (!resized) return;
   const bool animation = ctx.lr == 0x83357F64;
   if (!animation && ctx.lr != 0x8342CAEC) return;
-  if (!ReadPlayState(base).live() || Attempt(base) || !OnIceSkater(base, body)) return;
-
-  // Each caller copies translation from its root transform at +32.
-  // The remaining joints are local to it. Preserve height and rotation.
+  const Boards boards(base);
+  float x = ReadFloat(base, body + 48), z = ReadFloat(base, body + 56);
+  const float px = ReadFloat(base, body + 64), pz = ReadFloat(base, body + 72);
+  const float dx = x - px, dz = z - pz;
+  bool recovery = false;
+  // A pin can move the root almost a metre per tick as the stored
+  // velocity decays. Use the guest stride only when leaving the wall
+  // faster than 13.5 m/s and the displacement disagrees with velocity.
+  // The 1.5 m band is only a direction test. An incoming hit must
+  // never inherit its offset when we project the new position.
+  float inwardX = 0, inwardZ = 0;
+  if (dx * dx + dz * dz > .45f * .45f && boards.Clip(px, pz, inwardX, inwardZ, 1.5f) &&
+      dx * inwardX + dz * inwardZ > 0) {
+    const float vx = ReadFloat(base, body + 80), vz = ReadFloat(base, body + 88);
+    const float ex = dx - vx, ez = dz - vz;
+    if (ex * ex + ez * ez > .25f * .25f && vx * vx + vz * vz < .45f * .45f) {
+      x = px + vx;
+      z = pz + vz;
+      recovery = true;
+    }
+  }
+  float tx = 0, tz = 0;
+  if (!boards.Clip(x, z, tx, tz, kHipRadius) && !recovery) return;
+  if (!SkatersOnIce(ReadPlayState(base)) || Attempt(base) ||
+      REX_LOAD_U32(body) != nhl::trajectory::kSkelVtable) return;
+  const uint32_t player = REX_LOAD_U32(body + 0xC0);
+  if (!ActiveSkater(base, player)) return;
   const uint32_t root = (animation ? ctx.r30.u32 : ctx.r31.u32) + 32;
-  const uint32_t animationVelocity = animation ? REX_LOAD_U32(ctx.r31.u32 + 64) + 1408 : 0;
-  ResolveSkater(ctx, base, body, animationVelocity);
-  const float x = ReadFloat(base, body + 48), z = ReadFloat(base, body + 56);
-  if (x == ReadFloat(base, root) && z == ReadFloat(base, root + 8)) return;
-  WriteFloat(base, root, x);
-  WriteFloat(base, root + 8, z);
-
-  // 8342CCA4 derives the recovery velocity from the two trajectory samples.
-  // 83357F80 instead restores it from the animation cache immediately after
-  // this call. Give that restore the corrected displacement as well.
-  if (animationVelocity) {
-    WriteFloat(base, animationVelocity, x - ReadFloat(base, body + 64));
-    WriteFloat(base, animationVelocity + 8, z - ReadFloat(base, body + 72));
+  for (const uint32_t at : {body + 48, root}) {
+    WriteFloat(base, at, x + tx);
+    WriteFloat(base, at + 8, z + tz);
   }
 }
 
-// Playback can have a complete world-space pose queued before SetPosition
-// runs. Keep that pose inside the same boards too. As in Jailbreak, the
-// skinning job retains the matrix pointer, so use persistent guest storage
-// and return the original records to playback immediately after submission.
+namespace {
+// A pin can queue both world-space poses before the collision job runs.
+// Measure on the interpolated frame. Snapping even one axis to a simulation
+// sample makes the skater stutter as the camera follows the boards.
+struct BoardPose {
+  uint32_t id, record, pose, player;
+  float x, z, tx = 0, tz = 0;
+
+  void Fit(uint8_t* base, const Boards& boards) {
+    // Use the upper arm pivots at the pads. The clavicle origins (80/111)
+    // sit near the neck and can remain inside while a shoulder crosses.
+    boards.Clip(x + tx, z + tz, tx, tz, kHipRadius);
+    for (unsigned joint : {81u, 112u}) {
+      const uint32_t at = pose + 64 * joint + 48;
+      boards.Clip(ReadFloat(base, at) + tx, ReadFloat(base, at + 8) + tz, tx, tz, kShoulderRadius);
+    }
+  }
+
+  // Hit reaction 67 can keep playing a rejected launch for several
+  // frames. Bound only this pose to the swept skater underneath it.
+  // Allow the interpolator the whole stride plus a foot of body lean.
+  void LimitHitDrift(uint8_t* base, const Boards& boards) {
+    const auto anim = REX_LOAD_U32(player + 80);
+    const auto current = anim ? REX_LOAD_U32(anim + 76) : 0;
+    const auto action = current ? REX_LOAD_U32(current + 4) : 0;
+    if (!action || REX_LOAD_U32(action) != 67) return;
+    const auto body = REX_LOAD_U32(player + 32);
+    if (!body) return;
+    const float bx = ReadFloat(base, body + 48), bz = ReadFloat(base, body + 56);
+    float nx = 0, nz = 0;
+    if (!boards.Clip(bx, bz, nx, nz, 1.5f)) return;
+    const float sx = ReadFloat(base, body + 64) - bx, sz = ReadFloat(base, body + 72) - bz;
+    const float stride2 = sx * sx + sz * sz;
+    const float hx = x + tx - bx, hz = z + tz - bz;
+    const float t = stride2 > 0 ? std::clamp((hx * sx + hz * sz) / stride2, 0.f, 1.f) : 0.f;
+    const float dx = hx - t * sx, dz = hz - t * sz;
+    constexpr float lean = .3048f;
+    const float d2 = dx * dx + dz * dz;
+    if (d2 <= lean * lean) return;
+    const float scale = lean / std::sqrt(d2) - 1.f;
+    tx += dx * scale;
+    tz += dz * scale;
+    Fit(base, boards);
+  }
+
+  void PreservePin(const BoardPose& pinned) {
+    // Independent projections can flatten a pin into one body. Use
+    // the original hip order to keep the checker on the ice side.
+    if (pinned.tx == 0 && pinned.tz == 0) return;
+    const float depth = std::hypot(pinned.tx, pinned.tz);
+    const float nx = pinned.tx / depth, nz = pinned.tz / depth;
+    const float lost = depth - (tx * nx + tz * nz);
+    if (lost <= 0) return;
+    const float dx = x - pinned.x, dz = z - pinned.z;
+    const float along = std::abs(dx * nz - dz * nx);
+    const float across = dx * nx + dz * nz;
+    if (across <= 0 || along >= .75f) return;
+    // A hit may already overlap before clipping. Taper clearance as
+    // the players pass and fade it out as contact ends or the two hips
+    // draw level, so swapping front and back cannot flip the pair.
+    const float clearance = .48f - .64f * along;
+    const float push = std::clamp(clearance - (across - lost), 0.f, std::min(lost, 3.f * across));
+    tx += nx * push;
+    tz += nz * push;
+  }
+};
+}  // namespace
+
 extern "C" REX_FUNC(sub_83619A68) {
-  if (!nhl::online::ArcadeThrees() || !ReadPlayState(base).live())
-    return __imp__sub_83619A68(ctx, base);
+  if (!resized || Attempt(base)) return __imp__sub_83619A68(ctx, base);
+  const auto state = ReadPlayState(base);
+  // Replay and the transition to the next draw can still submit the
+  // outgoing hit. Fit those poses without changing simulation history.
+  const bool playback = lastDrawPeriod != ~0u &&
+                        (state.sitcom == 10 || state.sitcom == 2 || state.sitcom == 3);
+  if (!SkatersOnIce(state) && !playback) return __imp__sub_83619A68(ctx, base);
   const uint32_t service = REX_LOAD_U32(0x83B6DDE8);
   if (!service) return __imp__sub_83619A68(ctx, base);
 
+  const Boards boards(base);
   constexpr unsigned bones = 174, bytes = bones * 64;
   static uint32_t scratch = 0;
-  std::array<uint32_t, 40> originals{};
-  for (unsigned id = 0; id < originals.size(); ++id) {
-    if (id % 20 >= 18) continue;
-    const uint32_t record = service + 10256 + 144 * id;
-    if (REX_LOAD_U32(record + 12) != 2) continue;
-    const uint32_t pose = REX_LOAD_U32(record + 128);
-    if (!pose) continue;
+  static std::array<unsigned, 40> standing{};
+  static uint32_t stamp = 0;
+  const uint32_t start = REX_LOAD_U32(kDraw + 36);
+  const uint32_t tick = REX_LOAD_U32(kGame + 168);
+  // The first two playback ticks may still show the previous whistle.
+  // Apply board clearance to those frames before capturing the lineup.
+  const bool hold = nhl::arcade::HoldingFormation(base) && tick - start >= 2;
+  const uint32_t liveTicks = tick - REX_LOAD_U32(kDraw + 40);
+  // Release replaces the draw timestamp. Keep the planted pose across
+  // that transition only, never into a new formation or period opener.
+  if (hold ? stamp != start : !state.live() || liveTicks >= 6 || last_team < 0) standing.fill(0);
+  stamp = start;
 
-    // Root, pelvis and both shoulders. Move the whole pose, stick included,
-    // by one translation so a leaning or falling skater stays articulated.
-    float tx = 0, tz = 0;
-    if (!Attempt(base)) AlignRelease(base, id, pose + 64 + 48, tx, tz);
-    for (unsigned joint : {1u, 2u, 80u, 111u}) {
-      const uint32_t at = pose + 64 * joint + 48;
-      const float x = ReadFloat(base, at) + tx, z = ReadFloat(base, at + 8) + tz;
-      const float dx = x - std::clamp(x, -kSide, kSide), dz = z - std::clamp(z, -kEnd, kEnd);
-      const float radius = kCornerRadius - (joint == 1 ? 0.78f : 0.28f);
-      const float dist2 = dx * dx + dz * dz;
-      if (!(dist2 > radius * radius)) continue;
-      const float scale = radius / std::sqrt(dist2) - 1;
-      tx += dx * scale;
-      tz += dz * scale;
+  std::array<BoardPose, 10> skaters{};
+  unsigned count = 0;
+  bool contact = false;
+  for (unsigned team = 0; team < 2; ++team) {
+    for (int slot = 1; slot <= 5; ++slot) {
+      const uint32_t player = Slot(base, team, slot);
+      if (!player) continue;
+      const unsigned id = REX_LOAD_U8(player + kIndex);
+      if (id >= standing.size()) continue;
+      const uint32_t record = service + 10256 + 144 * id;
+      if (REX_LOAD_U32(record + 12) != 2) continue;
+      const uint32_t pose = REX_LOAD_U32(record + 128);
+      if (!pose) continue;
+      const uint32_t hips = pose + 64 * 2 + 48;
+      auto& skater = skaters[count++];
+      skater = {id, record, pose, player, ReadFloat(base, hips), ReadFloat(base, hips + 8)};
+      if (!hold && !standing[id]) {
+        skater.Fit(base, boards);
+        contact |= skater.tx != 0 || skater.tz != 0;
+      }
     }
-    if (tx == 0 && tz == 0) continue;
-    if (!scratch) scratch = nhl::guest::GuestAlloc(bytes * originals.size());
-    if (!scratch) break;
-    const uint32_t copy = scratch + bytes * id;
-    std::memcpy(base + copy, base + pose, bytes);
-    for (unsigned joint = 1; joint < bones; ++joint) {
-      const uint32_t at = copy + 64 * joint + 48;
-      WriteFloat(base, at, ReadFloat(base, at) + tx);
-      WriteFloat(base, at + 8, ReadFloat(base, at + 8) + tz);
+  }
+  for (unsigned i = 0; i < count; ++i) {
+    // A correction to one checker must not become another pin.
+    auto skater = skaters[i];
+    if (!hold) {
+      if (contact) {
+        for (unsigned j = 0; j < count; ++j)
+          if (i != j) skater.PreservePin(skaters[j]);
+      }
+      // A visual recovery must never push the other skater.
+      if (!standing[skater.id]) {
+        // Playback poses can be from a different tick than the body.
+        if (SkatersOnIce(state)) skater.LimitHitDrift(base, boards);
+        if (skater.tx == 0 && skater.tz == 0) continue;
+      }
     }
-    originals[id] = pose;
-    REX_STORE_U32(record + 128, copy);
+    // Skinning retains the submitted pointer. Keep one persistent buffer
+    // per skater and reuse the initial planted pose during the reset.
+    if (!scratch) scratch = nhl::guest::GuestAlloc(bytes * standing.size());
+    if (!scratch) continue;
+    const uint32_t copy = scratch + bytes * skater.id;
+    auto& remaining = standing[skater.id];
+    if (!remaining) std::memcpy(base + copy, base + skater.pose, bytes);
+    if (hold) {
+      remaining = 8;
+    } else if (remaining) {
+      // Ease out of the standing pose over the first few playback frames.
+      // The underlying strides keep advancing while the clock is stopped.
+      const float weight = 1.f / std::min(remaining, 6u - liveTicks);
+      --remaining;
+      for (unsigned offset = 64; offset < bytes; offset += 4) {
+        if (offset % 16 == 12) continue;  // preserve homogeneous components
+        const float from = ReadFloat(base, copy + offset);
+        const float to = ReadFloat(base, skater.pose + offset);
+        WriteFloat(base, copy + offset, std::lerp(from, to, weight));
+      }
+    } else {
+      for (unsigned joint = 1; joint < bones; ++joint) {
+        const uint32_t at = copy + 64 * joint + 48;
+        WriteFloat(base, at, ReadFloat(base, at) + skater.tx);
+        WriteFloat(base, at + 8, ReadFloat(base, at + 8) + skater.tz);
+      }
+    }
+    REX_STORE_U32(skater.record + 128, copy);
   }
   __imp__sub_83619A68(ctx, base);
-  for (unsigned id = 0; id < originals.size(); ++id)
-    if (originals[id]) REX_STORE_U32(service + 10256 + 144 * id + 128, originals[id]);
+  for (unsigned i = 0; i < count; ++i)
+    REX_STORE_U32(skaters[i].record + 128, skaters[i].pose);
 }
 
 namespace nhl::arcade {
-void ResolveBoardContact(PPCContext& ctx, uint8_t* base) {
+bool HoldingFormation(uint8_t* base) {
+  return resized && ReadPlayState(base).sitcom == 3 && REX_LOAD_U32(kDraw + 60) == 2 &&
+         !PeriodOpener(base) && !Attempt(base);
+}
+
+void LimitRestartMotion(PPCContext& ctx, uint8_t* base) {
   if (!resized || Attempt(base)) return;
   const auto state = ReadPlayState(base);
-  const bool hold = state.sitcom == 3 && REX_LOAD_U32(kDraw + 60) == 2 && !PeriodOpener(base);
-  if (!state.live() && !hold) return;
+  const bool hold = HoldingFormation(base);
   const uint32_t age = REX_LOAD_U32(kGame + 168) - REX_LOAD_U32(kDraw + 40);
   // The contested drop clears last_team. Only possession restarts use
   // the acceleration limit, in metres per tick at 30 simulation Hz.
-  const bool start = state.live() && age < 30 && last_team >= 0;
+  if (!hold && (!state.live() || age >= 30 || last_team < 0)) return;
   for (int team = 0; team < 2; ++team) {
     const uint32_t club = REX_LOAD_U32(kClubs + 4 * team);
     for (int slot = 1; club && slot < 7; ++slot) {
       const uint32_t player = REX_LOAD_U32(club + 424 + 4 * slot);
       const uint32_t body = player ? REX_LOAD_U32(player + 32) : 0;
       if (!body || REX_LOAD_U32(body) != nhl::trajectory::kSkelVtable) continue;
-      if (hold || start) {
-        LimitStride(ctx, base, body, hold ? 0.f : 0.014f * age);
-      }
-      ResolveSkater(ctx, base, body);
+      LimitStride(ctx, base, body, hold ? 0.f : 0.014f * age);
     }
   }
 }
@@ -542,14 +629,14 @@ extern "C" REX_FUNC(sub_833DBA28) {
     lastDrawPeriod = REX_LOAD_U32(kGame + 432);
     restart_team = last_team = -1;
     if (const uint32_t st = REX_LOAD_U32(kSettings))
-      REXLOG_INFO("[arcade] style {} skill {}", REX_LOAD_U32(st + 348), REX_LOAD_U32(st));
+      REXLOG_INFO("[arcade] style {} skill {} speed {}", REX_LOAD_U32(st + kGameStyle), REX_LOAD_U32(st),
+                  REX_LOAD_U32(st + kGameSpeed));
     REXLOG_INFO("[arcade] opening faceoff for period {}", lastDrawPeriod);
   }
   __imp__sub_833DBA28(ctx, base);
 }
 
-// The draw animation advances every tick, even while the clock is stopped.
-// Hold the same skating pose and zero its trajectory through the camera cut.
+// Maintain the formation and clear any new skating input until release.
 static void PlaceFormation(PPCContext& ctx, uint8_t* base, uint32_t draw) {
   for (int side = 0; side < 2; ++side) {
     for (int slot = 0; slot <= 5; ++slot) {
@@ -568,6 +655,32 @@ static void PlaceFormation(PPCContext& ctx, uint8_t* base, uint32_t draw) {
         sub_833CFFF8(ctx, base);
       }
     }
+  }
+}
+
+// The normal draw gives a free controller to the centre. On a free
+// restart both teams start from defence. Leave position locks, goalies,
+// other local players and EASHL's assigned pros with their controllers.
+static void SelectDefender(const PPCContext& ctx, uint8_t* base, int team) {
+  if (!nhl::threes::Active()) return;
+  uint32_t defender = Slot(base, team, 1);
+  if (!defender) defender = Slot(base, team, 2);
+  if (!defender || REX_LOAD_U8(defender + kTeam) != team ||
+      REX_LOAD_U8(defender + 0x22C) != 0xFF) return;
+  for (int slot : {4, 3, 5}) {
+    const uint32_t forward = Slot(base, team, slot);
+    if (!forward || REX_LOAD_U8(forward + kTeam) != team) continue;
+    const unsigned id = REX_LOAD_U8(forward + 0x22C);
+    if (id >= 12) continue;
+    const uint32_t controller = 0x83C86230 + 160 * id;
+    if (REX_LOAD_U8(controller + 1) != id ||
+        REX_LOAD_U8(controller + 2) != REX_LOAD_U8(forward + kIndex) ||
+        REX_LOAD_U8(controller + 3) != 0xFF) continue;
+    PPCContext attach = ctx;
+    attach.r3.u64 = controller;
+    attach.r4.u64 = defender;
+    sub_83521318(attach, base);
+    return;
   }
 }
 
@@ -594,7 +707,7 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
   const uint32_t player = Skater(base, team, true);
   if (!player) return false;
   if (phase == 2) {
-    // One second of simulation time for the camera cut. Phase two and
+    // One second in the gameplay view before release. Phase two and
     // the draw timestamp travel in the guest checkpoint with the lineup.
     // 8335EF88 drains a skipped draw synchronously without advancing time.
     const bool drain = uint32_t(ctx.lr) == 0x8335EFAC;
@@ -635,6 +748,7 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
   for (int side = 0; side < 2; ++side) {
     ctx.r3.u64 = REX_LOAD_U32(kClubs + side * 4);
     sub_8339DE28(ctx, base);
+    SelectDefender(ctx, base, side);
   }
   // Set current and previous position and clear velocity before pickup.
   // An ownership change alone leaves the physical puck at centre.
@@ -660,7 +774,7 @@ extern "C" REX_FUNC(sub_8289F930) {
 }
 
 // The rink builder derives board planes, rounded corners and AI limits from
-// the selected preset. Restore the width presets immediately after the build.
+// the selected preset. The international override is only needed during construction.
 extern "C" REX_FUNC(sub_83405FD0) {
   lastDrawPeriod = ~0u;
   last_team = -1;
@@ -668,12 +782,10 @@ extern "C" REX_FUNC(sub_83405FD0) {
   Resize(ctx, base, nhl::online::ArcadeThrees());
   if (!resized) return __imp__sub_83405FD0(ctx, base);
   ApplyMatchRules(base);
-  constexpr uint32_t nhl = 0x83AC8A9C, international = 0x83AC8AA0;
-  const uint32_t normal = REX_LOAD_U32(nhl), wide = REX_LOAD_U32(international);
-  REX_STORE_U32(nhl, std::bit_cast<uint32_t>(kWidth));
+  constexpr uint32_t international = 0x83AC8AA0;
+  const uint32_t wide = REX_LOAD_U32(international);
   REX_STORE_U32(international, std::bit_cast<uint32_t>(kWidth));
   __imp__sub_83405FD0(ctx, base);
-  REX_STORE_U32(nhl, normal);
   REX_STORE_U32(international, wide);
   REXLOG_INFO("[arcade] rink width {} m length {} m goal line {} m", std::bit_cast<float>(REX_LOAD_U32(0x83AC8A28)),
               2 * std::bit_cast<float>(REX_LOAD_U32(0x83C84984)), std::bit_cast<float>(REX_LOAD_U32(0x83C97D40)));
@@ -720,6 +832,91 @@ extern "C" REX_FUNC(sub_83582C90) {
   const uint32_t pos = ctx.r3.u32;
   const float x = std::bit_cast<float>(REX_LOAD_U32(pos));
   REX_STORE_U32(pos, std::bit_cast<uint32_t>(x - kSideInset));
+}
+
+bool nhl::arcade::UsePlayerBoards() {
+  return nhl::online::ArcadeThrees() || nhl::threes::Selecting();
+}
+
+// The ANT player collision world (body 47 at 83351478) uses authored
+// boxes in anim.cba, independent of both the puck planes and the arena.
+// GD chunks and floats are little-endian. Box half extents and transform
+// translations are in centimetres, with X across the rink and Z along it.
+bool nhl::arcade::ResizePlayerBoards(std::vector<uint8_t>& bytes) {
+  auto word = [&](size_t offset) {
+    uint32_t value;
+    std::memcpy(&value, bytes.data() + offset, sizeof(value));
+    return value;
+  };
+  auto tag = [&](size_t offset, const char* name) {
+    return std::memcmp(bytes.data() + offset, name, 8) == 0;
+  };
+  if (bytes.size() < 32 || !tag(0, "GD.STRMl") || word(8) != bytes.size() ||
+      !tag(16, "GD.REFLl") || word(24) < 16 || word(24) > bytes.size() - 16) return false;
+
+  constexpr float side = kSideInset * 100, end = kEndInset * 100;
+  constexpr uint32_t box = 0x9f64ded9;  // BoxVolumeProperty
+  constexpr uint32_t part = 0x62e41cca;  // PartProperty
+  unsigned changed = 0, parts = 0;
+  for (size_t p = 16 + word(24); p < bytes.size();) {
+    if (bytes.size() - p < 16 || !tag(p, "GD.DATAl")) return false;
+    const size_t size = word(p + 8);
+    if (size < 36 || size > bytes.size() - p) return false;
+    const size_t record = p;
+    p += size;
+    const uint32_t type = word(record + 32);
+    const auto read = [&](size_t offset) { return std::bit_cast<float>(word(record + offset)); };
+    const auto put = [&](size_t offset, float value) {
+      std::memcpy(bytes.data() + record + offset, &value, sizeof(value));
+    };
+    // Each board part stores the inverse of its bind transform. Translate
+    // that frame with the boxes, including rotated corners and bench doors.
+    if (type == part && size >= 292 && size <= 312 && word(record + 12) == size - 12 &&
+        std::memcmp(bytes.data() + record + 254, "part_board_", 11) == 0) {
+      const auto origin = [&](size_t row) {
+        return -(read(row) * read(96) + read(row + 4) * read(100) + read(row + 8) * read(104));
+      };
+      const float x = origin(48), z = origin(80);
+      const float dx = std::abs(x) > 1 ? std::copysign(side, x) : 0;
+      const float dz = std::abs(z) > 2000 ? std::copysign(end, z)
+                     : std::abs(z) > 1 ? std::copysign(end / 2, z) : 0;
+      for (size_t i : {0, 4, 8})
+        put(96 + i, read(96 + i) + dx * read(48 + i) + dz * read(80 + i));
+      ++parts;
+      continue;
+    }
+    if (type != box || size != 296 || word(record + 12) != 284) continue;
+    const float x = read(208), z = read(216), hx = read(48), hz = read(56);
+    // The floor, nets and skater volumes share this record type.
+    if (std::abs(x) < 1 && std::abs(z) > 3144 && std::abs(z) < 3151 &&
+        (hx == 550 || hx == 800) && hz == 100) {
+      put(48, hx - side);
+      put(216, z - std::copysign(end, z));
+    } else if (std::abs(x) > 630 && std::abs(x) < 1520 && std::abs(z) < 3140) {
+      if (hx == 100 && hz == 2500) {
+        // Uninterrupted side opposite the bench.
+        put(56, hz - end);
+      } else if ((hx == 135 && hz == 535) || (hx == 100 && hz == 500)) {
+        // Keep the bench doors fixed along the ice. Move only the far end.
+        put(56, hz - end / 2);
+        put(216, z - std::copysign(end / 2, z));
+      } else if ((hx == 100 || hx == 120) && hz == 100 && std::abs(z) > 2060) {
+        // Translate the rotated corner segments as a unit.
+        put(216, z - std::copysign(end, z));
+      } else if (!(x < -1300 && std::abs(z) < 1000 &&
+                   (hx == 1 || hx == 80 || (hx == 10 && hz == 1100)))) {
+        continue;
+      }
+      put(208, x - std::copysign(side, x));
+    } else {
+      continue;
+    }
+    ++changed;
+  }
+  // Three sets of 47 pieces. Never serve a partial wall from another layout.
+  if (changed != 3 * 47 || parts != 3 * 10) return false;
+  REXLOG_INFO("[arcade] resized {} player board volumes on {} parts", changed, parts);
+  return true;
 }
 
 // Transform the in-memory copy of the venue's RW4 geometry. Positions

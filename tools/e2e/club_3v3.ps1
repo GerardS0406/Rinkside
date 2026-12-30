@@ -416,6 +416,7 @@ try {
             $expected = if ($short) { $choice } else { "5 on 5" }
             Verdict "Player$n searched for $expected" (([regex]::Matches($log, "\[club-format\] club search: (\S+ on \S+|Arcade Threes)") | Select-Object -Last 1).Groups[1].Value -eq $expected)
             Verdict "Player$n received the right rink" (($log -match "\[arcade\] rink width 22\.86 m") -eq $arcade)
+            Verdict "Player$n loaded the smaller player collision boards only in arcade" (($log -match "\[arcade\] resized 141 player board volumes on 30 parts") -eq $arcade)
             Verdict "Player$n loaded the Threes print only in arcade" (($log -match "\[arcade\] Threes ice \d+x\d+") -eq $arcade)
             Verdict "Player$n loaded the Threes badge only in arcade" (($log -match "\[arcade\] Threes badge 1024x1024") -eq $arcade)
             Verdict "Player$n loaded the Threes stripe only in arcade" (($log -match "\[arcade\] Threes stripe \d+x\d+") -eq $arcade)

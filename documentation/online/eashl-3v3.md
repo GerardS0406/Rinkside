@@ -61,9 +61,20 @@ menu and language pack together.
   The commentary filter applies only to the match and leaves saved volumes intact.
 - Offline and EASHL Arcade Threes start each period at 3:00 and count down in real time.
   The simulation uses 180 seconds per period and 30 ticks per second of live play.
-  Both use High Impact (style 0 at match settings +348). The rink builder sets it
-  before play and the rules reset reapplies it. The offline picker supplies the
-  skill at +0. Club skill still comes from the session. Neither changes the profile.
+  Both use the High Impact preset. The rink builder and the rules reset apply
+  `kHighImpact` to match-local settings. The style index at +348 selects tuning
+  tables, but the Play Now settings screen also changes individual fields,
+  including game speed at +76 (5 for High Impact, 4 for Simulation, 3 for
+  Hardcore Simulation). Threes skips that screen. The offline picker supplies
+  skill at +0 and clubs use the session skill. Neither changes the profile.
+
+  To verify the preset, compare the 96 big-endian words at `*0x83C1D218`
+  (offsets +0 through +380) on entry to `833DBA28` at the opening faceoff.
+  Use the same teams and difficulty in three fresh Play Now matches, one per
+  style. Keep the High Impact value at each offset that varies across the
+  three matches. All 49 of those fields must match in Threes, with offside
+  (+12) and icing (+16) separately forced off. Check the `[arcade]` log
+  for style 0, the selected skill and speed 5.
   The club match keeps club scoring. Metal and Vulkan display one referee
   and preserve the saved crew preference.
 - [Game Informer](https://gameinformer.com/games/nhl_18/b/playstation4/archive/2017/06/21/game-informer-nhl-18-preview.aspx)
@@ -93,23 +104,127 @@ and restores them when `8289F930` releases the settings or the next regular game
 Rebuild the derived goal areas as well as the net anchor. A visible net alone does not move
 the area where the game checks a scoring play.
 
-Both the physics job at 8342CAE8 and the animation update at 83357F60 publish the
-skater's position via 8358C8C8. Their pose roots hold world translation at +32
-(r31 and r30 respectively). Correct horizontal translation there as well as on
-the trajectory, before the former computes recovery speed and the latter restores
-it from the animation cache at [r31+64]+1408. The other joints are local.
-The same checks before AI0 and after the simulation pass handle ordinary skating.
-They project both trajectory samples for the on-ice skaters onto the rounded
-perimeter, allowing 78 cm at the sides and about 96 cm behind the net. They remove outward
-velocity while retaining motion along the boards. The 0.50 m total stride limit
-within 1.5 m of the wall still permits two successive recovery steps to move a player
-a metre in 1/15 s. For this reason `BoardRelease` also bounds the component away
-from the boards. Use the previous trajectory sample to get the normal and distance
-from the rounded contact surface. At contact, permit 0.08 m of separation per
-30 Hz tick. Increase that speed with distance using 0.014 m/tick², the acceleration
-used on possession restarts. At 5 m from the wall a full stride is available.
-Apply the same bound to position, velocity and the pending animation velocity
-restore, even if the position needed no correction. This uses no host-side history.
+The normal rink builder derives the straight board planes and all four corner
+centres from the live width and length. Some routines, including the movement
+predictor at `83386A38`, take the live half-width but halve their own copy of
+the full length. Set each matching width/length pair in `kRinkLengths` for the
+same lifetime as the half-lengths. The international width override is needed
+only while the guest constructs the rink. Check the positive side and end planes
+at `83C8495C` and `83C84984` (11.43 and 25.908 m) and the corner offsets at
+`83C84988` and `83C8497C` (2.8956 and 17.3736 m).
+
+The native contact pass calls `8337B608` from `8342B438`. Its zone test
+(`833FA950`) reads the four corner offsets above. Its board query
+(`83401C30` → `83401808`) reads the active half-width and halves the
+length at `83AC8AA4`. Set these inputs before rink construction.
+
+The animated player bodies have a separate wall. The guest assigns it
+body ID 47 at `83351478`. Its shapes come from `gamedata/anim/anim.cba`.
+The regulation side face is at 13 m even if the puck plane already reads
+11.43 m. In offline play the game opens the bank as Play Now starts,
+before the team picker. Send `RS3:select` from the Quick Modes callback
+before entering Play Now. Only the bank uses this early selection.
+Gameplay requires `RS3:commit`. Menu reset clears both states. Online
+uses the joined club game's Arcade flag.
+
+`ResizePlayerBoards` transforms a private copy for the open file handle.
+Use `tools/re/cba_parse.py` to inspect the little-endian GD records. Each
+of three sets contains 47 board boxes. Half extents start at byte 48
+and translation at 208, in centimetres, X across the rink and Z along it.
+Move each side in 152.4 cm and each end in 457.2 cm. Shorten the straight
+sections, keep the bench openings at their original longitudinal positions
+and translate each corner as a unit. Move the inverse bind transform of
+each matching `part_board_` record with its boxes. This requires projecting
+the displacement onto the rotated axes. Leave the floor, nets and player
+shapes alone. Fall back to the original file on an unrecognized layout.
+
+For a regression check, play CPU vs CPU in Play Now and Quick Modes →
+NHL Threes. Check for the resize log only in Threes. Compare body 47
+contact count (+88) and pressure (+84) at `8342B4C4` with the separate
+board contact passed to `82DBF450` at event +20. Trace board sound requests
+to `82DBEE88` from `82DBF194` and check its return value. Measure each
+accepted event's X/Z against the appropriate straight or corner. Ignore
+ordinary player hit sounds from `82DBF270`. A correct Threes check
+should sound at the smaller glass even if neither skater reaches the
+regulation wall.
+
+Run `tools/e2e/club_3v3.ps1` with `-Format Arcade` and compare with
+`-Format 3` or `-Format 5`. The rig checks the board resize on each client.
+Only the Arcade run should report 141 volumes on 30 parts. Avoid using
+the captain's saved preference as a fallback. It can also be present in
+practice or after leaving a room.
+
+Offline and EASHL Arcade Threes use the native High Impact preset for
+body checks, including checks along the glass. The paired resolver
+(`835A4258`) uses the original matchup score (`8359FE68`), hit power
+(`83588BF8`) and relative speed (`834EA7A8`). The smaller collision
+shapes determine where the players contact the boards.
+
+A win needs a score above `gScoreForWin` (0.65 at `835A4460`). The
+big-hit path tests power against `gSpeedForBig` (0.70 at `835A4538`).
+The game can downgrade the reaction when relative closing speed is
+below 0.175 m per tick. Both players receive the same power at +156.
+
+To verify, trace the paired results at +64 after
+`835A4258`. A big win returns 0 for the hitter and 4 for the target.
+Check accepted pairs separately from repeated approach predictions.
+Trace the copies at `8357F1C8` returning to `83594644` and `83594690`
+or `83588A74` to verify what reached the players.
+
+Two hit paths can still publish a world-space root past the glass. At
+`8358C8C8`, check only the animation and collision callers (`83357F60` and
+`8342CAE8`) for an active skater during play (SITCOM 4) and after a
+whistle (5). A goal stops the clock before the last hit finishes.
+Animation can keep advancing both skaters after the collision job
+stops publishing their positions. Reserve the live-play check for
+scoring a new hit. Keep the centre of the skater at least 12 inches
+(0.3048 m) inside the built perimeter, including
+the arcs. Keep the extra three inches during contact as well.
+This is a skater inset. Leave the shared board planes and puck radius alone.
+Keep the caller's transform (r30 or r31 +32) and the current
+trajectory sample (+48) together. Leave the previous sample
+(+64), velocity (+80) and normal skating alone.
+
+A pin release can also advance the root by 0.89 m in a tick while the
+skater's velocity is under 0.2 m/tick. For a step away from the boards
+starting within 1.5 m, use the previous position plus the game's velocity
+if the step exceeds 0.45 m, velocity is below that limit and the vectors
+differ by over 0.25 m/tick. The direction test uses its own offset.
+Reusing it for the position correction on an incoming check can place
+the skater 1.5 m inside the rink during a pin. The collision job can
+skip publication on that tick, so the animation result must already be
+valid on its own. This is specific to the two publications above.
+No separate pass adjusts skaters before AI or after simulation.
+
+The skinning queue can already contain the penetrating pose. At
+`83619A68`, use the interpolated hips and shoulders to detect penetration.
+Use the same one-foot hip clearance. Measure the shoulders at the
+upper arm pivots (81 and 112) with five inches (0.127 m) of pad clearance.
+The clavicle origins (80 and 111) are too close to the neck to detect an
+outer shoulder slipping through the glass. Apply the correction to the
+whole pose before restoring pin spacing.
+
+Keep fitting both skaters during the whistle, the broadcast sequence
+(10) and the transition back to the draw (2 and 3). The first two
+ticks of the new formation can still show the outgoing animation.
+Fit those poses before saving the planted lineup. During playback
+use only the displayed joints for board and pin clearance. A recorded
+pose can be several metres from the current simulation body.
+Never move that body to match the replay.
+
+Taper the head-on hip spacing from 0.48 m to zero at 0.75 m of lateral
+separation. Restore at most the separation lost to the wall correction.
+In states 4 and 5, after pair spacing, check for a stale launch in
+hit reaction 67 only.
+Within 1.5 m of the boards, the visible hips may follow a discarded
+animation trajectory for several frames while the physical skater
+remains at the glass. Use the closest point along the segment between
+the previous and current physical positions. Allow one foot of horizontal
+lean beyond this segment. Translate any excess out of the submitted pose
+and recheck shoulder and hip clearance. Apply this last so it cannot
+push a nearby player. No correction feeds into the physical samples.
+Never move a skater in response to the stride of a skate. Feet, stick blades or equipment may still extend
+past the glass. Record the visible pose and the trajectory separately.
 
 The corner builder (8359E7F0),
 movement limits (835CF688) and puck visibility test (83658D50) all read their own
@@ -117,14 +232,6 @@ half-length values. In particular, the board intersection and offscreen indicato
 use 83D254D4, which must be 25.908 m while the short rink is loaded.
 The current on-ice slots are at team +424.
 
-The playback service also has its own pose for each player. Before 83619A68
-queues a skinning job, match each live skater to the player table at 83C1D318.
-On a release, keep the visual root between the two corrected trajectory samples
-along the wall normal, with 2 cm of tolerance for interpolation. The rendering
-pass only reads simulation state. Check the root, pelvis and shoulders against
-the rink next. Translate all the world matrices together, preserving the stick, the
-skating pose and the original playback data. This step matters even when every
-simulation position is inside the boards.
 Restore the stick contact flag at 83C902AD along with the original dimensions. The title
 normally masks stick contact with the boards in 83412C40.
 
@@ -169,10 +276,26 @@ The simulation hooks live in `shared/gameplay/arcade_threes.cpp`. The existing p
 hook in `online/client/spectating/c1_capture.cpp` runs the restart before the referee can
 receive the puck. Keep the phase-1 checkpoint and set both puck positions via `833B7428`.
 Hold in phase 2 for 30 simulation ticks. Reset each skater's draw state and trajectory
-throughout the hold so neither centre moves into a faceoff stance at the boards. The
-synchronous skip loop at 8335EF88 has no ticks, so release immediately there. Release both teams via
-`833CDC10` and give the puck to the defender. Check that all skaters can move when released
-even when a replay is skipped.
+throughout the hold so neither centre moves into a faceoff stance at the boards.
+Leave the simulation animation jobs running. Skipping a skater update also
+loses the placement correction. At `83619A68`, allow two playback ticks for
+the previous poses to clear, then reuse each skater's first planted pose for
+the rest of the hold. Ease into live playback over at most eight submitted
+frames or six simulation ticks. The buffer is local to presentation and never
+enters the relay checkpoint.
+
+During this possession hold, `83467E18` clears the cut-in flag in the render copy
+at director +428. The gameplay view should already be visible before release.
+Period openers, celebrations, replay playback and penalty attempts keep their own
+camera decisions.
+
+After the draw assigns controllers in offline Threes, `83521318` transfers a free
+controller from a forward to the unclaimed defender on each side. Check that
+player +0x22C and controller +2 refer to one another and kind +3 is 255.
+Keep position locks, other local controllers and EASHL pro assignments intact.
+The synchronous skip loop at 8335EF88 has no ticks, so release immediately there.
+Release both teams via `833CDC10` and give the puck to the defender. Check that
+all skaters can move when released even when a replay is skipped.
 
 Run the Blaze conformance club searches to check separation, capacity and legacy searches. Use
 `tools/e2e/club_3v3.ps1 -Format Arcade` with the usual rig paths to exercise two dressing rooms
@@ -186,17 +309,30 @@ With `NHL_3V3_TRACE=1`, compare complete units after a goal and a long shift.
 Skate into the corners and behind both nets while carrying the puck and during contact.
 Pan along both benches. Check the first and last occupied seats against the glass and
 the middle seats against the bench plank, including after a restart.
+Glide parallel to each wall through the corner at a steady speed. Compare
+the frame-to-frame travel with Play Now and with open ice. Watch for alternating
+short and long steps as the camera tracks the skater.
 Pin a skater along the bench wall and in a corner, then release with the stick neutral
 and again while skating parallel to the boards. Check the next half second for a
-sudden jump toward the slot, including after leaving the first 1.5 m. Compare the
-trajectory at +48 against +64 and watch the visible skater through the release.
+sudden jump toward the slot. Compare +48 against +64 for both players and
+watch their visible positions through the release. Repeat with a check behind
+each net and a third skater joining the pin. Look for centres crossing, an
+outward velocity at the wall or a pose sliding through the checker.
 Check that skaters can turn and build speed away from the boards.
+Trigger a goal during a check along the glass. Record both skaters
+from the last live tick through the celebration, replay and restart.
+Compare the submitted hip and shoulder positions with the rounded
+rink boundary throughout. Check physical positions separately during
+states 4 and 5. Sampling only while the clock runs misses the failure.
 Watch a loose puck behind the near net. The native indicator should appear as the
 boards conceal it and fade once the puck is visible. Score at each end, watch one
 replay through and skip another. Check for 3:00 at the first and second draws,
 one second per second in live play, and no countdown during the replay.
-Check for a stationary formation at release
-even with the left stick held forward. Check the public address audio on goals.
+Check that the gameplay view (director +501) stays on and cutaways (+507)
+stay off throughout the hold. Check for planted skates and a smooth first
+stride even with the left stick held forward. Alternate the side receiving
+the puck. The free defending controller should already be on LD or RD,
+and switching players should still work after release. Check the public address audio on goals.
 Verify that the normal sheet, ads, commentary, intro and crew return in the next regular match.
 
 #### Verification scope

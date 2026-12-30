@@ -4,6 +4,7 @@
 #include <string_view>
 
 namespace nhl::threes {
+bool Selecting();
 bool Active();
 int Difficulty();
 bool HasCardArt(const std::string& stem);

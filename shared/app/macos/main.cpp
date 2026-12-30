@@ -99,15 +99,20 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesyste
     nhl::chat::OnAssetOpen(guest_path);
     if (auto movie = nhl::spectate_ui::ServeAsset(guest_path)) return movie;
   }
-  if (path.extension() != ".rx2") return {};
+  const bool boards = path.filename() == "anim.cba" && nhl::arcade::UsePlayerBoards();
+  if (!boards && path.extension() != ".rx2") return {};
   const auto folder = path.parent_path().filename();
-  if (folder != "icesurface" && folder != "stadium" && folder != "jumbotron" &&
+  if (!boards && folder != "icesurface" && folder != "stadium" && folder != "jumbotron" &&
       folder != "puck" && folder != "banner") return {};
   std::ifstream file(path, std::ios::binary | std::ios::ate);
   if (!file || file.tellg() <= 0 || file.tellg() > 128 * 1024 * 1024) return {};
   std::vector<uint8_t> bytes(size_t(file.tellg()));
   file.seekg(0);
   if (!file.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) return {};
+  if (boards) {
+    if (!nhl::arcade::ResizePlayerBoards(bytes)) return {};
+    return std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+  }
   if (folder == "icesurface") {
     auto name = path.filename().string();
     SDL_strlwr(name.data());
@@ -298,7 +303,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
       rex::filesystem::MountEntry entry;
       entry.path = std::string(kCacheDevice) + "\\" + name;
       entry.source = layers.front();
-      if (name == "rendering" || name == "fe") entry.read_overlay = ResourceOverlay;
+      if (name == "rendering" || name == "fe" || name == "gamedata") entry.read_overlay = ResourceOverlay;
       entry.fallbacks.assign(layers.begin() + 1, layers.end());
       if (auto mounted = files.Mount(entry); !mounted) return mounted;
     }
