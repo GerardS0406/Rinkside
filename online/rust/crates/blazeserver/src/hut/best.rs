@@ -9,7 +9,7 @@ use blaze_proto::types::CardSubType;
 
 use super::{code, col, Hut, ERR_UNKNOWN, R};
 use crate::args;
-use crate::db::arr;
+use crate::db::{arr, Q};
 
 /// The stickerBookSearch type that asks for it (the game's own end at 143).
 pub const EQUIP_BEST: i32 = 900;
@@ -52,10 +52,14 @@ fn pick(mut left: Vec<Player>) -> [i64; PLACES] {
     places
 }
 
+/// A coach's card and boosts.
+type Coach = (i64, [i32; super::coach::VALUES]);
+
 impl Hut {
-    pub async fn equip_best(&self, user: i64) -> R<()> {
+    /// The best places of a squad, and the best coach (None: the club has none).
+    pub async fn best(&self, c: &impl Q, user: i64) -> R<([i64; PLACES], Option<Coach>)> {
         // A player without contracts or injured cannot play: only when nobody else can.
-        let rows = self.db.rows("SELECT card_id, db_id, sub_type FROM hut_cards \
+        let rows = c.rows("SELECT card_id, db_id, sub_type FROM hut_cards \
             WHERE user_id = $1::bigint AND deck_type = 7 AND state_id <> 4 AND sub_type BETWEEN 0 AND 5 \
             ORDER BY (uses_remaining > 0 AND injury_games = 0) DESC, rating DESC, card_id", args![user]).await?;
         // One card of a player: the game refuses a second in a squad (the low 24 bits are the player).
@@ -63,7 +67,7 @@ impl Hut {
         let players = rows.iter().filter(|r| seen.insert(col::<i32>(r, "db_id") & 0xFF_FFFF))
             .map(|r| Player { card: col(r, "card_id"), kind: col(r, "sub_type") }).collect();
 
-        let coaches = self.db.rows("SELECT h.card_id, c.attribute, c.amount, h.rating, (h.uses_remaining > 0) AS ready FROM hut_cards h \
+        let coaches = c.rows("SELECT h.card_id, c.attribute, c.amount, h.rating, (h.uses_remaining > 0) AS ready FROM hut_cards h \
             JOIN fcc_headcoachcards c ON c.carddbid = h.db_id \
             WHERE h.user_id = $1::bigint AND h.deck_type = 7 AND h.state_id <> 4 AND h.sub_type = $2::int",
             args![user, CardSubType::CARDHOUSE_CARD_TYPE_STAFF_HEADCOACH.0]).await?;
@@ -72,15 +76,20 @@ impl Hut {
             let boosts = super::coach::decode(col(r, "attribute"), col(r, "amount"));
             ((col::<bool>(r, "ready"), boosts.iter().sum::<i32>(), col::<i16>(r, "rating")), col::<i64>(r, "card_id"), boosts)
         }).max_by_key(|c| c.0);
+        Ok((pick(players), coach.map(|c| (c.1, c.2))))
+    }
+
+    pub async fn equip_best(&self, user: i64) -> R<()> {
+        let (places, coach) = self.best(self.db.as_ref(), user).await?;
 
         // No coach owned: the squad's stays as it is.
         let saved = self.db.rows("UPDATE hut_squad_info SET players = $2::bigint[], manager = CASE WHEN $3::bigint = 0 THEN manager ELSE $3::bigint END \
             WHERE user_id = $1::bigint AND active RETURNING squad_id",
-            args![user, arr(pick(players)), coach.as_ref().map_or(0, |c| c.1)]).await?;
+            args![user, arr(places), coach.map_or(0, |c| c.0)]).await?;
         if saved.is_empty() {
             return code(ERR_UNKNOWN);
         }
-        if let Some((_, _, boosts)) = coach {
+        if let Some((_, boosts)) = coach {
             self.coaches.lock().unwrap().insert(user, boosts);
         }
         Ok(())

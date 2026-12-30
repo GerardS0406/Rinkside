@@ -791,6 +791,7 @@ impl Ctx<'_> {
 
     async fn squad_load_active(&self, q: SquadLoadActiveRequest) -> A {
         let h = self.hut;
+        h.reading_squad(self.user).await?;
         h.refresh_coach(self.user, 0).await?;
         let squads = h.squad_list(self.user).await?;
         let Some(first) = squads.first() else { return code(hut::ERR_UNKNOWN) };
@@ -818,6 +819,9 @@ impl Ctx<'_> {
                 Some(first) if h.full_lineup(user, first.squad_id).await? => squad_id = first.squad_id,
                 _ => return code(hut::ERR_UNKNOWN),
             }
+        }
+        if make_active {
+            h.reading_squad(user).await?;
         }
         h.refresh_coach(user, if make_active { squad_id } else { 0 }).await?;
         // The game shows the club's name: the club's own, not its squad's.
