@@ -1,11 +1,13 @@
 // Populate a new offline dynasty before its first league reader builds player caches.
 // Player, ratings and equipment IDs in the league are independent of roster IDs.
 #include "offline/franchise/career_roster.h"
+#include "generated/default/nhllegacy_init.h"
 #include "online/client/gm-connected/gmc32.h"
 #include "shared/rosters/guest_roster.h"
 #include "shared/rosters/tdb.h"
 
 #include <rex/logging.h>
+#include <atomic>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -14,6 +16,7 @@ namespace nhl::career {
 namespace {
 using namespace tdb;
 bool pending = false;
+std::atomic<int> staleRookies{0};
 using Index = std::unordered_map<int, int>;
 
 struct Rows : View {
@@ -149,6 +152,71 @@ int UniqueKeys(Db& db, Rows& bio, Ratings& skaters, Ratings& goalies) {
   return next;
 }
 
+// The CPU drafts from leaguerookiedata, built before the roster import. A
+// draftable bio alone never reaches this list. The stock setup can also put
+// several prospects under one player ID and price them on the old ratings.
+void DraftBoard(Db& db, Rows& bio, Ratings& skaters, Ratings& goalies, int year) {
+  Rows board(db, "cpwZ");
+  auto players = bio.by("qEfv");
+  Index boardRow;
+  int used = 0;
+  for (int i = 0; i < board.size(); ++i) {
+    int key = board.get(i, "qFky");
+    if (!players.contains(key) || boardRow.contains(key)) continue;
+    int b = players.at(key);
+    if (bio.get(b, "WBbd") || !bio.get(b, "QPrV") || bio.get(b, "uWgv")) continue;
+    if (i != used) std::memcpy(Rec(db, *board.t, used), Rec(db, *board.t, i), board.t->rec_len);
+    boardRow[key] = used++;
+  }
+  board.t->rows = used;
+
+  // Match the native board's value range. Keep scouting error separate from
+  // true upside. Readiness breaks ties between prospects with similar ceilings.
+  struct Candidate { int row, value; };
+  std::vector<Candidate> candidates;
+  for (int i = 0; i < bio.size(); ++i) {
+    if (!bio.get(i, "QPrV") || bio.get(i, "WBbd") || bio.get(i, "uWgv")) continue;
+    int key = bio.get(i, "qEfv"), first = bio.get(i, "WzKY");
+    if (!boardRow.contains(key) && (first > year || first < year - 3)) continue;
+    auto& r = bio.get(i, "aljv") == 4 ? goalies : skaters;
+    int id = int(bio.get(i, "zIBw")) - 1;
+    if (!r.player.contains(id) && boardRow.contains(key)) continue;
+    int pot = 36 + r.ai.get(r.league.at(key), "koEt");
+    int ovr = r.player.contains(id) ? 36 + r.source.get(r.player.at(id), "FUWe") : 60;
+    int base = pot >= 87 ? 610 + (pot - 87) * 45 : pot >= 83 ? 300 + (pot - 83) * 65 :
+               pot >= 78 ? 100 + (pot - 78) * 35 : pot >= 73 ? 35 + (pot - 73) * 10 : 15;
+    int value = base + (ovr - 60) * (pot >= 78 ? 3 : 1);
+    candidates.push_back({i, std::clamp(value, 5, 999)});
+  }
+  std::stable_sort(candidates.begin(), candidates.end(), [](auto a, auto b) { return a.value > b.value; });
+  for (auto [i, value] : candidates) {
+    int key = bio.get(i, "qEfv"), pos = bio.get(i, "aljv");
+    bool fresh = !boardRow.contains(key);
+    if (fresh && board.size() == board.t->room) continue;
+    int row = fresh ? board.add() : boardRow.at(key);
+    auto& r = pos == 4 ? goalies : skaters;
+    int ai = r.league.at(key);
+    if (fresh) {
+      int league = int(bio.get(i, "MHEA")) - 1;
+      // Scout regions: WHL, OHL, QMJHL, US, Germany, Czechia, Swiss,
+      // Finland, Sweden, Russia, other European leagues.
+      int region = league == 11 ? 0 : league == 9 ? 1 : league == 10 ? 2 : league == 17 ? 3 :
+                   league >= 4 && league <= 6 ? league : league == 3 ? 7 : league == 2 ? 8 :
+                   league == 18 ? 9 : 10;
+      board.set(row, "qFky", key);
+      board.set(row, "MHEA", region);
+      board.set(row, "xeZV", 64); // signed with a -64 bias
+      board.set(row, "eOby", 50);
+      board.set(row, "woBh", r.ai.get(ai, "koEt") >= 93 - 36);
+    }
+    board.set(row, "aljv", pos);
+    board.set(row, "SzZf", pos == 0 ? 0 : pos <= 2 ? 1 : pos - 1);
+    board.set(row, "QePq", r.ai.get(ai, "sFgQ") + (pos == 4 ? 10 : 0));
+    board.set(row, "upHT", 256 + value); // signed with a -256 bias
+  }
+  REXLOG_INFO("[career-roster] draft board {} returning, {} added", used, board.size() - used);
+}
+
 void Apply(Db& r, Db& d) {
   Rows teams(r, "ttOk"), players(r, "cPbu"), bio(d, "MMxP"), states(d, "WRGI");
   Index clubs;
@@ -240,12 +308,16 @@ void Apply(Db& r, Db& d) {
       ++rights;
     }
   }
+  DraftBoard(d, bio, skaters, goalies, season + 1);
   REXLOG_INFO("[career-roster] season {}, {} league rows, added {} (college rights {}, draft {}, ECHL {}), growth {}",
               season + 1900, bio.size(), added, rights, pool, echl, growth);
 }
 }  // namespace
 
-void NewLeague() { pending = true; }
+void NewLeague() {
+  staleRookies = 0;
+  pending = true;
+}
 
 void BeforeLeagueLoad(PPCContext& ctx, uint8_t* base) {
   if (!std::exchange(pending, false) || !nhl_gmc32_offline) return;
@@ -257,6 +329,7 @@ void BeforeLeagueLoad(PPCContext& ctx, uint8_t* base) {
     std::string why;
     if (!Parse(roster, r, &why) || !Parse(edited, d, &why) || !ChainOk(r) || !ChainOk(d))
       throw std::runtime_error("Invalid export " + why);
+    int oldCount = Rows(d, "cpwZ").size();
     Apply(r, d);
     Seal(d);
     if (edited == original) return;
@@ -265,7 +338,7 @@ void BeforeLeagueLoad(PPCContext& ctx, uint8_t* base) {
       auto actual = rosters::ExportDynasty(ctx, base);
       Db read;
       if (!Parse(actual, read, &why) || !ChainOk(read)) throw std::runtime_error("Invalid readback");
-      for (auto tag : {"MMxP", "wiLv", "kPCA", "CwnF", "lqNn", "kKzq"}) {
+      for (auto tag : {"MMxP", "wiLv", "kPCA", "CwnF", "lqNn", "kKzq", "cpwZ"}) {
         Rows a(d, tag), b(read, tag);
         if (a.size() != b.size() || a.t->rec_len != b.t->rec_len ||
             std::memcmp(Rec(d, *a.t, 0), Rec(read, *b.t, 0), a.size() * a.t->rec_len))
@@ -275,9 +348,31 @@ void BeforeLeagueLoad(PPCContext& ctx, uint8_t* base) {
       rosters::ImportDynasty(ctx, base, original);
       throw;
     }
+    staleRookies = oldCount;
     REXLOG_INFO("[career-roster] verified league import");
   } catch (const std::exception& e) {
     REXLOG_WARN("[career-roster] keeping original league: {}", e.what());
   }
 }
 }  // namespace nhl::career
+
+// The initial prospect list can be live before the first league read. A saved
+// career starts with an empty cache. Request that same native reload once,
+// only for the verified new offline import. The loader calls back here after
+// writing the new count, so consume the request before entering the guest.
+REX_EXTERN(__imp__sub_82B65C60);
+extern "C" REX_FUNC(sub_82B65C60) {
+  if (nhl_gmc32_offline && nhl::career::staleRookies.load()) {
+    const uint32_t count = ctx.r3.u32 + 3368;
+    const int stale = nhl::career::staleRookies.exchange(0);
+    const int current = REX_LOAD_U16(count);
+    if (stale && current == stale) {
+      REX_STORE_U16(count, 0);
+      __imp__sub_82B65C60(ctx, base);
+      REXLOG_INFO("[career-roster] refreshed live draft board {} -> {}", stale, ctx.r3.u32);
+      return;
+    }
+    REXLOG_INFO("[career-roster] live draft board {} (before import {})", current, stale);
+  }
+  __imp__sub_82B65C60(ctx, base);
+}

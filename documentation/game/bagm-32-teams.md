@@ -240,6 +240,20 @@ restores the original. Loading an existing career does not arm the import. GM Co
   September 15. NCAA players use the existing US prospect group. Simulated team keys are left empty.
   No ECHL or NCAA schedules or annual school intakes are added. Legacy continues generating prospects.
   Reserve 512 of the 6,000 bio rows for later classes when appending players.
+- The first CPU draft uses a separate scouting board (`leaguerookiedata`, 1,500 rows).
+  After fixing the league keys, drop duplicate and owned entries. Add missing eligible players
+  for the coming draft and the three prior eligible years, using scout region 3 for US colleges.
+  Keep existing scouting variation. New entries start at neutral error. The board prices real
+  players using the imported numeric potential, with a smaller adjustment for current overall.
+  If the board fills, the highest-valued additions get priority. Check the initial save for one
+  row per eligible college player and verify actual picks after auto-drafting through June.
+  A verified import also arms a one-time check in the native draft list reader
+  (`sub_82B65C60`). If the cached count at +3368 still matches the pre-import table size,
+  clear the count so the reader repopulates the array at +3372 via `sub_82B60848`.
+  Consume the request before calling the reader, since sorting calls the getter recursively.
+  Without this step the first draft can ignore imports until a save is reloaded. For an
+  end-to-end check, simulate directly from a new career through the first auto-draft and
+  compare the first selections with the draft board in the opening save.
 - Restore roster growth fields and numeric potential before the league reader. For values below
   overall, use overall as the floor and, through age 23, at least the roster tier's lower bound.
   Generated prospects keep the game's growth model. Subsequent development and trades belong to the career.
