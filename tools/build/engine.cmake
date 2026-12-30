@@ -86,6 +86,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     online/client/gm-connected/league_transport.cpp
 
     online/client/hut/auction_prices.cpp
+    online/client/hut/hut_squad_reload.cpp
     online/client/hut/hut_boosts.cpp
     online/client/hut/hut_coins.cpp
     online/client/hut/hut_favorite.cpp
