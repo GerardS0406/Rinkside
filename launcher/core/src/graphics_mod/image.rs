@@ -1,4 +1,4 @@
-//! Pictures as rows of f32 pixels (0..255), and the few filters the graphics mod uses. They
+//! Pictures as rows of f32 pixels (0..255), and the few filters Enhanced graphics uses. They
 //! work as OpenCV's do on 32-bit pictures: the look was made with those.
 
 /// What lies past a picture's edge.

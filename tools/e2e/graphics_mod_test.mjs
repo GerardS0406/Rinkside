@@ -1,4 +1,4 @@
-// E2E: the Graphics mod switch (Settings > Graphics, launcher/core/src/graphics_mod.rs) in the real launcher, on
+// E2E: the Enhanced graphics switch (Settings > Graphics, launcher/core/src/graphics_mod.rs) in the real launcher, on
 // copies of real game files. The installed game is only read.
 //
 //   node tools/e2e/graphics_mod_test.mjs <launcher exe> <run dir> <installed game root>
@@ -11,11 +11,10 @@
 // loading a match); a file changed that isn't the mod's; an original not backed up, or not back byte for byte after
 // Off; the switch showing something else than the files; files of a group changed without the others (a crowd
 // picture of another version leaves the whole crowd alone); an update's fresh originals left as they are at the
-// next Play; the drawing script changed in _compiled, where it would reach online games; its copy in _mods not
-// listed in modfiles.txt (what the game reads to keep online play off); files an older launcher made not remade.
+// next Play; the files differing between an online and an offline start; anything left in _mods or listed in
+// modfiles.txt (the game then keeps online play off); files an older launcher made not remade.
 //
-// The online start is made with a server that answers nothing (every request 503), so nothing leaves this PC. With
-// ONLINE_EXE=<a launcher exe without this switch> that launcher also makes one, after another offline game.
+// The online start is made with a server that answers nothing (every request 503), so nothing leaves this PC.
 //
 // <run dir> gets result.txt (PASS/FAIL lines), files.txt (each file's SHA-256 before and with the mod, to compare
 // runs), shot-*.png, cfg/, install/. About 3 min.
@@ -60,7 +59,7 @@ const freePort = () => new Promise((r) => { const s = net.createServer().listen(
 
 // --- The install: an empty game program and copies of the originals the mod knows, by their SHA-256 ---
 const known = fs.readFileSync(path.join(repo, "launcher/core/src/graphics_mod/originals.txt"), "utf8").trim().split(/\r?\n/).map((l) => l.split(" "));
-const files = known.map(([, rel]) => rel), mine = files.filter((f) => f !== SCRIPT), crowd = files.filter((f) => f.startsWith(CROWD) || f === FANS);
+const files = known.map(([, rel]) => rel), crowd = files.filter((f) => f.startsWith(CROWD) || f === FANS);
 const missing = [];
 for (const [sha, rel] of known) {
   const from = [path.join(game, "graphics-backup/files", rel), path.join(game, "game/_compiled", rel)].find((p) => fs.existsSync(p) && hash(p) === sha);
@@ -140,22 +139,17 @@ async function turn(on) {
 }
 
 const laid = () => fs.existsSync(path.join(over, SCRIPT)) || fs.existsSync(path.join(over, "modfiles.txt"));
-// Starts online from `launcher` with what the last offline game left in _mods.
-async function online(launcher, name) {
+// Starts online, up to the server's refusal of the game ticket.
+async function online() {
   await view.close();
-  const server = http.createServer((q, r) => { asked.push(q.url); r.writeHead(503, { "content-type": "application/json" }); r.end("{}"); });
   const asked = [];
+  const server = http.createServer((q, r) => { asked.push(q.url); r.writeHead(503, { "content-type": "application/json" }); r.end("{}"); });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   settings({ server: `http://127.0.0.1:${server.address().port}`, token: "test", offline: false, classic_rosters: false });
   try {
-    const left = ["modfiles.txt", SCRIPT].map((f) => [path.join(over, f), fs.readFileSync(path.join(over, f))]);
-    view = await (windows ? openWindows(launcher) : openLinux(launcher));
+    view = await (windows ? openWindows(exe) : openLinux(exe));
     await until("the launcher's page", () => view.js("return !!window.__TAURI__"));
-    // The roster sync at start takes them out already; put back, as after an offline game with the launcher open.
-    await until("the start's sync", () => !laid(), 30000);
-    for (const [p, data] of left) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); }
     await until("the online start asking for its ticket", async () => { await call("play_online"); await sleep(1500); return asked.some((u) => u.includes("/api/game-ticket")); }, 90000);
-    step(`${name}: an online start takes the drawing script and modfiles.txt out of _mods`, !laid());
   } finally {
     await view.close();
     server.close();
@@ -172,36 +166,26 @@ try {
   await turn(true);
   await shot("1-on");
   const modded = now(), changed = differ(stock, modded);
-  step(`On changes the mod's ${mine.length} files and nothing else`, same(changed, mine), some(changed));
-  step("the drawing script in _compiled is left alone", modded[SCRIPT] === stock[SCRIPT]);
+  step(`On changes its ${files.length} files and nothing else`, same(changed, files), some(changed));
   const saved = (f) => path.join(backup, "files", f);
-  step("every original is in graphics-backup", mine.every((f) => fs.existsSync(saved(f)) && hash(saved(f)) === stock[f]));
-  const grown = mine.filter((f) => size(f) > fs.statSync(saved(f)).size);
+  step("every original is in graphics-backup", files.every((f) => fs.existsSync(saved(f)) && hash(saved(f)) === stock[f]));
+  const grown = files.filter((f) => size(f) > fs.statSync(saved(f)).size);
   step("no file is larger than its original", !grown.length, some(grown));
-  fs.writeFileSync(path.join(dir, "files.txt"), mine.map((f) => `${stock[f]} ${modded[f]} ${f}`).join("\n") + "\n");
+  fs.writeFileSync(path.join(dir, "files.txt"), files.map((f) => `${stock[f]} ${modded[f]} ${f}`).join("\n") + "\n");
 
-  // An update puts one original back; Play (the empty game program can't start, after all this is done).
-  fs.copyFileSync(saved("shaders/env_ice.fxo"), path.join(compiled, "shaders/env_ice.fxo"));
+  // An update puts originals back; Play (the empty game program can't start, after all this is done).
+  const updated = () => ["shaders/env_ice.fxo", SCRIPT].forEach((f) => fs.copyFileSync(saved(f), path.join(compiled, f)));
+  updated();
   await call("play_offline");
-  await until("the drawing script in _mods", () => fs.existsSync(path.join(over, SCRIPT)), 60000);
-  step("Play changes a file an update put back", !differ(modded, now()).length);
-  step("offline, the drawing script is laid in _mods and listed in modfiles.txt",
-    hash(path.join(over, SCRIPT)) !== stock[SCRIPT] && fs.readFileSync(path.join(over, "modfiles.txt"), "utf8").split(/\r?\n/).includes(SCRIPT));
-
-  await online(exe, "this launcher");
-  step("the online start leaves the mod's files as they are", !differ(modded, now()).length);
-  const again = async () => {
-    await open();
-    await until("the switch free", async () => (await shown()) === "true", 60000);
-    await call("play_offline");
-    await until("the drawing script in _mods again", laid, 60000);
-    await sleep(2000);
-  };
-  await again();
-  if (process.env.ONLINE_EXE) {
-    await online(path.resolve(process.env.ONLINE_EXE), "a launcher without the switch");
-    await again();
-  }
+  await until("the files changed again", () => !differ(modded, now()).length, 60000);
+  step("an offline start changes the files an update put back", true);
+  step("offline, nothing goes in _mods as a mod's", !laid());
+  updated();
+  await online();
+  step("an online start changes them again too, to the same files", !differ(modded, now()).length, some(differ(modded, now())));
+  step("online, nothing goes in _mods as a mod's", !laid());
+  await open();
+  await until("the switch free", async () => (await shown()) === "true", 60000);
 
   // As an older launcher left it: another version, one file with other contents, listed as its own.
   await view.close();
@@ -217,15 +201,15 @@ try {
   await turn(false);
   await shot("2-off");
   step("Off puts every original back", !differ(stock, now()).length, some(differ(stock, now())));
-  step("Off takes graphics-backup, the script in _mods and modfiles.txt away", !fs.existsSync(backup) && !laid());
+  step("Off takes graphics-backup away", !fs.existsSync(backup) && !laid());
 
-  // A crowd picture the mod doesn't know.
+  // A crowd picture it doesn't know.
   const odd = path.join(compiled, CROWD, "team_3_0_cm.rx2");
   fs.appendFileSync(odd, "x");
   const before = now();
   await turn(true);
   const partly = differ(before, now());
-  step("one unknown crowd picture leaves the whole crowd alone, the rest is on", same(partly, mine.filter((f) => !crowd.includes(f))), some(partly));
+  step("one unknown crowd picture leaves the whole crowd alone, the rest is on", same(partly, files.filter((f) => !crowd.includes(f))), some(partly));
   await turn(false);
   step("Off again puts everything back", !differ(before, now()).length);
 } catch (e) {

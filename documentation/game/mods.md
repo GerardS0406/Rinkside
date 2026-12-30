@@ -89,9 +89,10 @@ play, `nhl::mods::OnlineNotice` uses the same decision for the corner card. The 
 `OnInit` before title loading can cache the decision. With a dedicated online roster it reads only the
 launcher manifest, since local mod folders and patches are not mounted in that mode.
 
-The launcher's Graphics mod switch (`launcher/core/src/graphics_mod.rs`) changes files in `_compiled` and is not in the
-manifest, so it stays on online: it changes pictures, light values and shader maths only. Its one script that adds a
-drawing step is laid as a mod's file, for offline games only.
+The launcher's Enhanced graphics switch (`launcher/core/src/graphics_mod.rs`) is a RinkSide feature, not a mod: it changes
+files in `_compiled` and is not in the manifest, so it stays on online. It changes only what is drawn (pictures, light
+values, shader maths, contact shadows during play), nothing the match simulation reads: a copy with it and copies
+without it played a match in step (documentation/workflows/testing-and-rigs.md).
 
 There is no checksum of the game's code sent to the servers. A version check exists (Blaze refuses an outdated
 RinkSide: `version_refusal.cpp`), and online play swaps every player onto the same built-in roster

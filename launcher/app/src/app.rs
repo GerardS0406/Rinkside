@@ -205,9 +205,9 @@ pub struct App {
     roster_progress: Arc<packs::Progress>,
     /// Adding or removing a mod in the library: what to tell the player, or what went wrong.
     mods_job: Job<Result<String, String>>,
-    /// The Graphics mod switch at work on the game's files: what to say after.
+    /// The Enhanced graphics switch at work on the game's files: what to say after.
     graphics_mod_job: Job<String>,
-    /// At start: see whether an older launcher made the graphics mod's files.
+    /// At start: see whether an older launcher made its files.
     graphics_mod_check: bool,
     /// The Music page's work: reading the songs, converting, playing, writing.
     music_job: Job<Result<MusicDone, String>>,
@@ -1580,13 +1580,11 @@ impl App {
             self.launch.run(move || {
                 graphics_mod::keep(&install);
                 let enabled: Vec<&str> = enabled.iter().map(String::as_str).collect();
-                let prep = LaunchPrep {
+                LaunchPrep {
                     runtime: updater::ensure_vc_runtime(&server, &install, &update_token),
                     mods: mods::apply_mods(&install, &mods::Plan { enabled, roster_mod: &roster_mod }),
                     ..LaunchPrep::new()
-                };
-                graphics_mod::add_offline_script(&install);
-                prep
+                }
             });
             return;
         }
@@ -1633,9 +1631,6 @@ impl App {
             }
             let enabled: Vec<&str> = enabled.iter().map(String::as_str).collect();
             prep.mods = mods::apply_mods(&install, &mods::Plan { enabled, roster_mod: "" });
-            if !online {
-                graphics_mod::add_offline_script(&install);
-            }
             // Online, the game proves the account with a game ticket (tunnel, Blaze sign-in).
             if !token.is_empty() {
                 let body = json!({"version": version, "platform": platform});
@@ -3379,7 +3374,7 @@ impl App {
         self.refresh_graphics();
     }
 
-    /// Once the game's files are free: the graphics mod an older launcher put on is made again.
+    /// Once the game's files are free: Enhanced graphics an older launcher put on is made again.
     fn update_graphics_mod(&mut self) {
         if !self.graphics_mod_check || !self.cfg.installed() || self.game_running() || self.busy_with_game_files() {
             return;
@@ -3389,8 +3384,8 @@ impl App {
         if !graphics_mod::outdated(&install) {
             return;
         }
-        self.toast("Updating the graphics mod: up to a minute");
-        self.graphics_mod_job.run(move || graphics_mod::update(&install).unwrap_or_else(|e| format!("Graphics mod: {e}")));
+        self.toast("Updating Enhanced graphics: up to a minute");
+        self.graphics_mod_job.run(move || graphics_mod::update(&install).unwrap_or_else(|e| format!("Enhanced graphics: {e}")));
     }
 
     fn set_graphics_mod(&mut self, on: bool) {
@@ -3399,9 +3394,9 @@ impl App {
         }
         let install = self.install_path();
         if on {
-            self.toast("Making the graphics mod from your game files: up to a minute");
+            self.toast("Making Enhanced graphics from your game files: up to a minute");
         }
-        self.graphics_mod_job.run(move || graphics_mod::set(&install, on).unwrap_or_else(|e| format!("Graphics mod: {e}")));
+        self.graphics_mod_job.run(move || graphics_mod::set(&install, on).unwrap_or_else(|e| format!("Enhanced graphics: {e}")));
     }
 
     /// Voice chat on or off (the game's `voice`, which its F1 menu also switches).
