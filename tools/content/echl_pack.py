@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+import uniform_lettering as lettering
+
 DATABASE = "9760446376DB9A2550B24CC11F3848342C29ED17865E0C02F0B2492BDB3FB754"
 SCREEN = "5f99d391ec1a403144b1b0ddd1f47f62ef40b5121890dc20a6af03ce471bb673"
 clubs = json.loads(Path(__file__).with_name("data").joinpath("echl.json").read_bytes())
@@ -35,6 +37,12 @@ def init(game, workshop, assets, stage):
     ).resize((759, 1145), 1)
     y, x = np.indices((1145, 759))
     gray = np.asarray(pose, dtype=float)[:, :, :3] @ [0.31, 0.52, 0.17]
+    # Strip the mannequin's original crest from the cloth lighting. Keep
+    # the folds on both sides and interpolate across the printed circle.
+    blend = np.clip((x - 230) / 300, 0, 1)
+    fabric = gray[:, 230:231] * (1 - blend) + gray[:, 530:531] * blend
+    weight = np.clip((168 - np.hypot(x - 379, y - 248)) / 33, 0, 1)
+    gray = gray * (1 - weight) + fabric * weight
     cloth = Image.fromarray(
         np.where((gray < 73) & (gray > 14), gray, 31).astype("uint8")
     ).filter(ImageFilter.GaussianBlur(7))
@@ -286,7 +294,6 @@ def make(team):
             max(im.resize((100, 100)).crop((32, 60, 68, 89)).getcolors(1200))[1],
             dtype=int,
         )
-        islight = v == 1
         sock = gear(folder, base)
         if sock is None:
             sock = (
@@ -320,24 +327,8 @@ def make(team):
         jersey, preview = surfaces(
             im, sock, pants, code == "KC" or (code == "SAV" and v == 1)
         )
-        path = out.parent / "previews" / f"{art}_{v}.png"
-        path.parent.mkdir(exist_ok=True)
-        preview.save(path)
-        fe = Image.new("RGBA", (256, 256))
-        fe.alpha_composite(preview.resize((132, 200), 1), (62, 9))
-        images = dict(
-            jersey_cm=jersey,
-            sock_cm=sock,
-            pant_cm=Image.new("RGB", (512, 512), pants),
-            fe=fe,
-        )
-        layers = {
-            k: (*pic.size, pic.convert("RGBA").tobytes()) for k, pic in images.items()
-        }
-        for rel, data in kit.build_kit(
-            kit.Kit(0, 324, int(islight)), kit.Kit(0, art, v), layers, log=None
-        ).items():
-            u.write(out / rel, data)
+        sheet = lettering.echl_font(kit, folder, code, v)
+        lettering.write_uniform(u, out, art, v, sheet, jersey, sock, pants, preview)
         print(code, v, base, pants, flush=True)
 
 
@@ -543,6 +534,8 @@ def main():
     echl_menus.league_label(args.game, out, leagues)
     echl_menus.build(args.game, out, leagues)
     officials()
+    # Establish the shared path before workers resolve and validate their first write.
+    (out / "rendering/puck").mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor(args.jobs, initializer=init, initargs=config) as pool:
         list(pool.map(make, clubs))
     if args.ncaa_crests:

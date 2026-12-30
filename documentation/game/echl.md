@@ -39,8 +39,14 @@ Use the [school manifest](../../tools/content/data/ncaa.json) with the ECHL asse
 The school crest directory contains transparent PNGs named by art ID, for example
 `730.png` for Air Force. The manifest's logo paths refer to College Hockey News.
 Use local copies you are authorized to use. The divisional badges use Arial Bold.
-The uniform compiler builds home and away designs from the listed colors and
-crests and writes full-size previews alongside the overlay.
+The [uniform table](../../tools/content/data/ncaa_uniforms.csv) assigns a design
+by school code. Men's and women's programs at the same school share a design.
+Use `crest` for the local logo, plain capitals for an arch, `|` for a second
+line, `diagonal:` for descending letters or `script:` for Segoe Script Bold.
+The compiler uses separate waist, sleeve, shoulder, number and collar settings.
+The socks follow the sleeve pattern. `gold` uses the school's secondary color on
+dark jerseys and `plain` uses single-color numbers on both jerseys. These are approximate
+designs and may differ from the uniforms worn in a particular season.
 
 | Selector | League | Group | Teams | Art | Players on Dec 29, 2026 |
 | --- | --- | --- | --- | --- | --- |
@@ -112,6 +118,31 @@ Check those designs from the side and rear as well as the front. The compiler
 also builds a puck for each team art ID and applies the league badge to the
 stock NHL officials' uniform. This build requests referee assets under both
 league 17 and the fallback filename with decimal ID 16843009.
+
+## Names, numbers and fabric
+
+[Uniform lettering](../../tools/content/uniform_lettering.py) uses the stock
+style-0 kit 108 placement map for both variants. It puts names and digits on
+the back, smaller digits on each sleeve and a captain letter on the upper
+chest. Kit 324 had a center-front number and no sleeve numbers. The compiler
+replaces the old chest relief and gloss as well as the visible artwork. The
+menu preview uses the same garment colors and removes the mannequin's printed
+crest from the lighting sample.
+
+Keep the original DDS files beside each selected ECHL diffuse. The compiler
+recognizes the lettering by its alpha coverage and digit rows, including
+Rapid City's `hotspots` files. Trenton uses recolored stock lettering. The
+school styles use stock glyph shapes with team fills and outlines. A missing
+atlas fails the build rather than silently supplying another club's colors.
+
+To review the output, select Play Now, switch the home side to NCAA Men
+and select Michigan. Choose Kansas City in the ECHL for the away side.
+Leave the controller in the center, confirm and advance to gameplay.
+Check the back nameplate, sleeve digits, and an unobstructed chest during
+the introductions. Repeat with Wisconsin from NCAA Women to check the
+diagonal wordmark. In the compiled `name_0_ART_VARIANT_cm.rx2` files,
+the placement channel should contain IDs 0, 1, 2, 3, 5 and background 255.
+ID 6 would restore the chest number.
 
 ## Packaging and checks
 
