@@ -220,6 +220,35 @@ one in the roster's free-agent list lost his rights (9).
   still so after the preseason (`-Sim`: simmed to 2 October, saved again); Season the same; 2014-15 roster 2 of 2.
   In the league they are on no club, as GM Connected's template has them.
 
+## Expansion roster players in new offline careers
+
+`offline/franchise/career_roster.cpp` runs once between the 32-team setup and the first league
+reader, before Live Start. It checks for ECHL and NCAA men's clubs in the expansion slots.
+It uses the active roster export, including loaded roster changes. The new dynasty is edited in a
+private buffer, checked against table capacities, sealed, imported and read back. Failed verification
+restores the original. Loading an existing career does not arm the import. GM Connected uses its own template.
+
+- Match on the roster game ID. The league field stores ID plus one. Its separate player index links
+  the bio to ratings and equipment. The stock setup can reuse CHL indices for clubless players. When this
+  happens, preserve the index used by a pro lineup and assign unique indices to the other players. Check the
+  matching skater or goalie rows by position and insertion order.
+- Import missing NHL rights holders and restore ownership, contract terms and draft history. A signed
+  ECHL player keeps his NHL deal. Unsigned rights holders have status 1 and cannot re-enter the draft.
+  Unowned ECHL players are omitted. NCAA women and the PWHL stay separate.
+- Include missing unowned, undrafted NCAA men and juniors without contracts who turn 16–20 in
+  the next draft year. First eligible year is birth year plus 18, plus one for birthdays after
+  September 15. NCAA players use the existing US prospect group. Simulated team keys are left empty.
+  No ECHL or NCAA schedules or annual school intakes are added. Legacy continues generating prospects.
+  Reserve 512 of the 6,000 bio rows for later classes when appending players.
+- Restore roster growth fields and numeric potential before the league reader. For values below
+  overall, use overall as the floor and, through age 23, at least the roster tier's lower bound.
+  Generated prospects keep the game's growth model. Subsequent development and trades belong to the career.
+
+To check with the expansion database, use `tools/e2e/bagm_rights_check.ps1` with a clean profile,
+then repeat with `-Sim 100` for the preseason. Check both saves, the rights report, and the
+`[career-roster]` messages in game.log. Check the first save separately for exact ownership.
+The post-simulation check allows trades.
+
 ## Top Prospects teams and the Prospects Game (report 2026-12-09)
 
 Report (RinkSide 0.32.10): a 32-team Be a GM (St. Louis) answered Yes to the June 2016 Prospects Game, Select Teams

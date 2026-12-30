@@ -1,0 +1,283 @@
+// Populate a new offline dynasty before its first league reader builds player caches.
+// Player, ratings and equipment IDs in the league are independent of roster IDs.
+#include "offline/franchise/career_roster.h"
+#include "online/client/gm-connected/gmc32.h"
+#include "shared/rosters/guest_roster.h"
+#include "shared/rosters/tdb.h"
+
+#include <rex/logging.h>
+#include <stdexcept>
+#include <unordered_map>
+#include <utility>
+
+namespace nhl::career {
+namespace {
+using namespace tdb;
+bool pending = false;
+using Index = std::unordered_map<int, int>;
+
+struct Rows : View {
+  Rows(Db& db, const char* tag) : View{&db, db.find(tag)} {
+    if (!t || !t->rec_len || Be16(db.bytes->data() + t->start + 24))
+      throw std::runtime_error(std::string("Expected dense table ") + tag);
+  }
+  int size() const { return t->rows; }
+  int add() {
+    if (size() >= t->room) throw std::runtime_error(t->tag + " full");
+    int row = t->rows++;
+    std::memset(Rec(*db, *t, row), 0, t->rec_len);
+    return row;
+  }
+  Index by(const char* tag) const {
+    Index result;
+    for (int i = 0; i < size(); ++i) result[get(i, tag)] = i;
+    return result;
+  }
+  // Exhibition fields share tags with the equivalent league fields. Never copy
+  // club keys (the NCAA and ECHL don't have simulation teams) or biased IDs.
+  int copy(const Rows& from, int src, int key) {
+    int row = add();
+    for (const auto& [tag, field] : from.t->fields) {
+      if (tag == "BSXd" || tag == "zIBw" || !t->fields.contains(tag)) continue;
+      auto& dest = t->fields.at(tag);
+      if (field.is_string()) {
+        if (!dest.is_string() || field.bits != dest.bits || (field.offset | dest.offset | field.bits) % 8)
+          throw std::runtime_error("Incompatible text " + tag);
+        std::memcpy(Rec(*db, *t, row) + dest.offset / 8, Rec(*from.db, *from.t, src) + field.offset / 8, field.bits / 8);
+      } else {
+        auto v = from.get(src, tag.c_str());
+        if (!fits(tag.c_str(), v)) throw std::runtime_error("Incompatible value " + tag);
+        set(row, tag.c_str(), v);
+      }
+    }
+    set(row, "qEfv", key);
+    return row;
+  }
+};
+
+// Each group is current / start / effective / modifier, from nhlng-meta.xml.
+// Initialize all three views of an attribute, with neutral modifiers (bias 16).
+constexpr const char* skater[] = {
+    "HvjeJpUsPGuJIJNK", "gUByXHHOKErghcWL", "KrwVWOCiVjiIlvpX", "ujcWXxsaciSpEcqO", "ShqXagijmkToIeHi",
+    "VlLdldlDvmdZxcMS", "YqOXpgeTCXowehgr", "TUtyUHLOpEHgKcaf", "seUBEfcNcjNeShRc", "kIjDDQVRXaGfmvxh",
+    "ckxFgcbrmnjxAROy", "DCvJEZFZhCFnKuUY", "oskOIVcagpBxOnpr", "fRaZhNASZcuOSKlV", "pyYqYMIaTPOpbNGW",
+    "POYrrrSIIqaewehx", "YqXzGscbFZevguhB", "bEdAFAzblRFfKXGw", "KQBBWULbovPBmliu", "iCvNJTIJRvMfAoNg",
+    "zRrSnthstidWXQId", "oRUdhDkxSAaeuGiB", "OTvpmLdDkAlNqmQu", "oiswUaKyKpCEMbnT", "ObeEZAookfUWPTFd", nullptr};
+constexpr const char* goalie[] = {
+    "vcIlZTAdrdwCaeYy", "mshmQfleiNtBTqlx", "DTrqdMXiHSfdupvt", "ejuxEYKpiCGWXBKm", "KzvQABscDcWIivZa",
+    "LMNxFPXKcTFgBeIp", "nMNRNQPedNNiCDyp", "fdgBpXbdiytJzZqr", "seUBEfcNcjNeShRc", "kIjDDQVRXaGfmvxh",
+    "SiKHIwxhSvDkVUon", "oskOIVcagpBxOnpr", "UqhPbeXlHkMrOhzN", "fRaZhNASZcuOSKlV", "oLxjiBqrpQYfAPXR",
+    "pyYqYMIaTPOpbNGW", "NhuqCNIcWXTqHSkU", "bEdAFAzblRFfKXGw", "miXHNToLNrgtEAtm", "oRUdhDkxSAaeuGiB", nullptr};
+
+struct Ratings {
+  Rows source, gear, ai, kit;
+  Index player, equipment, league;
+  bool goal;
+  Ratings(Db& r, Db& d, bool g)
+      : source(r, g ? "yuHm" : "yvSd"), gear(r, g ? "lVMf" : "ajmx"),
+        ai(d, g ? "kPCA" : "wiLv"), kit(d, g ? "lqNn" : "CwnF"),
+        player(source.by("zIBw")), equipment(gear.by("zIBw")), league(ai.by("qEfv")), goal(g) {}
+
+  void insert(int id, int key) {
+    int i = ai.copy(source, player.at(id), key);
+    kit.copy(gear, equipment.at(id), key);
+    league[key] = i;
+    for (auto group = goal ? goalie : skater; *group; ++group) {
+      std::string tags(*group);
+      auto v = ai.get(i, tags.substr(0, 4).c_str());
+      ai.set(i, tags.substr(4, 4).c_str(), v);
+      ai.set(i, tags.substr(8, 4).c_str(), v);
+      ai.set(i, tags.substr(12, 4).c_str(), 16);
+    }
+    ai.set(i, "FUWe", 0); // overall is calculated by the league
+    if (goal) ai.set(i, "mLWv", 16);
+  }
+
+  void growth(int id, int key, int age) {
+    int src = player.at(id), dst = league.at(key);
+    int tier = int(source.get(src, "AMoQ")) - 1;
+    if (tier < 0 || tier > 9) return;
+    for (auto tag : {"AMoQ", "feBm", "EsZw", "LbnH", "hozt"}) ai.set(dst, tag, source.get(src, tag));
+    int ovr = source.get(src, "FUWe"), pot = source.get(src, "koEt");
+    // Some inherited cards have 41 POT even at 70+ OVR. Use the tier's
+    // lower bound for young players only, never decrease a current rating.
+    constexpr int floors[] = {93, 87, 83, 80, 77, 74, 71, 68, 65, 36};
+    if (pot < ovr) pot = age <= 23 ? std::max(ovr, floors[tier] - 36) : ovr;
+    ai.set(dst, "koEt", pot);
+  }
+};
+// The stock setup can reuse the last CHL keys for unattached prospects, and
+// then reuse one key for many generated prospects. Their ratings and equipment
+// are written in bio order within each position group. Preserve any key used
+// by an NHL or AHL lineup. Juniors only carry a club on the bio.
+int UniqueKeys(Db& db, Rows& bio, Ratings& skaters, Ratings& goalies) {
+  Rows remap(db, "kKzq");
+  int next = 0;
+  for (int i = 0; i < bio.size(); ++i) next = std::max(next, 1 + int(bio.get(i, "qEfv")));
+  Rows lineups(db, "rgQY");
+  Index assigned, keep;
+  for (int i = 0; i < lineups.size(); ++i) assigned[lineups.get(i, "TWSX")] = lineups.get(i, "BSXd");
+  for (int i = 0; i < bio.size(); ++i) {
+    int key = bio.get(i, "qEfv"), team = int(bio.get(i, "BSXd")) - 1;
+    if (!keep.contains(key) || (assigned.contains(key) && assigned.at(key) == team)) keep[key] = i;
+  }
+  int skaterRow = 0, goalieRow = 0, changed = 0;
+  for (int i = 0; i < bio.size(); ++i) {
+    int key = bio.get(i, "qEfv");
+    bool g = bio.get(i, "aljv") == 4;
+    auto& stats = g ? goalies : skaters;
+    int j = g ? goalieRow++ : skaterRow++;
+    if (j >= stats.ai.size() || j >= stats.kit.size() ||
+        stats.ai.get(j, "qEfv") != key || stats.kit.get(j, "qEfv") != key)
+      throw std::runtime_error("Unexpected league player order");
+    if (keep.at(key) == i) continue;
+    if (next >= bio.t->room) throw std::runtime_error("No free player key");
+    bio.set(i, "qEfv", next);
+    stats.ai.set(j, "qEfv", next);
+    stats.kit.set(j, "qEfv", next);
+    for (int m = 0; m < remap.size(); ++m)
+      if (remap.get(m, "qFky") == key && remap.get(m, "qEfv") == bio.get(i, "zIBw"))
+        remap.set(m, "qFky", next);
+    ++next;
+    ++changed;
+  }
+  if (changed) {
+    skaters.league = skaters.ai.by("qEfv");
+    goalies.league = goalies.ai.by("qEfv");
+    REXLOG_INFO("[career-roster] separated {} duplicate prospect keys", changed);
+  }
+  return next;
+}
+
+void Apply(Db& r, Db& d) {
+  Rows teams(r, "ttOk"), players(r, "cPbu"), bio(d, "MMxP"), states(d, "WRGI");
+  Index clubs;
+  for (int i = 0; i < teams.size(); ++i) clubs[teams.get(i, "qEfv")] = teams.get(i, "jjMx");
+  if (clubs[768] != 18 || clubs[736] != 17) return;
+  int season = 0;
+  for (int i = 0; i < states.size(); ++i)
+    if (!states.get(i, "IjBZ") && states.get(i, "zXpZ") == 13) season = int(states.get(i, "XfbS")) - 1900;
+  if (season <= 0 || season > 250) throw std::runtime_error("Missing first season");
+  Ratings skaters(r, d, false), goalies(r, d, true);
+  auto existing = bio.by("zIBw"); // roster id plus one, zero is a fictional player
+  int next = UniqueKeys(d, bio, skaters, goalies);
+  int rights = 0, pool = 0, echl = 0, growth = 0, added = 0;
+  for (int i = 0; i < players.size(); ++i) {
+    if (!players.get(i, "NYKk")) continue;
+    int id = players.get(i, "zIBw"), club = int(players.get(i, "BSXd")) - 1;
+    int league = clubs.contains(club) ? clubs.at(club) : -1;
+    if (league == 16 || league == 19) continue;
+    int owner = players.get(i, "WBbd"); // 0 = unowned, 1..32 = NHL
+    bool owned = owner > 0 && owner <= 32;
+    int year = players.get(i, "dnFq"), age = season - year;
+    int month = players.get(i, "pLKJ"), day = players.get(i, "iwsK");
+    int eligible = year + 18 + (month > 8 || (month == 8 && day >= 15));
+    bool college = league == 18;
+    bool junior = (league >= 9 && league <= 11) || club == 251; // Penticton is an expansion slot
+    bool draft = (college || junior) && !owner && !players.get(i, "Ujcc") && !players.get(i, "uWgv") &&
+                 age >= 15 && age <= 19 && !players.get(i, "GDhI");
+    bool goalie = players.get(i, "aljv") == 4;
+    auto& ratings = goalie ? goalies : skaters;
+    auto it = existing.find(id + 1);
+    bool insert = it == existing.end();
+    // Keep all rights, including unsigned prospects the stock import misses
+    // when their roster link is unavailable or a European club is not simulated.
+    if (insert && !draft && !owned) continue;
+    int b;
+    if (insert) {
+      if (bio.size() >= bio.t->room - 512 || next >= bio.t->room) throw std::runtime_error("Draft reserve exhausted");
+      b = bio.copy(players, i, next);
+      bio.set(b, "zIBw", id + 1);
+      bio.set(b, "BERR", goalie);
+      bio.set(b, "NfFp", 4);
+      bio.set(b, "ojmP", players.get(i, "tRVs"));
+      ratings.insert(id, next++);
+      existing[id + 1] = b;
+      ++added;
+    } else {
+      b = it->second;
+    }
+    int key = bio.get(b, "qEfv");
+    if (ratings.player.contains(id) && ratings.league.contains(key)) {
+      ratings.growth(id, key, age);
+      ++growth;
+    }
+    // Do not move a signed player between clubs. A farm club over its player
+    // limit can leave a signed player unattached, and unsigned farm players
+    // can be assigned artificial one-year deals by the stock setup.
+    if (!insert && (!owned || (bio.get(b, "WBbd") && bio.get(b, "WBbd") != owner))) continue;
+    if (owned) {
+      bio.set(b, "WBbd", owner);
+      bio.set(b, "QPrV", 0);
+      for (auto tag : {"WzKY", "Ujcc", "WfTt", "uWgv"}) bio.set(b, tag, players.get(i, tag));
+      if (players.get(i, "Ujcc") && !players.get(i, "uWgv") && owner == 32)
+        bio.set(b, "uWgv", owner); // roster draft team is five bits with a -1 bias
+      bool contract = players.get(i, "QwoG") == 1 && players.get(i, "GDhI");
+      bio.set(b, "QwoG", contract ? 1 : 2);
+      for (auto tag : {"GDhI", "dhKk", "DVoL", "gHmt", "IrlK", "IzRv", "xdoJ", "yvUt"})
+        bio.set(b, tag, players.get(i, tag));
+    }
+    if (!insert) continue;
+    // Legacy uses zero-based month/day and a first eligible year since 1900.
+    // A clubless prospect is status 1, not an unrestricted free agent.
+    if (draft) bio.set(b, "QwoG", 2);
+    bio.set(b, "QPrV", draft);
+    bio.set(b, "MHEA", 0);
+    bio.set(b, "yNbZ", 0);
+    if (draft) {
+      bio.set(b, "WzKY", eligible);
+      if (college) {
+        // Native US prospects use league 17 / club 153, both biased by one.
+        bio.set(b, "MHEA", 18);
+        bio.set(b, "yNbZ", 154);
+        ++pool;
+      } else {
+        bio.set(b, "MHEA", club == 251 ? 12 : league + 1);
+      }
+    } else if (league == 17) {
+      ++echl;
+    } else if (college) {
+      ++rights;
+    }
+  }
+  REXLOG_INFO("[career-roster] season {}, {} league rows, added {} (college rights {}, draft {}, ECHL {}), growth {}",
+              season + 1900, bio.size(), added, rights, pool, echl, growth);
+}
+}  // namespace
+
+void NewLeague() { pending = true; }
+
+void BeforeLeagueLoad(PPCContext& ctx, uint8_t* base) {
+  if (!std::exchange(pending, false) || !nhl_gmc32_offline) return;
+  try {
+    auto roster = rosters::ExportRosterSave(ctx, base);
+    auto original = rosters::ExportDynasty(ctx, base);
+    auto edited = original;
+    Db r, d;
+    std::string why;
+    if (!Parse(roster, r, &why) || !Parse(edited, d, &why) || !ChainOk(r) || !ChainOk(d))
+      throw std::runtime_error("Invalid export " + why);
+    Apply(r, d);
+    Seal(d);
+    if (edited == original) return;
+    if (!rosters::ImportDynasty(ctx, base, edited)) throw std::runtime_error("Import failed");
+    try {
+      auto actual = rosters::ExportDynasty(ctx, base);
+      Db read;
+      if (!Parse(actual, read, &why) || !ChainOk(read)) throw std::runtime_error("Invalid readback");
+      for (auto tag : {"MMxP", "wiLv", "kPCA", "CwnF", "lqNn", "kKzq"}) {
+        Rows a(d, tag), b(read, tag);
+        if (a.size() != b.size() || a.t->rec_len != b.t->rec_len ||
+            std::memcmp(Rec(d, *a.t, 0), Rec(read, *b.t, 0), a.size() * a.t->rec_len))
+          throw std::runtime_error(std::string("Readback mismatch ") + tag);
+      }
+    } catch (...) {
+      rosters::ImportDynasty(ctx, base, original);
+      throw;
+    }
+    REXLOG_INFO("[career-roster] verified league import");
+  } catch (const std::exception& e) {
+    REXLOG_WARN("[career-roster] keeping original league: {}", e.what());
+  }
+}
+}  // namespace nhl::career
