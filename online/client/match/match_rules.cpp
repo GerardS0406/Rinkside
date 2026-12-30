@@ -141,10 +141,11 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game, uint64_t ga
   // EASHL 3 on 3 (online/client/match/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
   // and Skaters 3 (the setting is only offered, and only sent, with Club Rules on), or a club match two
   // clubs searched for as 3 on 3 (online/client/lobby/club_format.cpp).
-  g_format_host = m == kModeTeamPlay && club_rules == "1" && Attribute(base, game, "RSFmt") == "host";
-  const bool arcade = m == kModeClub && skaters == "3A" && unset("ClubIDPractice");
+  const bool drop_in = m == kModeTeamPlay && club_rules == "1" && unset("ClubIDPractice");
+  const bool arcade = drop_in && skaters == "33";
+  g_format_host = drop_in && !arcade && Attribute(base, game, "RSFmt") == "host";
   const bool three = skaters == "3" && (m == kModeClub || (m == kModeTeamPlay && club_rules == "1"));
-  if (arcade) g_threes_seed.store(uint32_t(game_id ^ (game_id >> 32)), std::memory_order_relaxed);
+  g_threes_seed.store(arcade ? uint32_t(game_id ^ (game_id >> 32)) : 0, std::memory_order_relaxed);
   SetThreeOnThreeSession(three || arcade, arcade);
   g_session_club_rules.store(m == kModeTeamPlay && (club_rules == "0" || club_rules == "1") ? club_rules == "1" : -1,
                              std::memory_order_relaxed);

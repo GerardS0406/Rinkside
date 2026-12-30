@@ -284,6 +284,71 @@ fn search(c: &mut Client, s: &Struct) -> Result<u32, String> {
     c.call("GameManager.startMatchmaking", s).map(|r| r.error).map_err(e)
 }
 
+/// A Drop-In host needs no party. Check that its format reaches every guest, an
+/// oversized request still caps at eight, and plain Team Play cannot become Arcade.
+pub fn arcade_drop_in(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Result<(), String> {
+    let mut players = Vec::new();
+    for i in 0..9 {
+        players.push(sign(core, &format!("user_arc{i}"), 3690 + i)?);
+    }
+    let create = |host: &mut Client, rules: &str, format: &str| -> Result<i128, String> {
+        let mut req = client::create_game("3", 12).with("GSET", 15u32);
+        req.fields.retain(|(t, _)| *t != blaze_proto::tdf::tag("ATTR"));
+        let attrs = client::str_map(&[("OSDK_gameMode", "3"), ("ClubRules", rules), ("Skaters", format),
+            ("PeriodLength", "5"), ("OSDK_rosterVersion", "harness")]);
+        let r = host.call("GameManager.createGame", &req.with("ATTR", attrs)).map_err(e)?;
+        r.body.int("GID").ok_or_else(|| error_name(r.error).to_string())
+    };
+    // Browse from a second client before it joins. The room list must distinguish
+    // Arcade from ordinary 3v3 even if both games have the same player count.
+    let room = players[0].call("RoomsComponent.createRoom", &Struct::new().with("RNAM", "arcade room")
+        .with("PASS", "").with("RCAP", 12i32).with("CTID", 3u32).with("ATTR", client::str_map(&[]))).map_err(e)?;
+    let room = room.body.strukt("RDAT").and_then(|d| d.int("RMID")).ok_or("no Arcade room")?;
+    players[1].call("RoomsComponent.joinRoom", &Struct::new().with("RMID", room).with("PASS", "")).map_err(e)?;
+    let mut standard = sign(core, "user_arc_standard", 3699)?;
+    standard.call("RoomsComponent.joinRoom", &Struct::new().with("RMID", room).with("PASS", "")).map_err(e)?;
+    let other = create(&mut standard, "1", "3")?;
+    let gid = create(&mut players[0], "1", "33")?;
+    let list = players[1].call("GameManager.getUserSetGameListSubscription", &Struct::new()
+        .with("USID", Value::ObjectId(ObjectId { ty: ObjectType { component: 21, ty: 1 }, id: room as i64 }))).map_err(e)?;
+    let list = list.body.int("GLID").ok_or("no room subscription")?;
+    let update = players[1].wait_note("GameManager.NotifyGameListUpdate", 5*S, |n| lists_game(n, list, gid, false));
+    let listed = |id| update.as_ref().and_then(|n| n.list("UPDT")).unwrap_or(&[]).iter()
+        .filter_map(|v| v.as_struct()?.strukt("GAM")).find(|g| g.int("GID") == Some(id))
+        .map(|g| map_strings(g, "ATTR")).unwrap_or_default();
+    for (id, format, label) in [(gid, "33", "Arcade"), (other, "3", "3v3")] {
+        let game = listed(id);
+        let band = game.iter().find(|(k, _)| k == "band").map_or("", |(_, v)| v.as_str());
+        report.check(&format!("Room lists {label} with the correct format"),
+            has(&game, "Skaters", format) && has(&game, "ClubRules", "1") && has(&game, "OSDK_gameMode", "3") &&
+            (band == format!("{label}  1/8") || band == label), format!("game {id} {band}"));
+    }
+    let attrs = |c: &mut Client, id| -> Result<_, String> {
+        let n = c.wait_note("GameManager.NotifyGameSetup", 5*S, |n| game_id(n) == id).ok_or("missing Drop-In setup")?;
+        Ok(map_strings(n.strukt("GAME").ok_or("missing GAME")?, "ATTR"))
+    };
+    for (i, p) in players.iter_mut().enumerate() {
+        if i > 0 {
+            let r = p.call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", PROTOCOL)
+                .with("JMET", 1u8).with("ATTR", client::str_map(&[]))).map_err(e)?;
+            if i == 8 {
+                report.check("Arcade Drop-In refuses a ninth player", r.error == GM_ERR_GAME_FULL, error_name(r.error));
+                break;
+            }
+            if r.error != 0 { return Err(format!("join {i}: {}", error_name(r.error))); }
+        }
+        let a = attrs(p, gid)?;
+        report.check(&format!("Arcade Drop-In player {} has created pros and three-minute periods", i+1),
+            has(&a, "ClubRules", "1") && has(&a, "Skaters", "33") && has(&a, "PeriodLength", "3"), format!("game {gid}"));
+    }
+    let shown = fake.wait("/api/server/presence", 15*S, |c| c.body["games"].as_array().is_some_and(|games|
+        games.iter().any(|g| g["id"] == gid.to_string() && g["mode"] == "EASHL Drop-In (Arcade Threes)" && g["capacity"] == 8)));
+    report.check("Arcade Drop-In presence shows eight seats", shown.is_some(), format!("game {gid}"));
+    let plain = create(&mut players[8], "0", "33")?;
+    report.check("Team Play without Club Rules keeps its period length", has(&attrs(&mut players[8], plain)?, "PeriodLength", "5"), format!("game {plain}"));
+    Ok(())
+}
+
 /// A club search names its format (the Skaters rule; none in older games: 5 on 5). How it could fail:
 /// a 3v3 search meets a 5v5 one, or two of one club; a 5v5 search meets no older game's; the game is
 /// not marked 3v3, keeps 12 places or 5 minute periods, or a companion is left behind; a party too
@@ -303,27 +368,11 @@ pub fn club_formats(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Resu
     let (mut a, ga) = party(core, "cf_a", 3601, 4)?;
     let (mut twin, _) = party(core, "cf_t", 3611, 1)?;
     let (mut five, _) = party(core, "cf_f", 3621, 1)?;
-    // An arcade club must wait for another arcade club. Neither standard format can fill it.
-    let (mut arcade, ag) = party(core, "cf_arc", 3691, 4)?;
-    let arcade_err = search(&mut arcade[0], &club_search("76", Some("3A"), ag))?;
     let errors = [search(&mut a[0], &club_search("71", Some("3"), ga))?, search(&mut twin[0], &club_search("71", Some("3"), 0))?,
         search(&mut five[0], &club_search("72", Some("5"), 0))?];
     // Two passes of the queue at least.
     let early = [game(&setup(&mut a[0], 12 * S)), game(&setup(&mut twin[0], S)), game(&setup(&mut five[0], S))];
     report.check("club search: 3v3 does not meet another club's 5v5, nor its own club's 3v3", errors == [0; 3] && early == [-1; 3], format!("{errors:?} games {early:?}"));
-    let pending = game(&setup(&mut arcade[0], S));
-    report.check("club search: Arcade Threes waits separately from both formats",
-        arcade_err == 0 && pending == -1 && status("user_cf_arc0", "Queue: EASHL Club (Arcade Threes)"),
-        format!("error {arcade_err} game {pending}"));
-    let (mut other, og) = party(core, "cf_opp", 3696, 4)?;
-    let err = search(&mut other[0], &club_search("77", Some("3A"), og))?;
-    let found = setup(&mut arcade[0], 20 * S);
-    let id = game(&found);
-    let f = format(&found);
-    let joined: Vec<_> = arcade[1..].iter_mut().chain(other.iter_mut()).map(|c| game(&setup(c, 15 * S))).collect();
-    report.check("club search: both Arcade Threes clubs get the same eight-seat arcade game with three-minute periods",
-        err == 0 && id > 0 && f == ("3A".into(), "3".into(), 8) && joined.iter().all(|g| *g == id),
-        format!("error {err} game {id} {f:?} others {joined:?}"));
     let (q3, q5) = (status("user_cf_a0", "Queue: EASHL Club (3v3)"), status("user_cf_f0", "Queue: EASHL Club"));
     report.check("club search: its status says 3v3; a 5v5 one's stays EASHL Club", q3 && q5, format!("3v3 {q3} 5v5 {q5}"));
     twin[0].call("GameManager.cancelMatchmaking", &Struct::new().with("MSID", 0u32)).map_err(e)?;
@@ -357,8 +406,6 @@ pub fn club_formats(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Resu
     }
 
     let (mut big, gg) = party(core, "cf_g", 3661, 5)?;
-    let err = search(&mut big[0], &club_search("74", Some("3A"), gg))?;
-    report.check("club search: Arcade Threes refuses a party of five", err == GM_ERR_NO_JOINABLE_GAMES, error_name(err));
     let err = search(&mut big[0], &club_search("74", Some("3"), gg))?;
     report.check("club search: a party of 5 for 3v3: GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES", err == GM_ERR_NO_JOINABLE_GAMES, error_name(err));
     let (mut last, _) = party(core, "cf_l", 3671, 1)?;

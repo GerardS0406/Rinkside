@@ -25,7 +25,7 @@ bool ThreeOnThree();
 // for a before/after look).
 bool ThreeOnThreeOutdoorIce();
 void SetThreeOnThreeSession(bool on, bool arcade);
-// Created-pro club matches only. Never selected by the Team Play lobby.
+// Offline Threes or a created-pro Drop-In session with Skaters 33.
 bool ArcadeThrees();
 uint32_t ThreesSeed();
 

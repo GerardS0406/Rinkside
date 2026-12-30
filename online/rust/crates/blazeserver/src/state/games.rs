@@ -375,9 +375,14 @@ pub fn sorted(m: Option<Vec<(String, String)>>) -> Option<Vec<(String, String)>>
     })
 }
 
-/// EASHL 3 on 3: a Team Play lobby session with Club Rules on, or either three-skater club format.
+/// Arcade is a fixed Drop-In format. Unlike standard 3v3 there is no expansion to 5v5.
+pub fn arcade_drop_in(a: &Option<Vec<(String, String)>>) -> bool {
+    attr(a, "OSDK_gameMode") == Some("3") && attr(a, "ClubRules") == Some("1") &&
+        attr(a, "Skaters") == Some("33") && matches!(attr(a, "ClubIDPractice"), None | Some("" | "0"))
+}
+
 pub fn is_three_on_three(a: &Option<Vec<(String, String)>>) -> bool {
-    is_three_on_three_session(a) || (attr(a, "OSDK_gameMode") == Some("5") && matches!(attr(a, "Skaters"), Some("3" | "3A")))
+    arcade_drop_in(a) || is_three_on_three_session(a) || (attr(a, "OSDK_gameMode") == Some("5") && attr(a, "Skaters") == Some("3"))
 }
 
 /// The lobby session's kind only: its host can change the format; a club game's is its search's.
@@ -389,7 +394,7 @@ fn is_three_on_three_session(a: &Option<Vec<(String, String)>>) -> bool {
 /// (rigs) sets every game's period length.
 fn with_rule_values(a: Option<Vec<(String, String)>>) -> Option<Vec<(String, String)>> {
     let a = sorted(a);
-    let arcade = attr(&a, "OSDK_gameMode") == Some("5") && attr(&a, "Skaters") == Some("3A");
+    let arcade = arcade_drop_in(&a);
     let mut a = a?;
     // Only server-issued private roster state may reach a joining client.
     a.retain(|(k, _)| !matches!(k.as_str(), "RSHost" | "RSRoster" | "RSLoad") && !k.starts_with("RH"));

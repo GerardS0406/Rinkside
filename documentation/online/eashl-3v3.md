@@ -21,27 +21,35 @@ do not expose the host control.
 
 ## Club matches
 
-A club picks 5 vs 5 (the default), 3 vs 3 or **Arcade Threes** in its dressing room before it searches for a match. The match then
+A club picks 5 vs 5 (the default) or 3 vs 3 in its dressing room before it searches for a match. The match then
 plays as a 3 on 3 lobby session does (the parts below), except for the rink: a club match stays in the normal EASHL
 arena, as in 5 vs 5 (`three_on_three.cpp` `Outdoors`).
 
 | Piece | Where |
 |---|---|
 | The Format choice in the dressing room, its lineup check (C, one D, one wing, G: 4 at most) and how the room's members share it | `tools/content/ui_patch.py`, [ui-scripts-and-assets.md](../re/ui-scripts-and-assets.md) |
-| The room's format on each copy: numeric setting 101 of `ION_OnlineSession.SetClubMatchupSetting` / `GetClubMatchupSetting` | `online/client/lobby/club_format.cpp` (`sub_832F4870`, `sub_832F4808`) |
-| The search (`sub_82EFCA60`, the club quick match) gets one more matchmaking rule, `Skaters` "3" or "3A"; a 5 vs 5 search has none, as older builds | `online/client/lobby/club_format.cpp` (`sub_82E7CA00`) |
-| The server pairs clubs with the same format and replicates the chosen `Skaters` value | [blaze.md](../servers/blaze.md) |
+| The room's format on each copy: setting 100 of `ION_OnlineSession.SetClubMatchupSetting` / `GetClubMatchupSetting` | `online/client/lobby/club_format.cpp` (`sub_832F4870`, `sub_832F4808`) |
+| The search (`sub_82EFCA60`, the club quick match) gets one more matchmaking rule, `Skaters` "3"; a 5 vs 5 search has none, as older builds | `online/client/lobby/club_format.cpp` (`sub_82E7CA00`) |
+| The server pairs 3 vs 3 clubs with each other only; the game carries `Skaters` "3" | [blaze.md](../servers/blaze.md) |
 
 Club practice and club challenges are always 5 vs 5. Logs: `[club-format] dressing room: 3 on 3`,
 `[club-format] club search: 3 on 3`, then `[3v3] session: 3 skaters a side`. Rig: `tools/e2e/club_3v3.ps1`.
 
-### Arcade Threes
+## Arcade Threes in Drop-In
 
-In **EASHL Seasons → Play Game → Room Captain’s Options → Format**, select **Arcade Threes**.
-The club uses its created pros and the existing three-skater lineup with a goalie. Unoccupied positions
-use the usual club AI. Online, only a joined club game with mode 5 and `Skaters=3A` enables these rules.
-The Team Play and Drop-In menus have no arcade setting. Deploy the client, server and rebuilt
-menu and language pack together.
+From **EASHL → Lobby**, open Team Play and create a game session. Leave
+**Use EASHL Player** on and choose **Format → Arcade Threes**. This lets individual
+players use their created pros without belonging to a club. Each side has a centre,
+one wing, one defender and a goalie. AI fills the empty positions.
+
+Look for **Threes Arcade** in the [session browser](community-lobby.md).
+Use matching Threes builds for every player. The launcher release check alone
+cannot tell whether another client understands this format.
+
+The native Format row uses integers. The game sends `Skaters=33` for Arcade,
+`3` for regular 3v3 and `5` for 5v5. Arcade requires a joined mode 3 session
+with `ClubRules=1` outside club practice. Its format stays fixed through Side Select.
+Club searches retain the normal 3v3 and 5v5 choices.
 
 - The opening unit stays on the ice. Both teams use the game's no-line-change
   fatigue model, including faster energy recovery at low effort.
@@ -72,7 +80,7 @@ menu and language pack together.
   tables, but the Play Now settings screen also changes individual fields,
   including game speed at +76 (5 for High Impact, 4 for Simulation, 3 for
   Hardcore Simulation). Threes skips that screen. The offline picker supplies
-  skill at +0 and clubs use the session skill. Neither changes the profile.
+  skill at +0 and Drop-In uses the session skill. Neither changes the profile.
 
   To verify the preset, compare the 96 big-endian words at `*0x83C1D218`
   (offsets +0 through +380) on entry to `833DBA28` at the opening faceoff.
@@ -110,7 +118,7 @@ menu and language pack together.
 - [Operation Sports](https://www.operationsports.com/nhl-18s-threes-mode-fun-return-arcade-hockey/)
   describes the smaller sheet, simplified rules, shots and optional scoring variants in NHL 18.
   [EGM](https://egmnow.com/nhl-18-review/) describes possession after goals.
-  Club Threes skips the coin toss and plays to seven with MoneyPuck enabled.
+  Drop-In Threes skips the coin toss and plays to seven with MoneyPuck enabled.
 
 The rink builder `83405FD0` updates board planes. The guest also caches half lengths and goal
 lines in separate translation units at boot. `Resize` saves the original values for the match
@@ -139,7 +147,7 @@ The regulation side face is at 13 m even if the puck plane already reads
 before the team picker. Send `RS3:select` from the Quick Modes callback
 before entering Play Now. Only the bank uses this early selection.
 Gameplay requires `RS3:commit`. Menu reset clears both states. Online
-uses the joined club game's Arcade flag.
+uses the joined Drop-In game's Arcade flag.
 
 `ResizePlayerBoards` transforms a private copy for the open file handle.
 Use `tools/re/cba_parse.py` to inspect the little-endian GD records. Each
@@ -162,11 +170,9 @@ ordinary player hit sounds from `82DBF270`. A correct Threes check
 should sound at the smaller glass even if neither skater reaches the
 regulation wall.
 
-Run `tools/e2e/club_3v3.ps1` with `-Format Arcade` and compare with
-`-Format 3` or `-Format 5`. The rig checks the board resize on each client.
-Only the Arcade run should report 141 volumes on 30 parts. Avoid using
-the captain's saved preference as a fallback. It can also be present in
-practice or after leaving a room.
+Run `tools/e2e/otp_match.ps1 -ArcadeThrees` and compare with `-ThreeOnThree`.
+Only Arcade should report 141 volumes on 30 parts. Inspect both client logs
+for the joined format before rink construction.
 
 Offline and EASHL Arcade Threes use the native High Impact preset for
 body checks, including checks along the glass. The paired resolver
@@ -282,7 +288,7 @@ button still works. In `82460570`, decline only the English play-by-play module
 A delayed penalty lives in the guest rules at offsets 67–68 and 80–84. Whistle `83481038` routes
 it through `83485F90`, whose own reason 4 whistle must pass through once.
 
-Both offline and club Threes compare the running period index at game state +436 with the
+Both offline and Drop-In Threes compare the running period index at game state +436 with the
 last period that completed a centre draw (833DBA28). The field at +432 stops advancing
 at overtime and also encodes penalty shots. Ignore attempts when recording a draw and
 clear the remembered period on a new rink.
@@ -317,10 +323,9 @@ carrier during this time. Compare the player and owner in the formation and
 restart logs on both sides of a goal. Check that
 all skaters can move when released even when a replay is skipped.
 
-Run the Blaze conformance club searches to check separation, capacity and legacy searches. Use
-`tools/e2e/club_3v3.ps1 -Format Arcade` with the usual rig paths to exercise two dressing rooms
-and compare their game records. Add `-Lineup` to test propagation of the captain’s format and duplicate
-wing rejection. For a visual check enable Four officials, watch the opening draw, score on each
+Run Blaze conformance to verify that a browser can distinguish regular 3v3
+and Arcade in one room. Use `tools/e2e/otp_match.ps1 -ArcadeThrees` with the usual rig paths
+to check that both clients join the same created-pro game. For a visual check enable Four officials, watch the opening draw, score on each
 side, freeze the puck and play through intermission. Expect a single referee, one opening draw per period,
 then wide restarts with the defender in possession. Check that no ad rectangles cover the ice,
 that both nets sit inside the end boards and that shots crossing either line score. Force a
@@ -357,9 +362,9 @@ Verify that the normal sheet, ads, commentary, intro and crew return in the next
 
 #### Verification scope
 
-The local Rust conformance run passed 16 club-search checks, including distinct queues,
-eight seats, three-minute arcade and five-minute standard club settings, the four-member
-party limit and ordinary Team Play pairing. A diagnostic
+The Rust Arcade Drop-In check covers room labels, settings on eight clients,
+the ninth join refusal, the advertised capacity and the Team Play control.
+The separate club checks cover standard 3v3 and 5v5. A diagnostic
 Apple Silicon build exercised the rules in an offline exhibition with three skaters per side,
 a virtual controller and scripted goals and delay of game. The scoring run recorded one
 contested drop and five restarts. Each hold lasted 30 simulation ticks. Each restart
@@ -371,7 +376,7 @@ to their opening units after the attempt. All six skaters used the fixed-line en
 Two native Mac runs showed 13 skaters and the backup goalie on each bench. The skaters
 sat 0.671 m apart and kept their positions after each side scored.
 
-A two-client club game through the menus, intermission, all four penalty types and
+A two-client Drop-In game through the menus, intermission, all four penalty types and
 replay restores still need verification.
 
 ## Arcade scoring and scorebug
@@ -413,7 +418,7 @@ then counts down any deduction. The star transitions into and out of replay.
 Skipping to the next draw clears any pending count. Period games light one teal dot per period and show OT in sudden death. Goal races
 show the target below the clock.
 
-`shared/gameplay/threes_score.cpp` derives the queue from the club game ID or a
+`shared/gameplay/threes_score.cpp` derives the queue from the Drop-In game ID or a
 fresh offline seed. A C1 checkpoint can carry a `PCK1` tail with the seed, goal count,
 home score and away score. Only a goal advances the queue. The relative weights
 for +1, +2, +3, −1, −2 and −3 are 5, 2, 1, 2, 1 and 1. After the native goal update,
@@ -527,14 +532,14 @@ Repeat with a PWHL club. Check that ordinary Play Now has its usual lineup optio
 
 | Piece | Where |
 |---|---|
-| The **Format** row (5 vs 5 / 3 vs 3, the game's setting "Skaters" 5 / 3) in Create Game Session, right under OTP Club Rules; shown, changeable and sent as the game's `Skaters` attribute only while Club Rules is on (off: hidden, back to 5). It is the online setting 20 (EA SPORTS Arena's tournament id, unused since Arena is gone), as Ejections is setting 21. | `online/client/lobby/session_settings.cpp` (`DefineSkaters`, `ShowSkaters`) |
-| Its texts (TXT_SKATERS, TXT_SKATERS_HELP, TXT_SKATERS_5, TXT_SKATERS_3) | `tools/content/roster_default.py` (`EJECTION_TEXTS`) |
+| The **Format** row (5 vs 5 / 3 vs 3 / Arcade Threes, setting "Skaters" 5 / 3 / 33) in Create Game Session, right under OTP Club Rules; shown, changeable and sent as the game's `Skaters` attribute only while Club Rules is on (off: hidden, back to 5). It is the online setting 20 (EA SPORTS Arena's tournament id, unused since Arena is gone), as Ejections is setting 21. | `online/client/lobby/session_settings.cpp` (`DefineSkaters`, `ShowSkaters`) |
+| Its texts (TXT_SKATERS, TXT_SKATERS_5, TXT_SKATERS_3, RS_DROP_IN_FORMAT_HELP, RS_ARCADE_THREES) | `tools/content/roster_default.py`, `tools/content/spectate_texts.py`, `online/client/network/rs_texts.h` |
 | Every copy decides from the joined Blaze game's attributes (Skaters "3" with OSDK_gameMode 3 and ClubRules "1", or with OSDK_gameMode 5: a club match) | `online/client/match/match_rules.cpp` -> `SetThreeOnThreeSession` |
-| 8 players at most: Skaters 3 sets Max Number of Players to 8, so the game makes an 8-player session and each side holds 4 (NHLOTPSession's mMaxUsersPerGroup is half the game's size); the server also refuses a 9th join (`ServerGame.PlayerCapacity`) | `online/client/lobby/session_settings.cpp` (`ShowSkaters`), `online/blazeserver/ServerGame.cs`, `GameManager.IsThreeOnThree` |
+| 8 players at most: Skaters 3 or 33 sets Max Number of Players to 8, so the game makes an 8-player session and each side holds 4 (NHLOTPSession's mMaxUsersPerGroup is half the game's size); the server also refuses a 9th join (`ServerGame.PlayerCapacity`) | `online/client/lobby/session_settings.cpp` (`ShowSkaters`), `online/blazeserver/ServerGame.cs`, `GameManager.IsThreeOnThree` |
 | Positions: G, C, LD or RD and LW or RW (NHLOTPUser's C 0, RW 1, LW 2, RD 3, LD 4, G 5); a wing is taken when a teammate holds the other one, and a D when a teammate holds the other D (until 2026-12 RD was never offered). Team Play's `IsPositionAvailableByCache` (Side Select's and Position Lock's rows and the arbitrator's check) asks the native `ION_GameSetup.IsSelectPlayNowOnBoot()`, which in any Team Play game answers "3 on 3 session" (the game's own value, a profile setting read at boot, is on for many players and gave 5 on 5 sessions 3 on 3 positions). The side select empties the row a player's cursor leaves (in 3 on 3 a wing reads taken while a teammate holds the other one, which left the player in two rows) | `tools/content/ui_patch.py` (`three_on_three_positions`), `online/client/match/three_on_three.cpp` |
 | The strength: three a side the whole game, and a penalty takes the penalized team's skater off with no one in their place (3 on 2, then 3 on 1, then 3 on 0; 2 on 2 when both sides are short), so no CPU skater ever joins the ice. A penalty a team takes with no skater left waits until one of its penalties ends (the game's stacked penalties). A penalty that ends (its time or a power-play goal) gives the skater back, at most 3. At every faceoff and line change the strength is set again from the penalty box, so a period starts 3 on 3 or with the penalties that carry over | `shared/gameplay/overtime.cpp` (`SetBoxStrength`, `sub_83311140`, `sub_8330BEA0`, `sub_83384D08`, `sub_833C25B8`), `online/client/match/three_on_three.cpp` |
 | Who skates: only even-strength lines (never the game's 4- and 5-man power-play / penalty-kill units), and of each line only C, the D a human holds (else LD) and the wing a human holds (else LW), less anyone in the box, at most the team's strength; every other spot stays empty, so no bench CPU replaces a penalized player. At 3 on 0 the team plays its goalie alone and the other side takes the faceoff uncontested | `shared/gameplay/overtime.cpp` (`KeepSlots`, `sub_833CCE18`, `sub_833CC3E0`, `sub_833C25B8`) |
-| The rink (not in a club match): the Winter Classic's outdoor stadium (700) with the EASHL center ice (510). Its frost is drawn only where an ice piece's decal is opaque, so the ad pieces' see-through ads and the center ice's corners showed as clean white rectangles; in 3 on 3 every ad slot takes the blank ad (id 0) and the blank ads and centerlogo_510 are served opaque, laid onto the ice white (only while a 3 on 3 game is on: other games read them as shipped). Check: `tools/e2e/rink_shots.ps1 -ThreeOnThree` (sheet.png) | `online/client/match/three_on_three.cpp` (`sub_836110E8`, `sub_8369D298`), `shared/filesystem/loose_tree_device.cpp` (`kOutdoorIceDecals`), `shared/frontend/branding_assets.cpp` (`OntoOutdoorIce`) |
+| The standard 3v3 Drop-In rink: the Winter Classic's outdoor stadium (700) with the EASHL center ice (510). Its frost is drawn only where an ice piece's decal is opaque, so the ad pieces' see-through ads and the center ice's corners showed as clean white rectangles; in 3 on 3 every ad slot takes the blank ad (id 0) and the blank ads and centerlogo_510 are served opaque, laid onto the ice white (only while a 3 on 3 game is on: other games read them as shipped). Check: `tools/e2e/rink_shots.ps1 -ThreeOnThree` (sheet.png) | `online/client/match/three_on_three.cpp` (`sub_836110E8`, `sub_8369D298`), `shared/filesystem/loose_tree_device.cpp` (`kOutdoorIceDecals`), `shared/frontend/branding_assets.cpp` (`OntoOutdoorIce`) |
 | The scorebug banner shows the real strength: "3-ON-2 PP", "3-ON-1 PP", "3-ON-0 PP" (the game only has 5-ON-4 / 5-ON-3 / 4-ON-3 texts) | `shared/gameplay/overtime.cpp` (`sub_829B3BB8`) |
 
 ## How the engine counts skaters

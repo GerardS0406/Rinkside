@@ -29,9 +29,8 @@ bool Forced() {
   return on;
 }
 
-// Played on the outdoor rink: every 3 on 3 game but a club match (OSDK_gameMode 5), which stays in
-// the arena a 5 on 5 club match has.
-bool Outdoors() { return !nhl::threes::Active() && nhl::online::ThreeOnThree() && nhl::online::OnlineGameMode() != 5; }
+// Standard Drop-In 3v3 uses the outdoor rink. Arcade keeps its own ice and boards.
+bool Outdoors() { return !nhl::online::ArcadeThrees() && nhl::online::ThreeOnThree() && nhl::online::OnlineGameMode() != 5; }
 
 }  // namespace
 

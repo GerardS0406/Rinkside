@@ -258,7 +258,7 @@ files). `tools/content/roster_default.py main` also runs every `PATCHES` row at 
 | 8 | `fe/ion/game/screens/online/clubs/clubcampusmenu.big` (`CLUB_CAMPUS_MENU`) | `patch_club_campus_menu` -> `club_lobby` | EASHL hub loses Around the League's League History (no data) and Club Info's Recent Games (on the website) (`DROPPED_CLUB_ITEMS`). Around the League keeps Player Rankings, Club Rankings and Search Club (left out until 2026-12-23). **Drop-In Game becomes Lobby**: constant `TXT_EASHL_RANKED_QUICKMATCH` (index `CLUB_DROP_IN_NAME 0x2F`) now holds `OSDK_LOBBY`; the callback's `QuickMatch().Search(...)` (`CLUB_DROP_IN_SEARCH`) becomes `_global.gLoadRoomListCb({selectedFilterId: "default"})`. Strings come from constants only the old search used (`CLUB_LOBBY_STRINGS`: `QuickMatch`, `ONLINE_SIDESELECT`, `MatchmakingScreenCustomization` repurposed). Edits scripts and constants. |
 | 9 | `fe/ion/game/screens/online/gamesetup/otp/nhlsideselectscreen.big` (`SIDE_SELECT`) | `patch_side_select` (7 functions below; it reports 8 changes) | Team Play / EASHL Drop-In side select. See 3.3. |
 | 10 | `fe/ion/game/custom/customlibrary.big` (`CUSTOM_LIBRARY`) | `patch_custom_library` | Team Play sessions can start with nobody on a team (`no_minimum_users`: `GetMinUsersPerGroup` returns 0 for both classes, `MIN_USERS_PER_GROUP`, constants `MIN_USERS_IS_RANKED`); `teams_ready_without_players` (same patch as the side select; the game runs this library's copy of `NHLRankedOTPArbitrator`); **EASHL 3 on 3 positions** (`three_on_three_positions`, see 3.3); **club matches' Format row** (`club_format_options`, see 3.3). |
-| 11 | `fe/ion/online/screens/clubs/clubdressroomscreen.big` (`CLUB_DRESSING_ROOM`) | `patch_club_dressing_room` -> `club_format_room` | The club dressing room shares the captain's 5 vs 5 / 3 vs 3 / Arcade Threes choice with its members, shows either three-skater format beside the game type and checks the lineup before searching. See 3.3. |
+| 11 | `fe/ion/online/screens/clubs/clubdressroomscreen.big` (`CLUB_DRESSING_ROOM`) | `patch_club_dressing_room` -> `club_format_room` | The club dressing room shares the captain's 5 vs 5 / 3 vs 3 choice with its members, shows " - 3 vs 3" beside the game type and searches in 3 vs 3 only with a lineup it allows. See 3.3. |
 | 12 | `fe/ion/online/screens/stats/leaderboardscreen.big` (`LEADERBOARD`) | `patch_leaderboard` | Leaderboard rows only show the players: `LEADERBOARD_INPUTS` makes `input == INPUTCODE.SELECT` / `R3` compare with a member INPUTCODE lacks (never true), `IsAPUActionEnabled` returns false first, `GetHelpItems` skips "Access My Player Hub". |
 | 13 | `fe/ion/online/components/framework.big` (`COMPONENTS`) | `patch_row_popup` | Spreadsheet rows: `ROW_POPUP` (`gEaso.gAPU.show(key)`) becomes no-ops, so a row opens nothing when pressed. |
 | 14 | `fe/ion/online/components/stats/leaderboardcomponent.big` (`LEADERBOARD_COMPONENT`) | `patch_row_popup` | Same for the leaderboard's own copy. |
@@ -308,19 +308,19 @@ unbalanced `return false` made the side select read a taken position as free). T
 (front end), but the positions come from the same data the host validates; the host side that enforces the format
 lives in `online/client/`.
 
-Club matches, 5 on 5, 3 on 3 or Arcade Threes (`CLUB_DRESSING_ROOM`; both scripts are assembled by name with `ClubCode`, which looks
+Club matches, 5 on 5 or 3 on 3 (`CLUB_DRESSING_ROOM`; both scripts are assembled by name with `ClubCode`, which looks
 each name up in the function's own constant pool and checks the CRC-32 of the bytes it replaces):
 
 - Custom library, `game.custom.OnlineClubsStrategy`: `GetDressRoomCaptainOptionsParams` (body `0x5CE8`) and
   `SubmitDressRoomCaptainOptionsParams` (`0x5EB8`) rewritten in place with a third row, Format (`TXT_SKATERS`), after
   goalie and club size. The popup (`dressroompopup.big`) shows any number of rows. Club practice still has none.
-- The setting is `ION_OnlineSession.Set/GetClubMatchupSetting(club game type, 101[, format])`: 101 is an id the
+- The setting is `ION_OnlineSession.Set/GetClubMatchupSetting(club game type, 100[, true = 3 on 3])`: 100 is an id the
   game does not have, answered by `online/client/lobby/club_format.cpp`.
-- Dressing room: the room's group setting `formation` (`SetFormation_Async` / `GetFormation`, 0, 1 or 2), which hockey never
+- Dressing room: the room's group setting `formation` (`SetFormation_Async` / `GetFormation`, 0 or 1), which hockey never
   used, carries the choice. `OnCaptainOptionsSubmit` sends it; `_InitFormationDropDown` (never called, its body is new) sets
   this copy's setting from it and writes the game type's text, called on entering the room (`OnSetArbitratorReadySuccess`),
   when the setting changes (`OnSettingChanged`) and from `_UpdateGameTypeText`. So a member who becomes captain keeps the format.
-  The Format row uses 0 for 5v5, 1 for 3v3 and 2 for Arcade Threes. Numeric IDs are required because `ToNumber` of a boolean is `undefined` here, which cleared the setting.
+  The Format row's values are the numbers 0 and 1: `ToNumber` of a boolean is `undefined` here, which cleared the setting.
 - `_IsThereEnoughPlayersToProceed` rewritten without its traces. `_StartQuickMatch` calls it with 0 for
   `receivedGameSuccess` (others pass a bool or nothing), which adds the 3 on 3 lineup check: with a dressing room position
   C 1, RW 2, LW 3, RD 4, LD 5, G 6, nobody's `position ^ 1` may be taken. Both wings or both D shows

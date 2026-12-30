@@ -45,8 +45,8 @@ public static class Presence
     {
         "1" => ranked ? "Ranked" : "Versus",
         "3" when clubRules is "" or "abstain" => "Team Play",
+        "3" when clubRules == "1" && skaters == "33" => "EASHL Drop-In (Arcade Threes)",
         "3" => skaters == null ? "EASHL Drop-In" : skaters == "3" ? "EASHL Drop-In (3v3)" : "EASHL Drop-In (5v5)",
-        "5" when skaters == "3A" => "EASHL Club (Arcade Threes)",
         "5" => skaters == "3" ? "EASHL Club (3v3)" : "EASHL Club",
         "6" => "HUT",
         _ => "Online"
@@ -66,7 +66,7 @@ public static class Presence
             var search = queued.StartMatchmakingRequest;
             return "Queue: " + ModeName(Rule(search, "OSDK_gameMode"), Rule(search, "ClubRules"),
                                          search.mGameSettings.HasFlag(GameSettings.Ranked),
-                                         Components.Blaze.GameManager.ClubFormat(search));
+                                         Components.Blaze.GameManager.IsClubThreeOnThree(search) ? "3" : null);
         }
         if (ServerManager.GetServerGame(player) is { } game)
         {
@@ -137,7 +137,8 @@ public static class Presence
                 playing = data.mGameState == GameState.IN_GAME,
                 minutes = game.InGameSince is { } since ? (int)(DateTime.UtcNow - since).TotalMinutes : 0,
                 // Its spots (public and private slots): open ones are a drop-in still filling.
-                capacity = data.mSlotCapacities is { Count: > 0 } caps ? caps.Sum(c => (int)c) : (int)data.mMaxPlayerCapacity,
+                capacity = Components.Blaze.GameManager.IsArcadeDropIn(attribs) ? game.PlayerCapacity() :
+                    data.mSlotCapacities is { Count: > 0 } caps ? caps.Sum(c => (int)c) : (int)data.mMaxPlayerCapacity,
                 players = players.Select(p => p.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList(),
                 clubs
             });

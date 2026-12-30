@@ -382,19 +382,23 @@ response for `getUserSetGameListSubscription`, so `ZamboniCoreServer.UserSetGame
 `OSDK_matchExact` rules; room lists show games of room members; observers see only their game) and
 `UpdateGameLobbies` batches updates to one pass per 100 ms (`LobbyPassDelayMs`). Browser entries mark spectatable
 in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). Team Play games (mode 3 or 5) get a
-`band` attribute (`Arcade` for arcade clubs, `3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
+`band` attribute (`Arcade` for Arcade Drop-In, `3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
 `tools/content/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
-`Skaters=3`, or a club game: mode 5, `Skaters=3` or `3A`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
+`Skaters=3` or `33`, or a club game: mode 5, `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
 in `online/client/match/three_on_three.cpp`).
 
-**EASHL club searches** use `ClubFormat` (Rust `matchmaking.rs` function `club_format`).
-In mode 5, `Skaters=3A` selects Arcade Threes and `Skaters=3` selects standard 3v3. Other or
-missing values select 5v5. Only different clubs in the same format pair. Both three-skater formats
-carry the selected value to the match and allow eight players. Arcade Threes advertises
-three-minute periods. The standard club formats keep five-minute periods.
-A party over four gets `GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES` in either format.
-Other modes ignore this rule for pairing. Live format changes remain exclusive to lobby sessions.
-All three formats use the same club records and EASHL stats.
+**Arcade Threes** is a Drop-In session with mode 3, `ClubRules=1`, `Skaters=33` and no club practice ID.
+It has three-minute periods and a fixed eight-player limit. The browser and presence report that
+limit even when the original request reserved more slots. See [EASHL 3 on 3](../online/eashl-3v3.md).
+
+**EASHL club searches: 5v5 or 3v3** (`IsClubThreeOnThree`; Rust `matchmaking.rs` `club_three_on_three`). A mode 5 search whose
+first `Skaters` value is `3` is 3v3; `5`, `abstain` or no rule (older games) is 5v5. Searches pair only within a
+format, still two different clubs; no other mode is grouped by `Skaters`. A matchmade 3v3 game has `Skaters=3`, 8
+places (whatever size the search asks) and a 5v5 club game's period length (`PeriodLength=5`); a 5v5 one is as
+before (`Skaters`, when asked, is `5`). A 3v3 search by a party of more than 4 is refused with
+`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`, as a search after a team select split is, and logged. The live format
+change (Rust `messaging.rs`) and the slots kept for it are for lobby sessions only. Club records and EASHL stats count
+both formats alike.
 
 `ZamboniCoreServer.cs`: logs `joinGame` and Rooms/game-browser packets at Debug (component, command, length; no body),
 answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN_LOST`).

@@ -812,8 +812,7 @@ public class ServerGame
         var resolved = new SortedDictionary<string, string>(attributes);
         foreach (var (rule, value) in AbstainedRuleValues)
             if (resolved.TryGetValue(rule, out var asked) && asked == "abstain") resolved[rule] = value;
-        if (resolved.TryGetValue("OSDK_gameMode", out var mode) && mode == "5" &&
-            resolved.TryGetValue("Skaters", out var skaters) && skaters == "3A")
+        if (GameManager.IsArcadeDropIn(resolved))
             resolved["PeriodLength"] = "3";
         if (TestPeriodLength != null && resolved.ContainsKey("PeriodLength")) resolved["PeriodLength"] = TestPeriodLength;
         return resolved;
