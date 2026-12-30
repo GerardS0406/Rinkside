@@ -2,7 +2,8 @@
 //! (`--match <rinkside-match>`). The same players are signed in to the website and to the game (as the
 //! account's own game would, under its XUID), and what one side does is read on the other.
 //!
-//! `--hold <s>` keeps the servers up afterwards for tools/e2e/hut_page_test.mjs, which signs in as `web_buyer`.
+//! `--hold <s>` keeps the servers up afterwards for tools/e2e/hut_page_test.mjs, which signs in as `web_buyer`, and after `hutlineup`
+//! for tools/e2e/hut_lineup_test.mjs (`other_buyer`).
 //!
 //! What could fail: a coin or card made or lost (every section ends with the count of both), a bid, buy-out, pack or listing done
 //! twice for a repeated or simultaneous request, one refused by the game's rules but not here, someone else's
@@ -141,7 +142,12 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
         let n = |q: &str| pg.sql(q).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(-1);
         if lineup {
             let stranger = games[1].2[0];
-            return crate::hutsite_lineup::lineup(&report, &pg, &other, &nobody, &mut games[2].0, id(2), stranger);
+            crate::hutsite_lineup::lineup(&report, &pg, &other, &nobody, &mut games[2].0, id(2), stranger)?;
+            if hold > 0 {
+                println!("site: {site}  (sign in: {} / {PASSWORD}), up for {hold} s", NAMES[2]);
+                std::thread::sleep(Duration::from_secs(hold));
+            }
+            return Ok(());
         }
         // Coins in purses and in standing bids; every card.
         let money = || n("SELECT (SELECT SUM(pucks) FROM hut_general_info) + (SELECT COALESCE(SUM(credits), 0) FROM hut_offer_info WHERE offer_state IN (1, 7))");
@@ -476,7 +482,7 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
         report.check("public: an unchanged answer is a 304", r.status() == 304 || r.header("ETag") != Some(&etag), format!("{}", r.status()));
         let r = ureq::get(&format!("{site}/api/hut/club/no_club")).call();
         report.check("public: 404 for a player without a team", matches!(r, Err(ureq::Error::Status(404, _))), "");
-        for page in ["/hut", "/hut/auctions", "/hut/team/web_buyer", "/hut.js", "/hut-cards.js", "/hut.css", "/packs/wrapper-0.webp"] {
+        for page in ["/hut", "/hut/auctions", "/hut/team/web_buyer", "/hut.js", "/hut-cards.js", "/hut-lineup.js", "/hut-lineup.css", "/hut.css", "/packs/wrapper-0.webp"] {
             report.check(&format!("page {page}"), ureq::get(&format!("{site}{page}")).call().is_ok_and(|r| r.status() == 200), "");
         }
 

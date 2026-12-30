@@ -3,7 +3,7 @@
 (() => {
   "use strict";
   const { load, read, best, face, logo, facts, link, stars, esc, fold, POS, KINDS, total, has } = window.HutCards;
-  const $ = (s, r = document) => r.querySelector(s);
+  const $ = (s, r = document) => r.querySelector(s), myTeamOnIce = window.HutLineup;
   const num = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
   const view = $("#view"), sheet = $("#sheet"), PAGE = 60;
@@ -50,7 +50,7 @@
     try {
       const r = await fetch(`api/hut/${what}`, { method: "POST", headers: { Authorization: `Bearer ${signedIn.token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await r.json().catch(() => ({}));
-      if (r.status === 401) { signedIn = null; me = null; account(); }
+      if (r.status === 401) { signedIn = null; me = null; myTeamOnIce.forget(); account(); }
       return { ok: r.ok, status: r.status, data };
     } catch { return { ok: false, status: 0, data: {} }; }
   }
@@ -126,6 +126,7 @@
     // Copies of a card are one tile with a count, but for one up for trade or new.
     const mine = isMe(d.player) && !!myTeam(), dressed = new Set([...(d.squad?.players || []), d.squad?.coach]), scratched = new Set(d.squad?.scratches);
     if (!mine) book.sell = book.free = false;
+    const ice = mine && myTeamOnIce.has();
     cards.forEach((c, i) => { c.used = mine && dressed.has(i); c.out = mine && scratched.has(i); });
     const pool = cards.filter((c) => !(book.sell && c.mark === 1) && !(book.free && c.used));
     const groups = new Map();
@@ -144,11 +145,12 @@
       ${row ? `<dl class="stats"><div><dt>Division</dt><dd>${played(row) ? row.division : "–"}</dd><small>${played(row) ? `Season ${row.season}, best division ${row.best_division}` : "No online season yet"}</small></div>
       <div><dt>This season</dt><dd>${record(row.w, row.l, row.otl)}</dd><small>${plural(row.points, "point")}, goals ${row.gf}-${row.ga}</small></div><div><dt>All time</dt><dd>${record(row.all_w, row.all_l, row.all_otl)}</dd><small>goals ${num(row.all_gf)}-${num(row.all_ga)} online</small></div>
       <div><dt>Won</dt><dd>${row.titles + row.cups}</dd><small>${plural(row.titles, "division title")}, ${plural(row.cups, "cup")}</small></div><div><dt>Lineup</dt><dd>${row.lineup ?? "–"}</dd><small>average rating</small></div></dl>` : ""}
-      <section class="part"><h3>Lineup</h3>${lineup.length ? line("Forwards", (c) => c.pos < 3) + line("Defense", (c) => c.pos === 3 || c.pos === 4) + line("Goalies", (c) => c.pos === 5) + (coach ? `<p class="line-name">Coach</p><div class="cards">${tile(coach)}</div>` : "") : `<p class="note">No lineup set.</p>`}</section>
+      <section class="part" id="lineup"><h3>${ice ? "My team" : "Lineup"}</h3>${ice ? `<div class="my-team" data-ice></div>` : lineup.length ? line("Forwards", (c) => c.pos < 3) + line("Defense", (c) => c.pos === 3 || c.pos === 4) + line("Goalies", (c) => c.pos === 5) + (coach ? `<p class="line-name">Coach</p><div class="cards">${tile(coach)}</div>` : "") : `<p class="note">No lineup set.</p>`}</section>
       <section class="part" id="collection"><div class="part-head"><h3>${book.sell ? "Pick a card to sell" : "Collection"}</h3>${mine ? `<button type="button" class="pill${book.sell ? " line" : ""}" ${book.sell ? "data-picked>Done selling" : "data-pick>Sell a card"}</button>` : ""}</div>
       ${book.sell ? `<p class="fine">Pick one to auction it or quick sell it. Cards already up for auction aren't shown.</p>` : ""}${mine ? `<div class="picks which" role="group" aria-label="Which cards"><button type="button" data-free="" aria-pressed="${!book.free}">All my cards</button><button type="button" data-free="1" aria-pressed="${book.free}">Not in my lineup</button></div>` : ""}${waiting && mine && !book.sell ? `<p class="keep"><span>${plural(waiting, "card")} in New Items.</span><button type="button" class="pill" data-keep>Send to collection</button></p>` : ""}
       <div class="picks" role="group" aria-label="Kind of card"><button type="button" data-kind="" aria-pressed="${!book.kind}">All<small>${num(pool.length)}</small></button>${kinds.map(([k, n]) => `<button type="button" data-kind="${k}" aria-pressed="${book.kind === k}">${KINDS[k]}<small>${num(n)}</small></button>`).join("")}</div>
       <div class="cards">${shown.slice(0, book.shown).map(({ c, n, fresh }) => tile(c, tag(c, n), fresh)).join("")}</div>${shown.length > book.shown ? `<button type="button" class="pill line more" data-more>Show more (${num(shown.length - book.shown)})</button>` : ""}</section>`);
+    if (ice) myTeamOnIce.mount($("[data-ice]", view), { name: myTeam().team, abbr: myTeam().abbr, logo: myTeam().logo });
     if (book.go) { book.go = false; $("#collection").scrollIntoView({ block: "start" }); }
   }
 
@@ -208,7 +210,12 @@
   }
   const DRAW = { teams: drawTeams, team: drawTeam, auctions: drawAuctions, packs: drawPacks };
   const needs = () => ({ teams: ["clubs"], auctions: ["auctions"], packs: ["packs"], team: [`club/${encodeURIComponent((at.name || "").toLowerCase())}`, "clubs"] })[at.tab];
-  function draw() { if (needs().every((w) => got[w])) DRAW[at.tab](); }
+  function draw() { if (myTeamOnIce.dragging()) return; if (needs().every((w) => got[w])) DRAW[at.tab](); }
+
+  const onMyTeam = () => at.tab === "team" && isMe(at.name);
+  /** A card of the team on the page, up close. */
+  const openCard = (id) => { const raw = got[needs()[0]]?.data.cards.find((c) => c[7] === id); if (raw) openSheet({ card: read(raw), mine: onMyTeam() }); return raw; };
+  myTeamOnIce.setup({ own, see: openCard, changed: () => refresh() });
 
   const EVERY = { teams: 20000, team: 8000, auctions: 5000, packs: 60000 };
   let asked = 0, timer = 0;
@@ -218,6 +225,9 @@
     refreshMe();
     try {
       await Promise.all([...needs(), ...["auctions", "clubs"].filter((w) => !needs().includes(w))].map((w) => ask(w).catch((e) => { if (needs()[0] === w || !got[w] && needs().includes(w)) throw e; })));
+      if (mine !== asked) return;
+      // The first time the page waits for it, so that the lineup is drawn once.
+      if (onMyTeam()) await (myTeamOnIce.has() ? (myTeamOnIce.refresh(), 0) : myTeamOnIce.refresh());
       if (mine !== asked) return;
       account(); draw();
       fresh.className = "fresh"; fresh.innerHTML = `<span class="dot"></span>Live`;
@@ -477,7 +487,7 @@
     if (!b) return;
     const d = b.dataset;
     if ("close" in d) sheet.close();
-    if ("card" in d) { const raw = got[needs()[0]].data.cards.find((c) => c[7] === +d.card); if (raw) openSheet({ card: read(raw), mine: at.tab === "team" && isMe(at.name) }); if (raw && book.sell && b.closest("#collection")) quote(); }
+    if ("card" in d) { const raw = openCard(+d.card); if (raw && book.sell && b.closest("#collection")) quote(); }
     if ("auction" in d) { const x = got.auctions.data.auctions.find((i) => i.id === +d.auction); if (x) openSheet({ auction: x }); }
     if ("pack" in d) openSheet({ pack: got.packs.data.packs.find((p) => p.id === +d.pack) });
     if ("kind" in d) { book.kind = d.kind; book.shown = PAGE; draw(); }
@@ -517,7 +527,7 @@
   setInterval(() => document.querySelectorAll("[data-ends]").forEach((s) => { const e = +s.dataset.ends; s.textContent = left(e); s.classList.toggle("soon", e - now() < 300); }), 1000);
   addEventListener("popstate", show);
   document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(timer); else refresh(); });
-  addEventListener("storage", (e) => { if (e.key === "rs-session") { signedIn = session(); me = null; account(); show(); } });
+  addEventListener("storage", (e) => { if (e.key === "rs-session") { signedIn = session(); me = null; myTeamOnIce.forget(); account(); show(); } });
   addEventListener("scroll", () => $("#nav").classList.toggle("scrolled", scrollY > 8), { passive: true });
 
   const theme = (v, save) => {
@@ -535,6 +545,6 @@
   load().then(() => {
     $("#databaseText").textContent = `All ${num(total())} cards, with ratings`;
     $("#fan").innerHTML = stars(3).map(face).join("");
-    drawn = ""; account(); draw(); if (open) sheetDraw();
+    myTeamOnIce.redraw(); drawn = ""; account(); draw(); if (open) sheetDraw();
   }).catch(() => {});
 })();

@@ -836,7 +836,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     if let Some(what) = path.strip_prefix("/api/hut/").filter(|w| post && crate::hut_site::OWN.contains(w)) {
         let b = body_json(body).await?;
         let (uid, name) = user(app, req)?;
-        if !matches!(what, "me" | "quote") {
+        if !crate::hut_site::READS.contains(&what) {
             let key = uid.to_string();
             if app.hut_site.actions.wait(&key) > 0 {
                 return api(429, "Slow down a little, then try again.");
