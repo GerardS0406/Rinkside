@@ -1294,8 +1294,8 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             return Ok(Resp::new(200, "image/png", raw).header("Cache-Control", "public, max-age=600"));
         }
         if let Some(name) = path.strip_prefix("/hut-picture/") {
-            return match tokio::task::block_in_place(|| app.hut_pictures.png(name)) {
-                Some(png) => Ok(Resp::new(200, "image/png", png).header("Cache-Control", "public, max-age=86400")),
+            return match tokio::task::block_in_place(|| app.hut_pictures.get(name, &app.web_root)) {
+                Some((file, mime)) => Ok(Resp::new(200, mime, file).header("Cache-Control", "public, max-age=86400")),
                 None => api(404, "no such picture"),
             };
         }

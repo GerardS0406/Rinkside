@@ -485,6 +485,16 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
         for page in ["/hut", "/hut/auctions", "/hut/team/web_buyer", "/hut.js", "/hut-cards.js", "/hut-lineup.js", "/hut-lineup.css", "/hut.css", "/packs/wrapper-0.webp"] {
             report.check(&format!("page {page}"), ureq::get(&format!("{site}{page}")).call().is_ok_and(|r| r.status() == 200), "");
         }
+        // What the F1 menu draws with; the teams and the list come from the card site.
+        for picture in ["packs/wrapper-0", "teams/1"] {
+            let mut png = Vec::new();
+            let r = ureq::get(&format!("{site}/hut-picture/{picture}.png")).timeout(Duration::from_secs(20)).call().map(|r| std::io::Read::read_to_end(&mut r.into_reader(), &mut png));
+            report.check(&format!("the game's picture {picture} is a PNG"), r.is_ok() && png.starts_with(b"\x89PNG\r\n\x1a\n"), format!("{} bytes", png.len()));
+        }
+        report.check("the game's list of cards", get(&format!("{site}/hut-picture/cards.json")).is_ok_and(|l| l["players"].as_array().is_some_and(|p| p.len() > 1000)), "");
+        for wrong in ["packs/wrapper-999.png", "packs/player-0.png", "packs/..%2fhut.png", "players/abc.png", "players/1.webp", "other.json"] {
+            report.check(&format!("no picture {wrong}"), matches!(ureq::get(&format!("{site}/hut-picture/{wrong}")).call(), Err(ureq::Error::Status(404, _))), "");
+        }
 
         // ---- results ----
         let results = || get(&format!("{site}/api/results")).map(|r| r["results"].as_array().cloned().unwrap_or_default());
