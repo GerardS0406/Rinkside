@@ -536,6 +536,11 @@ Behaviours by feature:
   message box with the log path. E2E: `tools/e2e/launcher_report_test.mjs` (a real
   `0xC0000142` from `tools/e2e/launcher_report_e2e`, and a bogus
   `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`).
+- Time played (`core/playtime.rs`, `<config dir>/playtime.json`): this PC only, counted for each
+  game the launcher starts, since 0.39.0. The time before that is read once from the logs the
+  game keeps of every run (`logs/nhllegacy_*.log`, first line to last) and added, less what was
+  already counted; `"logs": true` marks it done. Runs whose logs were deleted, or that were
+  played on another PC, are not in it. E2E: `tools/e2e/launcher_playtime_test.mjs`.
 - Settings lists the microphones (a PowerShell run on Windows) once per visit to the page.
 - Rosters/pictures: `sync_rosters_now`, `start_art_sync`, `apply_pack_choices` (defers
   while the game runs or downloads write; `classic_rosters` removes both pack types).

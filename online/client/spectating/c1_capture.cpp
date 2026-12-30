@@ -69,6 +69,7 @@
 #include "online/client/match/match_rules.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
+#include "shared/diagnostics/test_events.h"
 
 REX_EXTERN(__imp__sub_8331E8A8);
 REX_EXTERN(__imp__sub_8341C8C8);
@@ -1098,6 +1099,7 @@ extern "C" REX_FUNC(sub_8331E8A8) {
     if (const uint16_t port = nhl::observer::RelayPort(); port && g_agree && !nhl::observer::On()) StartPreConnect(port);
   }
   __imp__sub_8331E8A8(ctx, base);
+  if (!nhl::observer::On()) nhl::test_events::AtFaceoff(base);
 }
 
 namespace {
@@ -1303,6 +1305,7 @@ void SpectatorAgree(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t archi
   // from its second faceoff (run t1), so its sync records' tags differed from everyone's.
   if (const uint32_t counter = REX_LOAD_U32(kSyncCounterBase))
     std::memcpy(REX_RAW_ADDR(counter + 0x3C0C), first->sync_counter.data(), 2);
+  nhl::observer::InStep();
   const uint32_t take_tick = REX_LOAD_U32(mgr + 0xC);
   if (first->archive.size() == used && first->take_tick == take_tick &&
       std::memcmp(REX_RAW_ADDR(buffer), first->archive.data(), used) == 0) {

@@ -314,6 +314,8 @@ pub struct App {
     game_started: Option<Instant>,
     /// Lifetime playtime on this PC, saved to `<config dir>/playtime.json`.
     playtime: playtime::Playtime,
+    /// The sessions from before the counter, read once from the game's logs.
+    playtime_logs: Job<Vec<playtime::Session>>,
 
     settings: Option<GameSettings>,
     settings_for: String,
@@ -465,6 +467,7 @@ impl App {
             report_after_diagnosis: false,
             game_started: None,
             playtime,
+            playtime_logs: Job::default(),
             settings: None,
             settings_for: String::new(),
             settings_at: Instant::now(),
@@ -1742,6 +1745,25 @@ impl App {
         }
     }
 
+    /// Adds the time played before the launcher counted it, once: read from the game's logs
+    /// on a thread, as there can be hundreds. A game started meanwhile is left to the counter.
+    fn count_playtime_logs(&mut self) {
+        if let Some(logs) = self.playtime_logs.take() {
+            self.playtime.add_logs(&logs, SystemTime::now());
+            self.playtime.save(&playtime::path());
+            launcher_log::line(format!("time played: {} game logs read, now {}", logs.len(), playtime::format_hours(self.playtime.seconds)));
+        }
+        if self.playtime.logs || self.playtime_logs.busy() || !self.cfg.installed() || self.game_started.is_some() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let dirs = rinkside_core::macos::game_log_dirs();
+        #[cfg(not(target_os = "macos"))]
+        let dirs = vec![self.install_path().join("logs")];
+        let now = SystemTime::now();
+        self.playtime_logs.run(move || playtime::from_logs(&dirs, now));
+    }
+
     /// Adds the time the running game has played so far and saves it: the launcher is
     /// closing and the game keeps running without it.
     pub fn flush_playtime(&mut self) {
@@ -2721,6 +2743,7 @@ impl App {
         self.finish_game_start();
         self.upload_crash_reports();
         self.view.game_running = self.game_running();
+        self.count_playtime_logs();
         let live = self.game_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
         self.view.playtime_secs = self.playtime.seconds.saturating_add(live);
         self.view.playtime_recent_secs = self.playtime.recent_seconds(SystemTime::now()).saturating_add(live);

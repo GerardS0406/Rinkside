@@ -604,8 +604,8 @@ fn squads(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Str
     let (list, _) = squad_list(&mut a)?;
     let rows = n(pg, &format!("SELECT count(*) FROM hut_squad_info WHERE user_id = {}", a.id));
     let l = must(&mut a, "squadLoad", Struct::new().with("SQID", sq))?;
-    report.check("HUT: squads: squadSave over an existing squad keeps its id and replaces its content",
-        r.error == 0 && r.body.int("SQID") == Some(sq as i128) && list == [(sq, "Overwritten".to_string())] && rows == 1
+    report.check("HUT: squads: squadSave over an existing squad keeps its id and name and replaces its content",
+        r.error == 0 && r.body.int("SQID") == Some(sq as i128) && list == [(sq, "Renamed".to_string())] && rows == 1
             && cids(&l.body, "PLRS") == team[..3] && l.body.int("FORM") == Some(2),
         format!("{} {list:?} rows {rows} form {:?}", err(r.error), l.body.int("FORM")));
     // B tries A's squad: nothing of A's changes, B gains nothing.
@@ -1566,8 +1566,8 @@ fn game_search(c: &mut Client, w: &Wanted, start: i32, page: i32) -> Result<Repl
 // - a healing type finds another's cards; Golden Tickets (there are none) are an error, not an empty list;
 // - two filters at once, or a filter and the player's own listings (which send quality 0), hide too much.
 fn search_filters(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
-    let (seller, _) = sign(srv.core, ("hut_fs", 4250))?;
-    let (mut c, _) = sign(srv.core, ("hut_fb", 4251))?;
+    let (seller, _) = sign(srv.core, ("hut_fs", 4390))?;
+    let (mut c, _) = sign(srv.core, ("hut_fb", 4391))?;
     let u = seller.id;
     // Players of the real card set: each design, nationality and side of a quality's edge that it has.
     pg.sql(&format!("INSERT INTO hut_cards (user_id, attributes, state_id, db_id, formation_id, free, career_remaining, injury_games, \

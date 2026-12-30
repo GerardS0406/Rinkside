@@ -185,6 +185,7 @@ read while a league request writes, so an invite never waits on the lock). Table
 | `gmc_counters(league, name, value)` | last mail and member id given |
 | `gmc_mail_hidden(league, mail, persona)` | mail a member deleted that others still see |
 | `gmc_seen(league, persona, at)` | when a member last played |
+| `gmc_results(league, game, home, home_gm, away, away_gm, home_score, away_score, overtime, created)` | the games people played, for the website's results (Rust `gmconnected/results.rs`): noted from a box score's `gameresult` unless the sender's advance runs (those are simulated), once a day per league, game and teams. `gamestats` cannot tell the two apart, so games from before this table are not shown |
 | `gmc_votes(league, mail, persona)` | the yes votes for a new commissioner, by the mail that asks for them |
 | `gmc_invites(league, persona, sender, at)` | friend invites |
 
@@ -780,6 +781,18 @@ end of a tick, `?endoftick=true`): it goes into the mailbox of the member the ga
 every league), of the type the game's own `processtick` lists (`waiver_request`). It was unhandled, so no waiver ever
 reached a mailbox. It is listed to every member: the game names member 1 for every waiver, and any GM may claim it.
 From 2026-12-12 to 2026-12-20 it was listed only to the commissioner, so no other GM could claim one.
+
+Game setup (`sub_82A35DF0`) also checks both rosters (`sub_82A281C8`). A salary cap problem or too few healthy
+players can trigger automatic roster moves. Sending a player down can call `sub_82967BA8` → `sub_8312C9D8` →
+`sub_8312A1F0` (`waiver/add`) under the opposing GM's ticket. The game retries a 403 three times in total and
+shows connection error 2 (`82B08D94` / `82B08ED8`). Those addresses are shared by several requests.
+
+When a non-commissioner GM posts a single waiver for a player whose `bio.proTeamID` matches a CPU team, the
+service answers `200 {}` without creating mail or changing the roster. This lets the game finish local cleanup
+without making the player available for claims. The last active GM leaving or being kicked makes the team CPU.
+A pending join leaves it CPU. A remaining co-GM or a new GM keeps the other team's waiver request at 403.
+The GM's own waivers and the commissioner's advance still create normal mail. The HTTP regression check is
+`gmc.waiver_cpu_game` on both servers.
 
 A GM claims a waiver with `waiver/<id>/accept` (empty body). It was unhandled, so claimed players stayed on their
 teams (player report 2026-12-20; four claims in the prod log that day, each `gmc: unhandled waiver/<id>/accept`). The

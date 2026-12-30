@@ -466,6 +466,24 @@ void AfterATick(PPCContext& ctx, uint8_t* base) {
   }
 }
 
+static int g_pause_left = 0;  // A ticks, one a record while the match stands still
+
+void AtFaceoff(uint8_t* base) {
+  static const int at = [] { const char* v = std::getenv("NHL_TEST_FACEOFF_PAUSE"); return v ? std::atoi(v) : 0; }();
+  static int seen = 0;
+  const uint32_t game = REX_LOAD_U32(0x83BFE998);
+  if (!at || !game || ++seen != at) return;
+  REX_STORE_U32(game + 0x30, 3);  // the sub-state asked for, taken at the next A tick
+  g_pause_left = 740;             // as long as in game 13621
+  REXLOG_INFO("[test-events] record {}: pause at faceoff {}", nhl::probe::StreamIndex(), at);
+}
+
+void AtLatch(uint8_t* base, uint32_t game) {
+  if (!g_pause_left || --g_pause_left) return;
+  REX_STORE_U32(game + 0x30, REX_LOAD_U32(game + 0x38));
+  REXLOG_INFO("[test-events] record {}: the pause ends", nhl::probe::StreamIndex());
+}
+
 void OnGoalHandler() {
   g_goal_seen = true;
   g_since_goal = 0;

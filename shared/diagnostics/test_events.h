@@ -53,6 +53,13 @@ namespace test_events {
 // parted a tick after it, two players' as well (runs rp1, ch3, ss3).
 void InATick(PPCContext& ctx, uint8_t* base);
 
+// As the match enters a faceoff (sub_8331E8A8), on the players' copies. NHL_TEST_FACEOFF_PAUSE=<n>: the match stands
+// still for about 25 s right there at its n-th faceoff, before the restore, as if paused (no pause screen opens).
+// A player's START does it only by luck.
+void AtFaceoff(uint8_t* base);
+// Before each A tick's sub-state latch (sub_82E268C0): ends that pause.
+void AtLatch(uint8_t* base, uint32_t game);
+
 // After each A tick (sim thread).
 void AfterATick(PPCContext& ctx, uint8_t* base);
 
