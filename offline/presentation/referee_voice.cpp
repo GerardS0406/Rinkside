@@ -74,21 +74,31 @@ void Queue(const Playlist& list) {
   pending = true;
 }
 
-// Four taps on a feedback delay simulate the arena walls. Absorb more
-// treble on each successive bounce.
+// The booth hears a direct mic feed plus the PA arriving at different
+// times around the bowl. Scatter the returns into one another to build a
+// dense tail without repeating a distinct copy of every syllable.
 struct Arena {
-  std::array<float, 11909> delay{};
-  int p = 0;
-  float a = 0, b = 0, c = 0, d = 0;
+  static constexpr int lengths[] = {2081, 2677, 3253, 3923, 4441, 5077, 5851, 6803};
+  std::array<std::array<float, lengths[7]>, 8> delay{};
+  std::array<int, 8> cursor{};
+  std::array<float, 8> returns{};
+  float left = 0, right = 0;
 
   void advance(float dry) {
-    auto tap = [&](int n) -> float& { return delay[(p + delay.size() - n) % delay.size()]; };
-    a += .32f * (tap(4061) - a);
-    b += .31f * (tap(5557) - b);
-    c += .24f * (tap(8231) - c);
-    d += .21f * (tap(11909) - d);
-    delay[p] = dry + .26f * a + .24f * b - .22f * c + .20f * d;
-    p = (p + 1) % delay.size();
+    float sum = 0;
+    for (size_t i = 0; i < returns.size(); ++i) {
+      // High frequencies die away faster on each trip across the rink.
+      returns[i] += .43f * (delay[i][cursor[i]] - returns[i]);
+      sum += returns[i];
+    }
+    for (size_t i = 0; i < returns.size(); ++i) {
+      // Orthogonal Householder reflection with a lossy feedback gain.
+      delay[i][cursor[i]] = dry + .73f * (.25f * sum - returns[i]);
+      if (++cursor[i] == lengths[i]) cursor[i] = 0;
+    }
+    const auto& r = returns;
+    left  = .26f * r[0] + .20f * r[3] + .17f * r[4] + .15f * r[7];
+    right = .25f * r[1] + .21f * r[2] + .16f * r[5] + .16f * r[6];
   }
 };
 }  // namespace
@@ -114,8 +124,9 @@ void Speak(const Announcement& call) {
   // A single continuous "number twenty-two" cue for each jersey,
   // shared by every club. The market already has a short release.
   if (call.number) add(std::to_string(call.number));
-  if (call.foul.empty() || !add(call.duration + " for " + call.foul, 205)) {
-    add(call.duration, 205);
+  constexpr int beat_ms = 100;
+  if (call.foul.empty() || !add(call.duration + " for " + call.foul, beat_ms)) {
+    add(call.duration, beat_ms);
     if (!call.foul.empty()) add("for " + call.foul);
   }
   Queue(list);
@@ -157,7 +168,7 @@ void MixVoice(uint32_t buffer, uint8_t* base) {
         ++part;
         position = 0;
       }
-      tail = 72000;
+      tail = 96000;
       duck += (1 - duck) * .0007f;
     } else {
       if (tail > 0) --tail;
@@ -169,9 +180,8 @@ void MixVoice(uint32_t buffer, uint8_t* base) {
     // second. Open the channel quickly for the replay analysis.
     booth = std::clamp(booth + (hold ? -1.f / 24000 : 1.f / 2400), 0.f, 1.f);
     arena.advance(dry);
-    const float left = .31f * arena.a + .17f * arena.c + .13f * arena.d;
-    const float right = .30f * arena.b + .18f * arena.d + .14f * arena.c;
-    const float pa[] = {dry + left, dry + right, .45f * dry, 0, left, right};
+    const float pa[] = {.85f * dry + arena.left, .85f * dry + arena.right,
+                        .40f * dry, 0, arena.left, arena.right};
     for (int channel = 0; channel < 6; ++channel) {
       const auto ptr = buffer + (channel * 256 + i) * 4;
       const float game = std::bit_cast<float>(uint32_t(REX_LOAD_U32(ptr)));

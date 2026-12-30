@@ -56,7 +56,8 @@ struct Call {
           "Anaheim", "Winnipeg", "Boston", "Buffalo", "Calgary", "Carolina", "Chicago", "Colorado",
           "Columbus", "Dallas", "Detroit", "Edmonton", "Florida", "Los Angeles", "Minnesota", "Montreal",
           "Nashville", "New Jersey", "Islanders", "Rangers", "Ottawa", "Philadelphia", "Utah", "Pittsburgh",
-          "Saint Louis", "San Jose", "Tampa Bay", "Toronto", "Vancouver", "Washington"};
+          "Saint Louis", "San Jose", "Tampa Bay", "Toronto", "Vancouver", "Washington",
+          "Seattle", "Vegas"};
       const unsigned club = REX_LOAD_U16(table + 4);
       if (club < std::size(markets)) line.team = markets[club];
       // Same accessor as the jersey stamp, including alternate lineups.
@@ -67,7 +68,7 @@ struct Call {
       const auto number = call.ctx.r3.u32;
       if (number && number <= 99) line.number = number;
     }
-    line.duration = flags == 4 ? "Five minutes" : flags == 2 ? "Four minutes" : "Two minutes";
+    line.duration = flags == 4 ? "Five minutes" : flags == 2 ? "Four minutes" : "Minor penalty";
     // Indices match the game's penalty name table at 0x839C9A20.
     static constexpr const char* names[] = {
         "", "abuse of officials", "attempt to injure", "boarding", "charging", "checking from behind",
