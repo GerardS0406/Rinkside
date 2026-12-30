@@ -69,6 +69,9 @@ std::vector<Event> Parse() {
     else if (op == "minor") v.push_back({tick, Op::kMinor, 7, team});
     else if (op == "minor:tripping") v.push_back({tick, Op::kMinor, 26, team});
     else if (op == "minor:hooking") v.push_back({tick, Op::kMinor, 17, team});
+    else if (op == "minor:holding") v.push_back({tick, Op::kMinor, 15, team});
+    else if (op == "minor:holding-stick") v.push_back({tick, Op::kMinor, 16, team});
+    else if (op == "minor:holding-alt") v.push_back({tick, Op::kMinor, 20, team});
     else if (op == "minor:high-sticking") v.push_back({tick, Op::kMinor, 14, team});
     else if (op == "minor:center") v.push_back({tick, Op::kMinorCenter, 7, team});
     else if (op == "next-period") v.push_back({tick, Op::kNextPeriod});

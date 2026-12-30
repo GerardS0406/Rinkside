@@ -17,6 +17,7 @@
 //   reentry                 send the puck back across the home attacking blue line (try tick 165).
 //   minor                   request a delay-of-game minor via the game's rules and presentation code.
 //   minor:tripping | minor:hooking | minor:high-sticking   same path with a specific infraction.
+//   minor:holding | minor:holding-alt | minor:holding-stick   holding entries 15, 20 and 16.
 //                           Append :home or :away to a minor to select the offending team.
 //   next-period             this period's clock drops to 1 s; the next one has its full length.
 //   penalty-shot:home | penalty-shot:away   that team's centre gets a penalty shot (its camera:

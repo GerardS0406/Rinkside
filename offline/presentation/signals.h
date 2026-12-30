@@ -60,13 +60,13 @@ inline Hand Signal(unsigned type, float t, bool right) {
       return {{.08f, .10f, s * .205f}, {.36f, -.85f, -.36f * s}, forward};
     case 13: case 18:  // Interference: crossed forearms at chest level.
       return {{right ? .34f : .245f, .535f, -.09f * s}, {.02f, .6f, -s * .8f}, up, 1};
-    case 15: case 16: case 20: {  // Offer the left wrist, then cover it from above.
+    case 15: case 16: case 20: {  // Offer the left wrist palm down, then cover it from above.
       const float stick = type == 16 ? reach(t, 111, 124) : 0.f;
       const float lift = type == 16 ? reach(t, 106, 114) : reach(t, 119, 128);
       const float close = reach(t, 97, 104) * (1 - lift);
       if (!right)
         return {mix({.413f, .397f, .048f}, {.44f, .28f, -.213f}, stick),
-                mix({.32f, 0, .95f}, forward, stick), mix(forward, up, stick), .88f};
+                mix({.32f, 0, .95f}, forward, stick), mix(back, up, stick), .88f};
       // The right hand arrives open. Its final pose depends on the
       // solved left forearm, not on a second independent wrist target.
       return {mix({.323f, .635f, .10f}, {.445f, .462f, .207f}, stick),
