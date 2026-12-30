@@ -314,7 +314,16 @@ impl Hut {
     pub async fn insert_trade(&self, q: &ISStartRequest, user: i64, seller_name: &str) -> R<i64> {
         let mut c = self.db.checkout().await?;
         let tx = c.transaction().await?;
-        if !lock_card(&tx, q.card_id, user).await? {
+        let id = self.insert_trade_on(&tx, q, user, seller_name).await?;
+        tx.commit().await?;
+        drop(c);
+        self.increment_version(user, Version::Escrow).await?;
+        Ok(id)
+    }
+
+    /// The listing in the caller's transaction.
+    pub async fn insert_trade_on(&self, tx: &Tx<'_>, q: &ISStartRequest, user: i64, seller_name: &str) -> R<i64> {
+        if !lock_card(tx, q.card_id, user).await? {
             return code(ERR_UNKNOWN);
         }
         if q.reserve < 0 || q.credits < 0 || (q.credits > 0 && q.credits < q.reserve) {
@@ -328,11 +337,7 @@ impl Hut {
                 duration_seconds, created_at_seconds) VALUES ($1::bigint, $2::bigint, $3::int, $4, $5::int, 1, $6::int, $7::bigint) RETURNING trade_id",
             &[&user.to_string(), &q.card_id.to_string(), &start.to_string(), seller_name, &buy_out.to_string(),
                 &q.period.to_string(), &super::now().to_string()]).await?;
-        let id: i64 = r[0].get(0);
-        tx.commit().await?;
-        drop(c);
-        self.increment_version(user, Version::Escrow).await?;
-        Ok(id)
+        Ok(r[0].get(0))
     }
 
     /// ISOfferTrade: a bid or a card offer, its cards put up for trade, its coins taken and, for a

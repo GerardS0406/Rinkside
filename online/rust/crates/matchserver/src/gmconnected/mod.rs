@@ -25,6 +25,7 @@ pub mod delete;
 pub mod json;
 pub mod roster;
 mod repair;
+mod results;
 mod template32;
 mod routes;
 pub mod rules;

@@ -734,6 +734,8 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   player card's order. Save % lists goalies with under 10 games (5 a month, 3 a week: `qualifying_games`) after the others.
   `GET /<id>/boards` (API port, observer key) has the seven EASHL boards of each period, 50 rows each, with how many of
   the first three count as leaders (none with a zero): the match server's `/api/eashl/players` and leaders' name tags.
+  **HUT for the website** (`hut/site.rs`, `web.rs`, `web_sell.rs`; API port, observer key): see "The website's HUT tab" in
+  [zamboni-hut.md](zamboni-hut.md).
   **Column metadata** is `alignment|width|link|entity link|hidden|property` (guest `sub_82F49640`): a summary card finds its
   values by the property number (`Card`), and a hidden column is one only the card shows (`Hidden`). Season card
   (LeaderboardSeasonsCard): 1 name, 2 W, 3 L, 4 OTL, 5 season, 6 league titles, 7 / 8 cups won / entered, 9 titles, 10

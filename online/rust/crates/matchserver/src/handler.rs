@@ -67,6 +67,8 @@ pub struct App {
     pub otp_lines: OtpLines,
     /// The first three of every leaderboard, and the EASHL player boards (leaders.rs).
     pub leaders: crate::leaders::Leaders,
+    /// The website's HUT page (hut_site.rs).
+    pub hut_site: crate::hut_site::HutSite,
     pub rink: RinkFeed,
     pub remote: RemoteSpectate,
     pub admin: AdminDashboard,
@@ -828,6 +830,22 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             None => api(503, "the EASHL player boards aren't available"),
         };
     }
+    if let Some(what) = path.strip_prefix("/api/hut/").filter(|_| get_) {
+        return tokio::task::block_in_place(|| app.hut_site.page(what, req.header_or_empty("If-None-Match")));
+    }
+    if let Some(what) = path.strip_prefix("/api/hut/").filter(|w| post && crate::hut_site::OWN.contains(w)) {
+        let b = body_json(body).await?;
+        let (uid, name) = user(app, req)?;
+        if !matches!(what, "me" | "quote") {
+            let key = uid.to_string();
+            if app.hut_site.actions.wait(&key) > 0 {
+                return api(429, "Slow down a little, then try again.");
+            }
+            app.hut_site.actions.add(&key);
+        }
+        let xuid = app.accounts.xuid(&name);
+        return Ok(Resp::json(200, &tokio::task::block_in_place(|| app.hut_site.own(what, xuid, &b))?));
+    }
     if get_ && path == "/api/eashl" {
         return ok(app.records.eashl()?);
     }
@@ -851,6 +869,9 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         out.insert("online".into(), json!(app.tunnel.online_count()));
         out.insert("players_online".into(), json!(listings::online_names(app).1.len()));
         return ok(obj(out));
+    }
+    if get_ && path == "/api/results" {
+        return ok(tokio::task::block_in_place(|| crate::results::recent(app))?);
     }
     if get_ && path == "/api/status" {
         return ok(status_json(app));
@@ -1295,6 +1316,12 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let inm = req.header_or_empty("If-None-Match");
         if path == "/admin" {
             if let Some(r) = files::static_file(app, "/admin.html", inm) {
+                return Ok(r);
+            }
+        }
+        // The HUT page: its script reads the rest of the address (/hut/auctions, /hut/team/<player>).
+        if path == "/hut" || path.starts_with("/hut/") {
+            if let Some(r) = files::static_file(app, "/hut.html", inm) {
                 return Ok(r);
             }
         }
