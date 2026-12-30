@@ -1,5 +1,5 @@
 """Checks a tools/content/jersey_pack_update.py result against the game folder and the update it came from, without its
-code: our jerseys and every table but the gear colours unchanged, gear changed only for new jerseys, no numbers used
+code: our jerseys and every table but the gear colours unchanged, gear changed only for new jerseys and Vancouver's alternate helmet, no numbers used
 twice, every new jersey's five files there with textures named after it, every file the update's own.
 
     python tools/content/verify_jersey_pack_update.py --game <game> --puckpeak <repo> --pack <folder> --merged <out>
@@ -44,6 +44,7 @@ for team, style, art, version in sorted(added):
             errors.append(f"no {rel}")
 gear, was = new["vbHh"], old["vbHh"]
 pieces = {(team + 1, version + 1, 1 - style) for team, style, _, version in added}
+pieces.add((29, 3, 2))    # Vancouver's black alternate: its helmet
 if gear.cur_rec != was.cur_rec:
     errors.append(f"gear rows {was.cur_rec} -> {gear.cur_rec}")
 rows = 0

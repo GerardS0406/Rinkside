@@ -13,6 +13,7 @@ and a whole nhlng.db. Its tables are not taken over, because it moved and overwr
     jersey's + 1, era 1 for style 0). The update set 902 glove rows, nearly every team's, to one black, red and white
     set. Where it lists a jersey's piece twice, the row that is neither ours nor blank is meant. New rows take filler
     rows, so the table does not grow;
+  * Vancouver's black alternate (1_28_2) gets black helmets: the update's notes list the fix, its files do not have it;
   * a file equal to the one the game already reads is left out.
 
     python tools/content/jersey_pack_update.py --game "<...>/game" --puckpeak <puckpeak repo> --pack <folder> --out <dir>
@@ -31,6 +32,8 @@ import roster_default
 F = remix.F
 TEAM, PIECE, VARIANT, ERA, BRAND, INDEX = "BSXd", "MpJj", "TccF", "RbhV", "LWKT", "qEfv"   # vbHh
 KEY = (TEAM, PIECE, VARIANT, ERA, BRAND)
+VANCOUVER_ALT_HELMET = (29, 8, 3, 2, 0)      # KEY
+SHELL = {"hyBI": 32, "GCnQ": 32, "VOaV": 32}   # zone 1: the black of other teams' black helmets
 
 
 def jersey_id(row):
@@ -99,6 +102,14 @@ def add_gear(ours, theirs, added):
     return changed
 
 
+def blacken_vancouver_helmet(t):
+    rows = [i for i in range(t.cur_rec) if tuple(t.get(i, f) for f in KEY) == VANCOUVER_ALT_HELMET]
+    if len(rows) != 1:
+        raise SystemExit(f"Vancouver's alternate helmet: {len(rows)} rows")
+    for f, v in SHELL.items():
+        t.set(rows[0], f, v)
+
+
 def run(game, pack, out, puckpeak):
     tdb = roster_default.load_puckpeak(puckpeak)[3]
     from legacy_roster.art import loc
@@ -109,6 +120,7 @@ def run(game, pack, out, puckpeak):
     text = loc.LocFile((mods / "fe" / "loc" / "nhl_eng_us.db").read_bytes())
     jerseys = add_jerseys(ours.tables[base.JERSEYS], theirs.tables[base.JERSEYS], text, [pack, mods, compiled])
     gear = add_gear(ours.tables[base.EQUIPMENT], theirs.tables[base.EQUIPMENT], jerseys)
+    blacken_vancouver_helmet(ours.tables[base.EQUIPMENT])
     if out.exists():
         shutil.rmtree(out)
     files, same = [], 0
