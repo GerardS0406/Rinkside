@@ -433,9 +433,8 @@
 
   /* --- Smaller screens --- */
   @media (max-width: 1140px) { .nav .brand { margin-right: 6px; } .links { gap: 0; } .links a { padding: 0 7px; font-size: 14px; white-space: nowrap; } }
-  @media (max-width: 1010px) { .links { display: none; } }
+  @media (max-width: 1010px) { .nav .wrap { flex-wrap: wrap; height: auto; padding-top: 10px; } .links { order: 9; width: 100%; height: 44px; align-items: center; overflow-x: auto; scrollbar-width: none; } .links a { white-space: nowrap; } .links li { flex: none; } html { scroll-padding-top: 116px; } }
   @media (max-width: 980px) {
-    .links { display: none; }
     .hero .wrap { grid-template-columns: 1fr; gap: 40px; }
     .ice { width: min(56vw, 340px); justify-self: center; }
     .two, .p-grid { grid-template-columns: 1fr; }
@@ -489,10 +488,9 @@
     <ul class="links">
       <li><a href="#online" data-home>Online</a></li>
       <li><a href="#lobbies" data-home>Lobbies</a></li>
-      <li><a href="#standings" data-home>Standings</a></li>
-      <li><a href="#clubs" data-home>Clubs</a></li>
-      <li><a href="#results" data-home>Results</a></li>
-      <li><a href="https://rinkside-hut-db.vercel.app/" title="HUT cards">HUT</a></li>
+      <li><a href="#versus" data-home>Versus</a></li>
+      <li><a href="#eashl" data-home>EASHL</a></li>
+      <li><a href="hut">HUT</a></li>
       <li><a href="#start" data-home>Get started</a></li>
       <li id="navAdmin" hidden><a href="/admin">Admin</a></li>
     </ul>
@@ -576,16 +574,16 @@
   </div>
 </section>
 
-<section id="standings" aria-labelledby="h-standings">
-  <span id="leaderboard" aria-hidden="true"></span>
+<section id="versus" aria-labelledby="h-versus">
+  <span id="standings" aria-hidden="true"></span><span id="leaderboard" aria-hidden="true"></span>
   <div class="wrap">
     <div class="mark red reveal" aria-hidden="true"></div>
-    <h2 id="h-standings" class="reveal">Standings</h2>
+    <h2 id="h-versus" class="reveal">Versus</h2>
     <form class="find reveal" id="find" role="search">
       <label class="field"><span class="sr">Find a player</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="q" autocomplete="off" spellcheck="false" placeholder="Find a player"></label>
       <button class="pill" type="submit">Open profile</button>
     </form>
-    <h3 class="sub-h reveal">Ranked Versus</h3>
+    <h3 class="sub-h reveal">Ranked leaderboard</h3>
     <div class="picks reveal" id="boardPeriod" role="group" aria-label="Period"></div>
     <div class="table-box reveal">
       <table class="board">
@@ -596,7 +594,29 @@
         <tbody id="board"><tr><td class="msg" colspan="10">Loading the standings.</td></tr></tbody>
       </table>
     </div>
-    <h3 class="sub-h reveal">EASHL players</h3>
+  </div>
+</section>
+
+<section id="results" aria-labelledby="h-results">
+  <div class="wrap">
+    <div class="mark red reveal" aria-hidden="true"></div>
+    <h2 id="h-results" class="reveal">Results</h2>
+    <p class="lede reveal" id="totals"></p>
+    <div class="table-box reveal">
+      <table>
+        <caption class="sr">Recent 1v1 games</caption>
+        <thead><tr><th scope="col" class="n">Home</th><th scope="col" style="text-align:center">Score</th><th scope="col">Away</th><th scope="col">Mode</th><th scope="col" class="hide-sm">When</th></tr></thead>
+        <tbody id="recent"><tr><td class="msg" colspan="5">Loading recent games.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="eashl" aria-labelledby="h-eashl">
+  <div class="wrap">
+    <div class="mark blue reveal" aria-hidden="true"></div>
+    <h2 id="h-eashl" class="reveal">EASHL</h2>
+    <h3 class="sub-h reveal">Players</h3>
     <div class="picks reveal" id="prosPeriod" role="group" aria-label="Period"></div>
     <div class="picks reveal" id="prosBoard" role="group" aria-label="Category"></div>
     <div class="table-box reveal">
@@ -607,14 +627,7 @@
       </table>
     </div>
     <p class="muted" id="prosNote" style="margin-top:12px;font-size:14px"></p>
-  </div>
-</section>
-
-<section id="clubs" aria-labelledby="h-clubs">
-  <span id="eashl" aria-hidden="true"></span>
-  <div class="wrap">
-    <div class="mark blue reveal" aria-hidden="true"></div>
-    <h2 id="h-clubs" class="reveal">EASHL clubs</h2>
+    <h3 class="sub-h reveal" id="clubs">Clubs</h3>
     <div class="two">
       <div class="reveal">
         <div class="table-box" style="margin-top:0">
@@ -631,21 +644,6 @@
         <h3>Recent club games</h3>
         <ol class="feed" id="clubgames"><li>Loading.</li></ol>
       </div>
-    </div>
-  </div>
-</section>
-
-<section id="results" aria-labelledby="h-results">
-  <div class="wrap">
-    <div class="mark red reveal" aria-hidden="true"></div>
-    <h2 id="h-results" class="reveal">Results</h2>
-    <p class="lede reveal" id="totals"></p>
-    <div class="table-box reveal">
-      <table>
-        <caption class="sr">Recent 1v1 games</caption>
-        <thead><tr><th scope="col" class="n">Home</th><th scope="col" style="text-align:center">Score</th><th scope="col">Away</th><th scope="col">Mode</th><th scope="col" class="hide-sm">When</th></tr></thead>
-        <tbody id="recent"><tr><td class="msg" colspan="5">Loading recent games.</td></tr></tbody>
-      </table>
     </div>
   </div>
 </section>
@@ -728,7 +726,7 @@
     <img class="foot-logo" src="logo.svg" alt="RinkSide" width="48" height="48">
     <div>
       <p>RinkSide is a fan project. It ships no game files: you need your own copy of NHL Legacy (Xbox 360). Not affiliated with or endorsed by EA, the NHL or Microsoft. Team names and logos belong to their owners.</p>
-      <p class="links-row"><a class="dl" href="/download/windows">Download</a> &middot; <a href="https://rinkside-hut-db.vercel.app/">HUT cards</a> &middot; <a href="https://zamboni.gg/discord" target="_blank" rel="noopener">Discord</a> <span class="fine" id="colover"></span></p>
+      <p class="links-row"><a class="dl" href="/download/windows">Download</a> &middot; <a href="hut">HUT</a> &middot; <a href="https://zamboni.gg/discord" target="_blank" rel="noopener">Discord</a> <span class="fine" id="colover"></span></p>
     </div>
   </div>
 </footer>
@@ -1721,7 +1719,7 @@
     if (e.target.closest("[data-close]")) leave();
   });
   function leave() {
-    if (fromHome) history.back(); else go("/#standings");
+    if (fromHome) history.back(); else go("/#versus");
   }
   // Section links in the top bar lead back from a profile too.
   document.querySelectorAll("[data-home]").forEach((a) => a.addEventListener("click", () => { if ($("#home").hidden) closeProfile(); }));
