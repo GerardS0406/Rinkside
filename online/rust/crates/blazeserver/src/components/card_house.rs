@@ -102,7 +102,14 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
             let id = hut.insert_trade(&q, c.user, c.name).await.map_err(|e| fail(701, e))?;
             Ok(ISStartResponse { trade_id: id }.to_struct())
         }
-        702 => Ok(hut.search_trades(&ISSearchRequest::from_struct(req)?, c.user).await.map_err(|e| fail(702, e))?.to_struct()),
+        702 => {
+            let mut q = ISSearchRequest::from_struct(req)?;
+            // Not sent: any (the game's own default). 0 is Canada.
+            if req.int("NAT").is_none() {
+                q.nation = -1;
+            }
+            Ok(hut.search_trades(&q, c.user).await.map_err(|e| fail(702, e))?.to_struct())
+        }
         703 => Ok(hut.view_trade(&ISViewTradeRequest::from_struct(req)?, c.user).await.map_err(|e| fail(703, e))?.to_struct()),
         704 => {
             let id = hut.insert_offer(&ISOfferTradeRequest::from_struct(req)?, c.user).await.map_err(|e| fail(704, e))?;

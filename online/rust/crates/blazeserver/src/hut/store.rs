@@ -685,6 +685,8 @@ impl Hut {
             130..=135 => one(CardSubType((q.collection_search_card_type.0 - 130) as i16)),
             136 => Some(super::FIELD_PLAYER_TYPES.to_vec()),
             1 => Some(super::PLAYER_TYPES.to_vec()),
+            // Golden Tickets: there are none here.
+            15 => Some(vec![]),
             6 => Some(super::consumable_types()),
             110 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_OFFLINE),
             111 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_ONLINE),
