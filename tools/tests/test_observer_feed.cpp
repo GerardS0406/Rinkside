@@ -121,6 +121,21 @@ int main() {
   m = sync.Player(0, {3, 0xCC, 200});  // the tag is each copy's own count: a leaver shifts it (run ch3)
   assert(m.empty() && sync.Compared() == 3);
   assert(sync.Player(0, {2, 0xCC, 300}).empty() && sync.Compared() == 3);
+  // Out of step: records in a row unlike everybody's. One player who is, beside one who is not, never adds up.
+  SyncCheck apart;
+  for (uint32_t t = 1; t <= 12; ++t) {
+    apart.Own({0, 0xAA, t});
+    apart.Player(0, {0, 0xBB, t});
+    apart.Player(1, {0, 0xAA, t});
+  }
+  assert(apart.Apart() == 0 && apart.Compared() == 24);
+  for (uint32_t t = 13; t <= 22; ++t) {
+    apart.Own({0, 0xAA, t});
+    apart.Player(0, {0, 0xBB, t});
+  }
+  assert(apart.Apart() == 10);
+  apart.Restart();
+  assert(apart.Apart() == 0 && apart.Compared() == 34);
 
   // Session (C8): a token starts it, leaving stops it, the same game never restarts it.
   SpectateSession in_game(false);

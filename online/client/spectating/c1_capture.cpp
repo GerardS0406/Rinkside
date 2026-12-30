@@ -1303,6 +1303,7 @@ void SpectatorAgree(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t archi
   // from its second faceoff (run t1), so its sync records' tags differed from everyone's.
   if (const uint32_t counter = REX_LOAD_U32(kSyncCounterBase))
     std::memcpy(REX_RAW_ADDR(counter + 0x3C0C), first->sync_counter.data(), 2);
+  nhl::observer::InStep();
   const uint32_t take_tick = REX_LOAD_U32(mgr + 0xC);
   if (first->archive.size() == used && first->take_tick == take_tick &&
       std::memcmp(REX_RAW_ADDR(buffer), first->archive.data(), used) == 0) {

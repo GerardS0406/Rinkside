@@ -155,6 +155,11 @@ inline uint32_t PausedRecords(uint32_t x, uint32_t r, uint32_t skip_counter) {
   return r > x + 2 ? r - x - own : 0;
 }
 JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued);
+// This spectator's match is another than the players' (observer_feed.cpp): JoinGate has it start again from their next
+// faceoff. InStep: it has their state again.
+bool OutOfStep();
+void InStep();
+uint32_t LiveTick();  // the newest relay tick received
 void JoinReset();  // at StartMatch
 // The skip check's start on X's first frame: sets the capturing copy's counter and staged flags;
 // false on every other frame.
@@ -277,7 +282,8 @@ struct SyncMismatch {
 };
 class SyncCheck {
  public:
-  void Reset() { times_.clear(); compared_ = 0; }
+  void Reset() { times_.clear(); compared_ = apart_ = 0; }
+  void Restart() { times_.clear(); apart_ = 0; }  // after a restore: the records before it were another match's
   std::vector<SyncMismatch> Own(const SyncRecord& r) {
     Entry& e = At(r.time);
     e.own = true;
@@ -301,6 +307,8 @@ class SyncCheck {
     return out;
   }
   uint64_t Compared() const { return compared_; }
+  // Records in a row that differed from every player's: one player out of step alone never adds up.
+  uint32_t Apart() const { return apart_; }
 
  private:
   struct Entry {
@@ -317,10 +325,12 @@ class SyncCheck {
   void Compare(Entry& e, uint8_t slot, const SyncRecord& theirs, std::vector<SyncMismatch>& out) {
     e.done |= 1u << slot;
     ++compared_;
-    if (theirs.state != e.mine.state) out.push_back({slot, e.mine, theirs});
+    if (theirs.state != e.mine.state) out.push_back({slot, e.mine, theirs}), ++apart_;
+    else apart_ = 0;
   }
   std::map<uint32_t, Entry> times_;
   uint64_t compared_ = 0;
+  uint32_t apart_ = 0;
 };
 
 // One relay TICK frame (spec 5.2).
