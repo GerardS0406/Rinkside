@@ -69,6 +69,7 @@
 #include "online/client/match/match_rules.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
+#include "shared/diagnostics/test_events.h"
 
 REX_EXTERN(__imp__sub_8331E8A8);
 REX_EXTERN(__imp__sub_8341C8C8);
@@ -1098,6 +1099,7 @@ extern "C" REX_FUNC(sub_8331E8A8) {
     if (const uint16_t port = nhl::observer::RelayPort(); port && g_agree && !nhl::observer::On()) StartPreConnect(port);
   }
   __imp__sub_8331E8A8(ctx, base);
+  if (!nhl::observer::On()) nhl::test_events::AtFaceoff(base);
 }
 
 namespace {
