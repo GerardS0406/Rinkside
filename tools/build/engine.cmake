@@ -61,6 +61,8 @@ list(APPEND RINKSIDE_GAME_SOURCES
     offline/franchise/live_league.cpp
     offline/franchise/live_start.cpp
 
+    offline/presentation/referee.cpp
+    offline/presentation/referee_voice.cpp
     offline/pwhl/jailbreak.cpp
     offline/pwhl/pwhl.cpp
 

@@ -9,6 +9,7 @@
 #include <rex/hook.h>
 #include <atomic>
 #include "shared/gpu/macos/officials_host.h"
+#include "offline/presentation/referee.h"
 #include "shared/performance/perf_mode.h"
 #include <rex/logging/log_category.h>
 #include <rex/path_settings.h>
@@ -218,7 +219,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     officials_ = {
         static_cast<rex::kernel::GuestAddressSpace*>(&title.GetGuestHeap()),
         [] { return !(nhl::perf::GetHidden() & nhl::perf::kHideExtraOfficials); },
-        [] { return nhl::scorer_banner::GoalSequence(); }};
+        [] { return nhl::scorer_banner::GoalSequence(); }, nhl::referee::OnCamera};
     RinkSideInstallOfficials(&officials_);
     nhl::profile::BindContentUser();
     nhl::netplay::input = &GetInput();

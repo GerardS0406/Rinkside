@@ -38,6 +38,8 @@ enum class Op { kGoalHome, kGoalAway, kGoalUser, kEnd, kLog, kReentry, kMinor, k
 struct Event {
   uint32_t tick;
   Op op;
+  uint32_t infraction = 7;
+  int team = -1;
 };
 
 std::vector<Event> Parse() {
@@ -53,14 +55,22 @@ std::vector<Event> Parse() {
     const size_t colon = item.find(':');
     if (colon == std::string::npos) continue;
     const uint32_t tick = uint32_t(std::strtoul(item.c_str(), nullptr, 10));
-    const std::string op = item.substr(colon + 1);
+    std::string op = item.substr(colon + 1);
+    int team = -1;
+    if (op.starts_with("minor:") && (op.ends_with(":home") || op.ends_with(":away"))) {
+      team = op.ends_with(":home") ? 0 : 1;
+      op.resize(op.size() - 5);
+    }
     if (op == "goal:home") v.push_back({tick, Op::kGoalHome});
     else if (op == "goal:away") v.push_back({tick, Op::kGoalAway});
     else if (op == "goal:user") v.push_back({tick, Op::kGoalUser});
     else if (op == "end") v.push_back({tick, Op::kEnd});
     else if (op == "log") v.push_back({tick, Op::kLog});
-    else if (op == "minor") v.push_back({tick, Op::kMinor});
-    else if (op == "minor:center") v.push_back({tick, Op::kMinorCenter});
+    else if (op == "minor") v.push_back({tick, Op::kMinor, 7, team});
+    else if (op == "minor:tripping") v.push_back({tick, Op::kMinor, 26, team});
+    else if (op == "minor:hooking") v.push_back({tick, Op::kMinor, 17, team});
+    else if (op == "minor:high-sticking") v.push_back({tick, Op::kMinor, 14, team});
+    else if (op == "minor:center") v.push_back({tick, Op::kMinorCenter, 7, team});
     else if (op == "next-period") v.push_back({tick, Op::kNextPeriod});
     else if (op == "penalty-shot:home") v.push_back({tick, Op::kPenaltyShotHome});
     else if (op == "penalty-shot:away") v.push_back({tick, Op::kPenaltyShotAway});
@@ -134,11 +144,11 @@ bool PlaceShot(uint8_t* base, int team, bool reentry = false) {
 }  // namespace
 
 namespace {
-// A minor through the rules, on a skater of the team without the puck: the first from `from` in its on-ice list
+// A minor through the rules, on a skater of the specified team (default: without possession): the first from `from` in its on-ice list
 // (goalie, defence, LW, C, RW).
-void CallMinor(PPCContext& ctx, uint8_t* base, unsigned from) {
+void CallMinor(PPCContext& ctx, uint8_t* base, unsigned from, uint32_t infraction = 7, int side = -1) {
   const uint32_t owner = REX_LOAD_U32(REX_LOAD_U32(kPuck) + 180);
-  const uint32_t team = owner < 20 ? 1 : 0;
+  const uint32_t team = side < 0 ? (owner < 20 ? 1 : 0) : uint32_t(side);
   const uint32_t club = REX_LOAD_U32(0x83C1D26C + 4 * team);
   if (!club || REX_LOAD_U8(skaters::kPenaltyBox + 2168)) return;
   for (unsigned i = from; i < 7; ++i) {
@@ -147,7 +157,26 @@ void CallMinor(PPCContext& ctx, uint8_t* base, unsigned from) {
     const PPCContext saved = ctx;
     sub_8346F7E8(ctx, base);
     ctx.r4.u64 = player;
-    sub_83488270(ctx, base);
+    if (infraction == 7) {
+      sub_83488270(ctx, base);
+    } else {
+      // Equivalent to sub_83488270 with its hardcoded delay-of-game
+      // replaced. Let the game choose the gesture and penalty replay.
+      const auto rules = ctx.r3.u32;
+      ctx.r1.u32 -= 176;
+      const auto info = ctx.r1.u32 + 80;
+      ctx.r3.u64 = info;
+      sub_8330B3B0(ctx, base);
+      REX_STORE_U8(info + 36, REX_LOAD_U8(player + 57));
+      ctx.r3.u64 = rules;
+      ctx.r4.u64 = player;
+      ctx.r5.u64 = 0;
+      ctx.r6.u64 = 1;
+      ctx.r7.u64 = infraction;
+      ctx.r8.u64 = info;
+      ctx.r9.u64 = 1;
+      sub_83485BD0(ctx, base);
+    }
     ctx = saved;
     REXLOG_INFO("[test-events] record {}: minor on team {}, skater {}, pending {}", nhl::probe::StreamIndex(), team, i,
                 unsigned(REX_LOAD_U8(skaters::kPenaltyBox + 2168)));
@@ -344,9 +373,9 @@ void AfterATick(PPCContext& ctx, uint8_t* base) {
     if (e.op == Op::kMinor || e.op == Op::kMinorCenter) {
       if (!live) break;
       // Use the rules path so presentation receives the penalty event
-      // and offender, not just a new penalty-box entry. Pick a skater
+      // and offender, not just a new penalty-box entry. By default pick a skater
       // from the team without possession for a delayed call.
-      CallMinor(ctx, base, e.op == Op::kMinorCenter ? 4 : 1);
+      CallMinor(ctx, base, e.op == Op::kMinorCenter ? 4 : 1, e.infraction, e.team);
       ++next;
       continue;
     }
