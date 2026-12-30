@@ -452,7 +452,10 @@ the same rows and the same locks as the game's calls, so the two cannot disagree
   changed. The game sends no version: it reads its squad on entering the hub and My Team (711), keeps it, and saves all of it
   (708). `hut_squad_info.site_rev` goes up with each change made outside the game; a 708 from a game that hasn't read the squad since is
   refused (`CARDHOUSE_ERR_UNKNOWN`), or it would undo the change. The game then asks for its squad again by itself, as it does after
-  a change in the F1 menu (`online/client/hut/hut_squad_reload.cpp`; an older client shows the change on its next visit to the hub).
+  a change in the F1 menu (`online/client/hut/hut_squad_reload.cpp`). It keeps the squad twice, and only the load the scripts ask for
+  copies the one the reply fills to the one the screens draw and save: the hook does it after every load, then sends the event
+  `EVENT_RS_LINEUP_READ`, at which My Team draws itself again (`hut_lineup_assets.inc` `rsReread`). An older client keeps showing its old
+  lineup until HUT is opened anew; its saves are refused or, once it has read the squad, put the old lineup back.
   Not while a match is on: the teams of a match are the ones it was set up with.
 - **The same page elsewhere**: the launcher's HUT tab is this page (../launcher-and-release.md), and the F1 menu's HUT page asks the same
   requests and draws them itself (`online/client/hut/hut_site.*`, `shared/renderer/core/nhl_overlay_hut*.cpp`). Its pictures come from
