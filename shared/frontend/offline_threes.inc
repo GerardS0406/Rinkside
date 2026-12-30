@@ -30,15 +30,127 @@ void ThreesRead(Script& a, const char* key, int reg) {
 // Text field backgrounds sample the last bound texture on Metal, so use real
 // textured plates for the card, selection border and page.
 void WriteThreesButtons(const Bytes& logo, const std::filesystem::path& cache);
+// Keep the 256-unit Apt quad and scale its bitmap fill with the ARGB backing.
+void ResizeThreesMovie(auto& entries, Bytes& t, unsigned w, unsigned h) {
+  const auto l = Describe(t);
+  if (l.format != kArgb || l.max_level || l.w != 256 || l.h != 256)
+    throw std::runtime_error("Unexpected Threes movie texture");
+  // Entry 3 maps the 256-unit shape into texels. Enlarge its bitmap
+  // fill as well, or the stage shows only the top left of the image.
+  for (auto& shape : entries) {
+    if (shape.marker || shape.name != "3") continue;
+    auto quad = Unpack(shape.bytes);
+    if (Word(quad, 0x40) != 0x3f800000 || Word(quad, 0x4c) != 0x3f800000)
+      throw std::runtime_error("Unexpected Threes bitmap fill");
+    Store(quad, 0x40, std::bit_cast<uint32_t>(w / 256.f));
+    Store(quad, 0x4c, std::bit_cast<uint32_t>(h / 256.f));
+    shape.bytes = std::move(quad);
+  }
+  Store(t, 8, w * h * 4);
+  Store(t, 0x48, (Word(t, 0x48) & ~(0x1ffu << 22)) | ((w / 32) << 22));
+  Store(t, 0x50, (w - 1) | ((h - 1) << 13));
+  t.resize(l.data + w * h * 4);
+}
+
+// Fixed display lettering uses the same condensed face as the scorebug.
+// Dynamic names and settings remain native text fields.
+void ThreesTitle(Image& img, const stbtt_fontinfo& font, std::string_view text, float width, float height,
+                 float slant = .08f) {
+  const float scale = stbtt_ScaleForPixelHeight(&font, 240);
+  int units = 0;
+  for (char c : text) {
+    int advance;
+    stbtt_GetCodepointHMetrics(&font, c, &advance, nullptr);
+    units += advance;
+  }
+  int cap;
+  stbtt_GetCodepointBox(&font, 'H', nullptr, nullptr, nullptr, &cap);
+  const float sx = width * img.w / units, sy = height * img.h / cap;
+  float start = (1 - width) * img.w / 2;
+  for (char c : text) {
+    int w, h, left, top, advance;
+    auto glyph = stbtt_GetCodepointBitmap(&font, scale, scale, c, &w, &h, &left, &top);
+    if (glyph) {
+      for (unsigned y = 0; y < img.h; ++y) {
+        const float dy = (y + .5f) / img.h - .5f;
+        const int row = int((dy - height / 2) * img.h * scale / sy) - top;
+        if (row < 0 || row >= h) continue;
+        for (unsigned x = 0; x < img.w; ++x) {
+          const int col = int((x + .5f - start + dy * img.w * slant) * scale / sx) - left;
+          if (col < 0 || col >= w) continue;
+          auto* pixel = img.at(x, y);
+          const auto alpha = glyph[row * w + col];
+          if (alpha > 0) {
+            for (int i = 0; i < 3; ++i)
+              pixel[i] = pixel[3] ? pixel[i] + (255 - pixel[i]) * alpha / 255 : 255;
+            pixel[3] = std::max(pixel[3], alpha);
+          }
+        }
+      }
+      stbtt_FreeBitmap(glyph, nullptr);
+    }
+    stbtt_GetCodepointHMetrics(&font, c, &advance, nullptr);
+    start += advance * sx;
+  }
+}
+
+unsigned ThreesBlue(float x, float y) {
+  const float wave = .09f + .083f * std::cos(4.1f * x - .48f);
+  const float r = std::hypot((x - .50f) * 1.35f, y - .42f);
+  float light = std::max(0.f, 1.f - 1.32f * r);
+  // A large watermark behind the two lineups.
+  const float a = (x - .51f) * 1.78f + .25f * (y - .54f), b = y - .54f;
+  const float theta = std::abs(std::remainder(std::atan2(a, -b), 1.256637f));
+  const float star = std::hypot(a, b) * (std::cos(theta) + 2.27f * std::sin(theta));
+  if (star > .65f && star < .93f) light += .064f;
+  if (y < wave) {
+    light -= .17f;
+    if (std::hypot(std::remainder(x * 160, 1.f), std::remainder(y * 90, 1.f)) < .15f)
+      light += .38f;
+  } else if (y < wave + .09f) light += .06f;
+  if (y > .913f + .51f * x) return 0xf3f7fe;
+  const float rim = y - .88f - 1.18f * (1 - x) * (1 - x);
+  if (rim > 0 && rim < .063f) return 0xff5b24 + int(std::max(0.f, .86f - x) * 510) * 256;
+  return (int(12 + light * 12) << 16) | (int(50 + light * 108) << 8) | int(137 + light * 90);
+}
+
+// Draw in screen units so the stars and corners keep their shape on the wide plate.
+void ThreesReadyPixel(uint8_t* pixel, float x, float y) {
+  auto distance = [](float x, float y) {
+    const float dx = std::abs(x) - (109 - .11f * y) + 6;
+    const float dy = std::max(-34 - .062f * x - y, y - 36 - .032f * x) + 6;
+    return std::hypot(std::max(0.f, dx), std::max(0.f, dy)) + std::min(0.f, std::max(dx, dy)) - 6;
+  };
+  const float coverage = std::clamp(.5f - distance(x, y), 0.f, 1.f);
+  const float shadow = .38f * std::clamp(.55f - distance(x - 3, y - 6) / 16, 0.f, 1.f);
+  const float opacity = coverage + shadow * (1 - coverage);
+  if (opacity <= 0) return;
+  const float a = std::remainder(x + .12f * y, 42.f), b = std::remainder(y + .025f * x, 23.f);
+  const float angle = std::abs(std::remainder(std::atan2(a, -b), 1.256637f));
+  const float r = std::hypot(a, b) * (std::cos(angle) + 2.27f * std::sin(angle));
+  const float ink = 24 + .053f * x + .08f * y + 12 * std::clamp(13 - r, 0.f, 1.f);
+  pixel[0] = pixel[1] = uint8_t(ink * coverage / opacity);
+  pixel[2] = pixel[1] + 3;
+  pixel[3] = uint8_t(opacity * 255);
+}
+
 void ThreesArtwork(const std::filesystem::path& root, const std::filesystem::path& cache) {
   const auto logo = Source(root, "fe/ion/artassets/teamlogos/t0.big");
   WriteThreesButtons(logo, cache / "fe/ion/artassets");
-  for (std::string name : {"rsboard", "rscard", "rsfocus", "rsmarked", "rsband", "rstable", "rschoice", "rsdpad",
-                           "rsgoalies", "rsadvance", "rsadvancehot"}) {
+  const auto fontBytes = Resource(10218);
+  stbtt_fontinfo font{};
+  if (!stbtt_InitFont(&font, fontBytes.data(), 0)) throw std::runtime_error("Missing Threes typeface");
+  for (std::string name : {"rsboard", "rsselect", "rschange", "rsvs", "rsready", "rsrules", "rsdisc", "rsframe",
+                           "rscard", "rsfocus", "rsmarked", "rsband", "rstable", "rschoice", "rsdpad", "rsgoalies",
+                           "rsadjust", "rsadvance", "rsadvancehot", "rsnext", "rsresume", "rsovr"}) {
     auto entries = Parse(logo);
     for (auto& e : entries) {
       if (e.marker || e.name != "2") continue;
       auto t = Unpack(e.bytes);
+      if (name == "rsready") ResizeThreesMovie(entries, t, 512, 256);
+      if (name == "rsadjust") ResizeThreesMovie(entries, t, 1024, 128);
+      if (name == "rsboard") ResizeThreesMovie(entries, t, 1024, 512);
+      if (name == "rsrules" || name == "rsselect" || name == "rschange") ResizeThreesMovie(entries, t, 512, 128);
       const auto l = Describe(t);
       Image img{l.w, l.h, Bytes(size_t(l.w) * l.h * 4)};
       for (unsigned y = 0; y < l.h; ++y)
@@ -47,15 +159,34 @@ void ThreesArtwork(const std::filesystem::path& root, const std::filesystem::pat
           unsigned c;
           if (name == "rsadvance" || name == "rsadvancehot") {
             const bool hot = name == "rsadvancehot";
-            const bool border = u < 4 || u > 251 || v < 17 || v > 238;
-            c = border ? (hot ? 0xffbd39 : 0x81dfff) : (hot ? 0x076ba3 : 0x103765);
+            const bool border = u < 3 || u > 252 || v < 13 || v > 242;
+            const int shade = std::abs(u - 128) / 2;
+            c = hot && border ? 0xff6424 : 0xffffff - shade * 0x010000 - (shade / 2) * 256 - (shade / 6);
+          } else if (name == "rsready") {
+            ThreesReadyPixel(img.at(x, y), ((x + .5f) / l.w - .5f) * 266, ((y + .5f) / l.h - .5f) * 108);
+            continue;
+          } else if (name == "rsframe" || name == "rsdisc") {
+            const float r = std::hypot(u - 128.f, v - 128.f);
+            if (r > 127) continue;
+            c = name == "rsframe" && r > 119 ? 0xd7e1eb : 0xffffff;
+          } else if (name == "rsband") {
+            if (std::hypot(std::max(0, std::abs(u - 128) - 109) * 7, v - 128) > 128) continue;
+            c = 0xffffff;
           } else if (name == "rsdpad") {
             const int dx = std::abs(u - 128), dy = std::abs(v - 128);
             if (std::min(dx, dy) > 45 || std::max(dx, dy) > 119) continue;
             c = std::min(dx, dy) < 32 && std::max(dx, dy) < 106 ? 0x172737 : 0xf0f6ff;
-          } else if (name == "rsband")
-            c = 0xffffff;
-          else if (name == "rschoice")
+          } else if (name == "rsadjust") {
+            // One moving plate keeps both chevrons centred between the label and value.
+            const float dx = std::abs((x + .5f) * 530 / l.w - 280);
+            const float dy = std::abs((y + .5f) * 38 / l.h - 19);
+            c = 0xedf4fb;
+            if (dx < 21) {
+              const bool arrow = dy < 11 && std::abs(dx + .66f * dy - 10) < 1.45f;
+              const int light = std::max(0, 100 - v);
+              c = arrow ? 0x11131c : 0xffc600 + (light / 3) * 256 + light;
+            }
+          } else if (name == "rschoice")
             c = u < 3 ? 0xffbd39 : 0x10659b;
           else if (name == "rstable" || name == "rsgoalies") {
             c = 0x081a31;
@@ -64,28 +195,49 @@ void ThreesArtwork(const std::filesystem::path& root, const std::filesystem::pat
               c = ((v - 50) / 16) % 2 ? 0x122d49 : 0x0f253e;
             if (v == 32 || v == 195) c = 0x2374a0;
           } else if (name == "rsboard") {
-            int light = std::max(0, 31 - (std::abs(u - 115) + std::abs(v - 97)) / 6);
-            c = 0x061128 + light * 0x010306;
-            if ((u + v / 2) % 54 < 10) c += 0x020509;
-            if (v >= 211) c = 0x07162b;
-            if (v == 210 || v == 32) c = 0x2076a1;
-          } else {
-            c = (u + v / 2) % 90 < 27 ? 0xe6eff6 : 0xf5f9fc;
-            if (v < 42) c = 0xffffff;
-            if (std::min({u, v, 255 - u, 255 - v}) < 6)
-              c = name == "rsfocus" ? 0xffbc33 : name == "rsmarked" ? 0x00cee8 : 0xcadce8;
-          }
+            c = ThreesBlue(float(x) / l.w, float(y) / l.h);
+          } else if (name == "rscard" || name == "rsmarked" || name == "rsfocus") {
+            const float edge = std::hypot(std::max(0, std::abs(u - 128) - 116), std::max(0, std::abs(v - 128) - 116));
+            if (edge > 12) continue;
+            const int tone = 254 - std::abs(v - 110) / 6;
+            c = tone * 0x010101;
+            if (v > 135 && (std::abs(v + u * .56f - 250) < 17 || std::abs(v - u * .55f - 107) < 14))
+              c -= 0x0a0a0a;
+            if (edge >= 6) c = name == "rsfocus" ? 0xff6020 : name == "rsmarked" ? 0x00c6ec : 0xfafafa;
+          } else continue;
           auto* pixel = img.at(x, y);
           pixel[0] = c >> 16;
           pixel[1] = c >> 8;
           pixel[2] = c;
           pixel[3] = 255;
         }
+      if (name == "rsnext") ThreesTitle(img, font, "ADVANCE", .91f, .74f);
+      if (name == "rsresume") ThreesTitle(img, font, "RESUME", .83f, .74f);
+      if (name == "rsovr") ThreesTitle(img, font, "OVR", .98f, .87f, 0.f);
+      if (name == "rsselect") ThreesTitle(img, font, "SELECT PLAYERS", .94f, .78f);
+      if (name == "rschange") ThreesTitle(img, font, "CHANGE PLAYERS", .94f, .78f);
+      if (name == "rsrules") ThreesTitle(img, font, "GAME RULES", .93f, .72f);
+      if (name == "rsvs") ThreesTitle(img, font, "VS", .93f, .92f);
+      if (name == "rsready") ThreesTitle(img, font, "READY", .33f, .365f, .047f);
+      if (name == "rsnext" || name == "rsresume")
+        for (size_t i = 0; i < img.rgba.size(); i += 4) {
+          img.rgba[i] = 0x15;
+          img.rgba[i + 1] = 0x1a;
+          img.rgba[i + 2] = 0x26;
+        }
       Encode(t, l, img, 0, 0, l.w, l.h);
       EncodeMips(t, l, img, 0, 0, l.w, l.h);
       e.bytes = std::move(t);
     }
-    Write(cache / "fe/ion/artassets" / (name + ".big"), Repack(logo, entries));
+    const auto movie = Repack(logo, entries);
+    if (name == "rsframe") {
+      // Fixed-size templates let the file loader substitute each cutout without
+      // touching the headshot movies used elsewhere in the game.
+      for (unsigned i = 0; i < 2 * nhl::threes::kPortraitsPerSide; ++i)
+        Write(cache / "fe/ion/artassets" / ("rshead" + std::to_string(i) + ".big"), movie);
+    } else {
+      Write(cache / "fe/ion/artassets" / (name + ".big"), movie);
+    }
   }
 }
 
@@ -99,7 +251,7 @@ void ThreesImage(Script& a, int parent, const char* name, int depth, int x, int 
 
 // Read the same controller set as the platform proxies. Some legacy Cafe
 // movies embed the Xbox artwork even when the proxy is PlayStation.
-void ThreesButton(Script& a, int id, int x, const char* button, const char* text) {
+void ThreesButton(Script& a, int id, int x, const char* button, const char* text, int y = 556, int parent = 7) {
   const auto key = "help" + std::to_string(id);
   if (std::string_view(button) == "dpad")
     a.S("artAssets/rsdpad.swf");
@@ -107,8 +259,8 @@ void ThreesButton(Script& a, int id, int x, const char* button, const char* text
     a.S(std::string("RS3:button ") + button).Op({0x26});
     CoopAllowed(a);
   }
-  ThreesImage(a, 7, (key + "Icon").c_str(), 50 + id * 2, x, 556, 11);
-  LobbyField(a, 7, key, 51 + id * 2, x + 34, 556, 292, 20, 0xffffff, text);
+  ThreesImage(a, parent, (key + "Icon").c_str(), 50 + id * 2, x, y, 11);
+  LobbyField(a, parent, key, 51 + id * 2, x + 34, y + 2, 292, 18, 0xffffff, text);
 }
 
 // The full roster lives on the same Apt timeline. Build the rows once per
@@ -187,6 +339,8 @@ void ThreesRoster(Script& a) {
 
 void ThreesScreen(Script& a, bool pause) {
   if (!pause) ThreesRoster(a);
+  constexpr std::array ruleFields{"condition", "length", "limit", "margin", "money", "skillLevel"};
+  constexpr int ruleTop = 279, rowHeight = 39;
   a.Reg(2).S("rsCard");
   auto fn = a.Begin({"board", "slot", "x", "y"}, 14);
   auto unchanged = a.Label();
@@ -196,6 +350,11 @@ void ThreesScreen(Script& a, bool pause) {
   a.Reg(4).Int(20).Op({K::kAdd}).S("p").Reg(4).Op({K::kAdd}).Int(2).Reg(3).CallAny("createEmptyMovieClip").Set(7);
   a.Reg(7).S("_x").Reg(5).Op({K::kSetMember});
   a.Reg(7).S("_y").Reg(6).Op({K::kSetMember});
+  // Keep a common card coordinate system for the active and reserve rows.
+  ThreesRead(a, "z", 4);
+  a.Op({K::kToNumber}).Set(10);
+  for (auto axis : {"_xscale", "_yscale"})
+    a.Reg(7).S(axis).Reg(10).Op({K::kSetMember});
   auto field = [&](const char* name, int depth, int x, int y, int w, int size, int color, const char* query) {
     LobbyField(a, 7, name, depth, x, y, w, size, color, " ");
     a.Reg(7).Mem(name).S("text");
@@ -203,19 +362,38 @@ void ThreesScreen(Script& a, bool pause) {
     a.Op({K::kSetMember});
   };
   ThreesRead(a, "h", 4);
-  ThreesImage(a, 7, "bg", 1, 0, 0, 62, 69);
+  ThreesImage(a, 7, "bg", 1, 0, 0, 62, 71);
   a.Int(2).S("stripe").Int(2).Reg(7).CallAny("createEmptyMovieClip").Set(8);
   a.S("artAssets/rsband.swf");
-  ThreesImage(a, 8, "band", 1, 4, 93, 59, 10);
+  ThreesImage(a, 8, "band", 1, 10, 83, 54, 8);
   a.Reg(8).Int(1).S("Color").Op({K::kNewObject}).Set(9);
   ThreesRead(a, "c", 4);
   a.Op({K::kToNumber}).Int(1).Reg(9).CallAnyPop("setRGB");
-  field("surname", 3, 9, 6, 143, 17, 0x142136, "n");
-  field("number", 8, 6, 95, 49, 16, 0xffffff, "u");
-  field("pos", 9, 124, 95, 34, 16, 0xffffff, "s");
-  field("ovr", 6, 32, 128, 125, 25, 0x142136, "r");
   ThreesRead(a, "p", 4);
-  ThreesImage(a, 7, "photo", 7, 2, 27, 32);
+  ThreesImage(a, 7, "portrait", 3, 41, 35, 30);
+  field("surname", 4, 6, 7, 320, 19, 0x10151f, "n");
+  for (auto [prop, query] : {std::pair{"_x", "x"}, {"_xscale", "w"}}) {
+    a.Reg(7).Mem("surname").S(prop);
+    ThreesRead(a, query, 4);
+    a.Op({K::kToNumber, K::kSetMember});
+  }
+  field("number", 8, 12, 84, 36, 14, 0xffffff, "u");
+  field("pos", 9, 121, 84, 34, 14, 0xffffff, "s");
+  for (auto field : {"number", "pos"}) {
+    a.Reg(7).Mem(field).S("textColor");
+    ThreesRead(a, "i", 4);
+    a.Op({K::kToNumber, K::kSetMember});
+  }
+  // Reuse the HUD digits in a single dark-tinted rating group.
+  a.Int(6).S("rating").Int(2).Reg(7).CallAny("createEmptyMovieClip").Set(8);
+  for (int j : {0, 1}) {
+    ThreesRead(a, j ? "r" : "q", 4);
+    ThreesImage(a, 8, j ? "ones" : "tens", j + 1, 31 + 19 * j, 121, 7, 13);
+  }
+  a.S("artAssets/rsovr.swf");
+  ThreesImage(a, 8, "unit", 3, 74, 121, 21, 13);
+  a.Reg(8).Int(1).S("Color").Op({K::kNewObject}).Set(9);
+  a.Int(0x10131a).Int(1).Reg(9).CallAnyPop("setRGB");
   a.Bind(unchanged);
   a.End(fn);
   a.Op({K::kSetMember});
@@ -223,8 +401,55 @@ void ThreesScreen(Script& a, bool pause) {
   a.Reg(2).S("rsRender");
   fn = a.Begin({}, 14);
   a.Reg(2).Mem("rsCanvas").Set(3);
+  for (auto name : {"homeStatus", "awayStatus", "level"}) {
+    if (pause && std::string_view(name) == "level") continue;
+    const bool status = std::string_view(name) != "level";
+    a.Reg(3).Mem(name).S(status ? "_visible" : "text");
+    a.S(std::string("RS3:") + (name[0] == 'h' ? "home" : name[0] == 'a' ? "away" : "level")).Op({0x26});
+    CoopAllowed(a);
+    if (status) a.S("yes").Op({K::kEquals});
+    a.Op({K::kSetMember});
+  }
   if (!pause) {
-    const auto cards = a.Label(), redraw = a.Label();
+    const auto cards = a.Label(), redraw = a.Label(), noSettings = a.Label();
+    a.S("RS3:settings").Op({0x26});
+    CoopAllowed(a);
+    a.S("yes").Op({K::kEquals}).Set(5);
+    a.Reg(3).Mem("settings").S("_visible").Reg(5).Op({K::kSetMember});
+    a.Reg(5).Op({K::kNot});
+    a.Branch(K::kIf, noSettings);
+    a.S("RS3:ruleIndex").Op({0x26});
+    CoopAllowed(a);
+    a.Op({K::kToNumber}).Set(7);
+    a.Reg(3).Mem("settings").Mem("highlight").S("_y");
+    a.Reg(7).Int(rowHeight).Op({0x0c}).Int(ruleTop).Op({K::kAdd, K::kSetMember});
+    for (int i = 0; i < int(ruleFields.size()); ++i) {
+      const auto key = ruleFields[i];
+      if (std::string_view(key) == "length") continue;  // Fixed at three minutes.
+      a.Reg(3).Mem("settings").Mem(key).S("text");
+      a.S(std::string("RS3:") + key).Op({0x26});
+      CoopAllowed(a);
+      a.Op({K::kSetMember});
+      // The focused row uses dark ink on ice white. Restore both fields on exit.
+      const auto normal = a.Label();
+      a.Int(0xffffff).Set(8);
+      a.Reg(7).Int(i).Op({K::kEquals, K::kNot});
+      a.Branch(K::kIf, normal);
+      a.Int(0x101828).Set(8);
+      a.Bind(normal);
+      for (const auto& field : {"label" + std::to_string(i), std::string(key)})
+        a.Reg(3).Mem("settings").Mem(field).S("textColor").Reg(8).Op({K::kSetMember});
+    }
+    a.Reg(7).Int(ruleFields.size()).Op({K::kEquals}).Set(6);
+    a.Reg(3).Mem("settings").Mem("hot").S("_visible").Reg(6).Op({K::kSetMember});
+    a.Reg(3).Mem("settings").Mem("highlight").S("_visible").Reg(6).Op({K::kNot, K::kSetMember});
+    a.S("RS3:goals").Op({0x26});
+    CoopAllowed(a);
+    a.S("yes").Op({K::kEquals}).Set(6);
+    for (auto name : {"label2", "label3", "limit", "margin"})
+      a.Reg(3).Mem("settings").Mem(name).S("_alpha").Reg(6).Int(56).Op({0x0c}).Int(44).Op({K::kAdd, K::kSetMember});
+    a.Op({K::kTrue, K::kReturn});
+    a.Bind(noSettings);
     a.S("RS3:list").Op({0x26});
     CoopAllowed(a);
     a.S("yes").Op({K::kEquals, K::kNot});
@@ -237,21 +462,14 @@ void ThreesScreen(Script& a, bool pause) {
     a.Reg(2).S("rsInList").Op({K::kFalse, K::kSetMember});
     a.Bind(redraw);
   }
-  for (auto name : {"homeStatus", "awayStatus", "level"}) {
-    if (pause && std::string_view(name) == "level") continue;
-    a.Reg(3).Mem(name).S("text");
-    a.S(std::string("RS3:") + (name[0] == 'h' ? "home" : name[0] == 'a' ? "away" : "level")).Op({0x26});
-    CoopAllowed(a);
-    a.Op({K::kSetMember});
-  }
   a.S("RS3:advance").Op({0x26});
   CoopAllowed(a);
   a.S("yes").Op({K::kEquals}).Set(5);
   a.Reg(3).Mem("advanceHot").S("_visible").Reg(5).Op({K::kSetMember});
   for (int s : {0, 1}) {
     for (int i = 0; i < 6; ++i) {
-      const int x = (i >= 4 ? (s ? 70 : 1050) : (s ? 241 : 710) + 170 * (i % 2));
-      const int y = (i == 2 || i == 3 || i == 5) ? 369 : 146;
+      const int x = i >= 4 ? (s ? 81 : 1079) : (s ? 235 : 718) + 170 * (i % 2);
+      const int y = i == 4 ? 202 : i < 2 ? 160 : 372;
       a.Int(y).Int(x).Int(s * 6 + i).Reg(3).Int(4).Reg(2).CallAnyPop("rsCard");
     }
   }
@@ -267,7 +485,7 @@ void ThreesScreen(Script& a, bool pause) {
                              {"UI_DOWN", "down"},
                              {"ADVANCE", "choose"},
                              {"OPTION_LEFT", "swap"},
-                             {"OPTION_TOP", "difficulty"},
+                             {"OPTION_TOP", "settings"},
                              {"START", "start"},
                              {"BACK", "cancel"}}) {
     const auto next = a.Label();
@@ -291,6 +509,7 @@ void ThreesScreen(Script& a, bool pause) {
   a.Int(0).Reg(2).Mem("rsCanvas").CallAnyPop("removeMovieClip");
   a.Reg(2).Mem("rsOwner").Set(5);
   if (pause) a.Reg(2).Mem("rsStartLocked").Int(1).Reg(2).CallAnyPop("gLockStartButton");
+  a.Var("_level10").S("_visible").Reg(2).Mem("rsTickerVisible").Op({K::kSetMember});
   a.Int(0).Reg(2).Mem("gESPNTicker").CallAnyPop("ShowHelp");
   a.Int(0).Reg(2).Mem("gHelpManager").CallAnyPop("ContextSwitch");
   if (pause)
@@ -328,31 +547,59 @@ void ThreesScreen(Script& a, bool pause) {
   }
   a.Reg(2).S("rsInList").Op({K::kFalse, K::kSetMember});
   a.Reg(2).S("rsOwner").Reg(3).Op({K::kSetMember});
+  // The profile ticker is a separate level above zoneMain. Preserve its
+  // visibility across this full-screen page, including during intermission.
+  a.Reg(2).S("rsTickerVisible").Var("_level10").Mem("_visible").Op({K::kSetMember});
+  a.Var("_level10").S("_visible").Op({K::kFalse, K::kSetMember});
   a.Int(15700).S("rsLineup").Int(2).Reg(2).Mem("EA_ZONE").CallAny("createEmptyMovieClip").Set(7);
   a.Reg(2).S("rsCanvas").Reg(7).Op({K::kSetMember});
   a.S("artAssets/rsboard.swf");
   ThreesImage(a, 7, "base", 1, -5, -3, 504, 284);
-  LobbyField(a, 7, "hdr", 2, 377, 27, 750, 33, 0xffffff,
-             pause ? "NHL THREES    /    CHANGE PLAYERS" : "NHL THREES    /    SELECT PLAYERS");
-  LobbyField(a, 7, "homeStatus", 60, 961, 50, 116, 20, 0x7cdfff, " ");
-  LobbyField(a, 7, "awayStatus", 61, 226, 50, 116, 20, 0x7cdfff, " ");
-  if (!pause) {
-    LobbyField(a, 7, "rules", 62, 382, 89, 360, 17, 0x7cdfff, "3:00    /    HIGH IMPACT    /");
-    a.S("RS3:button y").Op({0x26});
-    CoopAllowed(a);
-    ThreesImage(a, 7, "difficultyButton", 63, 628, 86, 10);
-    LobbyField(a, 7, "skill", 64, 663, 89, 121, 17, 0x7cdfff, "DIFFICULTY");
-    LobbyField(a, 7, "level", 65, 785, 89, 164, 17, 0xffffff, " ");
+  a.S(pause ? "artAssets/rschange.swf" : "artAssets/rsselect.swf");
+  ThreesImage(a, 7, "hdr", 2, 59, 25, 83, 18);
+  a.S("artAssets/rsvs.swf");
+  ThreesImage(a, 7, "vs", 3, 589, 297, 40, 48);
+  for (int s : {0, 1}) {
+    a.S("artAssets/rsready.swf");
+    ThreesImage(a, 7, s ? "awayStatus" : "homeStatus", 60 + s, s ? 266 : 749, 304, 104, 42);
   }
-  LobbyField(a, 7, "vs", 3, 613, 320, 79, 39, 0xffffff, "VS");
+  if (!pause) {
+    LobbyField(a, 7, "level", 65, 941, 35, 328, 18, 0xffffff, " ");
+    a.Int(110).S("settings").Int(2).Reg(7).CallAny("createEmptyMovieClip").Set(8);
+    a.S("artAssets/rsboard.swf");
+    ThreesImage(a, 8, "panel", 1, -5, -3, 504, 284);
+    a.S("artAssets/rsrules.swf");
+    ThreesImage(a, 8, "title", 2, 465, 134, 137, 33);
+    LobbyField(a, 8, "subtitle", 3, 530, 224, 350, 18, 0xc5ecff, "NHL THREES   /   HIGH IMPACT");
+    a.S("artAssets/rsadjust.swf");
+    ThreesImage(a, 8, "highlight", 4, 375, ruleTop, 207, 15);
+    int i = 0;
+    for (auto key : ruleFields) {
+      const auto label = std::array{"End of Game Criteria", "Period Length", "Goal Limit", "Win by Two", "MoneyPuck",
+                                    "Difficulty"}[i];
+      const int colour = i == 1 ? 0x98c9ef : 0xffffff;
+      LobbyField(a, 8, "label" + std::to_string(i), 5 + i, 405, ruleTop + 7 + i * rowHeight, 261, 20, colour, label);
+      LobbyField(a, 8, key, 12 + i, 686, ruleTop + 7 + i * rowHeight, 217, 20, colour, i == 1 ? "3 Minutes" : " ");
+      ++i;
+    }
+    for (int hot : {0, 1}) {
+      a.S(hot ? "artAssets/rsadvancehot.swf" : "artAssets/rsadvance.swf");
+      ThreesImage(a, 8, hot ? "hot" : "next", 20 + hot, 375, 540, 207, 24);
+    }
+    a.S("artAssets/rsnext.swf");
+    ThreesImage(a, 8, "done", 22, 577, 554, 49, 13);
+    ThreesButton(a, 0, 410, "dpad", "CHANGE", 646, 8);
+    ThreesButton(a, 1, 587, "a", "SELECT", 646, 8);
+    ThreesButton(a, 2, 755, "b", "BACK", 646, 8);
+  }
   a.Int(0).Reg(2).Mem("gESPNTicker").CallAnyPop("clearHelpIcons");
   a.Int(0).Reg(2).Mem("gESPNTicker").CallAnyPop("HideHelp");
-  ThreesButton(a, 0, 80, "dpad", "MOVE");
-  ThreesButton(a, 1, 222, "a", pause ? "PICK TWO TO SWAP" : "SELECT");
+  ThreesButton(a, 0, 240, "dpad", "MOVE", 650);
+  ThreesButton(a, 1, 398, "a", pause ? "PICK TWO TO SWAP" : "SELECT", 650);
   a.S("artAssets/rsadvance.swf");
-  ThreesImage(a, 7, "advance", 40, 517, 549, 96, 18);
+  ThreesImage(a, 7, "advance", 40, 533, 582, 84, 20);
   a.S("artAssets/rsadvancehot.swf");
-  ThreesImage(a, 7, "advanceHot", 41, 517, 549, 96, 18);
+  ThreesImage(a, 7, "advanceHot", 41, 533, 582, 84, 20);
   // Options uses our 256px art. The stock Start movie is only 32px.
   const auto standardStart = a.Label(), startReady = a.Label();
   a.S("RS3:optionsButton").Op({0x26});
@@ -360,42 +607,51 @@ void ThreesScreen(Script& a, bool pause) {
   a.S("yes").Op({K::kEquals, K::kNot});
   a.Branch(K::kIf, standardStart);
   a.S("artAssets/rsoptions.swf");
-  ThreesImage(a, 7, "startIcon", 42, 550, 555, 13);
+  ThreesImage(a, 7, "startIcon", 42, 558, 592, 13);
   a.Branch(K::kJump, startReady);
   a.Bind(standardStart);
   a.S("external/cafe/artassets/icons/str.swf");
-  ThreesImage(a, 7, "startIcon", 42, 550, 555, 105);
+  ThreesImage(a, 7, "startIcon", 42, 558, 592, 105);
   a.Bind(startReady);
-  LobbyField(a, 7, "proceed", 43, 593, 555, 161, 24, 0xffffff, pause ? "RESUME" : "ADVANCE");
+  a.S(pause ? "artAssets/rsresume.swf" : "artAssets/rsnext.swf");
+  ThreesImage(a, 7, "proceed", 43, 599, 591, 43, 12);
   if (pause)
-    ThreesButton(a, 3, 870, "b", "DISCARD & RESUME");
+    ThreesButton(a, 3, 745, "b", "DISCARD & RESUME", 650);
   else {
-    ThreesButton(a, 2, 855, "x", "SWAP");
-    ThreesButton(a, 3, 1050, "b", "BACK");
+    ThreesButton(a, 2, 563, "x", "SWAP", 650);
+    ThreesButton(a, 3, 720, "y", "RULES", 650);
+    ThreesButton(a, 4, 876, "b", "BACK", 650);
   }
   for (int s : {0, 1}) {
     a.Int(s * 6).Set(4);
+    const int center = s ? 142 : 1139;
+    a.Int(18 + s).S(s ? "awayDisc" : "homeDisc").Int(2).Reg(7).CallAny("createEmptyMovieClip").Set(8);
+    a.S("artAssets/rsdisc.swf");
+    ThreesImage(a, 8, "fill", 1, center - 34, 89, 27);
+    a.Reg(8).Int(1).S("Color").Op({K::kNewObject}).Set(9);
+    ThreesRead(a, "c", 4);
+    a.Op({K::kToNumber}).Int(1).Reg(9).CallAnyPop("setRGB");
     auto fallback = a.Label(), ready = a.Label();
     ThreesRead(a, "t", 4);
     a.Set(8);
     a.Reg(8).Op({K::kNot});
     a.Branch(K::kIf, fallback);
     a.Reg(8);
-    ThreesImage(a, 7, s ? "away" : "home", 5 + s, s ? 105 : 1085, 8, 35);
+    ThreesImage(a, 7, s ? "away" : "home", 32 + s, center - 38, 85, 30);
     a.Branch(K::kJump, ready);
     a.Bind(fallback);
     const auto badge = s ? "awayText" : "homeText";
-    LobbyField(a, 7, badge, 5 + s, s ? 110 : 1090, 32, 126, 33, 0xffffff, " ");
+    LobbyField(a, 7, badge, 32 + s, center - 23, 108, 72, 21, 0xffffff, " ");
     a.Reg(7).Mem(badge).S("text");
     ThreesRead(a, "a", 4);
     a.Op({K::kSetMember});
     a.Bind(ready);
-    for (int i = 0; i < 6; ++i) {
-      const int x = (i >= 4 ? (s ? 70 : 1050) : (s ? 241 : 710) + 170 * (i % 2));
-      const int y = (i == 2 || i == 3 || i == 5) ? 340 : 117;
-      LobbyField(
-          a, 7, "title" + std::to_string(s * 6 + i), 7 + s * 6 + i, x + 3, y, 160, 17, 0x7cdfff,
-          std::array{"CENTER", "WINGER", "DEFENSE", pause ? "GOALIE  /  LOCKED" : "GOALIE", "BENCH 1", "BENCH 2"}[i]);
+    for (int i = 0; i < 5; ++i) {
+      const int x = i == 4 ? center - 56 : (s ? 235 : 718) + 170 * (i % 2) + std::array{14, 12, -1, 16}[i];
+      const int y = i == 4 ? 181 : i < 2 ? 133 : 557;
+      LobbyField(a, 7, "title" + std::to_string(s * 6 + i), 7 + s * 5 + i, x, y, 190, 16, 0xd6f1ff,
+                 std::array{"ACTIVE CENTER", "ACTIVE WINGER", "ACTIVE DEFENSEMAN", pause ? "GOALIE LOCKED" : "ACTIVE GOALIE",
+                            "SUBSTITUTES"}[i]);
     }
   }
   a.Int(0).Reg(2).CallAnyPop("rsRender");
@@ -523,9 +779,9 @@ Bytes WithThreesPicker(const Bytes& original) {
       a.Bind(loop);
       a.Reg(6).Reg(5).Mem("length").Op({K::kLess, K::kNot});
       a.Branch(K::kIf, done);
-      for (auto k : {"ASSET_ID", "PLAYER_RATING", "UNIFORM_ID", "LAST_NAME", "PLAYER_STATUS"})
+      for (auto k : {"ASSET_ID", "PLAYER_RATING", "UNIFORM_ID", "FIRST_NAME", "LAST_NAME", "PLAYER_STATUS"})
         a.Reg(2).Mem("Player").Mem("eAttribute").Mem(k);
-      a.Int(5)
+      a.Int(6)
           .Op({K::kInitArray})
           .Reg(5)
           .Reg(6)
@@ -540,7 +796,7 @@ Bytes WithThreesPicker(const Bytes& original) {
       a.Reg(5).Reg(6).Op({K::kGetMember, K::kAdd});
       for (auto k : {"ASSET_ID", "PLAYER_RATING", "UNIFORM_ID", "PLAYER_STATUS", "LAST_NAME"})
         a.S(" ").Op({K::kAdd}).Reg(8).Mem(k).Op({K::kAdd});
-      a.Op({0x26});
+      a.S("|").Op({K::kAdd}).Reg(8).Mem("FIRST_NAME").Op({K::kAdd, 0x26});
       a.Reg(6).Op({K::kIncrement}).Set(6);
       a.Branch(K::kJump, loop);
       a.Bind(done);

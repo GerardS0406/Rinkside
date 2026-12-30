@@ -27,6 +27,7 @@ bool ThreeOnThreeOutdoorIce();
 void SetThreeOnThreeSession(bool on, bool arcade);
 // Created-pro club matches only. Never selected by the Team Play lobby.
 bool ArcadeThrees();
+uint32_t ThreesSeed();
 
 // The joined Blaze game's OSDK_gameMode (1 Versus, 3 Team Play, 5 EASHL Club, 6 HUT; -1 none;
 // online/client/match/match_rules.cpp), for Discord Rich Presence (online/client/social/discord_presence.h).

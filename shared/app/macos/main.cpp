@@ -8,6 +8,7 @@
 #include <rex/kernel/heap.h>
 #include <rex/hook.h>
 #include <atomic>
+#include "shared/gameplay/threes_score.h"
 #include "shared/gpu/macos/officials_host.h"
 #include "shared/performance/perf_mode.h"
 #include <rex/logging/log_category.h>
@@ -93,6 +94,7 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesyste
     const auto fe = guest_path.rfind("\\fe\\");
     if (fe != std::string::npos) guest_path.erase(0, fe + 1);
     nhl::observer::OnAssetOpen(guest_path);
+    if (auto photo = nhl::branding::ThreesPortrait(guest_path, path)) return photo;
     if (auto settings = nhl::branding::QuickSettings(guest_path, path)) return settings;
     if (auto icon = nhl::ps_buttons::Serve(guest_path, path)) return icon;
     nhl::online::OnAssetOpen(guest_path);
@@ -237,7 +239,8 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     officials_ = {
         static_cast<rex::kernel::GuestAddressSpace*>(&title.GetGuestHeap()),
         [] { return nhl::perf::ShowFourOfficials(); },
-        [] { return nhl::scorer_banner::GoalSequence(); }};
+        [] { return nhl::scorer_banner::GoalSequence(); },
+        nhl::arcade::ShadowPuck};
     RinkSideInstallOfficials(&officials_);
     nhl::profile::BindContentUser();
     nhl::netplay::input = &GetInput();

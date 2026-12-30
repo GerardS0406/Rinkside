@@ -897,7 +897,7 @@ void TestEmptyNets(PPCContext& ctx, uint8_t* base) {
     sub_833DCFD8(ctx, base);
     ctx = saved;
   }
-  REXLOG_INFO("[test] empty nets: both goalies pulled");
+  REXLOG_INFO("[test] empty nets: requested both goalie pulls");
 }
 
 }  // namespace

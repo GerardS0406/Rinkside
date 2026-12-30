@@ -13,6 +13,7 @@
 #include <rex/logging.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "shared/gameplay/threes_score.h"
 #include "offline/threes/lineup.h"
 #include "shared/runtime/guest_memory.h"
 #include "online/client/match/match_rules.h"
@@ -31,6 +32,11 @@ REX_EXTERN(__imp__sub_83481038);
 REX_EXTERN(__imp__sub_83409958);
 REX_EXTERN(__imp__sub_83514D50);
 REX_EXTERN(__imp__sub_83582C90);
+REX_EXTERN(__imp__sub_833DCFD8);
+REX_EXTERN(__imp__sub_8338F6B0);
+REX_EXTERN(__imp__sub_833C0888);
+REX_EXTERN(__imp__sub_83410268);
+REX_EXTERN(__imp__sub_834106F8);
 
 namespace {
 // 170 by 75 feet. Move both nets and boards 15 feet toward centre.
@@ -125,6 +131,10 @@ void ApplyMatchRules(uint8_t* base) {
     for (auto [offset, value] : kHighImpact) REX_STORE_U32(settings + offset, value);
     REX_STORE_U32(settings + 12, 0);   // 834877D8, offside
     REX_STORE_U32(settings + 16, 0);   // 834874C0, icing
+    REX_STORE_U32(settings + 24, 0);   // 833C0888, injuries
+    // 83413D28 checks a different auto-pull setting for each control mode.
+    for (uint32_t offset : {360, 364, 368}) REX_STORE_U32(settings + offset, 0);
+    REX_STORE_U32(settings + 372, 0);  // 83403948, broken stick frequency
   }
 }
 
@@ -135,11 +145,10 @@ constexpr uint32_t kPuck = 0x83C1D274;
 constexpr uint32_t kTeam = 48, kIndex = 57;
 constexpr uint32_t kClubs = 0x83C1D26C;
 constexpr uint32_t kDraw = kGame + 12;
-// +432 is the period ID. Penalty shots temporarily replace it with a
-// special value, so only a completed regular draw consumes an opener.
+// +436 counts all periods. +432 stops at OT and also encodes shot attempts.
 uint32_t lastDrawPeriod = ~0u;
 bool PeriodOpener(uint8_t* base) {
-  return REX_LOAD_U32(kGame + 432) != lastDrawPeriod;
+  return REX_LOAD_U32(kGame + 436) != lastDrawPeriod;
 }
 int restart_team = -1;
 int last_team = -1;
@@ -549,6 +558,7 @@ extern "C" REX_FUNC(sub_83486FD0) {
       REX_STORE_U32(kDraw + 52, 1);
       REX_STORE_U32(kDraw + 56, 2);
     }
+    nhl::arcade::ResetPuck();
     ApplyMatchRules(base);
   }
   __imp__sub_83486FD0(ctx, base);
@@ -623,10 +633,54 @@ extern "C" REX_FUNC(sub_8330C9B0) {
   __imp__sub_8330C9B0(ctx, base);
 }
 
+// The manual and delayed-penalty paths can still request an extra attacker.
+// This is a toggle. Use the same goalie lookup as the guest so a request to
+// restore an empty net can still go through.
+extern "C" REX_FUNC(sub_833DCFD8) {
+  if (nhl::online::ArcadeThrees() && ctx.r3.u32 < 2) {
+    PPCContext check = ctx;
+    check.r3.u64 = REX_LOAD_U32(kClubs + 4 * ctx.r3.u32);
+    if (check.r3.u32) {
+      sub_83384930(check, base);
+      if (check.r3.u32) {
+        if (std::getenv("NHL_3V3_TRACE"))
+          REXLOG_INFO("[arcade] kept goalie {} for team {}", unsigned(REX_LOAD_U8(check.r3.u32 + kIndex)),
+                      ctx.r3.u32);
+        return;
+      }
+    }
+  }
+  __imp__sub_833DCFD8(ctx, base);
+}
+
+// The post-goal coach can swap the starter and backup on a large deficit.
+extern "C" REX_FUNC(sub_8338F6B0) {
+  if (!nhl::online::ArcadeThrees()) return __imp__sub_8338F6B0(ctx, base);
+  ctx.r3.u64 = 0;  // No substitution.
+}
+
+// Skip injury evaluation even when a hit overrides the match setting.
+extern "C" REX_FUNC(sub_833C0888) {
+  if (!nhl::online::ArcadeThrees()) return __imp__sub_833C0888(ctx, base);
+  ctx.r3.u64 = 1;  // Player exempt from injury.
+}
+
+// Some stick losses bypass the frequency roll. Reject them before the
+// stick detaches or the AI begins a replacement trip to the bench.
+extern "C" REX_FUNC(sub_83410268) {
+  if (!nhl::online::ArcadeThrees()) return __imp__sub_83410268(ctx, base);
+  ctx.r3.s64 = -1;  // No break location or drop.
+}
+
+extern "C" REX_FUNC(sub_834106F8) {
+  if (!nhl::online::ArcadeThrees()) return __imp__sub_834106F8(ctx, base);
+  ctx.r3.u64 = 0;  // Alternate path returns a boolean.
+}
+
 // One referee drop and centre contest at the start of each period.
 extern "C" REX_FUNC(sub_833DBA28) {
   if (nhl::online::ArcadeThrees() && !Attempt(base)) {
-    lastDrawPeriod = REX_LOAD_U32(kGame + 432);
+    lastDrawPeriod = REX_LOAD_U32(kGame + 436);
     restart_team = last_team = -1;
     if (const uint32_t st = REX_LOAD_U32(kSettings))
       REXLOG_INFO("[arcade] style {} skill {} speed {}", REX_LOAD_U32(st + kGameStyle), REX_LOAD_U32(st),
@@ -706,21 +760,28 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
   const int team = restart_team >= 0 && REX_LOAD_U32(kLastWhistle) == 2 ? restart_team : other;
   const uint32_t player = Skater(base, team, true);
   if (!player) return false;
+  const unsigned index = REX_LOAD_U8(player + kIndex);
+  // The follow camera reads the carrier during the hold. Give the defender
+  // control before its first frame and repair a lost binding before release.
+  auto ensurePossession = [&] {
+    if (REX_LOAD_U32(puck + 180) != index || REX_LOAD_U32(kRules) != player) {
+      ctx.r3.u64 = player;
+      sub_83312A48(ctx, base);
+    }
+  };
   if (phase == 2) {
     // One second in the gameplay view before release. Phase two and
     // the draw timestamp travel in the guest checkpoint with the lineup.
     // 8335EF88 drains a skipped draw synchronously without advancing time.
     const bool drain = uint32_t(ctx.lr) == 0x8335EFAC;
     PlaceFormation(ctx, base, draw);
+    ensurePossession();
     if (!drain && REX_LOAD_U32(kGame + 168) - REX_LOAD_U32(draw + 36) < 30) return true;
     restart_team = -1;
     last_team = team;
-    ctx.r3.u64 = 0;
-    sub_8337DC88(ctx, base);
     ctx.r3.u64 = draw;
     sub_833CDC10(ctx, base);
-    ctx.r3.u64 = player;
-    sub_83312A48(ctx, base);
+    ensurePossession();
     REXLOG_INFO("[arcade] restart team {} player {} owner {}", team, unsigned(REX_LOAD_U8(player + kIndex)),
                 REX_LOAD_U32(puck + 180));
     return true;
@@ -750,6 +811,9 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
     sub_8339DE28(ctx, base);
     SelectDefender(ctx, base, side);
   }
+  // Release the previous carrier before placing the puck, while the clock is stopped.
+  ctx.r3.u64 = 0;
+  sub_8337DC88(ctx, base);
   // Set current and previous position and clear velocity before pickup.
   // An ownership change alone leaves the physical puck at centre.
   const uint32_t body = REX_LOAD_U32(player + 32);
@@ -760,9 +824,10 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
   sub_833B7428(ctx, base);
   REX_STORE_U8(puck + 240, 0);
   REX_STORE_U32(puck + 44, 0);
+  ensurePossession();
   REX_STORE_U32(draw + 60, 2);
   REX_STORE_U32(draw + 36, REX_LOAD_U32(kGame + 168));
-  REXLOG_INFO("[arcade] formation ready for team {}", team);
+  REXLOG_INFO("[arcade] formation ready for team {} player {} owner {}", team, index, REX_LOAD_U32(puck + 180));
   return true;
 }
 
@@ -770,7 +835,10 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
 extern "C" REX_FUNC(sub_8289F930) {
   const bool match = REX_LOAD_U32(ctx.r3.u32 + 64) != 0;
   __imp__sub_8289F930(ctx, base);
-  if (match) Resize(ctx, base, false);
+  if (match) {
+    nhl::arcade::EndScore();
+    Resize(ctx, base, false);
+  }
 }
 
 // The rink builder derives board planes, rounded corners and AI limits from
@@ -781,6 +849,7 @@ extern "C" REX_FUNC(sub_83405FD0) {
   restart_team = -1;
   Resize(ctx, base, nhl::online::ArcadeThrees());
   if (!resized) return __imp__sub_83405FD0(ctx, base);
+  nhl::arcade::StartScore();
   ApplyMatchRules(base);
   constexpr uint32_t international = 0x83AC8AA0;
   const uint32_t wide = REX_LOAD_U32(international);

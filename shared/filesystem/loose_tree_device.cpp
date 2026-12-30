@@ -311,6 +311,10 @@ class LooseTreeEntry final : public fs::Entry {
     // for the asset family of interest (createplayer\sticks, \brands, ...).
     nhl::observer::OnAssetOpen(path());  // the observer's menu walk
 #ifdef NHL_HAVE_VULKAN_BACKEND
+    if (auto data = nhl::branding::ThreesPortrait(path(), host_)) {
+      *out_file = new MemFile(desired_access, this, std::move(data));
+      return X_STATUS_SUCCESS;
+    }
     if (auto data = nhl::branding::QuickSettings(path(), host_)) {
       *out_file = new MemFile(desired_access, this, std::move(data));
       return X_STATUS_SUCCESS;

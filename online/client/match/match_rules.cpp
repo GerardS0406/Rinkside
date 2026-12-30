@@ -47,6 +47,7 @@ constexpr uint32_t kEntrySize = 24, kMaxEntries = 64;
 constexpr int32_t kModeTeamPlay = 3, kModeClub = 5;
 
 std::atomic<bool> g_eashl{false};
+std::atomic<uint32_t> g_threes_seed{0};
 std::atomic<bool> g_relay_game{false};
 std::atomic<bool> g_eashl_fights{false};
 // A lobby Team Play session's OTP Club Rules (its ClubRules attribute "0" / "1"), -1 otherwise.
@@ -102,6 +103,8 @@ void SetOwnClubRules(uint8_t *base, int session) {
 
 namespace nhl::online {
 
+uint32_t ThreesSeed() { return g_threes_seed.load(std::memory_order_relaxed); }
+
 void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game, uint64_t game_id) {
   (void)ctx;
   std::string mode, club_rules, ejections, skaters;
@@ -141,6 +144,7 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game, uint64_t ga
   g_format_host = m == kModeTeamPlay && club_rules == "1" && Attribute(base, game, "RSFmt") == "host";
   const bool arcade = m == kModeClub && skaters == "3A" && unset("ClubIDPractice");
   const bool three = skaters == "3" && (m == kModeClub || (m == kModeTeamPlay && club_rules == "1"));
+  if (arcade) g_threes_seed.store(uint32_t(game_id ^ (game_id >> 32)), std::memory_order_relaxed);
   SetThreeOnThreeSession(three || arcade, arcade);
   g_session_club_rules.store(m == kModeTeamPlay && (club_rules == "0" || club_rules == "1") ? club_rules == "1" : -1,
                              std::memory_order_relaxed);

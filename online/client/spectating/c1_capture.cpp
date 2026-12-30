@@ -565,6 +565,7 @@ constexpr char kGaussTag[4] = {'G', 'A', 'U', '1'};
 constexpr uint32_t kGauss = 0x83C87110;  // u8: one is kept; +4 float: it
 constexpr char kStoppageTag[4] = {'S', 'T', 'P', '1'};
 constexpr char kTeamsTag[4] = {'T', 'M', 'S', '1'};
+constexpr char kThreesTag[4] = {'P', 'C', 'K', '1'};
 constexpr char kLinesTag[4] = {'L', 'N', 'S', '1'};
 constexpr char kControlsTag[4] = {'C', 'T', 'L', '1'};
 constexpr char kChemistryTag[4] = {'C', 'H', 'M', '1'};
@@ -815,6 +816,13 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
     Put32(out, uint32_t(c.lines.size()));
     out.insert(out.end(), c.lines.begin(), c.lines.end());
   }
+  if (c.threes) {
+    out.insert(out.end(), kThreesTag, kThreesTag + 4);
+    Put32(out, c.threes->seed);
+    Put32(out, c.threes->goals);
+    Put32(out, c.threes->home);
+    Put32(out, c.threes->away);
+  }
   return out;
 }
 
@@ -963,6 +971,10 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
       r.at += size;
     }
   }
+  if (r.ok && r.at + 20 <= bytes.size() && std::memcmp(bytes.data() + r.at, kThreesTag, 4) == 0) {
+    r.at += 4;
+    c.threes = nhl::arcade::ScoreCheckpoint{r.U32(), r.U32(), r.U32(), r.U32()};
+  }
   return c;
 }
 
@@ -978,6 +990,7 @@ void TakeRatings(PPCContext& ctx, uint8_t* base, const Checkpoint& c) {
 void AgreeRng(uint8_t* base, const Checkpoint& first, bool joining) {
   const uint32_t own = nhl::det::SimRngNow(base).ticks;
   nhl::det::SimRngTake(base, first.rng);
+  if (first.threes && nhl::online::ArcadeThrees()) nhl::arcade::RestoreScore(*first.threes);
   if (joining)
     REXLOG_INFO("[join] random numbers go on from the players' tick {} (ours was {})", first.rng.ticks, own);
   else if (first.rng.ticks && own != first.rng.ticks)
@@ -1179,6 +1192,7 @@ nhl::c1::Checkpoint Take(PPCContext& ctx, uint8_t* base, uint32_t mgr, uint32_t 
   // Ultimate Team only: no other match has any.
   if (nhl::online::OnlineGameMode() != 6) c.chemistry.clear();
   c.rng = nhl::det::SimRngNow(base);
+  if (nhl::online::ArcadeThrees()) c.threes = nhl::arcade::SaveScore();
   c.has_gauss = true;
   // A used one is of no matter, and differs.
   c.gauss = {REX_LOAD_U8(kGauss), REX_LOAD_U8(kGauss) ? REX_LOAD_U32(kGauss + 4) : 0};
@@ -1241,6 +1255,7 @@ std::string Differences(const nhl::c1::Checkpoint& a, const nhl::c1::Checkpoint&
   part("lines", a.lines == b.lines);
   part("gauss", a.gauss == b.gauss);
   part("stoppage", a.stoppage == b.stoppage);
+  part("threes", a.threes == b.threes);
   part("rng", a.rng.ticks == b.rng.ticks && a.rng.words == b.rng.words);
   return out;
 }

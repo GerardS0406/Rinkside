@@ -1,10 +1,12 @@
 // Offline Play Now only. Apt owns the picker. Match readers see only a
 // confirmed lineup and never write into the user's saved roster.
+#include "shared/gameplay/threes_score.h"
 #include "offline/threes/lineup.h"
 #include "shared/input/ps_buttons.h"
 #include "shared/input/pad_activity.h"
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <atomic>
 #include <mutex>
 #include <optional>
@@ -16,7 +18,7 @@ namespace nhl::threes {
 namespace {
 struct Player {
   int id, asset, rating, number, position;
-  std::string name, photo;
+  std::string name, photo, display;
 };
 struct Team {
   std::string logo, colour, abbreviation;
@@ -39,6 +41,11 @@ struct Focus {
 };
 std::array<Focus, 2> focus{};
 std::atomic<int> difficulty{1};
+std::atomic<int> target{7};
+std::atomic<bool> moneyPuck{true}, winByTwo{false};
+enum Rule { Criteria, Length, Limit, Margin, Money, Skill, Advance, RuleCount };
+int settingsPad = -1, setting = 0, goalLimit = 7;
+constexpr std::array levels{"ROOKIE", "PRO", "ALL-STAR", "SUPERSTAR"};
 int editor = 0;
 int rosterPad = -1;
 int cursor = 0;
@@ -50,7 +57,7 @@ void ResetInput() {
     for (unsigned b = 0; b < 4; ++b)
       consumed[pad][b] = nhl::pad_activity::FacePresses(pad, b);
   focus = {Focus{0}, Focus{6}};
-  rosterPad = -1;
+  rosterPad = settingsPad = -1;
 }
 std::array<bool, 12> dirty{};
 bool intermission = false;
@@ -147,6 +154,15 @@ std::string Card(int idx, char key) {
   const auto& t = teams[idx / 6];
   if (key == 'd') return std::exchange(dirty[idx], false) ? "yes" : "no";
   if (key == 'c') return t.colour;
+  if (key == 'z') return idx % 6 >= 4 ? "77" : "100";
+  if (key == 'i') {
+    auto colour = std::string_view(t.colour);
+    if (colour.starts_with("0x")) colour.remove_prefix(2);
+    unsigned rgb = 0;
+    std::from_chars(colour.data(), colour.data() + colour.size(), rgb, 16);
+    const unsigned light = 299 * (rgb >> 16 & 255) + 587 * (rgb >> 8 & 255) + 114 * (rgb & 255);
+    return light > 145000 ? "0x0b111c" : "0xffffff";
+  }
   if (key == 't') return t.logo;
   if (key == 'a') return t.logo.empty() ? t.abbreviation : "";
   const auto& f = focus[idx / 6];
@@ -156,14 +172,39 @@ std::string Card(int idx, char key) {
   }
   const auto* p = Find(t, t.picks[idx % 6]);
   if (!p) return "-";
-  if (key == 'n') return p->name;
-  if (key == 'r') return fmt::format("{} OVR", p->rating);
+  if (key == 'n') return p->display;
+  if (key == 'w' || key == 'x') {
+    // Fit the full name to the same card width without reducing its height.
+    int width = 0;
+    for (unsigned char c : p->display) {
+      if ((c & 0xc0) == 0x80) continue;
+      width += c == ' ' || c == 'I' ? 5 : c == 'M' || c == 'W' ? 15 : 11;
+    }
+    const int scale = std::min(90, 14000 / std::max(1, width));
+    return std::to_string(key == 'w' ? scale : 78 - width * scale / 200);
+  }
+  if (key == 'q' || key == 'r') {
+    const int rating = std::clamp(p->rating, 0, 99);
+    return fmt::format("artAssets/rs3num{}.swf", key == 'q' ? rating / 10 : rating % 10);
+  }
   if (key == 'u') return fmt::format("#{}", p->number);
   if (key == 's') return positions[p->position];
-  return p->photo;
+  // Keep each photo URL with its player, even when two cards swap in one frame.
+  const unsigned slot = (idx / 6) * kPortraitsPerSide + unsigned(p - t.roster.data());
+  return fmt::format("artAssets/rshead{}.swf", slot);
 }
 } // namespace
 
+std::string PortraitSource(unsigned slot) {
+  std::lock_guard lock(lineupMutex);
+  const unsigned side = slot / kPortraitsPerSide, index = slot % kPortraitsPerSide;
+  if (side >= teams.size() || index >= teams[side].roster.size()) return {};
+  return teams[side].roster[index].photo;
+}
+
+int Target() { return target.load(); }
+bool MoneyPuck() { return moneyPuck.load(); }
+bool WinByTwo() { return Target() && winByTwo.load(); }
 int Difficulty() { return difficulty.load(); }
 
 // The animation bank opens before team select. Only the collision geometry
@@ -181,17 +222,42 @@ bool TakeText(std::string& text) {
 void Menu(std::string_view event) {
   if (!event.starts_with("RS3:")) return;
   event.remove_prefix(4);
+  if (event.starts_with("hud ")) {
+    reply = nhl::arcade::HudText(event.substr(4));
+    return;
+  }
   if (event == "advance") {
     reply = focus[editor].advance ? "yes" : "no";
     return;
   }
   if (event == "level") {
-    reply = std::array{"ROOKIE", "PRO", "ALL-STAR", "SUPERSTAR"}[Difficulty()];
+    reply = fmt::format("{}    /    {}", levels[Difficulty()],
+                        Target() ? fmt::format("FIRST TO {}", Target()) : "3 PERIODS + OT");
+    return;
+  }
+  if (event == "settings") {
+    reply = settingsPad < 0 ? "no" : "yes";
+    return;
+  }
+  if (event == "ruleIndex") {
+    reply = std::to_string(setting);
+    return;
+  }
+  if (event == "goals") {
+    reply = Target() ? "yes" : "no";
+    return;
+  }
+  if (event == "condition" || event == "limit" || event == "skillLevel" || event == "money" || event == "margin") {
+    if (event == "condition") reply = Target() ? "Goal Limit" : "3 Periods + OT";
+    if (event == "limit") reply = Target() ? std::to_string(Target()) : "-";
+    if (event == "margin") reply = !Target() ? "-" : WinByTwo() ? "Yes" : "No";
+    if (event == "money") reply = MoneyPuck() ? "Yes" : "No";
+    if (event == "skillLevel") reply = levels[Difficulty()];
     return;
   }
   if (event == "home" || event == "away") {
     const int side = event == "away";
-    reply = !Human(side) ? "CPU" : focus[side].ready ? "READY" : "";
+    reply = !Human(side) || focus[side].ready ? "yes" : "no";
     return;
   }
   if (event == "optionsButton") {
@@ -236,6 +302,7 @@ void Menu(std::string_view event) {
     sides.fill(2);
     editor = 0;
     intermission = false;
+    std::lock_guard lock(lineupMutex);
     teams = {};
     return;
   }
@@ -261,7 +328,7 @@ void Menu(std::string_view event) {
     event.remove_prefix(2);
     const int side = sides[pad];
     // Ignore repeats even across a screen change (jersey -> cards -> roster).
-    const std::array<std::string_view, 4> actions{"choose", "cancel", "swap", "difficulty"};
+    const std::array<std::string_view, 4> actions{"choose", "cancel", "swap", "settings"};
     const auto it = std::find(actions.begin(), actions.end(), event);
     if (it != actions.end()) {
       const unsigned button = unsigned(it - actions.begin());
@@ -277,6 +344,41 @@ void Menu(std::string_view event) {
     }
     const bool spectator = !Human(0) && !Human(1);
     if (side == 2 && !spectator) return;
+    // The lineup owner or a CPU-vs-CPU spectator can set the match rules.
+    // Freeze both lineups until this pad closes the settings.
+    if (settingsPad >= 0) {
+      if (pad != settingsPad) return;
+      reply = "render";
+      if (event == "cancel" || event == "settings" || event == "start" ||
+          (event == "choose" && setting == Advance)) {
+        settingsPad = -1;
+      } else if (event == "up" || event == "down") {
+        do {
+          setting = (setting + RuleCount + (event == "up" ? -1 : 1)) % RuleCount;
+        } while (setting == Length || (!Target() && (setting == Limit || setting == Margin)));
+      } else if (event == "left" || event == "right" || event == "choose") {
+        const int step = event == "left" ? -1 : 1;
+        switch (setting) {
+          case Criteria: target = Target() ? 0 : goalLimit; break;
+          case Limit:
+            goalLimit = 1 + (goalLimit - 1 + step + 20) % 20;
+            target = goalLimit;
+            break;
+          case Margin: winByTwo = !WinByTwo(); break;
+          case Money: moneyPuck = !MoneyPuck(); break;
+          case Skill: difficulty = (Difficulty() + step + 4) % 4; break;
+        }
+      }
+      return;
+    }
+    if (event == "settings") {
+      if (!intermission && !focus[0].ready && !focus[1].ready) {
+        settingsPad = pad;
+        setting = 0;
+        reply = "render";
+      }
+      return;
+    }
     if (spectator) {
       if (event == "start") reply = "commit";
       if (event == "cancel") reply = "back";
@@ -306,10 +408,6 @@ void Menu(std::string_view event) {
       f.marked = -1;
       dirty.fill(true);
       if (!Human(1 - side) || focus[1 - side].ready) reply = "commit";
-      return;
-    }
-    if (event == "difficulty") {
-      if (!intermission && !focus[1 - side].ready) difficulty = (Difficulty() + 1) % 4;
       return;
     }
     if (event == "swap" || (intermission && event == "choose")) {
@@ -383,11 +481,18 @@ void Menu(std::string_view event) {
     Player p{};
     if (!(input >> p.id >> p.asset >> p.rating >> p.number >> p.position) || unsigned(p.position) > 4) return;
     std::getline(input >> std::ws, p.name);
+    if (const auto sep = p.name.find('|'); sep != std::string::npos) {
+      const auto first = p.name.substr(sep + 1);
+      p.name.resize(sep);
+      if (!first.empty() && first != "undefined" && first != "null") p.display = first + " ";
+    }
+    p.display += p.name;
     // The last portrait directory also holds IDs beyond 12000 in newer packs.
     const int lo = std::clamp((p.asset - 1) / 4000 * 4000, 0, 8000);
     const auto file = fmt::format("p{}_{}/p{}", lo ? lo + 1 : 0, lo + 4000, p.asset);
-    p.photo = HasCardArt("playerheads/" + file) ? "artAssets/playerHeads/" + file + ".swf"
-                                                : "artAssets/playerHeads/silhouettes/p60003.swf";
+    p.photo = HasCardArt("playerheads/" + file) ? "artassets/playerheads/" + file + ".big"
+                                                : "artassets/playerheads/silhouettes/p60003.big";
+    std::lock_guard lock(lineupMutex);
     t.roster.push_back(std::move(p));
   }
   if (op == "pick")

@@ -27,6 +27,7 @@
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/profile/name_tags.h"
 #include "shared/diagnostics/test_events.h"
+#include "shared/gameplay/threes_score.h"
 #include "shared/gameplay/arcade_threes.h"
 #include "online/client/network/online.h"
 
@@ -547,4 +548,5 @@ extern "C" REX_FUNC(sub_83408820) {
   nhl::test_events::OnGoalHandler();
   __imp__sub_83408820(ctx, base);
   t_in_goal = false;
+  if (nhl::online::ArcadeThrees()) nhl::arcade::CountGoal(base);
 }

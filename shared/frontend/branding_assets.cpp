@@ -15,6 +15,7 @@
 #include <bit>
 #include <list>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -51,6 +52,13 @@
 #include <windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#endif
+#ifndef NHL_OFFLINE_ONLY
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include <imstb_truetype.h>
+#undef STB_TRUETYPE_IMPLEMENTATION
+#undef STBTT_STATIC
 #endif
 namespace nhl::branding {
 namespace {
@@ -230,7 +238,7 @@ Bytes Resource(unsigned id) {
   const auto size = SizeofResource(module, resource);
   const auto data = static_cast<const uint8_t *>(
       LockResource(LoadResource(module, resource)));
-  if (!data || (size != 512 * 512 && size != 512 * 256))
+  if (!data || (id != 10218 && size != 512 * 512 && size != 512 * 256))
     throw std::runtime_error("Rinkside BC3 resource size invalid");
   return Bytes(data, data + size);
 #endif
@@ -687,6 +695,8 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 #include "shared/frontend/welcome_screen_assets.inc"
 
 #include "shared/frontend/offline_threes.inc"
+#include "shared/frontend/threes_art.inc"
+#include "shared/frontend/threes_hud.inc"
 #include "online/client/lobby/lobby_menu_assets.inc"
 #endif
 
@@ -694,6 +704,27 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 } // namespace
 
 #ifndef NHL_OFFLINE_ONLY
+// Build the replay title from the same condensed face as the Threes scores.
+// Movie playback also runs on launches that reuse the on-disk menu cache.
+std::vector<uint8_t> ThreesReplayTitle() {
+  const auto bytes = Resource(10218);
+  stbtt_fontinfo font{};
+  if (!stbtt_InitFont(&font, bytes.data(), 0)) return {};
+  Bytes title(768 * 192);
+  int column = 0;
+  for (char letter : std::string_view("THREES")) {
+    int w, h;
+    auto mask =
+        stbtt_GetCodepointBitmap(&font, 0, stbtt_ScaleForPixelHeight(&font, 215), letter, &w, &h, nullptr, nullptr);
+    if (!mask || w < 1 || h < 1) return {};
+    for (int j = 0; j < 192; ++j)
+      for (int i = 0; i < 120; ++i) title[j * 768 + column + i] = mask[(j * h / 192) * w + i * w / 120];
+    stbtt_FreeBitmap(mask, nullptr);
+    column += 128;
+  }
+  return title;
+}
+
 #include "online/client/spectating/spectate_state_assets.inc"
 #endif
 
@@ -842,6 +873,15 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
   // After the menu logos: the scorebugs' logos were redrawn into the generated copies.
 #ifndef NHL_OFFLINE_ONLY
   PrepareSpectateAssets(root, cache);
+  try {
+    const auto path = "fe/ion/game/overlays/overlay_0.big";
+    const auto out = cache / path;
+    ThreesHudArt(root, cache);
+    Write(out, WithThreesHud(std::filesystem::exists(out) ? Read(out) : Source(root, path)));
+  } catch (const std::exception& e) {
+    complete = false;
+    REXLOG_WARN("[threes] scorebug unavailable: {}", e.what());
+  }
 #endif
   PrepareMenuSpeedAssets(root, cache);
 #if defined(__APPLE__) || defined(NHL_HAVE_VULKAN_BACKEND)
@@ -1267,6 +1307,70 @@ void WriteThreesButtons(const Bytes& logo, const std::filesystem::path& cache) {
 } // namespace
 
 #include "shared/frontend/menu_images.inc"
+
+#ifndef NHL_OFFLINE_ONLY
+std::shared_ptr<const Bytes> ThreesPortrait(std::string_view path, const std::filesystem::path &host) {
+  const auto file = path.substr(path.find_last_of("/\\") + 1);
+  if (!file.starts_with("rshead") || !file.ends_with(".big") || file.size() < 11) return {};
+  unsigned slot;
+  const auto end = file.data() + file.size() - 4;
+  const auto parsed = std::from_chars(file.data() + 6, end, slot);
+  if (parsed.ec != std::errc{} || parsed.ptr != end) return {};
+  const auto source = nhl::threes::PortraitSource(slot);
+  if (source.empty()) return {};
+  try {
+    auto photo = LoadMenuImage(source, false);
+    if (photo.rgba.empty()) photo = LoadMenuImage("artassets/playerheads/silhouettes/p60003.big", false);
+    if (photo.rgba.empty()) return {};
+
+    // The roster movies fade the jersey into the page. Use the solid part
+    // of the shoulders, compensating for the fade but retaining edge alpha.
+    Image cutout{photo.width, photo.height, std::move(photo.rgba)};
+    for (unsigned y = cutout.h * 3 / 4; y < cutout.h; ++y) {
+      unsigned peak = 0;
+      for (unsigned x = 0; x < cutout.w; ++x) peak = std::max<unsigned>(peak, cutout.at(x, y)[3]);
+      if (peak < 64) {
+        cutout.h = y;
+        break;
+      }
+      for (unsigned x = 0; x < cutout.w; ++x) {
+        auto& a = cutout.at(x, y)[3];
+        a = uint8_t(255 * a / peak);
+      }
+    }
+    const auto original = Read(host);
+    auto entries = Parse(original);
+    for (auto& entry : entries) {
+      if (entry.marker || entry.name != "2") continue;
+      auto texture = Unpack(entry.bytes);
+      const auto layout = Describe(texture);
+      if (layout.w != 256 || layout.h != 256 || layout.format != kArgb) return {};
+      auto frame = Decode(texture, layout);
+      // Leave a small gap above the hair. The shoulders run all the way
+      // to the inside of the rim, on both the active and reserve cards.
+      const float scale = 227.f / cutout.h;
+      for (unsigned y = 20; y < 247; ++y) {
+        const auto sy = std::min(cutout.h - 1, unsigned((y - 19.5f) / scale));
+        for (unsigned x = 9; x < 247; ++x) {
+          const float dx = x - 127.5f, dy = y - 127.5f;
+          if (dx * dx + dy * dy > 119 * 119) continue;
+          const float sx = dx / scale + cutout.w * .5f;
+          if (sx < 0 || sx >= cutout.w) continue;
+          auto* src = cutout.at(unsigned(sx), sy);
+          auto* dst = frame.at(x, y);
+          for (int i = 0; i < 3; ++i) dst[i] = uint8_t(255 - (255 - src[i]) * src[3] / 255);
+        }
+      }
+      Encode(texture, layout, frame, 0, 0, 256, 256);
+      entry.bytes = std::move(texture);
+      return std::make_shared<const Bytes>(Repack(original, entries));
+    }
+  } catch (const std::exception& e) {
+    REXLOG_WARN("[threes] portrait {} unavailable: {}", source, e.what());
+  }
+  return {};
+}
+#endif
 
 std::shared_ptr<const std::vector<uint8_t>> ControllerButton(const std::vector<uint8_t> &big,
                                                             std::string_view stem, bool sony) {

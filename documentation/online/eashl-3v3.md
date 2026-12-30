@@ -45,9 +45,15 @@ menu and language pack together.
 
 - The opening unit stays on the ice. Both teams use the game's no-line-change
   fatigue model, including faster energy recovery at low effort.
+- Offline and EASHL Arcade Threes keep the starting goalie in net. Manual pulls,
+  delayed penalties and late deficits cannot add an extra skater. A lopsided
+  score cannot trigger a backup substitution. Injuries, stick breaks and
+  forced stick drops are disabled so skaters never wait at the bench for
+  replacement equipment.
 - Each period begins with a contested centre draw. At other restarts both teams line up on their own
   side of centre. The defender starts six metres back and the forwards start wide, 1.5 metres
-  from the boards. The lineup waits one second for the camera with the clock stopped.
+  from the boards. The defender already owns the puck
+  during the one-second hold so the follow camera frames the defending team before play resumes.
   Skaters start from rest and accelerate over their first strides.
   The conceding side gets the puck after a goal. Other stoppages transfer
   possession to the team opposite the last owner, with alternating restarts if there was no owner.
@@ -72,10 +78,18 @@ menu and language pack together.
   (offsets +0 through +380) on entry to `833DBA28` at the opening faceoff.
   Use the same teams and difficulty in three fresh Play Now matches, one per
   style. Keep the High Impact value at each offset that varies across the
-  three matches. All 49 of those fields must match in Threes, with offside
-  (+12) and icing (+16) separately forced off. Check the `[arcade]` log
-  for style 0, the selected skill and speed 5.
-  The club match keeps club scoring. Metal and Vulkan display one referee
+  three matches except for the auto-pull override at +360. Check for zero
+  at +12 (offside), +16 (icing), +24 (injuries), +360/+364/+368 (auto-pull)
+  and +372 (stick break frequency). Check the `[arcade]` log for style 0,
+  the selected skill and speed 5.
+
+  To test the goalie lock offline, set `NHL_TEST_EMPTY_NETS=1` and
+  `NHL_3V3_TRACE=1` and let both CPUs play. After 60 consecutive live ticks
+  check for `[arcade] kept goalie` for both teams. Repeat after several
+  unanswered goals and compare the player indices with the opening pair.
+  In regular Play Now the same test should show the normal goalie pull
+  prompt. The goalie may wait for the puck to clear the zone.
+  Metal and Vulkan display one referee
   and preserve the saved crew preference.
 - [Game Informer](https://gameinformer.com/games/nhl_18/b/playstation4/archive/2017/06/21/game-informer-nhl-18-preview.aspx)
   reports 75% of regulation size. RinkSide interprets this as the rectangular area and uses
@@ -96,7 +110,7 @@ menu and language pack together.
 - [Operation Sports](https://www.operationsports.com/nhl-18s-threes-mode-fun-return-arcade-hockey/)
   describes the smaller sheet, simplified rules, shots and optional scoring variants in NHL 18.
   [EGM](https://egmnow.com/nhl-18-review/) describes possession after goals.
-  This club format omits the coin toss, target scores and MoneyPucks.
+  Club Threes skips the coin toss and plays to seven with MoneyPuck enabled.
 
 The rink builder `83405FD0` updates board planes. The guest also caches half lengths and goal
 lines in separate translation units at boot. `Resize` saves the original values for the match
@@ -268,9 +282,10 @@ button still works. In `82460570`, decline only the English play-by-play module
 A delayed penalty lives in the guest rules at offsets 67–68 and 80–84. Whistle `83481038` routes
 it through `83485F90`, whose own reason 4 whistle must pass through once.
 
-Both offline and club Threes compare the period ID at game state +432 with the last period
-that completed a centre draw (833DBA28). A penalty shot temporarily changes this field, so
-skip it when tracking the opener. On a new rink, clear the remembered period.
+Both offline and club Threes compare the running period index at game state +436 with the
+last period that completed a centre draw (833DBA28). The field at +432 stops advancing
+at overtime and also encodes penalty shots. Ignore attempts when recording a draw and
+clear the remembered period on a new rink.
 
 The simulation hooks live in `shared/gameplay/arcade_threes.cpp`. The existing placement
 hook in `online/client/spectating/c1_capture.cpp` runs the restart before the referee can
@@ -294,7 +309,12 @@ controller from a forward to the unclaimed defender on each side. Check that
 player +0x22C and controller +2 refer to one another and kind +3 is 255.
 Keep position locks, other local controllers and EASHL pro assignments intact.
 The synchronous skip loop at 8335EF88 has no ticks, so release immediately there.
-Release both teams via `833CDC10` and give the puck to the defender. Check that
+Release the previous carrier via `8337DC88` before puck placement. Call `83312A48`
+for the defender before entering phase 2. Both the owner index at puck +180
+and the carrier pointer at 83C85EE0 must agree with the defender throughout
+the hold and after `833CDC10` releases both teams. The normal camera tracks the
+carrier during this time. Compare the player and owner in the formation and
+restart logs on both sides of a goal. Check that
 all skaters can move when released even when a replay is skipped.
 
 Run the Blaze conformance club searches to check separation, capacity and legacy searches. Use
@@ -354,6 +374,74 @@ sat 0.671 m apart and kept their positions after each side scored.
 A two-client club game through the menus, intermission, all four penalty types and
 replay restores still need verification.
 
+## Arcade scoring and scorebug
+
+EASHL Arcade Threes always plays to seven with MoneyPuck on and Win by Two off.
+In offline Goal Limit games a team must reach or pass the target. With Win by Two
+enabled it must also lead by at least two after applying both teams' score changes.
+Start another three-minute period at each horn until then,
+even if one team leads. In Periods a lead at the third horn wins. A tie starts
+sudden death, with extra periods until the next goal and no shootout.
+
+With MoneyPuck off every goal counts once, the shadow keeps its ordinary colour
+and the queue is hidden. With it on, the large left puck under the score is in play. The smaller three preview the next
+goals from left to right. A grey puck adds one and always opens the game. Orange
+adds two or three. Blue adds one and takes the displayed value from the opponent,
+stopping at zero. The scored puck keeps its shadow through the celebration and replay.
+The next colour appears when the game sets up the next draw or free start.
+
+The scorebug hides after the goal and during replays. On the first camera cut
+after the celebration, the centre display counts up the scoring side first,
+then counts down any deduction. The star transitions into and out of replay.
+Skipping to the next draw clears any pending count. Period games light one teal dot per period and show OT in sudden death. Goal races
+show the target below the clock.
+
+`shared/gameplay/threes_score.cpp` derives the queue from the club game ID or a
+fresh offline seed. A C1 checkpoint can carry a `PCK1` tail with the seed, goal count,
+home score and away score. Only a goal advances the queue. The relative weights
+for +1, +2, +3, −1, −2 and −3 are 5, 2, 1, 2, 1 and 1. After the native goal update,
+adjust the two team totals and goals against, leaving player goal and assist counts
+alone. Remove stolen points from the latest period first. All extra periods share
+the fourth stats slot. The native Apt movie uses `shared/frontend/threes_hud.inc` and
+`threes_art.inc` to draw the Threes panel inside `overlay_0`. Other modes keep their
+normal panel.
+
+To reproduce on a native test profile, start CPU vs CPU offline Threes with
+`NHL_TEST_THREES_SEED=626` and
+`NHL_TEST_EVENTS='80:goal:home;260:goal:away;440:goal:home;600:goal:home'`.
+Set Goals to 5. With no other goals, check the opening queue (+1, +2, −2, +3)
+and the away–home scores 0–1, 2–1, 0–2 and 0–5. Check that the third goal shows
+2–2 before taking away the two points and that the fourth ends the game.
+Let a goal play through. Check that the centre count starts on the first
+post-celebration camera shot, the star replaces the replay logo in both
+directions, and the scorebug returns at the reset with the new puck.
+Skip another replay and check that the count never covers the restart.
+Repeat with **Goal Limit** set to 1, **Win by Two** on, and **MoneyPuck** off.
+Check that the tray disappears and the same four goals produce 0–1, 1–1,
+1–2 and 1–3. Only the last goal should end the game. Restore MoneyPuck.
+For a separate run, select Periods, set `NHL_TEST_PERIOD_SECONDS=2` and replace
+the event list with `NHL_TEST_EVENTS='195:goal:home'`. Expect centre draws for
+indices 0 through 3 and a 1–0 home win in period four. Clear test overrides for play.
+
+### Repeated match loads
+
+The lineup and scorebug share the game's 7 MiB ION pool with the rest of the
+frontend. After leaving a game there can be enough free memory in total but
+no contiguous 64 KiB block for the next read. During offline selection and
+active Arcade Threes matches, `shared/runtime/heap_overflow.cpp` uses guest
+virtual pages for the segmented read buffer (return address `82821D7C`) and
+large Apt runtime blocks (`825AEDF0`, 64 KiB through 4 MiB). The package
+payload itself stays on its original allocation path so the GPU can read
+textures. Both guest free paths recognize the extra pages even after the
+mode resets. If virtual allocation fails, the usual pool walk still runs.
+
+To test, finish a game, exit to the main menu, select Threes again, exit
+during the opening sequence and select Threes a third time in the same
+process. With `NHL_APT_TRACE=1`, verify each load reaches
+`loadingScreenHub::showToggles` and `Overlay_0 Init()`, the last match
+reaches the opening draw, and the log has no repeated `[oom]` entries for
+`Segmented ReadBuffer`. Use `NHL_MEM_PROBE=1` to check pool fragmentation.
+
 ## Offline Threes
 
 Open **Play → Quick Modes → NHL Threes**. Choose sides, teams (including the PWHL)
@@ -361,10 +449,31 @@ and uniforms as in Play Now. Side Select assigns controllers to teams. Each side
 own cursor, including at intermission. A neutral pad cannot edit a team and CPU lineups
 are locked. With both sides on CPU, Start accepts the defaults and Back returns to uniforms.
 
+The two outside columns are substitutes. The team colour stays on the number and
+position bar. Orange marks the current card and teal marks the first skater in a swap.
+READY spans the middle of the four active cards on the confirmed side.
+
+The lineup and intermission screens reserve one portrait movie per dressed
+player (`rshead0.big` through `rshead39.big`). Apt caches by URL, so the
+movie follows the player when two cards swap. `ThreesPortrait` fits the cutout inside
+the circular rim and removes the shoulder fade. Other menus still load the
+original player headshots. To check, replace a starter and a substitute and
+verify that the photo follows the name, the jersey meets the lower arc and
+the shoulders never cover the number or position.
+The page hides the profile ticker on level 10 and restores its visibility on exit.
 Select a card, release the button and press it again to choose from the dressed roster.
 Only the pad that opened the roster can operate it. Players already assigned to a role
 or bench spot are unavailable. Goalies are listed separately. To exchange two skaters
-on your team, use Swap on each. Y / Triangle changes the difficulty until a team is ready.
+on your team, use Swap on each.
+
+Before either team is ready, press **Y / Triangle** for match settings, including in CPU vs CPU.
+Use Up / Down to pick a row and Left / Right or Select to change it.
+The focused rule has black chevrons on a yellow tab between its label and
+value. Fixed rows are skipped and Advance has no chevrons.
+Choose **Goal Limit** (1–20, default 7) or **3 Periods + OT**. Period length stays
+at three minutes. Period games skip Goal Limit and Win by Two. Both formats
+allow changes to MoneyPuck and difficulty. Advance, Start, Back or Y / Triangle
+returns to the lineup with the displayed settings. Settings lock at intermission.
 The regular Play Now settings popup and pause menu settings are unavailable in Threes.
 Button prompts use the active controller art.
 

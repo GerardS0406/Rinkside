@@ -42,6 +42,8 @@
 #include <array>
 #include <rex/graphics/pipeline/texture/util.h>
 #include "shared/gameplay/skater_state.h"
+#include "shared/gameplay/threes_score.h"
+#include "shared/renderer/core/puck_shadow.h"
 #include "shared/renderer/core/officials.h"
 #include "shared/renderer/core/officials_vk.inl"
 
@@ -778,6 +780,14 @@ bool NhlVkCommandProcessor::IssueDrawImpl(
       for (unsigned j=0; j<64; ++j) WriteRegister(vs+j, old[j]);
       return ok;
     }
+  }
+  if (index_count == 6 && active_vertex_shader() &&
+      active_vertex_shader()->ucode_data_hash() == nhl::puck_shadow::kVertex) {
+    if (const int puck = nhl::arcade::ShadowPuck(); puck != 1)
+      return nhl::puck_shadow::Tint(puck, *register_file_,
+          [&](uint32_t i, uint32_t v) { WriteRegister(i, v); },
+          [&] { return rex::graphics::vulkan::VulkanCommandProcessor::IssueDraw(
+              primitive_type, index_count, index_buffer_info, major_mode_explicit); });
   }
   if (show_crew_ && index_buffer_info && index_count >= 6 && active_vertex_shader() && active_pixel_shader() &&
       (officials_ || nhl::frame_pacing::InGameplay() ||

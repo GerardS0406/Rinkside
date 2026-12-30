@@ -179,6 +179,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/frontend/modern_team_assets.cpp
 
     shared/gameplay/arcade_threes.cpp
+    shared/gameplay/threes_score.cpp
     shared/gameplay/camera_director_lock.cpp
     shared/gameplay/goalie_interference.cpp
     shared/gameplay/hybrid_icing.cpp
@@ -192,6 +193,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/input/ps_buttons.cpp
 
     shared/media/movie_shutdown.cpp
+    shared/media/threes_wipe.cpp
 
     shared/profile/profile.cpp
     shared/profile/save_guard.cpp
