@@ -424,6 +424,8 @@ the same rows and the same locks as the game's calls, so the two cannot disagree
   by one conditional update (never below zero); a trade's row is locked while a bid is placed.
 - **Asking twice** changes nothing: a bid or buy-out that already went through is answered again (`landed`), a pack order is
   kept in `hut_pack_opens` with its cards for a day, and the same listing answers the auction that is already up.
+- **Quick sell** (`web_sell.rs quick`) pays the price the game's `discardCard` pays, only when it is the price the page showed. The card goes
+  and the coins come in one transaction, so two sales of one card, here and in the game, pay once. Not for a card in the lineup or in use.
 - **A pack on the website and in the game at once** opens one: within 3 s of a pack opened on the one, the other refuses,
   unpaid (`pack_turn`, under a lock on the club). The game's own packs one after another never wait.
 - **The game's screens' rules are the server's here**: New Items hold 40 cards and the Trade Pile 30 (the client does not show
