@@ -185,6 +185,7 @@ read while a league request writes, so an invite never waits on the lock). Table
 | `gmc_counters(league, name, value)` | last mail and member id given |
 | `gmc_mail_hidden(league, mail, persona)` | mail a member deleted that others still see |
 | `gmc_seen(league, persona, at)` | when a member last played |
+| `gmc_results(league, game, home, home_gm, away, away_gm, home_score, away_score, overtime, created)` | the games people played, for the website's results (Rust `gmconnected/results.rs`): noted from a box score's `gameresult` unless the sender's advance runs (those are simulated), once a day per league, game and teams. `gamestats` cannot tell the two apart, so games from before this table are not shown |
 | `gmc_votes(league, mail, persona)` | the yes votes for a new commissioner, by the mail that asks for them |
 | `gmc_invites(league, persona, sender, at)` | friend invites |
 

@@ -94,7 +94,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 |---|---|---|---|
 | 101 | login | `LoginRequestAsync` | club name and abbreviation from gamer info (no club: `DLRW` and `COND` 1, day 1 announced). The day's first login pays the daily reward (`HutDailyReward.Claim`) and sends its streak day as `DLRW` (`mDailyRewardDay`), which has the hub show its HUT REWARDS popup; every login sends the days received so far as `COND` (`mConsecutiveDays`), which lights that day's card (see Key flows) |
 | 102 | logout | `LogoutRequestAsync` | no-op |
-| 103 | gamerSetInfo | `SetGamerInfoRequestAsync` | creating a club: checks the name is free (`IsTeamNameAvailable`, own unfinished reservation does not count), reserves it, saves gamer info |
+| 103 | gamerSetInfo | `SetGamerInfoRequestAsync` | creating a club: checks the name is free (`IsTeamNameAvailable`, own unfinished reservation does not count), reserves it, saves gamer info. For a club that exists the name and abbreviation stay as stored (Rust server; see The website's HUT tab) |
 | 104 | gamerGetInfo | `GetGamerInfoRequestAsync` | club info; `CARDHOUSE_ERR_NO_PLAYER_INFO` if none |
 | 106 | getConfig | `GetConfigRequestAsync` | `HutConfig.ClientConfig()`: the client list `CFGL` (144 entries): the Game Awards slots 27-50 and 138 from `Awards`, and the auction house and Consumables pile slots (`HutConfig.ClientValueSlots`: 52-59, 63-79, 103) from `Values`; every other slot 0. See Config files |
 | 108 | resetUser | `ResetUserRequestAsync` | `HutManager.HardDelete(userId)`; refuses with `CARDHOUSE_ERR_DELETE_LAST_SQUAD` while the user has active trades or offers |
@@ -413,6 +413,34 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
 - **Account reset** (`HutManager.HardDelete(userId)`): one transaction, refuses if the user has active trades
   (state 1) or active/winning offers (states 1, 7), deletes rows from all `hut_*` tables of the user and marks the
   team name deleted in `hut_name_reservations`.
+
+### The website's HUT tab (Rust server only)
+
+The match server's `/api/hut/...` asks Blaze's API port (`/<id>/hut/...`, observer key). What everybody may see is read in
+`hut/site.rs`; what a signed-in player does is in `hut/web.rs`, `hut/web_sell.rs` and `hut/web_team.rs`. There is no second copy of anything:
+the same rows and the same locks as the game's calls, so the two cannot disagree.
+
+- **Coins** move only through `insert_offer`, `insert_trade_on` and `open_pack_on`, which the game's calls use too. Money is taken
+  by one conditional update (never below zero); a trade's row is locked while a bid is placed.
+- **Asking twice** changes nothing: a bid or buy-out that already went through is answered again (`landed`), a pack order is
+  kept in `hut_pack_opens` with its cards for a day, and the same listing answers the auction that is already up.
+- **A pack on the website and in the game at once** opens one: within 3 s of a pack opened on the one, the other refuses,
+  unpaid (`pack_turn`, under a lock on the club). The game's own packs one after another never wait.
+- **The game's screens' rules are the server's here**: New Items hold 40 cards and the Trade Pile 30 (the client does not show
+  more: guest `sub_82FA0CB0`), the price steps, floors and ceilings of `hut-config.yml` 52-58 and 76, 1 hour to 3 days, and
+  no card in the lineup, no coach, logo, jersey or arena in use, no trophy.
+- **A team's name and abbreviation** can be changed here only (`web_team.rs`): the game has no screen for it. The rules are its
+  creation screen's (`fcc_createclub`: 5 to 13 characters, abbreviation 3), no name another team has, and the match server's word
+  filter. The game reads both at its login (each entry to HUT), so it shows the new ones from then on; an opponent's `squadLoad` has
+  them at once. It also sends back the ones it remembers (`gamerSetInfo` after the starter pack and the tutorial), so
+  `set_gamer_info` keeps the stored ones of a club that has them. A lineup still named after the team (the game names the first one so,
+  and My Team shows it) follows; `squadSave` keeps a lineup's stored name, as the game renames one with `squadRename`. The reservation in `hut_name_reservations` moves with the
+  name (the old one is free), and one lock covers every naming, here and in the game (`lock_names`).
+- **What the game sees**: each change raises the club's version counters, so the game reads its decks again the next time it
+  asks. CardHouse has no notification from the server: a screen already open in the game shows a change made on the website
+  when it next asks, not by itself. Its actions always meet the current state.
+
+Test: `rinkside-blaze-harness hutsite` and `tools/e2e/hut_page_test.mjs` (../workflows/testing-and-rigs.md).
 
 ## Config files (working directory; copied from `hut/` of the Blaze build)
 
