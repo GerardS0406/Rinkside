@@ -353,3 +353,8 @@ footer p + p { margin-top: 10px; }
   .open .flip { animation-name: come; } .open .turn { animation: none; }
   .cover { transform: none; } .open .cover { animation: gone .5s calc(.75s + var(--n) * 230ms) both; }
 }
+
+/* In the launcher's HUT tab (hut.js, `launcher`): its own bar is above. */
+.in-launcher .nav, .in-launcher footer { display: none; }
+.in-launcher .top { padding-top: 24px; }
+.in-launcher main { padding-bottom: 48px; }

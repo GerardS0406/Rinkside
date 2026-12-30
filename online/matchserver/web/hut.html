@@ -21,12 +21,12 @@
 <script>
   // The visitor's theme before the first paint, as on the home page.
   try {
-    var p = localStorage.getItem("rs-theme") || "light";
+    var p = window.RS_LAUNCHER ? RS_LAUNCHER.theme : localStorage.getItem("rs-theme") || "light";
     var d = p === "dark" || (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = d ? "dark" : "light";
   } catch (e) {}
 </script>
-<link rel="stylesheet" href="hut.css?v=2">
+<link rel="stylesheet" href="hut.css?v=3">
 <link rel="stylesheet" href="hut-lineup.css?v=1">
 </head>
 <body>

@@ -21,7 +21,9 @@
   let at = where();
 
   // --- Who is signed in (the home page signs in and keeps it) ---
-  const session = () => { try { return JSON.parse(localStorage.getItem("rs-session")); } catch { return null; } };
+  // In the launcher's HUT tab the launcher does (its hut_page.rs adds the session to each request).
+  const launcher = window.RS_LAUNCHER;
+  const session = () => { if (launcher) return launcher.username ? { username: launcher.username, token: "" } : null; try { return JSON.parse(localStorage.getItem("rs-session")); } catch { return null; } };
   let me = null, signedIn = session();
   // The player's team as last seen, so that the page opens with it; a player without one has nothing of their own here.
   const KEPT = "rs-hut-team";
@@ -238,7 +240,7 @@
       else if (needs().every((w) => got[w])) { fresh.className = "fresh old"; fresh.innerHTML = `<span class="dot"></span>Can't refresh right now`; }
       else { framed = ""; view.innerHTML = `<p class="note">Couldn't load Hockey Ultimate Team. Trying again in a moment.</p>`; }
     }
-    if (!document.hidden) timer = setTimeout(refresh, EVERY[at.tab]);
+    if (!document.hidden && !launcher?.away) timer = setTimeout(refresh, EVERY[at.tab]);
   }
   function show() {
     at = where();
@@ -530,12 +532,32 @@
   addEventListener("storage", (e) => { if (e.key === "rs-session") { signedIn = session(); me = null; myTeamOnIce.forget(); account(); show(); } });
   addEventListener("scroll", () => $("#nav").classList.toggle("scrolled", scrollY > 8), { passive: true });
 
+  if (launcher) {
+    document.documentElement.classList.add("in-launcher");
+    // Its other pages, and the way out, are the launcher's and the browser's.
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest("a[href]");
+      if (!a || a.matches("[data-go]")) return;
+      e.preventDefault();
+      const to = new URL(a.href);
+      parent.postMessage(to.hash === "#signin" ? { signIn: true } : { link: to.origin === location.origin ? to.pathname + to.hash : to.href }, "*");
+    }, true);
+    addEventListener("message", (e) => {
+      if (e.source !== parent) return;
+      if (e.data.theme) { launcher.theme = e.data.theme; theme(chosen()); }
+      const away = !e.data.shown;
+      if (away === !!launcher.away) return;
+      launcher.away = away;
+      if (away) clearTimeout(timer); else refresh();
+    });
+  }
+
   const theme = (v, save) => {
     document.documentElement.dataset.theme = v === "dark" || (v === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
     [...document.querySelectorAll("#theme button")].forEach((b, i) => { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); if (on) $(".seg-ink").style.transform = `translateX(${i * 36}px)`; });
     if (save) try { localStorage.setItem("rs-theme", v); } catch {}
   };
-  const chosen = () => { try { return localStorage.getItem("rs-theme") || "light"; } catch { return "light"; } };
+  const chosen = () => { if (launcher) return launcher.theme; try { return localStorage.getItem("rs-theme") || "light"; } catch { return "light"; } };
   $("#theme").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) theme(b.dataset.v, true); });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => theme(chosen()));
   theme(chosen());
