@@ -11,7 +11,9 @@
   // --- Addresses: hut, hut/auctions, hut/packs, hut/team/<player> ---
   const base = new URL(document.baseURI).pathname;
   const where = () => {
-    const [, tab = "", name = ""] = location.pathname.slice(base.length).replace(/^\/+/, "").split("/");
+    // The whole address, by way of its href: zamboni.gg's proxy replaces the short form in this file by the address
+    // without its /rinkside folder, which `base` has.
+    const [, tab = "", name = ""] = new URL(location.href).pathname.slice(base.length).replace(/^\/+/, "").split("/");
     if (tab === "team" && name) { try { return { tab: "team", name: decodeURIComponent(name) }; } catch { return { tab: "teams" }; } }
     return { tab: tab === "auctions" || tab === "packs" ? tab : "teams" };
   };
@@ -105,9 +107,9 @@
     options($("[data-in=division]", view), [["", "All divisions"], ...divisions.map((d) => [d, `Division ${d}`])], filters.division);
     $("[data-count]", view).textContent = `${plural(list.length, "team")}. Division 1 is the top. A season is 10 online games.`;
     body(list.length ? `<div class="table-box"><table><caption class="sr">HUT teams, best first. Select a team to see its cards.</caption><thead><tr><th class="l">#</th><th class="l">Team</th><th class="l who">Player</th><th class="l">Division</th>
-      <th><abbr title="Points this season">PTS</abbr></th><th><abbr title="Wins, losses and overtime losses this season">Season</abbr></th><th class="md"><abbr title="Goals for and against this season">Goals</abbr></th>
-      <th class="md"><abbr title="Every HUT game: wins, losses, overtime losses">All time</abbr></th><th class="md"><abbr title="Division titles won">Titles</abbr></th><th class="sm"><abbr title="Average rating of the lineup">Lineup</abbr></th><th class="sm">Cards</th></tr></thead><tbody>${list.map(({ c, place }) =>
-      `<tr${isMe(c.player) ? ' class="me"' : ""}><td class="l place">${place}</td><td class="l">${teamCell(c)}</td><td class="l who">${playerCell(c)}</td><td class="l">${played(c) ? `<span class="div d${c.division}">Div ${c.division}</span>` : `<span class="fine">Not started</span>`}</td><td class="strong">${c.points}</td><td>${record(c.w, c.l, c.otl)}</td><td class="md">${c.gf}-${c.ga}</td><td class="md">${record(c.all_w, c.all_l, c.all_otl)}</td><td class="md">${c.titles}</td><td class="sm">${c.lineup ? `<b class="t${c.lineup >= 80 ? 3 : c.lineup >= 70 ? 2 : 1}">${c.lineup}</b>` : "–"}</td><td class="sm">${num(c.cards)}</td></tr>`).join("")}</tbody></table></div>`
+      <th><abbr title="Points this season">PTS</abbr></th><th><abbr title="Wins, losses and overtime losses this season">Season</abbr></th>
+      <th class="md"><abbr title="Every HUT game: wins, losses, overtime losses">All time</abbr></th><th class="md"><abbr title="Goals for and against, every online season">Goals</abbr></th><th class="md"><abbr title="Division titles won">Titles</abbr></th><th class="sm"><abbr title="Average rating of the lineup">Lineup</abbr></th><th class="sm">Cards</th></tr></thead><tbody>${list.map(({ c, place }) =>
+      `<tr${isMe(c.player) ? ' class="me"' : ""}><td class="l place">${place}</td><td class="l">${teamCell(c)}</td><td class="l who">${playerCell(c)}</td><td class="l">${played(c) ? `<span class="div d${c.division}">Div ${c.division}</span>` : `<span class="fine">Not started</span>`}</td><td class="strong">${c.points}</td><td>${record(c.w, c.l, c.otl)}</td><td class="md">${record(c.all_w, c.all_l, c.all_otl)}</td><td class="md">${num(c.all_gf)}-${num(c.all_ga)}</td><td class="md">${c.titles}</td><td class="sm">${c.lineup ? `<b class="t${c.lineup >= 80 ? 3 : c.lineup >= 70 ? 2 : 1}">${c.lineup}</b>` : "–"}</td><td class="sm">${num(c.cards)}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="note">${all.length ? "No team matches." : "No teams yet. Make yours in the game's Hockey Ultimate Team."}</p>`);
   }
 
@@ -139,7 +141,7 @@
     body(`${mine ? "" : `<a class="back" href="hut" data-go><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Leaderboard</a>
       <div class="club-head">${logo(row?.logo ?? cards.find((c) => c.kind === "logos")?.team, row?.abbr || d.team)}<div><h2>${esc(d.team)}</h2><p>${row?.abbr ? `<span class="abbr">${esc(row.abbr)}</span>` : ""}<a href="player/${encodeURIComponent(d.player)}">${esc(d.player)}</a></p></div></div>`}
       ${row ? `<dl class="stats"><div><dt>Division</dt><dd>${played(row) ? row.division : "–"}</dd><small>${played(row) ? `Season ${row.season}, best division ${row.best_division}` : "No online season yet"}</small></div>
-      <div><dt>This season</dt><dd>${record(row.w, row.l, row.otl)}</dd><small>${plural(row.points, "point")}, goals ${row.gf}-${row.ga}</small></div><div><dt>All time</dt><dd>${record(row.all_w, row.all_l, row.all_otl)}</dd><small>every HUT game</small></div>
+      <div><dt>This season</dt><dd>${record(row.w, row.l, row.otl)}</dd><small>${plural(row.points, "point")}, goals ${row.gf}-${row.ga}</small></div><div><dt>All time</dt><dd>${record(row.all_w, row.all_l, row.all_otl)}</dd><small>goals ${num(row.all_gf)}-${num(row.all_ga)} online</small></div>
       <div><dt>Won</dt><dd>${row.titles + row.cups}</dd><small>${plural(row.titles, "division title")}, ${plural(row.cups, "cup")}</small></div><div><dt>Lineup</dt><dd>${row.lineup ?? "–"}</dd><small>average rating</small></div></dl>` : ""}
       <section class="part"><h3>Lineup</h3>${lineup.length ? line("Forwards", (c) => c.pos < 3) + line("Defense", (c) => c.pos === 3 || c.pos === 4) + line("Goalies", (c) => c.pos === 5) + (coach ? `<p class="line-name">Coach</p><div class="cards">${tile(coach)}</div>` : "") : `<p class="note">No lineup set.</p>`}</section>
       <section class="part" id="collection"><div class="part-head"><h3>${book.sell ? "Pick a card to sell" : "Collection"}</h3>${mine ? `<button type="button" class="pill${book.sell ? " line" : ""}" ${book.sell ? "data-picked>Show all my cards" : "data-pick>Sell a card"}</button>` : ""}</div>
