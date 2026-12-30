@@ -72,6 +72,17 @@ h1 { font-size: clamp(64px, 9vw, 128px); font-weight: 800; line-height: .85; let
 h2 { font-size: clamp(36px, 5.4vw, 72px); font-weight: 800; line-height: .95; letter-spacing: -.045em; overflow-wrap: anywhere; }
 h3 { font-size: 26px; font-weight: 800; letter-spacing: -.03em; line-height: 1.15; }
 .lede { margin-top: 18px; font-size: 20px; line-height: 1.45; color: var(--ink-2); max-width: 44ch; }
+/* The signed-in player's team, in the title's place. */
+.club { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 22px 28px; padding: 28px 32px; border-radius: 28px; background: var(--ground-2); }
+.top-row:has(.club:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(0, 380px); align-items: stretch; gap: 20px; }
+.club .mark-pic { width: 128px; height: 128px; } .club .crest { font-size: 32px; }
+.club h1 { margin: 6px 0 10px; font-size: clamp(38px, 4.6vw, 62px); line-height: 1; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.club-top { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; color: var(--ink-2); }
+.club-line { color: var(--ink-2); font-weight: 500; }
+.club .purse { position: absolute; top: 24px; right: 28px; background: var(--ground-3); font-size: 17px; }
+.club-do { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; } .club-do .ic { width: 16px; height: 16px; margin-right: 7px; }
+.abbr { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 7px; background: var(--ink); color: var(--ground); font-size: 13px; font-weight: 800; letter-spacing: .04em; }
+.abbr:empty { display: none; }
 .database { display: flex; align-items: center; gap: 22px; min-height: 124px; padding: 0 28px 0 20px; border-radius: 28px; background: var(--red); color: #fff; text-decoration: none; overflow: hidden; transition: transform .3s var(--spring), box-shadow .35s var(--ease); }
 .database:hover { transform: translateY(-2px); box-shadow: 0 16px 32px -14px color-mix(in srgb, var(--red) 75%, transparent); }
 .database .ic { width: 28px; height: 28px; transition: transform .35s var(--spring); }
@@ -124,6 +135,8 @@ tr.me td:first-child { box-shadow: inset 4px 0 0 var(--blue); }
 .team { display: flex; align-items: center; gap: 12px; min-width: 200px; text-decoration: none; }
 .team b { display: block; max-width: 300px; overflow: hidden; text-overflow: ellipsis; font-weight: 700; color: var(--ink); line-height: 1.3; }
 .team small { display: block; font-size: 13px; font-weight: 500; color: var(--ink-3); line-height: 1.3; }
+.who { font-weight: 600; } .who a { color: var(--ink); text-decoration: none; } .who a:hover { text-decoration: underline; text-underline-offset: .2em; }
+.team small { display: none; }
 a.team:hover b { text-decoration: underline; text-underline-offset: .2em; }
 .mark-pic { display: grid; place-items: center; width: 42px; height: 42px; flex: none; }
 .mark-pic img { width: 100%; height: 100%; object-fit: contain; }
@@ -138,6 +151,7 @@ a.team:hover b { text-decoration: underline; text-underline-offset: .2em; }
 .club-head { display: flex; align-items: center; gap: 24px; margin-top: 24px; }
 .club-head .mark-pic { width: 112px; height: 112px; } .club-head .crest { font-size: 30px; }
 .club-head p { margin-top: 10px; color: var(--ink-2); }
+.club-head .abbr { margin-right: 10px; }
 .club-head p a { font-weight: 700; color: var(--ink); text-underline-offset: .2em; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 28px; font-variant-numeric: tabular-nums; }
 .stats div { padding: 16px 20px; border-radius: 18px; background: var(--ground-2); }
@@ -145,6 +159,8 @@ a.team:hover b { text-decoration: underline; text-underline-offset: .2em; }
 .stats dd { font-size: 30px; font-weight: 800; letter-spacing: -.03em; line-height: 1.2; white-space: nowrap; }
 .stats small { display: block; font-size: 13px; font-weight: 500; color: var(--ink-3); }
 .part { margin-top: 56px; }
+.part-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+#collection { scroll-margin-top: 90px; }
 .part > .picks { margin-top: 18px; }
 .line-name { margin: 22px 0 10px; font-size: 14px; font-weight: 700; color: var(--ink-2); }
 
@@ -232,6 +248,10 @@ a.team:hover b { text-decoration: underline; text-underline-offset: .2em; }
 .sell .picks { gap: 6px; } .sell .picks input { position: absolute; opacity: 0; }
 .sell .picks span { display: grid; place-items: center; min-height: 38px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 700; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--rule-2); cursor: pointer; }
 .sell .picks input:checked + span { background: var(--ink); color: var(--ground); } .sell .picks input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 2px; }
+.named { display: flex; align-items: center; gap: 18px; margin-top: 18px; padding: 16px 20px; border-radius: 18px; background: var(--ground-2); }
+.named .mark-pic { width: 64px; height: 64px; } .named p { display: grid; justify-items: start; gap: 6px; min-width: 0; } .named b { font-size: 24px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; overflow-wrap: anywhere; min-height: 1.1em; }
+.names { display: grid; gap: 14px; margin-top: 18px; } .names label { display: grid; gap: 6px; font-weight: 700; } .names small { font-size: 13px; font-weight: 500; color: var(--ink-3); }
+.names input { min-height: 46px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--ground-2); box-shadow: inset 0 0 0 1px var(--rule-2); font-weight: 700; } .names [name="abbr"] { width: 110px; text-transform: uppercase; letter-spacing: .06em; }
 .pill.sure { background: var(--red); color: #fff; }
 .pill:disabled { opacity: .5; cursor: default; }
 .sheet h3 { margin-top: 18px; text-align: center; } .about { margin-top: 6px; text-align: center; color: var(--ink-2); }
@@ -287,11 +307,13 @@ footer .wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2
 footer p + p { margin-top: 10px; }
 .links-row a { font-weight: 600; color: var(--ink); }
 
-@media (max-width: 1010px) { .nav .wrap { flex-wrap: wrap; height: auto; padding-top: 10px; } .links { order: 9; width: 100%; height: 44px; align-items: center; overflow-x: auto; scrollbar-width: none; } .links a { white-space: nowrap; } .links li { flex: none; } html { scroll-padding-top: 116px; } .top-row { grid-template-columns: minmax(0, 1fr); } .brand { margin-right: auto; } }
+@media (max-width: 1010px) { .nav .wrap { flex-wrap: wrap; height: auto; padding-top: 10px; } .links { order: 9; width: 100%; height: 44px; align-items: center; overflow-x: auto; scrollbar-width: none; } .links a { white-space: nowrap; } .links li { flex: none; } html { scroll-padding-top: 116px; } .top-row { grid-template-columns: minmax(0, 1fr); } .brand { margin-right: auto; } .top-row:has(.club:not([hidden])) { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) { .md { display: none; } }
 @media (max-width: 620px) {
   .top { padding-top: 20px; } .mark { margin-bottom: 24px; }
-  .sm { display: none; }
+  .sm, .who { display: none; } .team small { display: block; }
+  .club { grid-template-columns: auto minmax(0, 1fr); gap: 16px; padding: 20px; } .club .mark-pic { width: 76px; height: 76px; } .club .crest { font-size: 22px; } .club h1 { font-size: 32px; margin: 4px 0 6px; } .club-line { font-size: 14px; }
+  .club .purse { position: static; order: -1; flex: 1 0 100%; justify-content: center; } .club-do .pill { flex: 1 1 calc(50% - 4px); padding: 0 10px; }
   .database { gap: 12px; padding: 0 18px 0 8px; } .database-text b { font-size: 22px; }
   .tabs a { min-height: 44px; padding: 0 16px; font-size: 15px; }
   .fresh { margin-left: 0; }

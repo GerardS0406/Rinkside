@@ -21,6 +21,10 @@
   // --- Who is signed in (the home page signs in and keeps it) ---
   const session = () => { try { return JSON.parse(localStorage.getItem("rs-session")); } catch { return null; } };
   let me = null, signedIn = session();
+  // The player's team as last seen, so that the page opens with it; a player without one has nothing of their own here.
+  const KEPT = "rs-hut-team";
+  const kept = () => { try { const k = JSON.parse(localStorage.getItem(KEPT)); return k?.player === signedIn?.username ? k : null; } catch { return null; } };
+  const myTeam = () => (!signedIn ? null : me ? (me.club ? me : null) : kept());
   const isMe = (player) => !!signedIn && !!player && player.toLowerCase() === signedIn.username.toLowerCase();
 
   // --- The server ---
@@ -58,16 +62,26 @@
     me = r.data;
     if (JSON.stringify(me) === before) return;
     account(coins);
-    if (at.tab === "auctions" || at.tab === "packs") draw();
+    try { me.club ? localStorage.setItem(KEPT, JSON.stringify({ player: signedIn.username, team: me.team, abbr: me.abbr, logo: me.logo })) : localStorage.removeItem(KEPT); } catch {}
+    if (at.tab !== "teams") draw();
     sheetState();
   }
   function account(coinsBefore) {
     const a = $("#account");
     a.textContent = signedIn ? signedIn.username : "Sign in";
     a.href = signedIn ? `player/${encodeURIComponent(signedIn.username)}` : "./#signin";
-    const mine = $("#mine");
-    mine.hidden = !signedIn;
-    if (signedIn) mine.href = teamHref(signedIn.username);
+    const team = myTeam();
+    $("#mine").hidden = $("#club").hidden = !team;
+    $("#title").hidden = !!team;
+    if (team) {
+      $("#mine").href = $("#clubCards").href = teamHref(signedIn.username);
+      const pic = logo(team.logo, team.abbr || team.team), at = $("#clubLogo");
+      if (at.dataset.pic !== pic) at.innerHTML = at.dataset.pic = pic;
+      $("#clubName").textContent = team.team;
+      $("#clubAbbr").textContent = team.abbr;
+      const c = got.clubs?.data.clubs.find((x) => isMe(x.player));
+      $("#clubLine").textContent = [signedIn.username, ...(!c ? [] : played(c) ? [`Division ${c.division}`, `${record(c.w, c.l, c.otl)} this season`] : ["No online games yet"])].join(" \u00b7 ");
+    }
     const purse = $("#coins");
     purse.hidden = !me?.club;
     if (!me?.club) return;
@@ -77,9 +91,10 @@
   }
 
   // --- Leaderboard ---
-  const filters = { q: "", division: "" }, shop = { q: "", kind: "", tier: "", sort: "ending" }, book = { kind: "", shown: PAGE };
+  const filters = { q: "", division: "" }, shop = { q: "", kind: "", tier: "", sort: "ending" }, book = { kind: "", shown: PAGE, sell: false, go: false };
   const record = (w, l, o) => `${w}-${l}-${o}`;
   const teamCell = (c) => `<a class="team" ${c.player ? `href="${teamHref(c.player)}" data-go` : ""}>${logo(c.logo, c.abbr || c.team)}<span><b>${esc(c.team)}</b><small>${esc(c.player || "No longer here")}</small></span></a>`;
+  const playerCell = (c) => (c.player ? `<a href="player/${encodeURIComponent(c.player)}">${esc(c.player)}</a>` : `<span class="fine">No longer here</span>`);
   const played = (c) => c.w + c.l + c.otl > 0 || c.season > 1;
   function drawTeams() {
     const all = got.clubs.data.clubs, q = fold(filters.q.trim());
@@ -89,10 +104,10 @@
       <select data-in="division" aria-label="Division"></select></div><p class="count" data-count></p><div data-body></div>`);
     options($("[data-in=division]", view), [["", "All divisions"], ...divisions.map((d) => [d, `Division ${d}`])], filters.division);
     $("[data-count]", view).textContent = `${plural(list.length, "team")}. Division 1 is the top. A season is 10 online games.`;
-    body(list.length ? `<div class="table-box"><table><caption class="sr">HUT teams, best first. Select a team to see its cards.</caption><thead><tr><th class="l">#</th><th class="l">Team</th><th class="l">Division</th>
+    body(list.length ? `<div class="table-box"><table><caption class="sr">HUT teams, best first. Select a team to see its cards.</caption><thead><tr><th class="l">#</th><th class="l">Team</th><th class="l who">Player</th><th class="l">Division</th>
       <th><abbr title="Points this season">PTS</abbr></th><th><abbr title="Wins, losses and overtime losses this season">Season</abbr></th><th class="md"><abbr title="Goals for and against this season">Goals</abbr></th>
       <th class="md"><abbr title="Every HUT game: wins, losses, overtime losses">All time</abbr></th><th class="md"><abbr title="Division titles won">Titles</abbr></th><th class="sm"><abbr title="Average rating of the lineup">Lineup</abbr></th><th class="sm">Cards</th></tr></thead><tbody>${list.map(({ c, place }) =>
-      `<tr${isMe(c.player) ? ' class="me"' : ""}><td class="l place">${place}</td><td class="l">${teamCell(c)}</td><td class="l">${played(c) ? `<span class="div d${c.division}">Div ${c.division}</span>` : `<span class="fine">Not started</span>`}</td><td class="strong">${c.points}</td><td>${record(c.w, c.l, c.otl)}</td><td class="md">${c.gf}-${c.ga}</td><td class="md">${record(c.all_w, c.all_l, c.all_otl)}</td><td class="md">${c.titles}</td><td class="sm">${c.lineup ? `<b class="t${c.lineup >= 80 ? 3 : c.lineup >= 70 ? 2 : 1}">${c.lineup}</b>` : "–"}</td><td class="sm">${num(c.cards)}</td></tr>`).join("")}</tbody></table></div>`
+      `<tr${isMe(c.player) ? ' class="me"' : ""}><td class="l place">${place}</td><td class="l">${teamCell(c)}</td><td class="l who">${playerCell(c)}</td><td class="l">${played(c) ? `<span class="div d${c.division}">Div ${c.division}</span>` : `<span class="fine">Not started</span>`}</td><td class="strong">${c.points}</td><td>${record(c.w, c.l, c.otl)}</td><td class="md">${c.gf}-${c.ga}</td><td class="md">${record(c.all_w, c.all_l, c.all_otl)}</td><td class="md">${c.titles}</td><td class="sm">${c.lineup ? `<b class="t${c.lineup >= 80 ? 3 : c.lineup >= 70 ? 2 : 1}">${c.lineup}</b>` : "–"}</td><td class="sm">${num(c.cards)}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="note">${all.length ? "No team matches." : "No teams yet. Make yours in the game's Hockey Ultimate Team."}</p>`);
   }
 
@@ -107,25 +122,31 @@
     const line = (name, test) => { const l = lineup.filter(test); return l.length ? `<p class="line-name">${name}</p><div class="cards">${l.map((c) => tile(c)).join("")}</div>` : ""; };
     const coach = d.squad?.coach != null ? cards[d.squad.coach] : null;
     // Copies of a card are one tile with a count, but for one up for trade or new.
+    const mine = isMe(d.player) && !!myTeam(), dressed = new Set([...(d.squad?.players || []), d.squad?.coach]);
+    if (!mine) book.sell = false;
+    const pool = book.sell ? cards.filter((c, i) => c.mark !== 1 && !dressed.has(i)) : cards;
     const groups = new Map();
-    for (const c of cards) { const k = `${c.db}/${c.mark}/${c.team}`; const g = groups.get(k); if (g) { g.n++; g.fresh ||= fresh.has(c.id); } else groups.set(k, { c, n: 1, fresh: fresh.has(c.id) }); }
+    for (const c of pool) { const k = `${c.db}/${c.mark}/${c.team}`; const g = groups.get(k); if (g) { g.n++; g.fresh ||= fresh.has(c.id); } else groups.set(k, { c, n: 1, fresh: fresh.has(c.id) }); }
     const collection = [...groups.values()].sort((a, b) => best(a.c, b.c));
-    const kinds = Object.keys(KINDS).map((k) => [k, cards.filter((c) => c.kind === k).length]).filter(([, n]) => n);
+    const kinds = Object.keys(KINDS).map((k) => [k, pool.filter((c) => c.kind === k).length]).filter(([, n]) => n);
     if (book.kind && !kinds.some(([k]) => k === book.kind)) book.kind = "";
     const shown = collection.filter(({ c }) => !book.kind || c.kind === book.kind);
     const tag = (c, n) => [n > 1 ? `<span class="tag">${n} copies</span>` : "", c.mark === 1 ? `<span class="tag sale">Up for auction</span>` : c.mark === 2 ? `<span class="tag new">New item</span>` : c.mark === 3 ? `<span class="tag">Trade Pile</span>` : ""].join("");
     const waiting = cards.filter((c) => c.mark === 2).length;
     document.title = `${d.team} | HUT | RinkSide`;
     frame(key, `<div data-body></div>`);
-    body(`<a class="back" href="hut" data-go><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Leaderboard</a>
-      <div class="club-head">${logo(row?.logo ?? cards.find((c) => c.kind === "logos")?.team, row?.abbr || d.team)}<div><h2>${esc(d.team)}</h2><p><a href="player/${encodeURIComponent(d.player)}">${esc(d.player)}</a>${isMe(d.player) ? ", your team" : ""}</p></div></div>
+    // One's own team is at the top of the page already.
+    body(`${mine ? "" : `<a class="back" href="hut" data-go><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Leaderboard</a>
+      <div class="club-head">${logo(row?.logo ?? cards.find((c) => c.kind === "logos")?.team, row?.abbr || d.team)}<div><h2>${esc(d.team)}</h2><p>${row?.abbr ? `<span class="abbr">${esc(row.abbr)}</span>` : ""}<a href="player/${encodeURIComponent(d.player)}">${esc(d.player)}</a></p></div></div>`}
       ${row ? `<dl class="stats"><div><dt>Division</dt><dd>${played(row) ? row.division : "–"}</dd><small>${played(row) ? `Season ${row.season}, best division ${row.best_division}` : "No online season yet"}</small></div>
       <div><dt>This season</dt><dd>${record(row.w, row.l, row.otl)}</dd><small>${plural(row.points, "point")}, goals ${row.gf}-${row.ga}</small></div><div><dt>All time</dt><dd>${record(row.all_w, row.all_l, row.all_otl)}</dd><small>every HUT game</small></div>
       <div><dt>Won</dt><dd>${row.titles + row.cups}</dd><small>${plural(row.titles, "division title")}, ${plural(row.cups, "cup")}</small></div><div><dt>Lineup</dt><dd>${row.lineup ?? "–"}</dd><small>average rating</small></div></dl>` : ""}
       <section class="part"><h3>Lineup</h3>${lineup.length ? line("Forwards", (c) => c.pos < 3) + line("Defense", (c) => c.pos === 3 || c.pos === 4) + line("Goalies", (c) => c.pos === 5) + (coach ? `<p class="line-name">Coach</p><div class="cards">${tile(coach)}</div>` : "") : `<p class="note">No lineup set.</p>`}</section>
-      <section class="part"><h3>Collection</h3>${waiting && isMe(d.player) ? `<p class="keep"><span>${plural(waiting, "card")} in New Items.</span><button type="button" class="pill" data-keep>Send to collection</button></p>` : ""}
-      <div class="picks" role="group" aria-label="Kind of card"><button type="button" data-kind="" aria-pressed="${!book.kind}">All<small>${num(cards.length)}</small></button>${kinds.map(([k, n]) => `<button type="button" data-kind="${k}" aria-pressed="${book.kind === k}">${KINDS[k]}<small>${num(n)}</small></button>`).join("")}</div>
+      <section class="part" id="collection"><div class="part-head"><h3>${book.sell ? "Pick a card to sell" : "Collection"}</h3>${mine ? `<button type="button" class="pill${book.sell ? " line" : ""}" ${book.sell ? "data-picked>Show all my cards" : "data-pick>Sell a card"}</button>` : ""}</div>
+      ${book.sell ? `<p class="fine">Cards in your lineup or already up for auction aren't shown.</p>` : ""}${waiting && mine && !book.sell ? `<p class="keep"><span>${plural(waiting, "card")} in New Items.</span><button type="button" class="pill" data-keep>Send to collection</button></p>` : ""}
+      <div class="picks" role="group" aria-label="Kind of card"><button type="button" data-kind="" aria-pressed="${!book.kind}">All<small>${num(pool.length)}</small></button>${kinds.map(([k, n]) => `<button type="button" data-kind="${k}" aria-pressed="${book.kind === k}">${KINDS[k]}<small>${num(n)}</small></button>`).join("")}</div>
       <div class="cards">${shown.slice(0, book.shown).map(({ c, n, fresh }) => tile(c, tag(c, n), fresh)).join("")}</div>${shown.length > book.shown ? `<button type="button" class="pill line more" data-more>Show more (${num(shown.length - book.shown)})</button>` : ""}</section>`);
+    if (book.go) { book.go = false; $("#collection").scrollIntoView({ block: "start" }); }
   }
 
   // --- Auction house ---
@@ -163,7 +184,7 @@
   function drawPacks() {
     const packs = got.packs.data.packs;
     frame("packs", `<p class="count" data-count></p><div data-body></div>`);
-    $("[data-count]", view).textContent = me?.club ? `You have ${plural(me.coins, "coin")}. New Items holds ${me.new_items} of ${me.new_items_max} cards.` : signedIn ? "Make your team in the game's Hockey Ultimate Team first, then open packs here." : "Sign in to open packs with your coins from the game.";
+    $("[data-count]", view).textContent = me?.club ? `You have ${plural(me.coins, "coin")}. New Items holds ${me.new_items} of ${me.new_items_max} cards.` : signedIn ? "The packs in the game's store." : "Sign in to open packs with your coins from the game.";
     body(`<div class="packs">${packs.map((p) => `<button type="button" class="pack-tile" data-pack="${p.id}">${packArt(p)}<b>${esc(p.name)}</b><span class="fine">${plural(p.cards, "card")}</span><span class="cost">${COIN}${num(p.cost)}</span></button>`).join("")}</div>`);
   }
 
@@ -192,14 +213,14 @@
     const mine = ++asked, fresh = $("#fresh");
     refreshMe();
     try {
-      await Promise.all([...needs(), ...(at.tab === "auctions" ? [] : ["auctions"])].map((w) => ask(w).catch((e) => { if (needs()[0] === w || !got[w] && needs().includes(w)) throw e; })));
+      await Promise.all([...needs(), ...["auctions", "clubs"].filter((w) => !needs().includes(w))].map((w) => ask(w).catch((e) => { if (needs()[0] === w || !got[w] && needs().includes(w)) throw e; })));
       if (mine !== asked) return;
-      draw();
+      account(); draw();
       fresh.className = "fresh"; fresh.innerHTML = `<span class="dot"></span>Live`;
       if (got.auctions) $("#openAuctions").textContent = num(got.auctions.data.total);
     } catch (e) {
       if (mine !== asked) return;
-      if (e === 404 && at.tab === "team") { framed = ""; view.innerHTML = `<p class="note">${isMe(at.name) ? "You have no HUT team yet. Make one in the game's Hockey Ultimate Team." : `${esc(at.name)} has no HUT team.`} <a href="hut" data-go>Back to the leaderboard</a></p>`; }
+      if (e === 404 && at.tab === "team") { framed = ""; view.innerHTML = `<p class="note">${isMe(at.name) ? "You have no HUT team yet." : `${esc(at.name)} has no HUT team.`} <a href="hut" data-go>Back to the leaderboard</a></p>`; }
       else if (needs().every((w) => got[w])) { fresh.className = "fresh old"; fresh.innerHTML = `<span class="dot"></span>Can't refresh right now`; }
       else { framed = ""; view.innerHTML = `<p class="note">Couldn't load Hockey Ultimate Team. Trying again in a moment.</p>`; }
     }
@@ -207,10 +228,10 @@
   }
   function show() {
     at = where();
-    book.kind = ""; book.shown = PAGE; shop.shown = PAGE;
+    book.kind = ""; book.shown = PAGE; book.sell = book.go = false; shop.shown = PAGE;
     document.title = { teams: "HUT", auctions: "Auction house | HUT", packs: "Packs | HUT", team: "HUT" }[at.tab] + " | RinkSide";
     document.querySelectorAll("[data-tab]").forEach((a) => {
-      const on = a.dataset.tab === (at.tab === "team" ? (isMe(at.name) ? "mine" : "teams") : at.tab);
+      const on = a.dataset.tab === (at.tab === "team" ? (isMe(at.name) && myTeam() ? "mine" : "teams") : at.tab);
       on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
     });
     if (needs().every((w) => got[w])) draw(); else { framed = ""; view.innerHTML = `<p class="note">Loading.</p>`; }
@@ -227,6 +248,13 @@
   function sheetDraw() {
     if (!open) return;
     if (open.card) sheet.innerHTML = `${CLOSE}${face(open.card)}${said()}${open.mine ? "<div data-act></div>" : ""}${factList(plain(open.card))}${has(open.card) ? `<a class="pill line wide" href="${link(open.card)}">See it in the card database</a>` : ""}`;
+    if (open.name) {
+      const t = open.name;
+      sheet.innerHTML = `${CLOSE}<h3>Team name</h3><div class="named">${logo(me.logo, t.abbr)}<p><b data-name>${esc(t.team)}</b><span class="abbr" data-abbr>${esc(t.abbr)}</span></p></div>${said()}
+        <form data-named class="names"><label><span>Name</span><input name="team" value="${esc(t.team)}" minlength="5" maxlength="13" required autocomplete="off" spellcheck="false" ${open.asking ? "disabled" : ""}><small>5 to 13 characters</small></label>
+        <label><span>Abbreviation</span><input name="abbr" value="${esc(t.abbr)}" minlength="3" maxlength="3" pattern="[A-Za-z0-9]{3}" title="3 letters or numbers" required autocomplete="off" autocapitalize="characters" spellcheck="false" ${open.asking ? "disabled" : ""}><small>3 letters or numbers</small></label>
+        <button class="pill wide" ${open.asking ? "disabled" : ""}>${open.asking ? "Saving" : "Save"}</button><p class="fine">The website shows it right away. In the game it changes the next time you enter Hockey Ultimate Team.</p></form>`;
+    }
     if (open.pack) {
       const p = open.pack;
       sheet.innerHTML = `${CLOSE}<div class="pack-big">${packArt(p)}</div><h3>${esc(p.name)}</h3><p class="about">${esc(p.about)}</p>${factList([["Cards", p.cards], ["Price", `${num(p.cost)} coins`], ...(me?.club ? [["You have", `<span data-coins>${num(me.coins)}</span> coins`]] : [])])}${said()}<div data-act></div>`;
@@ -271,6 +299,22 @@
     // The second press buys: the first shows the price again.
     const buying = x.buy > 0 ? `<button type="button" class="pill wide${open.sure ? " sure" : ""}" data-buy ${busy || (can < x.buy ? "disabled" : "")}>${open.asking === "buy" ? "Buying" : can < x.buy ? `Buy now needs ${num(x.buy - can)} more coins` : open.sure ? `Yes, buy it for ${num(x.buy)}` : `Buy now for ${num(x.buy)}`}</button>` : "";
     put(`${bidding}${buying}`);
+  }
+  async function rename() {
+    const o = open;
+    if (o.asking) return;
+    Object.assign(o, { asking: true, said: "" }); sheetDraw();
+    const r = await own("rename", { name: o.name.team, abbr: o.name.abbr });
+    o.asking = false; o.good = r.ok;
+    o.said = r.ok ? "Saved." : r.data.error || "No answer from the server. Try again.";
+    if (r.ok) { o.name = r.data; await refreshMe(); refresh(); }
+    if (open === o) sheetDraw();
+  }
+  /** My collection with only the cards that can be sold; one press on a card then asks for its price. */
+  function pickToSell() {
+    if (at.tab !== "team" || !isMe(at.name)) { history.pushState(null, "", new URL(teamHref(signedIn.username), document.baseURI)); show(); }
+    Object.assign(book, { sell: true, go: true, kind: "", shown: PAGE });
+    draw();
   }
   // Listing a card: the prices start where the market is.
   const snap = (n, q, low) => Math.min(q.max, Math.max(low, Math.round(n / q.step) * q.step));
@@ -398,13 +442,14 @@
       if (sheet.open) sheet.close();
       if (go.href !== location.href) history.pushState(null, "", go.href);
       show();
+      if ("cards" in go.dataset) { book.go = true; draw(); return; }
       if (scrollY > 400) scrollTo({ top: $(".tabs-row").offsetTop - 80 });
       return;
     }
     if (!b) return;
     const d = b.dataset;
     if ("close" in d) sheet.close();
-    if ("card" in d) { const raw = got[needs()[0]].data.cards.find((c) => c[7] === +d.card); if (raw) openSheet({ card: read(raw), mine: at.tab === "team" && isMe(at.name) }); }
+    if ("card" in d) { const raw = got[needs()[0]].data.cards.find((c) => c[7] === +d.card); if (raw) openSheet({ card: read(raw), mine: at.tab === "team" && isMe(at.name) }); if (raw && book.sell && b.closest("#collection")) quote(); }
     if ("auction" in d) { const x = got.auctions.data.auctions.find((i) => i.id === +d.auction); if (x) openSheet({ auction: x }); }
     if ("pack" in d) openSheet({ pack: got.packs.data.packs.find((p) => p.id === +d.pack) });
     if ("kind" in d) { book.kind = d.kind; book.shown = PAGE; draw(); }
@@ -413,10 +458,14 @@
     if ("keep" in d) keep(b);
     if ("keepOne" in d) keep(b, open.card.id);
     if ("sell" in d) quote();
+    if ("pick" in d) pickToSell();
+    if ("picked" in d) { book.sell = false; book.shown = PAGE; draw(); }
+    if ("rename" in d && me?.club) openSheet({ name: { team: me.team, abbr: me.abbr } });
     if ("step" in d) { const i = $("input", b.parentElement); +d.step > 0 ? i.stepUp() : i.stepDown(); }
     if ("buy" in d) { if (open.sure) bid(open.auction.buy, true); else { open.sure = true; sheetState(); } }
   });
   document.addEventListener("submit", (e) => {
+    if (e.target.matches("[data-named]")) { e.preventDefault(); return rename(); }
     if (e.target.matches("[data-list]")) { e.preventDefault(); return list(e.target); }
     if (!e.target.matches("[data-bid]")) return;
     e.preventDefault();
@@ -425,6 +474,12 @@
   });
   const INPUTS = { q: [filters, "q"], division: [filters, "division"], sq: [shop, "q"], skind: [shop, "kind"], stier: [shop, "tier"], ssort: [shop, "sort"] };
   view.addEventListener("input", (e) => { const to = INPUTS[e.target.dataset.in]; if (to) { to[0][to[1]] = e.target.value; shop.shown = PAGE; draw(); } });
+  sheet.addEventListener("input", (e) => {
+    if (!open?.name) return;
+    if (e.target.name === "abbr") e.target.value = e.target.value.toUpperCase();
+    open.name[e.target.name] = e.target.value;
+    $("[data-name]", sheet).textContent = open.name.team; $("[data-abbr]", sheet).textContent = open.name.abbr;
+  });
   sheet.addEventListener("close", () => { open = null; });
   setInterval(() => document.querySelectorAll("[data-ends]").forEach((s) => { const e = +s.dataset.ends; s.textContent = left(e); s.classList.toggle("soon", e - now() < 300); }), 1000);
   addEventListener("popstate", show);
@@ -447,6 +502,6 @@
   load().then(() => {
     $("#databaseText").textContent = `All ${num(total())} cards, with ratings`;
     $("#fan").innerHTML = stars(3).map(face).join("");
-    drawn = ""; draw(); if (open) sheetDraw();
+    drawn = ""; account(); draw(); if (open) sheetDraw();
   }).catch(() => {});
 })();

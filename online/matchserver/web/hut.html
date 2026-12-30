@@ -55,10 +55,25 @@
   <header class="top" id="top">
     <div class="mark" aria-hidden="true"></div>
     <div class="top-row">
-      <div>
+      <div id="title">
         <h1>HUT</h1>
         <p class="lede">Hockey Ultimate Team: every team, their cards, the auction house and packs, live from the game.</p>
       </div>
+      <section class="club" id="club" aria-label="My team" hidden>
+        <span id="clubLogo"></span>
+        <div class="club-names">
+          <p class="club-top">My team<span class="abbr" id="clubAbbr"></span></p>
+          <h1 id="clubName"></h1>
+          <p class="club-line" id="clubLine"></p>
+        </div>
+        <div class="club-do">
+          <a class="pill" id="clubCards" data-go data-cards>My collection</a>
+          <button type="button" class="pill line" data-pick>Sell a card</button>
+          <a class="pill line" href="hut/packs" data-go>Open packs</a>
+          <button type="button" class="pill line" data-rename><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2 2 0 0 1 3 3L8.5 19z"/></svg>Edit name</button>
+          <p class="purse" id="coins" hidden><svg class="coin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#d39b1c"/><circle cx="12" cy="12" r="8" fill="none" stroke="#fff3cf" stroke-width="2"/></svg><b id="coinCount"></b> coins</p>
+        </div>
+      </section>
       <a class="database" href="https://rinkside-hut-db.vercel.app/">
         <span class="fan" id="fan" aria-hidden="true"></span>
         <span class="database-text"><b>Card database</b><span id="databaseText">Every card in the game, with ratings</span></span>
@@ -73,7 +88,6 @@
       <a href="hut/packs" data-go data-tab="packs">Packs</a>
       <a href="hut" data-go data-tab="mine" id="mine" hidden>My team</a>
     </div>
-    <p class="purse" id="coins" hidden><svg class="coin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#d39b1c"/><circle cx="12" cy="12" r="8" fill="none" stroke="#fff3cf" stroke-width="2"/></svg><b id="coinCount"></b> coins</p>
     <p class="fresh" id="fresh" role="status"></p>
   </div>
   <div id="view"><p class="note">Loading.</p></div>
