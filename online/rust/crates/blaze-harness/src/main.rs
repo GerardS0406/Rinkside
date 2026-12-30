@@ -22,6 +22,8 @@
 //!   eashlstats  [--blaze <exe>] [--blaze2 <exe>] [--data <dump.sql>] [--out <dir>]: the EASHL stats query: PostgreSQL's memory after every
 //!               group, position, board and card, and with --blaze2 the same answers from both (statsquery.rs)
 //!   dbpool      [--blaze <exe>] [--out <dir>]: PostgreSQL connections open in a rush and close after it, under a minute (dbpool.rs)
+//!   hutsite     --match <rinkside-match> [--blaze <exe>] [--out <dir>] [--hold <s>]: the website's HUT page, its bids, packs and
+//!               listings against the game's, with a real match server (hutsite.rs)
 //!   leaders     --match <rinkside-match> [--blaze <exe>] [--out <dir>] [--hold <s>]: the leaderboards by week, month and all
 //!               time and the leaders' names, with a real match server (leaders.rs)
 //!   peer        --match <rinkside-match> [--blaze <exe>] [--out <dir>]: which matches are peer hosted, by the players' regions
@@ -46,6 +48,7 @@ mod fakematch;
 mod gameservers;
 mod hold;
 mod hutchecks;
+mod hutsite;
 mod leaders;
 mod lobby;
 mod metrics;
@@ -137,13 +140,16 @@ fn main() {
             write("conformance.json", &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
         }
-        "leaders" | "peer" => {
+        "leaders" | "peer" | "hutsite" => {
             let Some(server) = arg(&args, "--match").and_then(|p| std::path::absolute(p).ok()).filter(|p| p.is_file()) else {
                 eprintln!("{cmd} needs --match <rinkside-match>");
                 std::process::exit(2);
             };
-            let r = if cmd == "peer" { peer::run(&exe, &server, &out) } else {
-                leaders::run(&exe, &server, &out, arg(&args, "--hold").and_then(|s| s.parse().ok()).unwrap_or(0))
+            let hold = arg(&args, "--hold").and_then(|s| s.parse().ok()).unwrap_or(0);
+            let r = match cmd.as_str() {
+                "peer" => peer::run(&exe, &server, &out),
+                "hutsite" => hutsite::run(&exe, &server, &out, hold),
+                _ => leaders::run(&exe, &server, &out, hold),
             };
             println!("{cmd}: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
             write(&format!("{cmd}.json"), &r);
@@ -223,7 +229,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rinkside-blaze-harness conformance|results|hutpacks|hutawards|hutcards|hutmarket|hutreset|bench|baseline|dbcompat|queuecompat|eashlstats|dbpool|leaders|peer [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--hut] [--hut-packs 3] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
+            eprintln!("usage: rinkside-blaze-harness conformance|results|hutpacks|hutawards|hutcards|hutmarket|hutreset|bench|baseline|dbcompat|queuecompat|eashlstats|dbpool|leaders|peer|hutsite [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--hut] [--hut-packs 3] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
             std::process::exit(2);
         }
     }

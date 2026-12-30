@@ -414,6 +414,27 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   (state 1) or active/winning offers (states 1, 7), deletes rows from all `hut_*` tables of the user and marks the
   team name deleted in `hut_name_reservations`.
 
+### The website's HUT tab (Rust server only)
+
+The match server's `/api/hut/...` asks Blaze's API port (`/<id>/hut/...`, observer key). What everybody may see is read in
+`hut/site.rs`; what a signed-in player does is in `hut/web.rs` and `hut/web_sell.rs`. There is no second copy of anything:
+the same rows and the same locks as the game's calls, so the two cannot disagree.
+
+- **Coins** move only through `insert_offer`, `insert_trade_on` and `open_pack_on`, which the game's calls use too. Money is taken
+  by one conditional update (never below zero); a trade's row is locked while a bid is placed.
+- **Asking twice** changes nothing: a bid or buy-out that already went through is answered again (`landed`), a pack order is
+  kept in `hut_pack_opens` with its cards for a day, and the same listing answers the auction that is already up.
+- **A pack on the website and in the game at once** opens one: within 3 s of a pack opened on the one, the other refuses,
+  unpaid (`pack_turn`, under a lock on the club). The game's own packs one after another never wait.
+- **The game's screens' rules are the server's here**: New Items hold 40 cards and the Trade Pile 30 (the client does not show
+  more: guest `sub_82FA0CB0`), the price steps, floors and ceilings of `hut-config.yml` 52-58 and 76, 1 hour to 3 days, and
+  no card in the lineup, no coach, logo, jersey or arena in use, no trophy.
+- **What the game sees**: each change raises the club's version counters, so the game reads its decks again the next time it
+  asks. CardHouse has no notification from the server: a screen already open in the game shows a change made on the website
+  when it next asks, not by itself. Its actions always meet the current state.
+
+Test: `rinkside-blaze-harness hutsite` and `tools/e2e/hut_page_test.mjs` (../workflows/testing-and-rigs.md).
+
 ## Config files (working directory; copied from `hut/` of the Blaze build)
 
 - `packs.yml` (`PackConfig`): `Folders` (store tabs: `Id`, `Name`, `Description`) and `Packs`. Per pack:

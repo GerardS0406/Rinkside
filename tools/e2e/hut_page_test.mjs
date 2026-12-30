@@ -1,0 +1,191 @@
+// The website's HUT page and the home page's own tabs, in real headless Chrome over the DevTools protocol, against
+// the servers `rinkside-blaze-harness hutsite --hold` keeps up: a pack opened, a bid, a buy-out and a listing with the mouse's own clicks.
+//
+//   rinkside-blaze-harness hutsite --match <rinkside-match> --out <dir> --hold 600     (prints the site's address)
+//   node tools/e2e/hut_page_test.mjs <run dir> <site> [chrome exe]
+//
+// <run dir>\result.json has every check, *.png the pages in both themes and on a phone's width. Exit 1 on a failure.
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const [dirArg, site, chromeArg] = process.argv.slice(2);
+if (!site) throw new Error("usage: hut_page_test.mjs <run dir> <site> [chrome exe]");
+const dir = resolve(dirArg), profile = join(dir, "chrome-profile"), port = 9300 + Math.floor(Math.random() * 600);
+mkdirSync(dir, { recursive: true });
+const checks = [];
+const check = (name, ok, detail = "") => { checks.push({ name, ok: !!ok, detail }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? ": " + detail : ""}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const browser = spawn(chromeArg || "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", ["--headless=new", `--remote-debugging-port=${port}`,
+  `--user-data-dir=${profile}`, "--no-first-run", "--window-size=1280,900", "about:blank"], { stdio: "ignore" });
+try {
+  let target;
+  for (let i = 0; i < 60 && !target; i++) {
+    await sleep(250);
+    target = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((t) => t.type === "page")).catch(() => null);
+  }
+  if (!target) throw new Error("Chrome's DevTools never came up");
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  let id = 0;
+  const waiting = new Map(), errors = [];
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id) { waiting.get(d.id)?.(d); waiting.delete(d.id); }
+    if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
+  };
+  const cdp = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const run = async (expression) => {
+    const r = (await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result;
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const until = async (expression) => { for (let i = 0; i < 60; i++) { if (await run(expression)) return true; await sleep(150); } return false; };
+  const shot = async (name, selector, settle = 900) => {
+    await run(`document.querySelectorAll(".reveal").forEach((e) => e.classList.add("in")); document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "start", behavior: "instant" })`);
+    await sleep(settle);
+    const r = await cdp("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(dir, name + ".png"), Buffer.from(r.result.data, "base64"));
+  };
+  const click = (selector) => run(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b || b.disabled) return false; b.click(); return true; })()`);
+  const text = (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.innerText || ""`);
+  const coins = async () => +(await text("#coins")).replace(/\D/g, "");
+  const call = (path, token, body) => fetch(`${site}/api/${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+  const login = (username) => call("login", null, { username, password: "hut-site-check-1" });
+  await cdp("Runtime.enable"); await cdp("Page.enable");
+  // Whatever this PC has set for animations.
+  await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+
+  // The home page: a tab each.
+  await cdp("Page.navigate", { url: site + "/" });
+  await until(`document.querySelectorAll("#board tr").length > 0 && document.querySelector("#eashl")`);
+  check("home: Versus, EASHL and HUT have their own tabs", /Versus\s+EASHL\s+HUT/.test(await text("#nav")), (await text("#nav")).replace(/\s+/g, " "));
+  check("home: Versus has the ranked board and results, EASHL its players and clubs", await run(`!!document.querySelector("#versus #board") && !document.querySelector("#versus #pros") && !!document.querySelector("#eashl #pros") && !!document.querySelector("#eashl #clubtable") && !!document.querySelector("#results #recent")`));
+  check("home: links to the old sections still land", await run(`["standings", "leaderboard", "clubs", "results"].every((i) => document.getElementById(i))`));
+  await shot("home-versus", "#versus"); await shot("home-eashl", "#eashl");
+
+  // Signed out.
+  await cdp("Page.navigate", { url: site + "/hut" });
+  check("leaderboard: every team", await until(`document.querySelectorAll("#view tbody tr").length === 3`), (await text("#view")).slice(0, 200));
+  check("the card database is at the top", await run(`(() => { const a = document.querySelector('a[href*="rinkside-hut-db"]'); return !!a && a.getBoundingClientRect().top < 500; })()`));
+  check("signed out: no coins, no My team", await run(`document.querySelector("#coins").hidden && document.querySelector("#mine").hidden`));
+  await shot("teams-light", "#top");
+  await click('[data-tab="auctions"]');
+  check("auctions: cards with prices", await until(`document.querySelectorAll("[data-auction]").length > 1`), await text("[data-count]"));
+  await click("[data-auction]");
+  check("signed out: an auction asks to sign in", await until(`/Sign in/.test(document.querySelector("#sheet").innerText)`));
+
+  // Signed in.
+  const me = await login("web_buyer"), other = await login("other_buyer");
+  await run(`localStorage.setItem("rs-session", ${JSON.stringify(JSON.stringify({ token: me.token, username: "web_buyer" }))})`);
+  await cdp("Page.navigate", { url: site + "/hut/auctions" });
+  check("signed in: the coins are shown", await until(`!document.querySelector("#coins").hidden && /\\d/.test(document.querySelector("#coins").innerText)`), await coins());
+  const server = async () => (await call("hut/me", me.token, {})).coins;
+  check("the coins are the server's", (await coins()) === (await server()));
+  await until(`document.querySelectorAll("[data-auction]").length > 1`);
+  await shot("auctions-light", "#top");
+
+  // A bid, and a buy-out that asks twice.
+  let had = await coins();
+  await click("[data-auction]"); await until(`!!document.querySelector("#sheet [data-bid] button")`);
+  await sleep(300); await shot("auction-sheet", "#sheet");
+  await run(`document.querySelector("#sheet [data-bid]").requestSubmit()`);
+  check("bid: taken, and said so", await until(`!!document.querySelector("#sheet .said.good")`), await text("#sheet .said"));
+  check("bid: the coins go down at once", await until(`+document.querySelector("#coins").innerText.replace(/\\D/g, "") < ${had}`), `${had} -> ${await coins()}`);
+  await click("#sheet [data-close]");
+  const second = await run(`document.querySelectorAll("[data-auction]")[1].dataset.auction`);
+  had = await coins();
+  await click(`[data-auction="${second}"]`); await until(`!!document.querySelector("#sheet [data-buy]")`);
+  await click("#sheet [data-buy]"); await sleep(700);
+  check("buy now: the first press only asks", (await server()) === had, await text("#sheet [data-buy]"));
+  await click("#sheet [data-buy]");
+  check("buy now: bought", await until(`!!document.querySelector("#sheet .said.good")`), await text("#sheet .said"));
+  check("buy now: gone from the auction house", await until(`!document.querySelector('[data-auction="${second}"]')`));
+  await click("#sheet [data-close]");
+
+  // A pack.
+  await click('[data-tab="packs"]');
+  check("packs: the store with the game's pictures", await until(`document.querySelectorAll("[data-pack]").length >= 5 && [...document.querySelectorAll(".pack img")].every((i) => i.complete && i.naturalWidth > 0)`), await text("[data-count]"));
+  await shot("packs-light", "#top");
+  had = await server();
+  await click('[data-pack="60"]'); await until(`!!document.querySelector("#sheet [data-open]")`); await sleep(300); await shot("pack-sheet", "#sheet");
+  await run(`(() => { const b = document.querySelector("#sheet [data-open]"); b.click(); b.click(); b.click(); })()`);
+  check("pack: opens", await until(`document.querySelector("#stage").open`));
+  await sleep(1300); await shot("pack-tearing", "#stage", 0); await sleep(700); await shot("pack-turning", "#stage", 0);
+  check("pack: ends with every card shown", await until(`document.querySelector("#stage").classList.contains("over")`) && await run(`document.querySelectorAll("#stage .flip").length > 0`));
+  await sleep(700); await shot("pack-open", "#stage");
+  check("pack: three presses paid for one", (await server()) === had - 750, `${had} -> ${await server()}`);
+  await click("#stage [data-keep-all]");
+  check("pack: sent to the collection", await until(`/Sent/.test(document.querySelector("#stage [data-keep-all]").innerText)`), await text("#stage [data-keep-all]"));
+  await click("#stage [data-done]");
+
+  // The team, and a listing.
+  await click("#mine");
+  check("my team: lineup and collection", await until(`document.querySelectorAll("#view .part").length === 2 && document.querySelectorAll("#view [data-card]").length > 25`), await text("#view .club-head"));
+  const sorted = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => { const m = new Map(d.cards.map((c) => [c[7], c])); const l = [...document.querySelectorAll("#view .part:last-child [data-card]")].map((b) => m.get(+b.dataset.card)).filter((c) => c[1] <= 5).map((c) => c[2]); return l.length > 5 && l.every((x, i) => !i || l[i - 1] >= x); })`);
+  check("my team: best cards first", sorted);
+  await shot("team-light", "#view");
+  const spare = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => { const used = new Set(d.squad.players); return d.cards.findIndex((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0) >= 0 ? d.cards.find((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0)[7] : 0; })`);
+  await run(`document.querySelector('#view [data-kind="players"]')?.click()`);
+  for (let i = 0; i < 5 && !(await run(`!!document.querySelector('#view .part:last-child [data-card="${spare}"]')`)); i++) { await click("#view [data-more]"); await sleep(200); }
+  await click(`#view .part:last-child [data-card="${spare}"]`); await until(`!!document.querySelector("#sheet [data-sell]")`);
+  await click("#sheet [data-sell]");
+  check("sell: a form with a price guide", await until(`!!document.querySelector("#sheet [data-list]")`), (await text("#sheet .fine")));
+  await sleep(300); await shot("sell-sheet", "#sheet");
+  await run(`document.querySelector('#sheet [name=start]').value = 200; document.querySelector('#sheet [name=price]').value = 450; document.querySelector('#sheet [data-list] [data-step="1"]').click()`);
+  check("sell: + goes up a step", await run(`document.querySelector('#sheet [name=start]').value === "250"`));
+  await run(`document.querySelector("#sheet [data-list]").requestSubmit()`);
+  check("sell: listed", await until(`!!document.querySelector("#sheet .said.good")`), await text("#sheet .said"));
+  await shot("sell-done", "#sheet");
+  await click("#sheet [data-close]");
+  check("sell: the card says Up for auction", await until(`/Up for auction/.test(document.querySelector('#view [data-card="${spare}"]')?.innerText || "")`));
+  await click('[data-tab="auctions"]'); await until(`!!document.querySelector("[data-in=skind]")`);
+  await run(`(() => { const s = document.querySelector("[data-in=skind]"); s.value = "mine"; s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  check("sell: it is among my auctions", await until(`/Your auction/.test(document.querySelector("#view").innerText)`));
+
+  // Someone else buys it while this page is just left open.
+  const trade = await fetch(`${site}/api/hut/auctions`).then((r) => r.json()).then((d) => d.auctions.find((a) => a.seller === "web_buyer"));
+  had = await coins();
+  const bought = await call("hut/bid", other.token, { trade: trade.id, credits: trade.buy, buy: true });
+  check("live: sold, the coins come in with nothing pressed", await until(`+document.querySelector("#coins").innerText.replace(/\\D/g, "") === ${had + trade.buy}`), `${had} -> ${await coins()} ${JSON.stringify(bought)}`);
+
+  await run(`document.documentElement.dataset.theme = "dark"`);
+  await click('[data-tab="teams"]'); await sleep(500); await shot("teams-dark", "#top");
+  await click('[data-tab="packs"]'); await sleep(500); await shot("packs-dark", "#top");
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  check("phone: the menu reaches every tab", await run(`document.querySelector(".links").offsetHeight > 0`));
+  for (const [tab, name] of [["teams", "Leaderboard"], ["auctions", "Auctions"], ["packs", "Packs"], ["mine", "My team"]]) {
+    await click(`[data-tab="${tab}"]`); await sleep(700);
+    await shot(`phone-${tab}`, tab === "mine" ? "#view" : ".database");
+    check(`phone: ${name} does not scroll sideways`, await run(`document.documentElement.scrollWidth <= innerWidth`), await run(`document.documentElement.scrollWidth + " of " + innerWidth`));
+  }
+  await cdp("Emulation.clearDeviceMetricsOverride");
+
+  // Under another address's folder, as zamboni.gg/rinkside/ shows the site: only the page's <base> tells it.
+  const proxy = createServer(async (q, a) => {
+    if (!q.url.startsWith("/rinkside/")) { a.writeHead(404).end(); return; }
+    const sent = []; for await (const c of q) sent.push(c);
+    const headers = Object.fromEntries(["authorization", "content-type"].filter((h) => q.headers[h]).map((h) => [h, q.headers[h]]));
+    const r = await fetch(site + q.url.slice(9), { method: q.method, headers, body: sent.length ? Buffer.concat(sent) : undefined });
+    let b = Buffer.from(await r.arrayBuffer());
+    if (/html/.test(r.headers.get("content-type"))) b = Buffer.from(b.toString().replace('<base href="/">', '<base href="/rinkside/">'));
+    a.writeHead(r.status, { "Content-Type": r.headers.get("content-type") || "text/plain" }).end(b);
+  });
+  await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
+  const there = `http://127.0.0.1:${proxy.address().port}/rinkside`;
+  await cdp("Page.navigate", { url: there + "/hut/team/web_buyer" });
+  check("in a folder: a team opened by its address", await until(`document.querySelectorAll("#view .part").length === 2`), await run("location.pathname"));
+  await click('[data-tab="packs"]');
+  check("in a folder: tabs, addresses and pictures", await until(`document.querySelectorAll("[data-pack]").length >= 5 && [...document.querySelectorAll(".pack img")].every((i) => i.complete && i.naturalWidth > 0)`) && (await run("location.pathname")) === "/rinkside/hut/packs", await run("location.pathname"));
+  proxy.close(); proxy.closeAllConnections();
+  check("no script errors", !errors.length, errors.join(" | "));
+} finally {
+  browser.kill();
+  await sleep(500);
+  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+  const failed = checks.filter((c) => !c.ok).length;
+  writeFileSync(join(dir, "result.json"), JSON.stringify({ passed: checks.length - failed, failed, checks }, null, 2) + "\n");
+  console.log(`${checks.length - failed} passed, ${failed} failed`);
+  process.exitCode = failed || !checks.length ? 1 : 0;
+}
