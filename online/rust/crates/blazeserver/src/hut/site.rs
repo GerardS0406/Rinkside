@@ -78,7 +78,7 @@ pub async fn club(hut: &Hut, player: &str) -> R<Option<Json>> {
     let user: i64 = r.get(0);
     let cards = format!("SELECT h.card_id, h.db_id, h.sub_type, h.rating, h.rare_flag, h.team_id, {NAME} AS name, h.state_id, h.deck_type \
         FROM hut_cards h LEFT JOIN fcc_playercards f ON f.carddbid = h.db_id AND h.sub_type <= 5 WHERE h.user_id = $1::bigint AND h.{CARDS} ORDER BY h.card_id");
-    let (u, squad) = (user.to_string(), "SELECT squad_name, players[1:20] AS players, manager FROM hut_squad_info WHERE user_id = $1::bigint AND active ORDER BY squad_id LIMIT 1");
+    let (u, squad) = (user.to_string(), "SELECT squad_name, players[1:20] AS players, players[21:] AS scratches, manager FROM hut_squad_info WHERE user_id = $1::bigint AND active ORDER BY squad_id LIMIT 1");
     let u = [u.as_str()];
     let (cards, squad) = tokio::try_join!(hut.db.rows(&cards, &u), hut.db.rows(squad, &u))?;
     // The lineup's cards by their place in `cards`; a card sold since is left out.
@@ -86,6 +86,7 @@ pub async fn club(hut: &Hut, player: &str) -> R<Option<Json>> {
     let squad = squad.first().map(|s| json!({
         "name": col::<String>(s, "squad_name"),
         "players": col::<Vec<i64>>(s, "players").iter().filter_map(|c| at.get(c)).collect::<Vec<_>>(),
+        "scratches": col::<Vec<i64>>(s, "scratches").iter().filter_map(|c| at.get(c)).collect::<Vec<_>>(),
         "coach": at.get(&col::<i64>(s, "manager")),
     }));
     // After the card: 1 up for trade, 2 not looked at yet in New Items, 3 in the Trade Pile but not listed; then its id.

@@ -11,6 +11,7 @@ use crate::error::Error;
 use crate::files::etag_given;
 use crate::http::Resp;
 use crate::py;
+use crate::presence::Presence;
 use crate::spectate::blaze_apis;
 use crate::ratelimit::RateLimit;
 use bytes::Bytes;
@@ -43,7 +44,9 @@ struct Kept {
 }
 
 pub struct HutSite {
-    urls: Vec<String>,
+    /// (slot, address)
+    urls: Vec<(String, String)>,
+    presence: Arc<Presence>,
     key: String,
     kept: Mutex<HashMap<String, Arc<Kept>>>,
     /// Raised by each change made here: an answer asked for before it is not kept as fresh.
@@ -52,11 +55,18 @@ pub struct HutSite {
 }
 
 impl HutSite {
-    pub fn new(blaze_api: Option<&str>, key: Option<&str>) -> Self {
-        let urls = blaze_apis(blaze_api.unwrap_or("")).values().filter(|u| !u.is_empty())
-            .map(|u| u.trim_end_matches('/').to_string()).collect();
-        HutSite { urls, key: key.unwrap_or("").to_string(), kept: Mutex::default(), changes: AtomicU64::new(0),
+    pub fn new(blaze_api: Option<&str>, key: Option<&str>, presence: Arc<Presence>) -> Self {
+        let urls = blaze_apis(blaze_api.unwrap_or("")).iter().filter(|(_, u)| !u.is_empty())
+            .map(|(slot, u)| (slot.clone(), u.trim_end_matches('/').to_string())).collect();
+        HutSite { urls, presence, key: key.unwrap_or("").to_string(), kept: Mutex::default(), changes: AtomicU64::new(0),
             actions: RateLimit::new(20, 10.0) }
+    }
+
+    /// The slots' addresses, one that only finishes its last matches after the others: it is the build before.
+    fn slots(&self) -> Vec<&str> {
+        let mut all: Vec<_> = self.urls.iter().collect();
+        all.sort_by_key(|(slot, _)| self.presence.slot_draining(slot));
+        all.into_iter().map(|(_, url)| url.as_str()).collect()
     }
 
     /// `what` (OWN) for the player whose game signs in as `user`. Blocking.
@@ -75,7 +85,7 @@ impl HutSite {
         body.insert("user".into(), json!(user));
         let body = Value::Object(body).to_string();
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(12)).build();
-        for base in self.urls.iter().filter(|_| !self.key.is_empty()) {
+        for base in self.slots().into_iter().filter(|_| !self.key.is_empty()) {
             let url = format!("{base}/hut/{what}");
             let answer = match agent.post(&url).set("X-Observer-Key", &self.key).set("Content-Type", "application/json").send_string(&body) {
                 Ok(r) => r.into_json().map_err(|e| e.to_string()),
@@ -173,11 +183,11 @@ impl HutSite {
         a.0.clone()
     }
 
-    /// The first Blaze slot that has it: they share the database, and one on an older build has no such route.
+    /// The first Blaze slot that has it: they share the database, and one on an older build may have no such route.
     fn fetch(&self, what: &str) -> Option<Answer> {
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build();
         let mut missing = false;
-        for base in &self.urls {
+        for base in self.slots() {
             let url = format!("{base}/hut/{what}");
             let got = agent.get(&url).set("X-Observer-Key", &self.key).call();
             let read = match got {
