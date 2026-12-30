@@ -33,6 +33,70 @@ python tools/content/echl_pack.py --game $game --workshop $workshop --suite $sui
   --assets $assets --roster $roster --roster-date 2026-12-29 --out out/echl-release
 ```
 
+## NCAA Division I option
+
+Use the [school manifest](../../tools/content/data/ncaa.json) with the ECHL assets above.
+The school crest directory contains transparent PNGs named by art ID, for example
+`730.png` for Air Force. The manifest's logo paths refer to College Hockey News.
+Use local copies you are authorized to use. The divisional badges use Arial Bold.
+The uniform compiler builds home and away designs from the listed colors and
+crests and writes full-size previews alongside the overlay.
+
+| Selector | League | Group | Teams | Art | Players on Dec 29, 2026 |
+| --- | --- | --- | --- | --- | --- |
+| NCAA Men | 18 | 51 | 768–829 | 730–791 | 1,717 |
+| NCAA Women | 19 | 52 | 830–874 | 792–836 | 1,140 |
+
+```powershell
+python tools/content/echl_pack.py --game $game --workshop $workshop --suite $suite `
+  --assets $assets --ncaa-crests $crests --roster $combinedRoster `
+  --roster-date 2026-12-29 --out out/college-release
+```
+
+Supply the combined 401-team roster and install the matching output save in
+a separate profile. Loading an older ECHL save can keep its 294 teams even
+after the engine resizes its tables. An empty school list or a generic custom
+team in the picker is a reason to check which save loaded. The compiler
+validates team IDs, art, jerseys, dressed counts and save capacities against
+the expanded overlay. It leaves scoring, online sync and career logic unchanged.
+
+### December roster build
+
+The local Roster Suite build used College Hockey News team rosters, skater and
+goalie tables, KRACH, Elite Prospects and three seasons of Hudl InStat reports
+for both divisions. It used NCAA tournament 65 and NCAA Division I (W) 3202.
+Run each division through its own position cohorts. Combine the college
+production and workload rates with minor-league offense, defense and goalie
+metrics. Use the tracked puck skills and goalie location models where sample
+thresholds allow. Estimate missing skills from the position profile. Include
+matched junior history for incoming players. Penalty minutes per ice time
+inform discipline, with estimated usage where time is unavailable.
+
+Current ability uses separate centers of 62.35 and 67.5 before the player
+and program adjustments. The program term uses KRACH round-robin winning
+probability minus 0.5, multiplied by 9 for men and 10 for women, plus
+`1.6 * (0.5 - (scheduleRank - 1) / (teamCount - 1))`. Goalies receive 65%
+of this term. The women's high end tapers above 77. Potential is separate
+from current ability. These are tuning choices for this snapshot.
+The women's roster supplies player records for possible future progression.
+It does not add a career draft or an NCAA season mode.
+
+### Repeating the game checks
+
+* In Play Now select teams from both divisions, check both jerseys, enter a
+  game and check the scoreboard, skaters, goalies and puck.
+* From Customize, Roster Management, Edit Lines, choose NCAA Women. Check
+  Clarkson and wrap backward to Saint Michael's. Repeat with NCAA Men from
+  Air Force to Western Michigan. Check Player Info, 18 dressed skaters and
+  two dressed goalies. Colgate uses Taylor Senecal in a forward spot.
+  Minnesota Duluth uses Pauliina Salonen at center.
+* With `NHL_ROSTER_UPGRADE_DUMP` enabled, compare all 39 tables in `loaded.db`
+  with the supplied save. Check for initialized growth speeds separately.
+  Count contracts by NHL rights owner across every league and check the
+  45-skater and 50-contract limits. Reserve rights do not imply a contract.
+* For the combined selector, moving up from NHL visits PWHL, NCAA Women,
+  NCAA Men and ECHL in that order. Online peers need matching content.
+
 ## Menu and art integration
 
 [echl_menus.py](../../tools/content/echl_menus.py) inserts an ECHL case before
@@ -76,7 +140,7 @@ player there to confirm the regular popup still works.
 Use matching overlays on both clients for local online tests. The shared
 selector affects team choices and leaves online roster loading unchanged.
 Online Versus uses the built-in roster. Local save edits stay offline.
-From NHL, press LT twice through PWHL to reach ECHL. Start a Versus game
+With ECHL alone, press LT twice from NHL through PWHL to reach ECHL. Start a Versus game
 and check the puck and officials in the game log. In Team Play, pick a side
 and ready a position before pressing Y to select a team and X for uniforms.
 In EASHL, open Create Club, Select Team Uniform, then Existing Team. Confirm

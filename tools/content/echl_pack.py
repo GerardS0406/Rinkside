@@ -199,10 +199,11 @@ def puck(art, mark):
     )
 
 
-def officials():
+def officials(lookups=(17, 0x01010101), logo=None):
     from PIL import ImageOps
 
-    logo = Image.open(W / "league.png").convert("RGBA")
+    if logo is None:
+        logo = Image.open(W / "league.png").convert("RGBA")
     for part, layer in (
         ("jersey", "cm"),
         ("jersey", "sm"),
@@ -232,7 +233,7 @@ def officials():
                 )
             u.replace_pixels(rw, tex, image.tobytes(), w, h)
         # The match loader requests 0x01010101 for league 17 on this build.
-        for lookup in (17, 0x01010101):
+        for lookup in lookups:
             u.write(
                 out / "rendering/referee" / f"referee{part}_0_{lookup}_{layer}.rx2",
                 rw.bytes(),
@@ -340,7 +341,7 @@ def make(team):
         print(code, v, base, pants, flush=True)
 
 
-def screen(game):
+def screen(game, leagues):
     import menu, names
 
     path = game / "_mods/fe/ion/game/screens/playnow/01_selectteams08.big"
@@ -353,37 +354,39 @@ def screen(game):
         add = menu.Code(0x2DA6C, d)
         logo = menu.Code(0x2DC6C, d)
         teams = menu.Code(0x331A8, d)
-        key = menu.num(17)
-        add.emit(key + d[0x2DA6F:0x2DA74])
-        add.string("push")
-        add.emit(b"\x52\x17")
-        logo.emit(d[0x2DC6C:0x2DC73] + key + b"\x49\x12")
-        j = logo.jump(0x9D)
-        logo.emit(b"\x74")
-        logo.string("ECHL")
-        logo.emit(key + d[0x2DC8B:0x2DC91])
-        logo.jump(0x99, 0x2DCBC)
-        logo.here(j)
-        teams.emit(menu.reg(5) + key + b"\x49\x12")
-        j = teams.jump(0x9D)
-        for t in reversed(clubs):
-            teams.emit(menu.num(t["team"]))
-        teams.emit(menu.num(len(clubs)) + b"\x42\x3e")
-        teams.here(j)
         random = menu.Code(0x319BF, d)
-        random.emit(d[0x319BF:0x319C0] + key + b"\x49")
-        random.jump(0x9D, 0x319CC)
+        for league in leagues:
+            key = menu.num(league["id"])
+            add.emit(key + d[0x2DA6F:0x2DA74])
+            add.string("push")
+            add.emit(b"\x52\x17")
+            logo.emit(d[0x2DC6C:0x2DC73] + key + b"\x49\x12")
+            j = logo.jump(0x9D)
+            logo.emit(b"\x74")
+            logo.string(league["name"])
+            logo.emit(key + d[0x2DC8B:0x2DC91])
+            logo.jump(0x99, 0x2DCBC)
+            logo.here(j)
+            teams.emit(menu.reg(5) + key + b"\x49\x12")
+            j = teams.jump(0x9D)
+            for t in reversed(league["teams"]):
+                teams.emit(menu.num(t["team"]))
+            teams.emit(menu.num(len(league["teams"])) + b"\x42\x3e")
+            teams.here(j)
+            random.emit(d[0x319BF:0x319C0] + key + b"\x49")
+            random.jump(0x9D, 0x319CC)
         return {a.o: a for a in (add, logo, teams, random)}
 
     menu.R = names.R = out.parent
     names.SOURCE = game / "_mods"
-    names.build_names([dict(teams=clubs)])
-    menu.badge = lambda team: Image.open(W / "league.png").convert("RGBA")
-    menu.logos([dict(id=17, name="ECHL")])
+    names.build_names(leagues)
+    badges = {f"league-{lg['id']}": lg["badge"] for lg in leagues}
+    menu.badge = lambda team: badges[team["art"]]
+    menu.logos(leagues)
     u.write(out / path.relative_to(game / "_mods"), menu.modify(path, extend))
 
 
-def overlay(game, suite_dir, roster, roster_date=None):
+def overlay(game, suite_dir, roster, roster_date, leagues):
     sys.path.insert(0, str(suite_dir))
     import workshop_leagues as wl
     from legacy import (
@@ -410,13 +413,15 @@ def overlay(game, suite_dir, roster, roster_date=None):
     d = LegacyDatabase(raw, metadata)
     q.verify()
     d.verify()
-    ids = {club["team"] for club in clubs}
-    mapping = {team: art for team, (league, art) in wl.clubs(q).items() if league == 17}
-    if mapping != {c["team"]: c["art"] for c in clubs}:
-        raise ValueError("Expected 30 ECHL clubs")
+    added = {lg["id"] for lg in leagues}
+    expected = {c["team"]: (lg["id"], c["art"]) for lg in leagues for c in lg["teams"]}
+    ids = set(expected)
+    mapping = {t: pair for t, pair in wl.clubs(q).items() if pair[0] in added}
+    if mapping != expected or len(ids) != sum(len(lg["teams"]) for lg in leagues):
+        raise ValueError("Unexpected expansion teams or art IDs")
     wl.validate(q, q)
     jerseys = "stockteamjerseys"
-    for team, art in mapping.items():
+    for team, (_, art) in mapping.items():
         variants = sorted(
             tuple(
                 q.get(jerseys, i, field)
@@ -438,7 +443,7 @@ def overlay(game, suite_dir, roster, roster_date=None):
     ]:
         start = len(list(d.rows(t)))
         used = len(list(q.rows(t)))
-        extra = 60 if t == jerseys else 120 if t == "stockteamequipmenttable" else 30
+        extra = len(ids) * {jerseys: 2, "stockteamequipmenttable": 4}.get(t, 1)
         if used != start + extra or used > d.tables[t].capacity:
             raise ValueError(f"Unexpected expansion count for {t}")
         if any(q.record(t, i) != d.record(t, i) for i in d.rows(t)):
@@ -478,7 +483,7 @@ def overlay(game, suite_dir, roster, roster_date=None):
             k = q.get(ROSTER, i, "playerindex")
             p = q.get(LINK, updated[k], "playerid")
             if p not in assigned:
-                raise ValueError("Unassigned ECHL player")
+                raise ValueError("Unassigned expansion player")
             if k not in links:
                 links[k] = d.append(LINK, {}, template=q.record(LINK, updated[k]))
             if d.get(LINK, links[k], "playerid") != p:
@@ -505,7 +510,12 @@ def main():
     parser.add_argument(
         "--roster-date",
         type=date.fromisoformat,
-        help="Show ECHL ages as of YYYY-MM-DD in Player Info",
+        help="Show expansion ages as of YYYY-MM-DD in Player Info",
+    )
+    parser.add_argument(
+        "--ncaa-crests",
+        type=lambda v: Path(v).resolve(),
+        help="Also build both Division I leagues from ARTID.png school crests",
     )
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
@@ -514,17 +524,34 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     config = (args.game, args.workshop, args.assets, args.out)
     init(*config)
-    overlay(args.game, args.suite, args.roster, args.roster_date)
-    screen(args.game)
+    leagues = [
+        dict(
+            id=17,
+            name="ECHL",
+            teams=clubs,
+            badge=Image.open(W / "league.png").convert("RGBA"),
+        )
+    ]
+    if args.ncaa_crests:
+        import ncaa_pack
+
+        leagues.extend(ncaa_pack.leagues())
+    overlay(args.game, args.suite, args.roster, args.roster_date, leagues)
+    screen(args.game, leagues)
     import echl_menus
 
-    echl_menus.league_label(args.game, out)
-    echl_menus.build(args.game, out, clubs)
+    echl_menus.league_label(args.game, out, leagues)
+    echl_menus.build(args.game, out, leagues)
     officials()
     with ProcessPoolExecutor(args.jobs, initializer=init, initargs=config) as pool:
         list(pool.map(make, clubs))
+    if args.ncaa_crests:
+        for league in leagues[1:]:
+            officials((league["id"],), league["badge"])
+        ncaa_pack.build(config, args.ncaa_crests, leagues[1:], args.jobs)
     (args.out / "art").rename(args.out / "_mods")
-    print("Built 30 ECHL teams and 60 uniforms in", args.out)
+    count = sum(len(league["teams"]) for league in leagues)
+    print(f"Built {count} teams and {count*2} uniforms in {args.out}")
 
 
 if __name__ == "__main__":

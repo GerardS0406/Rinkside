@@ -1,4 +1,4 @@
-"""Register the ECHL in the PWHL-capable RinkSide Apt menus."""
+"""Register expansion leagues in the PWHL-capable RinkSide Apt menus."""
 
 import hashlib
 import struct
@@ -48,9 +48,11 @@ SCREENS = {
 }
 
 
-def make_case(data, instructions, lo, hi, teams):
+def make_case(data, instructions, lo, hi, league):
     import menu, feapt
 
+    teams = [club["team"] for club in league["teams"]]
+    number = league["id"]
     code = menu.Code(lo, data)
     ops = [i for i in instructions if lo <= i.off < hi]
     if not ops or ops[0].off != lo or ops[-1].end != hi:
@@ -67,14 +69,19 @@ def make_case(data, instructions, lo, hi, teams):
             for team in reversed(teams):
                 code.emit(menu.num(team))
             code.emit(menu.num(len(teams)))
-            # 18 additional shorts are 54 bytes. Pad to a 4-byte
-            # boundary without consuming the array or any other operand.
-            code.emit(b"\x59\x17")
+            # Keep the following Apt instructions at their original alignment.
+            extra = 3 * (len(teams) - 12)
+            while extra % 4:
+                padding = b"\xb5\x00\x17" if extra % 2 else b"\x59\x17"
+                code.emit(padding)
+                extra += len(padding)
             skip = idx + 13
         elif i.name == "PushShort" and i.args[0] in (16, 1016, 478):
-            code.emit(menu.num({16: 17, 1016: 1017, 478: teams[0]}[i.args[0]]))
+            code.emit(
+                menu.num({16: number, 1016: 1000 + number, 478: teams[0]}[i.args[0]])
+            )
         elif i.name == "PushString" and i.args == ("PWHL",):
-            code.string("ECHL")
+            code.string(league["name"])
         elif i.name in feapt.BRANCHES:
             if i.target == hi:
                 fallthrough.append(code.jump(data[i.off]))
@@ -90,7 +97,7 @@ def make_case(data, instructions, lo, hi, teams):
     return code
 
 
-def patch(path, ranges, teams, library):
+def patch(path, ranges, leagues, library):
     import feapt, febg, menu
 
     movie, strings = feapt.load_movie(str(path))
@@ -109,7 +116,16 @@ def patch(path, ranges, teams, library):
 
     ins, end = parse(start)
     data.extend(bytes(menu.align(len(data))))
-    cases = {lo: make_case(data, ins, lo, hi, teams) for lo, hi in ranges}
+    # Each failed comparison falls through to the next league, then PWHL.
+    cases = {}
+    for lo, hi in ranges:
+        combined = menu.Code(lo, data)
+        for league in leagues:
+            case = make_case(data, ins, lo, hi, league)
+            base = len(combined.data)
+            combined.refs.extend((base + off, dest) for off, dest in case.refs)
+            combined.emit(case.data)
+        cases[lo] = combined
 
     def relocated(addr):
         return addr + sum(len(case.data) for site, case in cases.items() if site < addr)
@@ -149,21 +165,20 @@ def patch(path, ranges, teams, library):
     return febg.build_bigf(movie.big)
 
 
-def build(game, output, clubs):
+def build(game, output, leagues):
     import uniforms
 
-    teams = [c["team"] for c in clubs]
     for name, (digest, ranges) in SCREENS.items():
         rel = Path("fe/ion/game") / name
         path = game / "_mods" / rel
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Unrecognized screen {name}")
         uniforms.write(
-            output / rel, patch(path, ranges, teams, name.startswith("custom/"))
+            output / rel, patch(path, ranges, leagues, name.startswith("custom/"))
         )
 
 
-def league_label(game, output):
+def league_label(game, output, leagues):
     # The main menu resolves the league mnemonic as a localization key.
     import names
     from locdb import LocDb
@@ -173,7 +188,8 @@ def league_label(game, output):
         path.read_bytes(),
         names.load_meta(game / "_compiled/fe/loc/nhl_eng_us-meta.xml"),
     )
-    loc.put("ECHL", "ECHL")
+    for league in leagues:
+        loc.put(league["name"], league["name"])
     loc.db.fix()
     if loc.db.verify():
         raise ValueError("Invalid English team labels")
@@ -181,7 +197,7 @@ def league_label(game, output):
 
 
 def roster_ages(game, output, snapshot, ages):
-    """Display age on the roster date in the ECHL Player Info popup only.
+    """Display age on the roster date in the expansion Player Info popup only.
 
     ION exposes a season age, not a birth date. Keep the original age on
     the Apt stack unless both IDs match this save in a non-career screen.
@@ -213,7 +229,7 @@ def roster_ages(game, output, snapshot, ages):
                     - ((snapshot.month, snapshot.day) < (born.month, born.day))
                 )
                 if not 0 < age < 100:
-                    raise ValueError(f"Invalid age for ECHL player {player}")
+                    raise ValueError(f"Invalid age for expansion player {player}")
                 code.emit(b"\xae\x5e" + menu.num(player) + b"\x49\x12")
                 skip_player = code.jump(0x9D)
                 code.emit(b"\x17" + menu.num(age))
