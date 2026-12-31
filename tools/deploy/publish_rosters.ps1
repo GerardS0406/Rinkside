@@ -3,7 +3,8 @@
 # game folder's _mods becomes
 #   the roster pack   /opt/nhl/match/latest.nhlpack   (tools/content/roster_pack.py)
 #   picture packs     /opt/nhl/updates/art/            (tools/content/art_pack.py)
-# Run tools/content/roster_default.py (with --photos for the pictures) first.
+# Use the unexpanded December 30 staging inputs (documentation/game/echl.md).
+# The publisher includes the community roster, menus and expansion art by default.
 # art_pack.py generates the English commentary from _compiled before packaging.
 # RINKSIDE_VGMSTREAM overrides the decoder (Windows can fetch a verified copy).
 # The 2026-27 jerseys (a launcher option, tools/content/jerseys_x360.py) are packed from
@@ -14,24 +15,26 @@
 #     -Name   <text>       the pack's name in the launcher (default "Puck Peak 2026-27")
 #     -Ssh    user@host    the server (default $env:NHL_PROD_SSH; one of the two is required)
 #     -Key    <file>       SSH key (default $env:NHL_PROD_KEY; neither = the SSH config's)
-#     -Expansion         include the community roster, menus and art on the Dec 30 release inputs
+#     -NoExpansion        package the staged roster and pictures without the ECHL/NCAA overlay
 #     -NoJerseys2627       publish without the 2026-27 jerseys option (it is removed from the server)
 param(
     [Parameter(Mandatory = $true)][string]$Game,
     [string]$Name = "Puck Peak 2026-27",
     [string]$Ssh = $env:NHL_PROD_SSH,
     [string]$Key = $env:NHL_PROD_KEY,
-    [switch]$Expansion,
+    [switch]$Expansion,  # Accepted for existing publish commands.
+    [switch]$NoExpansion,
     [switch]$NoJerseys2627
 )
 $ErrorActionPreference = "Stop"
+if ($Expansion -and $NoExpansion) { throw "-Expansion and -NoExpansion cannot be combined" }
 if (-not $Ssh) { throw "no server: pass -Ssh user@host or set NHL_PROD_SSH" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $out = Join-Path $repo "out\rosters"
 New-Item -ItemType Directory -Force $out | Out-Null
 $opts = @(if ($Key) { "-i"; $Key }) + @("-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new")
 
-$contentArgs = @(if ($Expansion) { "--expansion" })
+$contentArgs = @(if (-not $NoExpansion) { "--expansion" })
 python (Join-Path $repo "tools\content\roster_pack.py") --game $Game --name $Name --out "$out\latest.nhlpack" @contentArgs
 if ($LASTEXITCODE) { throw "roster pack failed" }
 $options = @()

@@ -23,11 +23,13 @@ python -B tools/content/expansion.py --game $game
 
 Expect 11 roster and menu files and 10,017 art files. The preflight reconstructs
 them in memory. No Workshop, Roster Suite, external art archive, or new game
-installation is needed. The release switches are opt-in.
+installation is needed.
 
-* Pass `-Expansion` to the existing `tools/deploy/publish_rosters.ps1` procedure
-  to include both parts. Use the normal release name and option arguments.
-  This is a production publish command. Use the Python preflight for local QA.
+* `tools/deploy/publish_rosters.ps1` includes the expanded roster, menus and
+  artwork by default. Existing commands with `-Expansion` still work.
+  Use `-NoExpansion` only to publish the staging content without the overlay.
+  The separate `-NoJerseys2627` option does not disable expansion uniforms.
+  Use the Python preflight above for local QA without publishing.
 * For manual packaging, pass `--expansion` to **both** `roster_pack.py` and
   `art_pack.py`. The former overlays the roster, English labels, selectors and
   age popup in memory. The latter adds the expansion to the normal art index,
