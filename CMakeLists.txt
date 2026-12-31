@@ -366,7 +366,7 @@ if(WIN32)
     enable_language(RC)
     set(RINKSIDE_REFEREE_BANK "${CMAKE_CURRENT_SOURCE_DIR}/offline/presentation/referee.wav")
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/referee.rc"
-         CONTENT [=[10247 RCDATA "@RINKSIDE_REFEREE_BANK@"
+         CONTENT [=[RINKSIDE_REFEREE_VOICE RCDATA "@RINKSIDE_REFEREE_BANK@"
 ]=] @ONLY)
     set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/referee.rc" PROPERTY OBJECT_DEPENDS "${RINKSIDE_REFEREE_BANK}")
     target_sources(nhllegacy PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/referee.rc")
