@@ -24,11 +24,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # Compiled as package.sh does: the Swift 6.3.3 compiler hung on code that type-checked.
+      - name: Compile the Swift helper
+        timeout-minutes: 5
+        run: xcrun swiftc -O -target arm64-apple-macos15.0 launcher/macos/*.swift -o "$RUNNER_TEMP/RinkSide"
       - name: Verify Apple Silicon and build native tools
         working-directory: launcher
         run: |
           test "$(uname -m)" = arm64
-          xcrun swiftc -target arm64-apple-macos15.0 -typecheck macos/*.swift
           rustup toolchain install stable --profile minimal
           cargo +stable build --locked -p rinkside -p nhl-legacy-builder
           lipo target/debug/rinkside -verify_arch arm64

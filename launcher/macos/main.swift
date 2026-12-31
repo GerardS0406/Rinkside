@@ -368,14 +368,19 @@ private func launcherMode() throws -> String? {
     return "Online/" + account.id.lowercased()
 }
 
+// A function of its own: as a closure in the block below it sends the Swift 6.3 compiler into an endless loop.
+func profileFolder(_ mode: String?) -> URL {
+    guard env["RINKSIDE_PROFILE"] == nil, let mode else { return profile }
+    return profile.appendingPathComponent(mode)
+}
+
 do {
     try files.createDirectory(at: profile, withIntermediateDirectories: true)
     let mode = try MainActor.assumeIsolated { try launcherMode() }
     let game = try chosenGame ?? chooseGame()
     // Share graphics choices across modes while isolating game saves.
     let settingsRoot = profile.path
-    let profile = env["RINKSIDE_PROFILE"] == nil
-        ? mode.map { profile.appendingPathComponent($0) } ?? profile : profile
+    let profile = profileFolder(mode)
     try files.createDirectory(at: profile, withIntermediateDirectories: true)
     if mode == "Direct Play" {
         unsetenv("NHL_ONLINE")
