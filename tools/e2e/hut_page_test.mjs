@@ -72,6 +72,8 @@ try {
   await cdp("Page.navigate", { url: site + "/" });
   await until(`document.querySelectorAll("#recent .score small").length > 0`);
   check("home: Versus, EASHL and HUT have their own tabs", /Versus\s+EASHL\s+HUT/.test(await text("#nav")), (await text("#nav")).replace(/\s+/g, " "));
+  check("home: the accounts created are at the top", await until(`/^[\\d,]+ accounts created, [\\d,]+ online games played$/.test(document.querySelector("header #totals")?.innerText || "")`), await text("#totals"));
+  await run("scrollTo(0, 0)"); await shot("home-top", "header.hero");
   check("home: no leaderboard under Lobbies, only the cards to them", await shown("#lobbies") && !(await shown("#board")) && !(await shown("#pros")) && !(await shown("#clubtable"))
     && await run(`document.querySelectorAll("#lobbies .tops a").length === 3`));
   check("results: HUT and EASHL games in the table", await run(`/HUT/.test(document.querySelector("#recent").innerText) && /EASHL/.test(document.querySelector("#recent").innerText)`), (await text("#recent")).replace(/\s+/g, " "));
