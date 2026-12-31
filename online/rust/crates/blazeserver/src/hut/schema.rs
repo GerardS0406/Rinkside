@@ -216,8 +216,8 @@ const LEGACY_NUMBERS: &str = "UPDATE hut_cards SET db_id = db_id - 268435456 WHE
       AND db_id - 268435456 IN (SELECT carddbid FROM fcc_playercards);";
 
 /// A club's player card whose player a new card set lacks becomes another player of its position,
-/// the closest in rating the club lacks; then every card is as the new set has it: its position, team (but a
-/// team a Change Team card gave it stays), rating, rare flag, attributes and the salary that follows from them (super::salary; round() of a float is half to
+/// the closest in rating the club lacks; then every card is as the new set has it: its position (but one a
+/// position card gave it stays: MOVED), team (but a team a Change Team card gave it stays), rating, rare flag, attributes and the salary that follows from them (super::salary; round() of a float is half to
 /// even). A price of 0 is worked out when read; a free pack's card keeps its 1 (packs.rs FREE_PACK_QUICK_SELL).
 const ORPHANS: &str = "WITH o AS (SELECT card_id, user_id, sub_type, rating FROM hut_cards \
       WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards)), \
@@ -230,12 +230,22 @@ const ORPHANS: &str = "WITH o AS (SELECT card_id, user_id, sub_type, rating FROM
       f.attribute3, f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[] \
     FROM p JOIN fcc_playercards f ON f.carddbid = p.db_id WHERE h.card_id = p.card_id; \
     DELETE FROM hut_cards WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards); \
-    UPDATE hut_cards h SET team_id = COALESCE(h.changed_team, f.teamid), sub_type = f.fieldpos, preferred_position_id = f.preferredposition, \
+    UPDATE hut_cards h SET team_id = COALESCE(h.changed_team, f.teamid), \
+      sub_type = CASE WHEN h.card_id IN (SELECT card_id FROM hut_moved) THEN h.sub_type ELSE f.fieldpos END, \
+      preferred_position_id = CASE WHEN h.card_id IN (SELECT card_id FROM hut_moved) THEN h.preferred_position_id ELSE f.preferredposition END, \
       rating = f.rating, rare_flag = f.rare, attributes = ARRAY[f.attribute1, f.attribute2, f.attribute3, \
       f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[], \
       salary_cap = round((f.attribute1 + f.attribute2 + f.attribute3 + f.attribute4 + f.attribute5)::float8 ^ 3 / 500000)::int - 5, \
       discard_price = CASE WHEN h.discard_price = 1 THEN 1 ELSE 0 END \
     FROM fcc_playercards f WHERE h.sub_type <= 5 AND h.db_id = f.carddbid;";
+
+/// The player cards a position card moved: not at the position the set loaded now gives them. Read before
+/// the new set takes its place; ORPHANS leaves their position alone.
+const MOVED: &str = "CREATE TEMP TABLE hut_moved (card_id BIGINT) ON COMMIT DROP; \
+    DO $$ BEGIN IF to_regclass('public.fcc_playercards') IS NOT NULL THEN \
+      INSERT INTO hut_moved SELECT h.card_id FROM hut_cards h JOIN fcc_playercards f ON f.carddbid = h.db_id \
+        WHERE h.sub_type <= 5 AND h.sub_type <> f.fieldpos; \
+    END IF; END $$;";
 
 /// Each dump's CREATE TABLE, then its rows between `COPY ... FROM stdin;` and `\.`. A table is
 /// (re)loaded when its file changed (hut_static_files keeps each file's SHA-256, upper-case hex as
@@ -295,6 +305,9 @@ async fn load_one(db: &Db, name: &str, sha: &str, bytes: &[u8]) -> Result<(), St
         let e = |e: Error| crate::db::describe(&e);
         let mut c = db.checkout().await.map_err(e)?;
         let tx = c.transaction().await.map_err(e)?;
+        if t == "public.fcc_playercards" {
+            tx.batch_execute(MOVED).await.map_err(e)?;
+        }
         tx.batch_execute(&format!("DROP TABLE IF EXISTS {t}")).await.map_err(e)?;
         tx.batch_execute(&create).await.map_err(e)?;
         copy_text(&tx, &copy, &rows).await.map_err(e)?;
