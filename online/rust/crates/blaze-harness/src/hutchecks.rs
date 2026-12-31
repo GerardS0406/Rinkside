@@ -1321,7 +1321,13 @@ fn training(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), S
     let target = cards.iter().find(|x| if goalie { sub(x) == 5 } else { (0..=4).contains(&sub(x)) }).map(cid).ok_or("no player to train")?;
     let want: Vec<i128> = (0..5).map(|i| if slot < 0 || i == slot { amount.min(40) } else { 0 }).collect();
     let apply = |c: &mut Client| ch(c, "applyCard", Struct::new().with("CID", tid).with("CIDT", ids_value(&[target])));
+    // The card's Training view: how many training cards are on him (TRUD) and for how many games (TRDR).
+    let used = |x: &Struct| (x.int("TRUD").unwrap_or(0), x.int("TRDR").unwrap_or(0));
+    let read = |c: &mut Client| view(c, &[target]).map(|l| l.first().map(&used));
+    let before = read(&mut c)?;
     let r = apply(&mut c)?;
+    let answered = r.body.list("CDAT").and_then(|l| l.first()).and_then(|x| x.as_struct()).map(&used);
+    let after = read(&mut c)?;
     let shown = r.body.list("CDAT").and_then(|l| l.first()).and_then(|x| x.as_struct()).map(|x| ints_of(x, "TRNG")).unwrap_or_default();
     report.check("HUT: training: applyCard adds the card's amount to its category (TRNG), stores it and uses the training card up",
         r.error == 0 && shown == want && stored_training(pg, target) == pg_array(&want) && card_row(pg, tid).is_empty(),
@@ -1329,11 +1335,22 @@ fn training(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), S
     let again = apply(&mut c)?;
     report.check("HUT: training: the used-up training card a second time is refused and adds nothing",
         again.error != 0 && stored_training(pg, target) == pg_array(&want), format!("{} stored {}", err(again.error), stored_training(pg, target)));
+    // A second training card of the same kind on him.
+    let user = n(pg, &format!("SELECT user_id FROM hut_cards WHERE card_id = {target}"));
+    let second = bare_card(pg, user, db as i64, sub(tc) as i64, &pg_array(&[amount; 8]), &format!("{{0,0,0,{amount},0,0}}"))?;
+    let r2 = ch(&mut c, "applyCard", Struct::new().with("CID", second).with("CIDT", ids_value(&[target])))?;
+    let twice = read(&mut c)?;
     must(&mut c, "playGame", play(1, 0, 0, &[target]))?;
     must(&mut c, "playGame", play(2, 2, 0, &[]))?;
+    let played = read(&mut c)?;
+    report.check("HUT: training: the player's card counts the training cards on him (TRUD) and says one game (TRDR), and neither after the game",
+        before == Some((0, 0)) && answered == Some((1, 1)) && after == Some((1, 1)) && r2.error == 0 && twice == Some((2, 1)) && played == Some((0, 0)),
+        format!("before {before:?}, answer {answered:?}, after {after:?}, second {} {twice:?}, after the game {played:?}", err(r2.error)));
     report.check("HUT: training: it lasts one game: the end of a game the card started in clears it", stored_training(pg, target) == "{}",
         stored_training(pg, target));
-    pg.sql(&format!("UPDATE hut_cards SET list_training_cards = '{{1,2,3,4,5}}' WHERE card_id = {target}"))?;
+    pg.sql(&format!("UPDATE hut_cards SET list_training_cards = '{{1,2,3,4,5}}', training_used = 0 WHERE card_id = {target}"))?;
+    let old = read(&mut c)?;
+    report.check("HUT: training: training from before the cards were counted is one card", old == Some((1, 1)), format!("{old:?}"));
     must(&mut c, "playGame", play(2, 2, 0, &[target]))?;
     report.check("HUT: training: a game's end clears its cards' training even when its start was not seen", stored_training(pg, target) == "{}",
         stored_training(pg, target));

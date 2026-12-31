@@ -6,6 +6,7 @@
 #   - a captain replaced or a third assistant is refused: the game's removeCard is not read as it sends it (its RCT was once
 #     taken for ATYP, which a check written with the same wrong tag could not see) -> who has the letters in the database
 #   - a player with more games than his career refuses every card (hut_career.cpp) -> every player of the club has: no letter is given
+#   - training is applied but the player's card does not count it or say one game   -> the database, the picture 18_training_view
 #   - the game cannot use a reply, or the server refuses a request              -> the game's log and process, Blaze's error log
 # A throwaway PostgreSQL cluster, the local Rust servers and one light copy, whose new club is given one card of each kind.
 #
@@ -77,7 +78,7 @@ INSERT INTO hut_cards (user_id, attributes, state_id, db_id, formation_id, free,
   SELECT user_id, attributes, state_id, db_id, formation_id, free, career_remaining, injury_games, injury_type, morale, owners,
     preferred_position_id, discard_price, rare_flag, rating, salary_cap, list_stats, sub_type, date_issued, team_id, list_training_cards,
     uses_remaining, 7
-  FROM hut_cards CROSS JOIN generate_series(1, 2) g WHERE sub_type = 80 OR (sub_type = 79 AND g = 1);
+  FROM hut_cards CROSS JOIN generate_series(1, 2) g WHERE sub_type = 80 OR (sub_type IN (57, 79) AND g = 1);
 '@
 try {
     if (Test-Path $pg) { throw "$pg exists: give an empty -Out" }
@@ -109,7 +110,9 @@ try {
     $faces = "goalie_one", "goalie_all", "skater_one", "skater_all", "position", "captain", "assistant", "change_team"
     for ($i = 0; $i -lt $faces.Count; $i++) { Step "05_$($i + 1)_$($faces[$i])" "RIGHT;wait 1800" }
     if ($Hold) { Say "holding: $copy\pad.txt"; exit 0 }
-    # Two more assistants and one more captain, straight into the Consumables pile (deck 7).
+    # The starter pack's training card, of any kind, makes room for a skater's; two more assistants and one more captain: all
+    # straight into the Consumables pile (deck 7).
+    Sql "DELETE FROM hut_cards WHERE deck_type = 7 AND sub_type BETWEEN 51 AND 62" | Out-Null
     Sql $more | Out-Null
     # From Change Team, the last: the assistant and the captain into the Consumables pile, where the assistants are first.
     Step "06_filed" "LEFT;wait 1500;A;wait 3000;A;wait 5000;LEFT;wait 1500;A;wait 2500;A;wait 5000"
@@ -134,6 +137,10 @@ try {
     Check "a new captain takes the old one's C" ((Letters) -eq "12" -and (Holder 1) -ne $captain)
     Check "every captain and assistant card is used up" ("$(Sql 'SELECT count(*) FROM hut_cards WHERE sub_type IN (79, 80)')" -eq "0")
     Step "16_roster" "LB;wait 2500;LB;wait 3500;RIGHT;wait 1000;RIGHT;wait 1000;RIGHT;wait 1500"
+    # The skater's training card, the last one there, on the first player, then his card's Training view: 1 used, 1 game.
+    Step "17_training" "RB;wait 2500;RB;wait 3500;A;wait 3000;A;wait 5000;A;wait 5000"
+    Check "a training card counts as one on the player" ("$(Sql 'SELECT training_used FROM hut_cards WHERE cardinality(list_training_cards) > 0')" -eq "1")
+    Step "18_training_view" "LB;wait 2500;LB;wait 4500;RX 32767 300;wait 2000;RX 32767 300;wait 2500"
     Check "the game runs on, without a fatal error" ((Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo\*" }) -and
         -not (Select-String (Join-Path $copy "nhllegacy_p1.log") -Pattern "[FATAL]" -SimpleMatch))
     Check "the server did not fail on a request" (-not (Select-String (Join-Path $repo "out\online-test\blaze\blaze.err.log") -Pattern "panicked"))
