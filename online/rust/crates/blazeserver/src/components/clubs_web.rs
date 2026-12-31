@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value as Json};
 
-use blaze_proto::types::{ClubSettings, FindClubsRequest, MembershipStatus, MessageType, RequestorAcceptance};
+use blaze_proto::types::{ClubAcceptanceFlags, ClubSettings, FindClubsRequest, MembershipStatus, MessageType, RequestorAcceptance};
 
 use super::clubs;
 use super::eashl_stats::Period;
@@ -19,6 +19,18 @@ const PETITION: MessageType = MessageType::CLUBS_PETITION;
 const INVITATION: MessageType = MessageType::CLUBS_INVITATION;
 const MOST_FOUND: usize = 40;
 const MOST_DESCRIPTION: usize = 64;
+/// Seattle and Vegas are 30 and 31.
+const LAST_NHL_TEAM: u64 = 31;
+/// The game's own rule for a club's name (its Create Club screen).
+const NAME: std::ops::RangeInclusive<usize> = 5..=25;
+/// The uniform the game sends with every new club that picked a team's (its club screens read one back).
+const UNIFORM: &str = "dbhadgogaaaaaaaaaaaaeohcaeaeababadaaapapapcacacapmgfbjohohohcacacaohohohohohohcacacapmgfbjapapapcacacapmgfbjblblblojojojblblblapapapcacacaoh\
+    ohohcacacacacacacacacacacacacacacacacacapmfpbkcacacacacacaohohohcacacapmgfbjohohohcacacaohohohohohohohohohohohohohohohcacacapmgfbjohohohcaca\
+    caohohohohohohohohohohohohohohohcacacapmgfbjohohohcacacaohohohohohohohohohohohohohohohcacacapmgfbjohohohcacacapmgfbjohohohcacacaohohohodnomk\
+    jjjnjncacacacacacaohohohohohohohohohjjjnjncacacaodnomkjjjnjncacacablblblojojojblblblodnomkohohohaaaaaacacacacacacacacacacacacacacacacacacaoh\
+    ohohcacacacacacaohohohjjjnjncacacacacacaohohohohohohcacacacacacacacacaohohohjjjnjncacacaohohohcacacaohohohcacacacacacacacacaohohohjjjnjncaca\
+    caohohohcacacaohohohohohohohohohohohohoioioicacacadjdpjnohohohjjjnjncacacacacacaohohohohohohaaaaaaaaaaajaaaaghaoegcdaaaaaaaaaaaaaaaaaaaaaaaa\
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// What the player is told: Ok, or why not (409).
 pub type Told = Result<Json, String>;
@@ -148,7 +160,11 @@ fn filled(mut s: ClubSettings, j: &Json) -> Result<ClubSettings, String> {
         s.non_unique_name = Some(a);
     }
     if let Some(t) = j["team"].as_u64() {
-        s.team_id = u32::try_from(t).map_err(|_| "Pick the club's team.")?;
+        // A club made in the game may wear another league's: that one can stay.
+        if t > LAST_NHL_TEAM && t != s.team_id as u64 {
+            return Err("Pick the club's uniform.".into());
+        }
+        s.team_id = t as u32;
     }
     if let Some(r) = j["region"].as_u64() {
         if r as usize > super::stats::REGION_NAMES.len() {
@@ -198,11 +214,21 @@ pub async fn act(srv: &Server, user: i64, my_name: &str, j: &Json) -> R<Told> {
     let them = || other.as_ref().map(|o| o.0).ok_or(Fail::Code(clubs::CLUBS_ERR_USER_NOT_MEMBER));
     let done = match what {
         "create" => {
-            let s = match filled(ClubSettings::default(), j) {
+            // As the game's Create Club screen: these are asked for, the rest is what it sends by itself.
+            let name = j["name"].as_str().unwrap_or("").trim();
+            if !NAME.contains(&name.chars().count()) {
+                return Ok(Err(format!("A club's name has {} to {} characters.", NAME.start(), NAME.end())));
+            }
+            if ["abbr", "team", "region", "door"].iter().any(|k| j[k].is_null()) || j["region"].as_u64() == Some(0) {
+                return Ok(Err("Pick an abbreviation, a uniform, a region and who can join.".into()));
+            }
+            let new = ClubSettings { acceptance_flags: ClubAcceptanceFlags(1), language: Some("en".into()), meta_data: Some(UNIFORM.into()),
+                skip_password_check_acceptance: RequestorAcceptance::CLUB_ACCEPT_ALL, season_level: 1, ..ClubSettings::default() };
+            let s = match filled(new, j) {
                 Ok(s) => s,
                 Err(e) => return Ok(Err(e)),
             };
-            clubs::create(srv, user, my_name, j["name"].as_str().unwrap_or(""), &s, &[]).await.map(|_| ())
+            clubs::create(srv, user, my_name, name, &s, &[]).await.map(|_| ())
         }
         "settings" => {
             if mine.as_ref().is_none_or(|m| m.status.0 < GM.0) {
