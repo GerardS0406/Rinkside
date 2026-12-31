@@ -632,7 +632,8 @@ impl Ctx<'_> {
     /// an assistant to be replaced. The answer's cards go into the game's card cache.
     async fn remove_card(&self, q: RemoveCardRequest) -> A {
         let letter = match q.remove_card_type {
-            RemoveCardType::REMOVE_CARD_CAPTAIN => hut::captain::CAPTAIN,
+            // Not sent (0): the game's default, the captain.
+            RemoveCardType::REMOVE_CARD_CAPTAIN | RemoveCardType(0) => hut::captain::CAPTAIN,
             RemoveCardType::REMOVE_CARD_ASSISTANT => hut::captain::ASSISTANT,
             _ => return code(hut::ERR_UNKNOWN),
         };

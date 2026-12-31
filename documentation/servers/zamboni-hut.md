@@ -116,7 +116,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 408 | getStaffBonus | `GetStaffBonusAsync` | all zero |
 | 409 | applySalaryCap | `ApplySalaryCapAsync` | set a player's salary cap value |
 | 410 | setSpecialReward | `SetSpecialRewardAsync` | `COIN` = the coins paid. Extras > Redeem Coin Reward sends it with `RWRD` 4096 (NHL Moments Live, gone: 0), then 512 and `PARM` = the coins the game's other modes earned (`HutOutsideCoins.Pay`, see Key flows). Extras > Returning User Reward sends 1024 after `getPersistenceInfo` (no earlier HUT here: 0) |
-| 411 | removeCard | `RemoveCardAsync` | take the C or an A off a player (`ATYP`, `CID`, `UID`); answers with the player's card |
+| 411 | removeCard | `RemoveCardAsync` | take the C or an A off a player (`CID`, `RCT`, `UID`); answers with the player's card |
 | 701 | ISStart | `ISStartAsync` | list a card: `HutTradeManager.InsertTrade`; a start or buy-out (0 = none) over the card's `PriceCeiling` is listed at the ceiling (see Key flows: auction coin transfers) |
 | 702 | ISSearch | `ISSearchAsync` | `SearchTradesAsync` |
 | 703 | ISViewTrade | `ISViewTradeAsync` | `ViewTradeAsync`; `REM` 1 clears a finished trade of the caller's (as seller or bidder) from the trade pile (`HardDeleteTrade`) |
@@ -337,8 +337,8 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
     text files (`fcc_trainingcards.description` is not always). The game has no text for how long it lasts, so the client
     adds ", 1 GAME" (`uniforms.cpp`, the `sub_82FE5670` hook; `+3 SKT, 1 GAME`); an older client shows `+3 SKT`. Its own keys (`TrainingCardBio_AllPlayers`,
     `GKTrainingCardBio_1Player`) are not in its text files. Position cards take their label from the sub type.
-  - Seen in the game on 2026-12-31: every picture, New Items, an assistant and a captain card applied. **Not yet seen**: the
-    words with these keys and ", 1 GAME" (compiled only), a captain replaced, a third assistant.
+  - Seen in the game on 2026-12-31: every picture, the words with these keys ("+3 SKT", "+3 RBC", "+2 All"), New Items, an
+    assistant and a captain card applied, a captain replaced, a third assistant. **Not yet seen**: ", 1 GAME" (compiled only).
 - **Captain and assistant captain cards** (2026-12-31; `hut/captain.rs`, `HutCaptain.cs`): sub types 79 and 80,
   `fcc_trainingcards` 5003097 (+2) and 5003098-5003099 (+1), rare, from packs.
   - **The letter** is `hut_cards.captaincy`, sent as `CTCY` in the owner's CardData: 0 none, 1 captain, 2 assistant. It stays
@@ -348,7 +348,7 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
     add it to `TRNG` as the card is sent. It is not in `list_training_cards`, which a game's end clears.
   - **Limits** (`sub_82FBDD48`): one captain, two assistants a club. `applyCard` with a captain card moves the C: the answer has
     the new captain first, then the old one. A third assistant is refused: the menu asks whom to replace and sends `removeCard`
-    (411: `ATYP` 1 captain / 2 assistant, `CID`, `UID`) first. An assistant's answer must hold only his card: the game counts
+    (411: `CID`, `RCT` 1 captain / 2 assistant, `UID`; the captain's 1 is the default and is not sent) first. An assistant's answer must hold only his card: the game counts
     one more assistant for every card in it. An assistant made captain leaves an A free.
   - `NMAT`, the number of assistants, goes in the squad (`SQAD` of 711) and at the top level of the 707 answer; `CTCY` 2 in
     a My Collection search (`stickerBookSearch`) asks for the assistants.

@@ -8,11 +8,12 @@ namespace ZamboniUltimateTeam.Requests;
 [TdfStruct]
 public struct RemoveCardRequest
 {
-    [TdfMember("ATYP")]
-    public RemoveCardType mRemoveCardType;
-
     [TdfMember("CID")]
     public long mCardId;
+
+    // Not sent for a captain: 1 is the game's default, and it leaves defaults out.
+    [TdfMember("RCT")]
+    public RemoveCardType mRemoveCardType;
 
     [TdfMember("UID")]
     public long mUserId;
