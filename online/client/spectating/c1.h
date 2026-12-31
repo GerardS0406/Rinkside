@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "shared/gameplay/arcade_threes.h"
 #include "shared/gameplay/threes_score.h"
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/spectating/midjoin_controls.h"
@@ -96,6 +97,7 @@ struct Checkpoint {
   // The main RNG at R, behind the tag "RNG1" at the end (online/client/netplay/sim_rng.cpp).
   nhl::det::SimRngState rng;
   std::optional<nhl::arcade::ScoreCheckpoint> threes;
+  std::optional<nhl::arcade::RestartCheckpoint> restart;
 };
 
 // This copy's main RNG becomes the checkpoint's. A difference is reported, except when joining.

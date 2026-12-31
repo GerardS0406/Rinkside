@@ -895,7 +895,11 @@ to test pause, then close the client and reopen the same profile.
 ## Implementation
 
 The top-level CMake project selects [the Mac configuration](../tools/build/macos/configure.cmake)
-on Apple hosts. The Mac manifest shares the function map and adds Metal SDK
+on Apple hosts. The [Mac source inventory](../tools/build/macos/engine.cmake)
+lists `hut_site.cpp` and `hut_pictures.cpp` as platform exceptions because
+only the Vulkan HUT overlay uses them. Both platforms build `hut_squad_reload.cpp`.
+
+The Mac manifest shares the function map and adds Metal SDK
 switch-table and job/replay corrections. A registration table keeps the same
 call order without compiling a single function with thousands of call sites.
 The local compatibility headers adapt ReXGlue's newer hook and logging API.

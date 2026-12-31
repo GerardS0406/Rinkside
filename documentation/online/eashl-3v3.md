@@ -276,7 +276,12 @@ The user’s team settings stay intact.
 
 At a possession restart, `833B7730` stores the release tick at draw +40.
 Limit speed and displacement to zero during the hold and at release. For the
-next second allow 0.014 m/tick more each tick. A period-opening faceoff
+next second allow 0.014 m/tick more each tick. Apply this once at the start
+of each simulation A tick (`8340A670`). A render pass can batch different
+numbers of ticks on each peer. An extra correction at the end of a pass
+can therefore change different ticks. Compile the Threes movement math
+with floating-point contraction off so arm64 and x64 round the squared
+lengths and the corrected positions at the same steps. A period-opening faceoff
 retains its normal skating path.
 
 The match requests a native skip at `834D536C` for the introduction and
@@ -420,7 +425,14 @@ show the target below the clock.
 
 `shared/gameplay/threes_score.cpp` derives the queue from the Drop-In game ID or a
 fresh offline seed. A C1 checkpoint can carry a `PCK1` tail with the seed, goal count,
-home score and away score. Only a goal advances the queue. The relative weights
+home score and away score. The optional 16-byte `RST1` extension after `PCK1`
+stores the last contested period, the last team in possession and the team
+owed the next goal restart. The two team fields encode 0 for unknown and
+1 or 2 for the teams. Save those values before placement and reuse them
+when the game restores the same take tick, even if the stream index or
+restore ordinal has advanced. Otherwise a retry treats the last release
+as a new change of possession. Clear the saved tick on every new match,
+including rematches. Only a goal advances the queue. The relative weights
 for +1, +2, +3, −1, −2 and −3 are 5, 2, 1, 2, 1 and 1. After the native goal update,
 adjust the two team totals and goals against, leaving player goal and assist counts
 alone. Remove stolen points from the latest period first. All extra periods share

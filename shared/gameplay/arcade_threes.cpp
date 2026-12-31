@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -146,12 +147,15 @@ constexpr uint32_t kTeam = 48, kIndex = 57;
 constexpr uint32_t kClubs = 0x83C1D26C;
 constexpr uint32_t kDraw = kGame + 12;
 // +436 counts all periods. +432 stops at OT and also encodes shot attempts.
-uint32_t lastDrawPeriod = ~0u;
+nhl::arcade::RestartCheckpoint restart;
+struct Milestone {
+  uint32_t tick;
+  nhl::arcade::RestartCheckpoint state;
+};
+std::optional<Milestone> milestone;
 bool PeriodOpener(uint8_t* base) {
-  return REX_LOAD_U32(kGame + 436) != lastDrawPeriod;
+  return REX_LOAD_U32(kGame + 436) != restart.lastDrawPeriod;
 }
-int restart_team = -1;
-int last_team = -1;
 
 bool Attempt(uint8_t* base) {
   const uint32_t phase = REX_LOAD_U32(kGame + 432);
@@ -397,7 +401,7 @@ extern "C" REX_FUNC(sub_83619A68) {
   const auto state = ReadPlayState(base);
   // Replay and the transition to the next draw can still submit the
   // outgoing hit. Fit those poses without changing simulation history.
-  const bool playback = lastDrawPeriod != ~0u &&
+  const bool playback = restart.lastDrawPeriod != ~0u &&
                         (state.sitcom == 10 || state.sitcom == 2 || state.sitcom == 3);
   if (!SkatersOnIce(state) && !playback) return __imp__sub_83619A68(ctx, base);
   const uint32_t service = REX_LOAD_U32(0x83B6DDE8);
@@ -416,7 +420,7 @@ extern "C" REX_FUNC(sub_83619A68) {
   const uint32_t liveTicks = tick - REX_LOAD_U32(kDraw + 40);
   // Release replaces the draw timestamp. Keep the planted pose across
   // that transition only, never into a new formation or period opener.
-  if (hold ? stamp != start : !state.live() || liveTicks >= 6 || last_team < 0) standing.fill(0);
+  if (hold ? stamp != start : !state.live() || liveTicks >= 6 || restart.lastTeam < 0) standing.fill(0);
   stamp = start;
 
   std::array<BoardPose, 10> skaters{};
@@ -491,6 +495,20 @@ extern "C" REX_FUNC(sub_83619A68) {
 }
 
 namespace nhl::arcade {
+// A rewind has a new stream index and ordinal, but restores the same take
+// tick. Reuse the pre-draw decision, even if the first try already released
+// the puck and cleared goalRestart. A new match can reuse tick zero.
+RestartCheckpoint SaveRestart(uint32_t takeTick) {
+  if (!milestone || milestone->tick != takeTick) milestone = Milestone{takeTick, restart};
+  else restart = milestone->state;
+  return restart;
+}
+
+void RestoreRestart(uint32_t takeTick, const RestartCheckpoint& saved) {
+  milestone = Milestone{takeTick, saved};
+  restart = saved;
+}
+
 bool HoldingFormation(uint8_t* base) {
   return resized && ReadPlayState(base).sitcom == 3 && REX_LOAD_U32(kDraw + 60) == 2 &&
          !PeriodOpener(base) && !Attempt(base);
@@ -501,9 +519,9 @@ void LimitRestartMotion(PPCContext& ctx, uint8_t* base) {
   const auto state = ReadPlayState(base);
   const bool hold = HoldingFormation(base);
   const uint32_t age = REX_LOAD_U32(kGame + 168) - REX_LOAD_U32(kDraw + 40);
-  // The contested drop clears last_team. Only possession restarts use
+  // The contested drop clears restart.lastTeam. Only possession restarts use
   // the acceleration limit, in metres per tick at 30 simulation Hz.
-  if (!hold && (!state.live() || age >= 30 || last_team < 0)) return;
+  if (!hold && (!state.live() || age >= 30 || restart.lastTeam < 0)) return;
   for (int team = 0; team < 2; ++team) {
     const uint32_t club = REX_LOAD_U32(kClubs + 4 * team);
     for (int slot = 1; club && slot < 7; ++slot) {
@@ -517,7 +535,7 @@ void LimitRestartMotion(PPCContext& ctx, uint8_t* base) {
 
 void Goal(uint8_t* base, uint32_t scorer) {
   const int team = REX_LOAD_U8(scorer + kTeam);
-  if (team < 2) restart_team = 1 - team;
+  if (team < 2) restart.goalRestart = 1 - team;
 }
 
 // Both ordinary calls (83485BD0) and the game's breakaway path (83481520)
@@ -570,7 +588,7 @@ extern "C" REX_FUNC(sub_83481038) {
   if (nhl::online::ArcadeThrees()) {
     if (const uint32_t puck = REX_LOAD_U32(kPuck)) {
       const uint32_t owner = REX_LOAD_U32(puck + 180);
-      if (owner < 40) last_team = owner / 20;
+      if (owner < 40) restart.lastTeam = owner / 20;
     }
     // Any whistle ends advantage. 83485F90 emits its own reason 4
     // whistle. Let that single call through without awarding twice.
@@ -680,12 +698,12 @@ extern "C" REX_FUNC(sub_834106F8) {
 // One referee drop and centre contest at the start of each period.
 extern "C" REX_FUNC(sub_833DBA28) {
   if (nhl::online::ArcadeThrees() && !Attempt(base)) {
-    lastDrawPeriod = REX_LOAD_U32(kGame + 436);
-    restart_team = last_team = -1;
+    restart.lastDrawPeriod = REX_LOAD_U32(kGame + 436);
+    restart.goalRestart = restart.lastTeam = -1;
     if (const uint32_t st = REX_LOAD_U32(kSettings))
       REXLOG_INFO("[arcade] style {} skill {} speed {}", REX_LOAD_U32(st + kGameStyle), REX_LOAD_U32(st),
                   REX_LOAD_U32(st + kGameSpeed));
-    REXLOG_INFO("[arcade] opening faceoff for period {}", lastDrawPeriod);
+    REXLOG_INFO("[arcade] opening faceoff for period {}", restart.lastDrawPeriod);
   }
   __imp__sub_833DBA28(ctx, base);
 }
@@ -756,8 +774,8 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
   }
   const uint32_t puck = REX_LOAD_U32(kPuck);
   if (!puck) return false;
-  const int other = last_team < 0 ? 0 : 1 - last_team;
-  const int team = restart_team >= 0 && REX_LOAD_U32(kLastWhistle) == 2 ? restart_team : other;
+  const int other = restart.lastTeam < 0 ? 0 : 1 - restart.lastTeam;
+  const int team = restart.goalRestart >= 0 && REX_LOAD_U32(kLastWhistle) == 2 ? restart.goalRestart : other;
   const uint32_t player = Skater(base, team, true);
   if (!player) return false;
   const unsigned index = REX_LOAD_U8(player + kIndex);
@@ -777,8 +795,8 @@ bool nhl::arcade::Restart(PPCContext& ctx, uint8_t* base) {
     PlaceFormation(ctx, base, draw);
     ensurePossession();
     if (!drain && REX_LOAD_U32(kGame + 168) - REX_LOAD_U32(draw + 36) < 30) return true;
-    restart_team = -1;
-    last_team = team;
+    restart.goalRestart = -1;
+    restart.lastTeam = team;
     ctx.r3.u64 = draw;
     sub_833CDC10(ctx, base);
     ensurePossession();
@@ -844,8 +862,8 @@ extern "C" REX_FUNC(sub_8289F930) {
 // A rematch keeps the arena and confirmed lineup. Its score, puck queue
 // and first contested draw must start fresh even if both games end in period 0.
 void nhl::arcade::BeginMatch(uint8_t* base) {
-  lastDrawPeriod = ~0u;
-  restart_team = last_team = -1;
+  restart = {};
+  milestone.reset();
   StartScore();
   ApplyMatchRules(base);
 }

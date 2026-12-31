@@ -213,8 +213,9 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/runtime/script_stack_guard.cpp
 )
 
-# Fused operations change hybrid icing decisions in lockstep play.
-set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES
+# Keep rounding identical across architectures for hybrid icing decisions
+# and the velocity and position limits on the first strides after a Threes reset.
+set_source_files_properties(shared/gameplay/hybrid_icing.cpp shared/gameplay/arcade_threes.cpp PROPERTIES
     COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-ffp-contract=off>")
 
 # The SDK sets source options during setup. Append afterwards, and only to

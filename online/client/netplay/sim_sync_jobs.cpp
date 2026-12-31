@@ -90,7 +90,6 @@ extern "C" REX_FUNC(sub_828ADFD8) {
   }
 #endif
   nhl::probe::SimPass(ctx, base);  // the probe's timing around __imp__sub_828ADFD8
-  nhl::arcade::LimitRestartMotion(ctx, base);
   t_in_pass = false;
   ++g_passes;
   bool report = g_passes % 600 == 0;
@@ -181,6 +180,8 @@ extern "C" REX_FUNC(sub_8340A670) {
   OnATick();
   if (g_timer && t_in_pass) ++t_a_ticks;
   nhl::observer::SpectatorATick(base);
+  // Exactly once per A tick. A host pass batches a variable number of
+  // ticks, so applying a second clamp at the pass boundary breaks lockstep.
   nhl::arcade::LimitRestartMotion(ctx, base);
   __imp__sub_8340A670(ctx, base);
   OvertimeAfterATick(ctx, base);
