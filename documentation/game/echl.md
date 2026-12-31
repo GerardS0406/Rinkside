@@ -178,6 +178,16 @@ also builds a puck for each team art ID and applies the league badge to the
 stock NHL officials' uniform. This build requests referee assets under both
 league 17 and the fallback filename with decimal ID 16843009.
 
+NCAA officials use the same NHL stripes with the men's or women's NCAA
+badge on the chest and helmet. The pack stores the four textures for each
+uniform under league IDs 18 and 19. The [loose asset loader](../../shared/filesystem/loose_tree_device.cpp)
+provides missing ID 16777216 files from 18 for men's games. Women's games
+request stock ID 1, so the loader substitutes 19 only for the referee files
+opened immediately after a women's home puck (team art IDs 792 through 836).
+Keep this range in sync with [the school list](../../tools/content/data/ncaa.json).
+When updating the game, check the puck and the following helmet and three
+jersey opens with `NHL_LOG_ASSET_OPENS=1` for both NCAA leagues and the AHL.
+
 ## Names, numbers and fabric
 
 [Uniform lettering](../../tools/content/uniform_lettering.py) uses the stock
