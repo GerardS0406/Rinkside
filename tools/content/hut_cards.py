@@ -6,7 +6,7 @@ the roster entry), so the card set must come from the same roster as the players
 a card whose player the roster lacks stops HUT at "Loading Hockey Ultimate Team".
 
 Per player on a team the game has jersey art for (with --photos-only, only those with a headshot: the roster's hasportrait; a card of another shows a silhouette): position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team, jersey number,
-country, the roster's own overall (the one the game shows him with) and the five card ratings, each the mean of
+country, the game overall from the player's ratings and the five card ratings, each the mean of
 the roster's ratings it stands for (skaters: skating, shooting, hands, checking, defence; goalies: glove, stick,
 five hole, rebounds, positioning). A Legacy card is his self in the game as it shipped: the overall and ratings of
 the game's own roster (_compiled/db/nhlng.db), the legends' too. The NHL 12 set's legends (Gretzky, Lemieux, Roy)
@@ -163,9 +163,22 @@ def ratings_of(db):
 
 
 def overalls_of(db):
-    """{player id: the overall the game shows him with} from a roster (stored less 36; 0: none stored)."""
-    return {t.get(i, "game_id"): t.get(i, "c_overall") + 36 for t in (db.tables["yvSd"], db.tables["yuHm"])
-            for i in range(t.cur_rec) if t.get(i, "c_overall")}
+    """Use all 25 ratings for both current and historical skaters. Keep stored goalie overalls."""
+    from legacy_roster.schema import LIST_SKATER
+    from skater_overall import stored_overall
+    bio, skaters, goalies = db.tables["cPbu"], db.tables["yvSd"], db.tables["yuHm"]
+    positions = {bio.get(i, "game_id"): bio.get(i, "position") for i in range(bio.cur_rec)}
+    fields = [LIST_SKATER[name] for name in SKATER_SLOTS]
+    results = {}
+    for i in range(skaters.cur_rec):
+        pid = skaters.get(i, "game_id")
+        value = stored_overall(positions.get(pid), [skaters.get(i, field) for field in fields])
+        if value is not None:
+            results[pid] = value + 36
+    for i in range(goalies.cur_rec):
+        if goalies.get(i, "c_overall"):
+            results[goalies.get(i, "game_id")] = goalies.get(i, "c_overall") + 36
+    return results
 
 
 def card(bio, i, means, team, card_id, prev, legacy, overall=None):
@@ -210,8 +223,7 @@ def cards(db, old, teams, photos_only=False):
 
 
 def pack_odds(rows):
-    """The packs roll current players by zrating and rare (packs.yml), whose spread sets the odds and the pack
-    economy: it stays the NHL 12 formula's, handed out by the overall on the card, so the better card is the rarer."""
+    """Distribute the original hidden grades in displayed overall order. Pack bands use the displayed rating."""
     spread = sorted((r["zrating"], r["rare"]) for r in rows)
     for r, (zrating, rare) in zip(sorted(rows, key=lambda r: (r["rating"], r["zrating"], -r["carddbid"])), spread):
         r["zrating"], r["rare"] = zrating, rare

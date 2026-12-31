@@ -11,6 +11,7 @@ bin="$contents/MacOS"
 icons="$stage/RinkSide.iconset"
 mkdir -p "$bin" "$contents/Resources" "$icons"
 cp launcher/macos/Info.plist "$contents/"
+cp offline/presentation/referee.wav "$contents/Resources/"
 # Optional local test build with a warm referee animation cache.
 if [[ -n "${NHL_OFFICIALS_STRIDES:-}" ]]; then
     mkdir -p "$contents/Resources/officials"
@@ -37,11 +38,18 @@ xcrun swiftc -O -target arm64-apple-macos15.0 launcher/macos/*.swift -o "$bin/Ri
 # ReXGlue discovers its driver modules beside the running executable.
 cp "$build/nhllegacy" "$build"/librex*.dylib "$build/libSDL3.0.dylib" \
    "$METAL_TOOLS/lib/libdxilconv.dylib" "$METAL_TOOLS/converter/lib/libmetalirconverter.dylib" "$bin/"
+# Reject a stale SDL build that silently skipped the optional USB driver.
+otool -L "$bin/libSDL3.0.dylib" | grep -F '@rpath/libusb-1.0.0.dylib' >/dev/null || {
+    echo "Rebuild SDL with tools/build/macos/build.sh for wired Xbox support." >&2
+    exit 1
+}
+cp "$build/libusb/libusb-1.0.0.dylib" "$bin/"
+cp "$build/libusb/COPYING" "$contents/Resources/libusb-COPYING"
 for binary in "$bin"/nhllegacy "$bin"/*.dylib; do
     lipo "$binary" -verify_arch arm64
     # Remove build-machine search paths, even from modules loaded via dlopen.
     case "${binary##*/}" in
-        libSDL*|libdxilconv*|libmetalirconverter*) continue ;;
+        libusb*|libdxilconv*|libmetalirconverter*) continue ;;
     esac
     changes=()
     local_path=false

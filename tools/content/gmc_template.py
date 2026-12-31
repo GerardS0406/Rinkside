@@ -19,6 +19,8 @@ import struct
 import xml.etree.ElementTree as ET
 import zlib
 
+from skater_overall import SKATER_RATINGS, stored_overall
+
 
 # --- the roster database (the game's t3db; same layout as tools/content/roster_xbox.py's saves) ----------
 class Table:
@@ -94,9 +96,6 @@ GOALIE_POSITION = 4      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
 RATING_BASE = 36         # the tables keep a rating as value - 36 (6 bits)
 MONEY_UNIT = 5000        # contract fields count $5,000 units (on the game's $71.4M cap scale)
 
-SKATER_RATINGS = ("acceleration aggression agility balance bodychecking defawareness deking discipline durability "
-                  "endurance faceoffs fightingskill handeye offawareness passing poise puckcontrol shotblocking "
-                  "slapaccuracy slapshotpower speed stickchecking strength wristaccuracy wristshotpower").split()
 GOALIE_RATINGS = ("aggression agility positioning breakaway durability endurance 5hole gsh gsl passing poise "
                   "pokecheck puckplayfrequency reboundcontrol shotrecover speed ssh ssl vision").split()
 SKATER_GEAR = ("helmetbrand visortype visorcolor shoulderpads gloves skatebrand skatesocktuck stickflex stickcurve "
@@ -165,14 +164,15 @@ def traits(a):
     return [1 if a.get(f"trait{n}") else 0 for n in range(32)]
 
 
-def skater_of(a):
+def skater_of(a, position):
     # delta_p_* fill the record's first rating set, the one the game's overall, team stars and
     # lines use; p_* the second (online/matchserver/gmconnected.py served_player).
     d = {f"delta_p_{r}": a[f"c_{r}"] for r in SKATER_RATINGS}
     d.update(shoot_passbias=a["shoot_passbias"], pass_carrybias=a["pass_carrybias"], off_defbias=a["off_defbias"],
              p_fighting=a["c_fighting"], p_style=a["playerstyle"])
     d.update({f"p_{r}": a[f"c_{r}"] for r in SKATER_RATINGS})
-    d.update(p_overall=a["c_overall"], traits=traits(a), growthtier=a["growthtier"], growthletter=a["growthletter"],
+    value = stored_overall(position, [a["c_" + k] for k in SKATER_RATINGS])
+    d.update(p_overall=a["c_overall"] if value is None else value, traits=traits(a), growthtier=a["growthtier"], growthletter=a["growthletter"],
              growthspeed=a["growthspeed"], growthmod=a["growthmod"], growthage=a["growthage"])
     return d
 
@@ -261,7 +261,7 @@ def build(tables):
             rec["attributesGoalie"] = goalie_of(goalies[p["playerid"]])
             rec["equipmentGoalie"] = {k: ggear.get(p["playerid"], {}).get(k, 0) for k in GOALIE_GEAR}
         elif p["playerid"] in skaters:
-            rec["attributesSkater"] = skater_of(skaters[p["playerid"]])
+            rec["attributesSkater"] = skater_of(skaters[p["playerid"]], b["position"])
             rec["equipmentSkater"] = {k: sgear.get(p["playerid"], {}).get(k, 0) for k in SKATER_GEAR}
         else:
             continue
@@ -374,12 +374,9 @@ def league_bio(b):
 
 
 def build_league(L, E=None):
-    """The template from a Be a GM league's tables (L), with the roster database's (E) overall
-    ratings: the league keeps a player's overall at 0 (the game works it out as it plays); a
-    league player without one there (a made-up prospect) gets the mean of his ratings."""
+    """Use league attributes for skaters. Goalies fall back to exhibition ratings or their mean."""
     by_id = lambda table: {r["index"]: r for r in L[table]}
     skaters, goalies = by_id("leagueskaterai"), by_id("leaguegoalieai")
-    ex_skaters = {r["game_id"]: r for r in (E or {}).get("exhibitionskaterai", [])}
     ex_goalies = {r["game_id"]: r for r in (E or {}).get("exhibitiongoalieai", [])}
 
     def with_overall(row, exhibition, names):
@@ -397,8 +394,7 @@ def build_league(L, E=None):
                                                              ex_goalies, GOALIE_RATINGS))
             rec["equipmentGoalie"] = {k: ggear.get(b["index"], {}).get(k, 0) for k in GOALIE_GEAR}
         elif b["index"] in skaters:
-            rec["attributesSkater"] = skater_of(with_overall(dict(skaters[b["index"]], game_id=b["game_id"]),
-                                                             ex_skaters, SKATER_RATINGS))
+            rec["attributesSkater"] = skater_of(skaters[b["index"]], b["position"])
             rec["equipmentSkater"] = {k: sgear.get(b["index"], {}).get(k, 0) for k in SKATER_GEAR}
         else:
             continue

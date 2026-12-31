@@ -40,6 +40,7 @@ REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(bool, draw_resolution_scale_1_5x);
 REXCVAR_DECLARE(std::string, game_data_root);
 REXCVAR_DECLARE(std::string, readback_resolve);
+REXCVAR_DECLARE(bool, readback_resolve_ignore_size_gate);
 REXCVAR_DECLARE(bool, shadow_filter_linear);
 
 namespace nhl::graphics {
@@ -381,10 +382,12 @@ void DirectCommandProcessor::Main() {
 }
 
 bool DirectCommandProcessor::CpuReads(uint32_t address, uint32_t size) {
-  if (max_read_back_ && size > max_read_back_) return false;
+  // Pro portraits and large jersey composites need fresh pixels even above the
+  // framebuffer limit. composite_readback.cpp lifts it until the capture fence.
+  if (max_read_back_ && size > max_read_back_ && !REXCVAR_GET(readback_resolve_ignore_size_gate)) return false;
   const std::string& mode = REXCVAR_GET(readback_resolve);
   if (mode == "full") return true;
-  // Outside of gear painting the shipping renderer hands over only the first two copies to an address.
+  // In normal play, read back only the first two copies of each size at an address.
   return mode != "none" && ++read_backs_[uint64_t(address) << 32 | size] <= 2;
 }
 

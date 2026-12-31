@@ -1221,6 +1221,7 @@
     goalCards: gfxSwitch("#goalCardsSwitch", "goal_cards"),
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
+  const gfxModSwitch = Switch($("#gfxModSwitch"), (on) => call("set_graphics_mod", { on }));
   const voiceSwitch = Switch($("#voiceSwitch"), (on) => call("set_voice_enabled", { on }));
 
   // --- Advanced controller settings (the game's pad_* keys, shared/input/pad_tuning.h) ---
@@ -1770,7 +1771,8 @@
     if (!S.apple_silicon) return;
     const hint = (id, text) => setText($(id).closest(".row").querySelector("small"), text);
     setText($("#gfxSec .muted"), "Changes apply the next time you start the game from the launcher.");
-    hint("#selFps", "Limits rendering in offline and RinkSide online games. Try 60 fps for smoother frame pacing. Direct Play uses its own timing.");
+    hint("#selEngine", "Native Metal is the default. Metal 4 Direct may take longer to start while it prepares shaders.");
+    hint("#selFps", "For smoother motion, try matching your display refresh rate, such as 60 fps on a 60 Hz display. Direct Play uses its own timing.");
     hint("#vsyncSwitch", "Sync the picture to your display to reduce tearing. Turning this off may reduce input delay.");
     hint("#selDisplay", "Borderless fills the current desktop. Fullscreen opens the game in its own macOS Space.");
     setText($("#selSize").closest(".row").querySelector("b"), "Window size (points)");
@@ -1788,17 +1790,19 @@
       graphicsReady = true;
     }
     show($("#gfxSec"), S.installed);
+    show($("#gfxModRow"), !S.apple_silicon);
+    gfxModSwitch.set(S.graphics_mod, !S.graphics_mod_busy && !S.game_running && !S.launch_busy);
     if (S.installed) {
       sel.fps.set(S.apple_silicon
         ? ["Mac default", "30 fps", "60 fps", "90 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"]
         : ["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
       show($("#engineRow"), S.engine_available);
-      sel.engine.set(["Standard", "New (Beta)"], S.engine_index);
+      sel.engine.set(S.apple_silicon ? S.mac_engines : ["Standard", "New (Beta)"], S.engine_index);
       show($("#engineFailed"), S.engine_failed);
       sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
       sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
       sel.render.set(S.apple_silicon
-        ? ["720p (1280 × 720)", "1440p (2560 × 1440)"]
+        ? S.mac_resolutions
         : ["720p (console)", "1080p (sharper)", "1440p (sharpest)"], S.render_index);
       sel.upscale.set(S.upscale_names, S.upscale_index);
       sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);
@@ -2200,8 +2204,33 @@
     renderNameColors();
     renderBanners();
     renderSettings();
+    renderHut();
     renderRail();
   }
+
+  // --- HUT (the website's page, in a frame; the Rust side fetches it and signs it in) ---
+
+  const HUT = /Windows/.test(navigator.userAgent) ? "http://hut.localhost" : "hut://localhost";
+  let hutFor = null;
+  const tellHut = () => $(".page.hut iframe")?.contentWindow.postMessage({ theme: S.theme, shown: page === "HUT" }, "*");
+  function renderHut() {
+    const who = `${S.signed_in}|${S.username}|${S.server}`;
+    if (page === "HUT" && hutFor !== who) {
+      hutFor = who;
+      const frame = document.createElement("iframe");
+      frame.title = "HUT";
+      frame.sandbox = "allow-scripts allow-same-origin allow-forms"; // no way to the window or to new ones
+      frame.src = `${HUT}/hut`;
+      frame.onload = tellHut;
+      $(".page.hut").replaceChildren(frame);
+    }
+    tellHut();
+  }
+  addEventListener("message", (e) => {
+    if (e.origin !== HUT || e.source !== $(".page.hut iframe")?.contentWindow) return;
+    if (e.data?.signIn) navigate("Account");
+    else if (typeof e.data?.link === "string") call("open_link", { link: e.data.link });
+  });
 
   fillIcons();
   if (!bridge) {

@@ -11,6 +11,7 @@ struct OfficialsHost {
   rex::kernel::GuestAddressSpace* memory;
   bool (*enabled)();
   uint32_t (*goals)();
+  bool (*announcement)();
 };
 
 extern "C" __attribute__((visibility("default"))) void RinkSideInstallOfficials(const OfficialsHost* host);

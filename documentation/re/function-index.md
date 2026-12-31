@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 776 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 778 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -266,7 +266,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82983458` | Logged with the weights; the weight of a player is sub_82983458(r3 = the player's sim record, r4 = stat). | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82989A78` | sub_82989A78(r3 = the simulated game): picks the next puck carrier among the attacking team's players on the ice (u32 +18092 the team, +(4509 + team) * 4 how many, +(4491 + team * 6 + i) * 4 their sim records; a ... | hooked | online/gmc_fixes.cpp, online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `8298A438` | sub_8298A438(r3 = the simulated game): draws a position and looks for it among a side's players on the ice (record +16 = position), again and again until it finds one. | hooked | online/gmc_fixes.cpp, online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
-| `82996650` | One step of the ION script runtime: the FE pump (sub_82996650) calls vfn +8 of the object at 0x83D945B4 once per 33,333 us due (0x82996840); that slot is this function. | named in comments only | menu_probe.cpp | UI only (frontend) |
+| `82996650` | One step of the ION script runtime: the FE pump (sub_82996650) calls vfn +8 of the object at 0x83D945B4 once per 33,333 us due (0x82996840); that slot is this function. | hooked | online/client/hut/hut_squad_reload.cpp (before it: the HUT squad asked for again); menu_probe.cpp | UI only (frontend) |
 | `8299B4A8` | The frontend update (docs: a5-wallclock-readers finding 23): runs the ION scripts' 30 Hz pump and advances the Apt movies. | hooked | menu_probe.cpp | UI only (frontend) |
 | `8299F578` | the service's SetLanguage (vtable +52) | called / referenced in code | language.cpp | UI only (frontend) |
 | `829B3BB8` | 1 5On3PP, 2 4On4PP, 3 4On3PP, 4 3On3PP, the texts "5-ON-3 PP" ...; any power play that is not 5 on 4 or 5 on 3 is 4On3PP) and sub_829B3BB8(hud, text, size) writes its text, so 3 on 2 showed "4-ON-3 PP". | hooked | overtime.cpp | sim (lockstep-sensitive) |
@@ -305,7 +305,9 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82A57778` | The game simulation's weighted pick (sub_82A57778(r3 = weights, r4 = count, r5 = total)): a total of 0 divides by zero (a trap, or a random draw that never ends). | hooked | online/gmc_fixes.cpp, online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82A5C4D0` | The simulation's position draw, sub_82A5C4D0(r3 = the draw table, r4, r5) -> a position (0 C, 1 LW, 2 RW, 3 LD, 4 RD), which sub_8298A438 then looks for among a side's players on the ice, drawing again until it ... | hooked | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82A5CBB0` | Adjusts a simulated player's weight percentage by elapsed intervals. The performance stage batches repeated subtractions before the final comparison and minimum clamp. | hooked | online/client/gm-connected/gmc32_patched.gen.cpp | league simulation |
+| `82A5D530` | Category scorer. Records six weighted sums for [skater overalls](../game/skater-overalls.md). | hooked | shared/gameplay/skater_overall.cpp | skater ratings |
 | `82A5E638` | ...l, out[3]): with `full` set, 500 (a constant in the code) plus the XP of every progression level reached (sub_82A5E638, from fe/resource_kernel/xp.brk); without it, one level's XP added to out[] (a level up adds ... | named in comments only | pro_unlocks.cpp | UI only (frontend) |
+| `82A61210` | Combines the categories of a skater and returns the overall in tenths. | hooked | shared/gameplay/skater_overall.cpp | skater ratings |
 | `82A66610` | ...irst rating set (+130: overall and 32 ratings) and the rating weights of the player's position and style (sub_82A66610 sums the table at +212 of *0x83BD8464, sub_82A66948 makes it 0..63, value - 36).... | named in comments only | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82A66948` | ...he rating weights of the player's position and style (sub_82A66610 sums the table at +212 of *0x83BD8464, sub_82A66948 makes it 0..63, value - 36).... | named in comments only | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82A70D30` | League attribute provider (ION_League.GetAllAttributes; r4 league, r5 the attributes): NAME from the league's loc key (sub_82975F88), ASSET_ID (sub_82975F70). League 16 is the CHL's here; the hook makes it the PWHL's (NAME `PWHL`, ASSET_ID 16, `leaguelogos*/l16`). | hooked | favorite_team_probe.cpp | UI only (frontend) |
@@ -452,6 +454,9 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82FA7F80` | CardHouse matchRegisterStart RPC stub (command 1000; request in r5: GMID, ONL, TID, UID). | hooked | hut_coins.cpp | UI only (frontend) |
 | `82FA9E50` | Finds one card record's row in getDeckInfo's (301) AHST list. | hooked | online/client/hut/auction_prices.cpp | net + session setup (UI thread and net pump |
 | `82FAB248` | squadLoadActive (711) reply, the same (AHST at +528). | hooked | online/client/hut/auction_prices.cpp | net + session setup (UI thread and net pump |
+| `82FAB5A8` | squadSave (708) reply: (reply, error, job, card manager). | hooked | online/client/hut/hut_squad_reload.cpp | net + session setup (UI thread and net pump |
+| `82FAE3F8` | The scripts' squad load has its reply (r3: FUT_SquadManagement, u32[0x83C1C298], + 12): copies the card manager's squad to the roster manager the screens draw, then sends the event named at +148. Nothing when the squad read isn't the player's own. | hooked | online/client/hut/hut_squad_reload.cpp | net + session setup (UI thread and net pump |
+| `82FBAE98` | LoadActiveSquad(card manager, &squad id (u64, -1 the own active one), callback, its argument): sends squadLoadActive (711) at once on the caller's thread; 16385 when ten requests are under way. The card manager: u32[0x83BFDB70], its vtable +4, that one's +560. | hooked | online/client/hut/hut_squad_reload.cpp | net + session setup (UI thread and net pump |
 | `82FAB9E8` | stickerBookSearch (802) reply: fills the search's card records and merges their AHST market data (+552); the hook keeps the AHST rows for the card cache. | hooked | online/client/hut/auction_prices.cpp | net + session setup (UI thread and net pump |
 | `82FACC40` | viewCards (402) reply, the same. | hooked | online/client/hut/auction_prices.cpp | net + session setup (UI thread and net pump |
 | `82FAE690` | The store page sets the pack's DISABLE_MONEY_PURCHASE flag (sub_82FAE690 twice, sub_82FB5B30 once: the only callers) from: the pack's u32 +160 == 1, or its entitlement (u64 +1568) set, or else ... | named in comments only | online/hut_store.cpp | session setup |
@@ -475,7 +480,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8309A360` | Function pointers sub_8309A360 calls out of the processor object (node+8). | named in comments only | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
 | `830A7EE8` | The game's mixer frame (sub_830A93D8) hands work to the mixer thread pool through sub_830A7EE8(state, arg): it pops nodes {job, next} from the list at state+616 and runs each job through its vtable (+12 = job ... | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
 | `830A93D8` | The game's mixer frame (sub_830A93D8) hands work to the mixer thread pool through sub_830A7EE8(state, arg): it pops nodes {job, next} from the list at state+616 and runs each job through its vtable (+12 = job ... | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
-| `830AB9B0` | ..._830ABBF8 copies the mixer's interleaved frame into a planar 6 x 256 float buffer, post-processes it with sub_830AB9B0(state, buffer), then submits it).... | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
+| `830AB9B0` | Post-process the planar 5.1 game mix before submission | hooked | offline/presentation/referee_voice.cpp (Metal), shared/diagnostics/audio_probe.cpp (Vulkan) | mix the offline referee announcement and arena echo before optional NHL_MIX_DUMP capture |
 | `830ABBF8` | NHL_MIX_DUMP=<file.wav>: record the game's 5.1 mix exactly as submitted to the SDK (sub_830ABBF8 copies the mixer's interleaved frame into a planar 6 x 256 float buffer, post-processes it with sub_830AB9B0(state, ... | named in comments only | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
 | `830AE7D0`* | Audio job probe (`NHL_AUDIO_PROBE_CALL`): counts calls, last `lr` and r3 when `NHL_AUDIO_JOBS` is set, then runs the original. What the function does: (unknown). | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
 | `830B0D70`* | Audio job probe (`NHL_AUDIO_PROBE_CALL`): counts calls, last `lr` and r3 when `NHL_AUDIO_JOBS` is set, then runs the original. What the function does: (unknown). | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
@@ -543,7 +548,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83148310` | Magnum receive buffer (r4 kind, r5 sender's game index): stock picks "the side other than mine"; the observer has no side of its own, so it takes the sender's. | hooked | online/observer.cpp | spectator copy only |
 | `83148680` | ... address 0x00000000" in this walk, called for free(NULL) from the netcode's message copy (sub_831459B0 -> sub_83148680 -> sub_83142DF0).... | named in comments only | heap_guard.cpp | all guest threads (sim included) |
 | `83149130` | facade state at the end-of-match switch (sub_83149130) | named in comments only | online/observer_feed.cpp | spectator copy only |
-| `8314D5B0` | Writes a team's lineup line (sub_833FAE30) with 5, 4 or 3 skaters, by sub_833849E8. | named in comments only | shared/gameplay/overtime.cpp | sim (lockstep-sensitive) |
+| `8314D5B0` | Writes a team's lineup line (sub_833FAE30) with 5, 4 or 3 skaters, by sub_833849E8, from the lineup manager's held rosters (+228) and units (+84), which sub_8314BFB8 fills once at match setup (team_lines.cpp carries them to a joiner). | named in comments only | shared/gameplay/overtime.cpp | sim (lockstep-sensitive) |
 | `8314E1A0` | A front-end task's update on the game thread (several a frame, from the task tree sub_828ADFD8); the online roster check runs below it too, and between two of them nothing is in the middle of reading | hooked | online/client/match/roster_sync.cpp | net + session setup (UI thread and net pump |
 | `831596C8` | advance flag cleared (1) | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `83159710` | advance step 83159710 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
@@ -661,7 +666,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8330DF90` | Sets a skater's energy rates from his ratings (r3 the object at +192). | called / referenced in code | online/client/spectating/midjoin_pro.cpp | sim |
 | `8330E038` | The same, its second half (r3 the object at +192). | called / referenced in code | online/client/spectating/midjoin_pro.cpp | sim |
 | `8330EAB0` | The Y check of a human player's input update sub_83522198 is the call to sub_8330EAB0(input, 30, 2) returning to 0x83522FEC, with the player in r28; a Y is stamped with the record index. | hooked | online/fight_rules.cpp | sim (lockstep-sensitive) |
-| `83310128` | (unknown; no comment in code) | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
+| `83310128` | Appends team, roster slot, infraction and flags to the pending list at penalty box +8, stride 8, count +2168. | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
 | `83311140` | ... get, sub_83381B00 set); +432 an overtime phase the callers below test (2 as it starts, 3 once under way) sub_83311140(team) a penalty: one skater fewer, never below 3 (a further one waits) sub_8330BEA0(team) a ... | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `83311BA8` | Back to 5 on 5 (a reset, a new game): regulation rules again. | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `833145B8` | Loads a skater's ratings from his created-player fields (r3 team, r4 roster index) into object `+0x4D8`. | named in comments only | online/client/spectating/midjoin_leave.cpp | sim |
@@ -845,14 +850,16 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `827AAB80` | First matching cursor row. Offline filter at 827AABE0. | hooked | shared/performance/roster_query.h | database |
 | `827AAE40` | Next matching cursor row. Offline filter at 827AAE94. | hooked | shared/performance/roster_query.h | database |
 
-## Jailbreak celebration
+## Jailbreak celebration and referee announcements
 
-The [offline goal sequence](../game/pwhl.md) uses these presentation functions.
+The [offline goal sequence](../game/pwhl.md) and [referee announcements](../game/referee-announcements.md) share the following presentation functions.
 The main table covers the existing penalty and scorebug hooks at `8331AB60` and `829BCC18`.
 
 | Address | What it is | Use | Files | Context |
 |---|---|---|---|---|
-| `83315808` | Stoppage duration. The calls from `sub_83326AC8` at 0x83326DF8 and `sub_83326950` at 0x83326974 control the handoff from goal reactions to STORYTELLER and the transition lead. Jailbreak extends that slot for its celebration. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `83315808` | Stoppage duration. The calls from `sub_83326AC8` at 0x83326DF8 and `sub_83326950` at 0x83326974 control the handoff from goal reactions to STORYTELLER and the transition lead. Jailbreak extends that slot for its celebration. For a single offline penalty with a captured stance, the referee announcement adds 180 ticks at the original replay cue. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `8330B3B0` | Initializes the penalty info passed by the typed minor rig, as in the normal minor helper at 83488270. | called | shared/diagnostics/test_events.cpp | test only |
+| `83614AD0` | Jersey number from the active lineup of a render object, as used by the name and number stamp. | called | offline/presentation/referee.cpp | render, offline only |
 | `8335CB90` | Playback service vf+72 returns the render record for global player r4. The record holds visibility at +12 and the 174 world-space bone matrices at +128. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
 | `8335CC38` | Playback service vf+104 returns the prop angles. Entries 0 and 1 control the away and home penalty box doors. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
 | `83434860` | Camera field of view in f1. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
@@ -860,7 +867,7 @@ The main table covers the existing penalty and scorebug hooks at `8331AB60` and 
 | `834D21C8` | Maps script names to presentation IDs. Entries 53 and 54 select the home and away bench celebrations (13 and 18). | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `834D3260` | Presentation script request. At 0x834D4534 and 0x834D45AC, Jailbreak selects the bench script in r3, team in r4 and credited scorer in r5. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `834D4188` | Builds the goal presentation event. A deflection can select a defender for the reaction instead of the scorer. | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
-| `8361CAE8` | Scene update after playback, before culling and the skinning jobs. Jailbreak temporarily supplies its cast’s poses and a render-thread camera here. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
+| `8361CAE8` | Scene update after playback, before culling and the skinning jobs. Jailbreak and the penalty announcement supply temporary poses and a render-thread camera here. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 
 ## Animation blend and scope checks
 

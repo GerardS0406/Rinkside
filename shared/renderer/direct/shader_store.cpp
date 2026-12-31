@@ -22,20 +22,38 @@ ShaderStore::ShaderStore(std::filesystem::path folder, GlslCompiler compiler)
   std::filesystem::create_directories(folder_, ignored);
 }
 
-std::vector<uint32_t> ShaderStore::Get(const std::string& glsl, bool pixel, std::string& error) const {
+uint64_t ShaderStore::Key(const std::string& glsl, bool pixel) {
   uint64_t hash = pixel ? 1 : 2;
   for (unsigned char c : glsl) hash = (hash ^ c) * 0x100000001B3ull;
+  return hash;
+}
+
+static std::filesystem::path ShaderPath(const std::filesystem::path& folder, uint64_t hash) {
   char name[48];
   std::snprintf(name, sizeof(name), "%016llX.spv", (unsigned long long)hash);
-  const std::filesystem::path path = folder_ / name;
+  return folder / name;
+}
+
+std::vector<uint32_t> ShaderStore::Read(uint64_t hash) const {
+  const auto path = ShaderPath(folder_, hash);
   std::vector<uint32_t> spirv;
   if (std::ifstream in(path, std::ios::binary | std::ios::ate); in) {
-    spirv.resize(size_t(in.tellg()) / 4);
+    const auto bytes = in.tellg();
+    if (bytes <= 0 || bytes > 16 * 1024 * 1024 || bytes % 4) return {};
+    spirv.resize(size_t(bytes) / 4);
     in.seekg(0);
     in.read(reinterpret_cast<char*>(spirv.data()), std::streamsize(spirv.size() * 4));
     if (in && spirv.size() > 5 && spirv[0] == 0x07230203) return spirv;
   }
-  spirv = compiler_(glsl, pixel, error);
+  return {};
+}
+
+std::vector<uint32_t> ShaderStore::Get(const std::string& glsl, bool pixel, std::string& error) const {
+  const uint64_t hash = Key(glsl, pixel);
+  if (auto cached = Read(hash); !cached.empty()) return cached;
+  const auto path = ShaderPath(folder_, hash);
+  char name[48];
+  auto spirv = compiler_(glsl, pixel, error);
   if (spirv.empty()) return spirv;
   // Under another name first, so that nobody reads half a file.
   static std::atomic<uint32_t> number{0};
