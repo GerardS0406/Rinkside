@@ -4,7 +4,64 @@ The expansion uses league 17, group 50, team IDs 736–765 and art IDs 700–729
 PWHL-capable runtime handles these IDs. This change uses the upstream overall calculation
 and adds no engine hooks. Team and league labels are supplied in English.
 
-## Inputs
+## December 30 release
+
+[Release data](../../tools/content/data/expansion) ships in this checkout. The
+community roster in `all_leagues.SYS-DATA` contains all 39 roster tables for
+401 teams. `players.csv` is a review export of 9,070 evaluated players.
+`portraits.csv` maps **all** 3,830 portrait pairs to bio IDs and source pages,
+including four outside that review. The save is authoritative. The review CSV
+does not drive the build.
+
+Start with the unexpanded December 30 release in the publisher's staging game
+(`_mods/db/nhlng.db` SHA-256 starting with `28fce566`) and its own original
+`_compiled` files. Run this read-only preflight with Python 3.10 or newer.
+
+```powershell
+python -B tools/content/expansion.py --game $game
+```
+
+Expect 11 roster and menu files and 10,017 art files. The preflight reconstructs
+them in memory. No Workshop, Roster Suite, external art archive, or new game
+installation is needed. The release switches are opt-in.
+
+* Pass `-Expansion` to the existing `tools/deploy/publish_rosters.ps1` procedure
+  to include both parts. Use the normal release name and option arguments.
+  This is a production publish command. Use the Python preflight for local QA.
+* For manual packaging, pass `--expansion` to **both** `roster_pack.py` and
+  `art_pack.py`. The former overlays the roster, English labels, selectors and
+  age popup in memory. The latter adds the expansion to the normal art index,
+  separate from the optional 2026–27 jersey replacements. Keep the matching
+  roster and art together. A client executable build alone will not install them.
+* The roster merge copies live records including birthdays, assignments, contracts,
+  draft picks, equipment and ratings. It preserves release database capacities
+  and non-roster tables. Keep the community save's year values on its 2015
+  season clock. The front-end age popup uses December 30, 2026 for 3,618
+  expansion players. Rebuild the popup after birthday or assignment changes.
+  Existing user saves can override the new built-in roster.
+
+The XZ files hold launcher-format NHLRPAK1 patches against original game
+templates. Each team chunk starts at the displayed art ID and covers up to
+ten teams. It contains both uniforms, menu previews, lettering, pants, socks,
+five logos, center ice and pucks. The officials chunk includes league badges.
+Portrait chunks group the full and small images by art ID. The launcher gets
+ordinary picture chunks through the existing publisher. The Git files use XZ
+to share repeated texture data across teams. `index.json` records the art
+chunk hashes and compatible menu inputs.
+
+For later updates use `roster_xbox.py export` on a compatible expanded save.
+Keep the same art IDs or update the corresponding patches. To refresh art
+use `roster_pack.build(game, rels, name, mods=staging)` for just the changed
+group, compress the returned bytes with Python's `lzma.compress`, and update
+the compressed file's SHA-256 in `index.json`. The menu patch is built the
+same way from the nine modified ION files and English localization. Refresh
+the review exports and portrait attribution alongside the content.
+
+## Rebuilding the original designs
+
+The following authoring workflow targets the earlier base and requires the
+original art inputs. Use the release path above for the December 30 database.
+
 
 Run `tools/content/echl_pack.py` with Python 3.10+, NumPy, Pillow with DDS support
 (tested with 12.3), Roster Suite and the owner's Roster Workshop tools. The compiler
