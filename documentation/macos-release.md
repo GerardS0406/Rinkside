@@ -45,7 +45,9 @@ macOS 15 minimum. Only the optional helper requires macOS 26.
   the **Release** workflow does not, because GitHub ignores events from the
   Actions token. Start it on the tag then, and for a retry:
   `gh workflow run release-macos.yml --ref v0.33.15 -f version=0.33.15`.
-  The tag must contain the Mac code. It uses a
+  The tag must contain the Mac code. When the tag itself cannot build, fix master and attach from there:
+  `gh workflow run release-macos.yml --ref master -f version=0.41.0 -f attach=true`. `attach.sh` takes that only for the
+  latest release and a master that contains its tag; check first that nothing in the game changed since the tag. It uses a
   [GitHub-hosted arm64 runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
   with Xcode, so nobody needs a Mac to build.
 - The job stamps the tag version, for example `0.33.14`, into the game ticket
@@ -57,7 +59,7 @@ macOS 15 minimum. Only the optional helper requires macOS 26.
   (about ten minutes on one core to make; `generated/default`) and the compiled objects
   (ccache). Only runs on master save them, so a trial there makes the next release's build
   fast. The first is reused only with the same private inputs, manifests and SDK patches.
-  Both are stored encrypted with `MAC_INPUTS_URL`, because any pull request can read a public
+  A failed run on master keeps its compiled objects too. Both are stored encrypted with `MAC_INPUTS_URL`, because any pull request can read a public
   repository's caches and they are made from the game. GitHub drops a cache unused for 7 days; the build is then only slower.
   Measured on an 8-job Mac, game and SDK: 973 s without them, 36 s with both, the same program
   as with the compiled objects alone.
@@ -93,7 +95,7 @@ macOS 15 minimum. Only the optional helper requires macOS 26.
    `MAC_PUBLISH_ENABLED` unset. At the next release (or a manual run on its tag)
    the Mac job builds the game and tools, rehearses on a disposable copy
    and discards it. This mode affects only the Mac job. To try it without a
-   release, start it on master, which never publishes, whatever the variables say:
+   release, start it on master, which never publishes without `attach=true`:
    `gh workflow run release-macos.yml --ref master -f version=0.33.16`. For local checks
    use the [offline instructions](macos.md#fork-checks).
 
@@ -143,7 +145,7 @@ Only when ready, set repository variable `MAC_PUBLISH_ENABLED=true` as well.
 The release job signs nested executables first (and notarizes and staples the
 launcher when `MAC_NOTARIZE` is set), validates the signing key and signs the archive and XML. The
 attachment step checks that the latest stable GitHub release matches
-the tag and commit, then uploads the ZIP before the feed. It never creates
+the tag and commit (or, from master, that its tag is in master), then uploads the ZIP before the feed. It never creates
 a release or overwrites an asset. No personal access token is needed.
 If interrupted after uploading the ZIP, review the partial release before
 retrying. A retry will refuse to overwrite the existing file.

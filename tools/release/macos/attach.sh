@@ -5,13 +5,18 @@ set -euo pipefail
    ${GITHUB_WORKFLOW:-} == 'Release Mac' && -z ${MAC_UPDATE_FIXTURE:-} ]] || exit 1
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 tag="v$VERSION"
-[[ "$GITHUB_REF" == "refs/tags/$tag" ]] || exit 1
+# From master only when asked to, for a release whose own tag cannot build.
+[[ "$GITHUB_REF" == "refs/tags/$tag" || ( "$GITHUB_REF" == refs/heads/master && ${MAC_ATTACH:-} == true ) ]] || exit 1
 repo="repos/$GITHUB_REPOSITORY"
 zip="$1/RinkSide-$VERSION-macos-arm64.zip"
 feed="$1/rinkside-macos.xml"
 [[ -s "$zip" && -s "$feed" ]] || exit 1
 check_target() {
-    [[ $(gh api "$repo/commits/$tag" --jq .sha) == "$GITHUB_SHA" ]] || exit 1
+    if [[ "$GITHUB_REF" == refs/heads/master ]]; then
+        [[ $(gh api "$repo/compare/$tag...$GITHUB_SHA" --jq .status) == ahead ]] || exit 1
+    else
+        [[ $(gh api "$repo/commits/$tag" --jq .sha) == "$GITHUB_SHA" ]] || exit 1
+    fi
     [[ $(gh api "$repo/releases/latest" --jq 'select(.draft == false and .prerelease == false) | .tag_name') == "$tag" ]] || exit 1
 }
 check_target

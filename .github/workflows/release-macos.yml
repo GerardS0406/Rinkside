@@ -6,8 +6,10 @@
 # by the Release workflow does not start it (GitHub ignores events from the Actions
 # token): run it on the tag, gh workflow run release-macos.yml --ref v0.8.6 -f version=0.8.6
 #
-# Started on master instead of a tag, it is always a trial: the same build and
-# packaging rehearsal, never published, even when MAC_PUBLISH_ENABLED is set.
+# Started on master instead of a tag, it is a trial: the same build and packaging
+# rehearsal, never published. With attach=true it instead attaches the build to the latest
+# release, for one whose own tag cannot build:
+# gh workflow run release-macos.yml --ref master -f version=0.8.6 -f attach=true
 #
 # Off until MAC_BUILD_ENABLED is set. See documentation/macos-release.md.
 name: Release Mac
@@ -20,6 +22,10 @@ on:
       version:
         description: "Version (e.g. 0.8.6); choose its tag as the ref, or master for a trial"
         required: true
+      attach:
+        description: "On master: attach the build to the latest release, which must have this version"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,7 +52,7 @@ jobs:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-      MAC_PUBLISH_ENABLED: ${{ startsWith(github.ref, 'refs/tags/v') && vars.MAC_PUBLISH_ENABLED || 'false' }}
+      MAC_PUBLISH_ENABLED: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.attach) && vars.MAC_PUBLISH_ENABLED || 'false' }}
       MAC_NOTARIZE: ${{ vars.MAC_NOTARIZE }}
     steps:
       - uses: actions/checkout@v6
@@ -126,16 +132,23 @@ jobs:
           RINKSIDE_GAME_ONLY=1 bash tools/build/macos/build.sh
           (cd launcher && env -u CFLAGS -u CXXFLAGS -u OBJCXXFLAGS cargo build --locked --release -p rinkside -p nhl-legacy-builder)
           ccache -s
-      - name: Pack what this build made
-        if: github.ref == 'refs/heads/master'
+      # Also after a failure, so the next try does not compile the game again.
+      - name: Pack compiled objects
+        id: objects
+        if: (success() || failure()) && github.ref == 'refs/heads/master' && steps.codegen.outcome == 'success'
         env:
           CACHE_KEY: ${{ secrets.MAC_INPUTS_URL }}
         run: |
           set -o pipefail
           test -n "$CACHE_KEY"
-          pack() { tar -czf - -C "$2" "$3" | openssl enc -aes-256-ctr -pbkdf2 -pass env:CACHE_KEY -out "$1"; }
-          pack "$RUNNER_TEMP/ccache.enc" "$RUNNER_TEMP" ccache-store
-          pack "$RUNNER_TEMP/codegen.enc" generated default
+          tar -czf - -C "$RUNNER_TEMP" ccache-store | openssl enc -aes-256-ctr -pbkdf2 -pass env:CACHE_KEY -out "$RUNNER_TEMP/ccache.enc"
+      - name: Pack generated code
+        if: github.ref == 'refs/heads/master' && steps.codegen.outputs.cache-hit != 'true'
+        env:
+          CACHE_KEY: ${{ secrets.MAC_INPUTS_URL }}
+        run: |
+          set -o pipefail
+          tar -czf - -C generated default | openssl enc -aes-256-ctr -pbkdf2 -pass env:CACHE_KEY -out "$RUNNER_TEMP/codegen.enc"
       - name: Save generated code
         if: github.ref == 'refs/heads/master' && steps.codegen.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -143,7 +156,7 @@ jobs:
           path: ${{ runner.temp }}/codegen.enc
           key: ${{ steps.codegen.outputs.cache-primary-key }}
       - name: Save compiled objects
-        if: github.ref == 'refs/heads/master'
+        if: (success() || failure()) && steps.objects.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/ccache.enc
@@ -181,4 +194,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.stamp.outputs.version }}
+          MAC_ATTACH: ${{ inputs.attach }}
         run: bash tools/release/macos/attach.sh "$RUNNER_TEMP/mac-update"
