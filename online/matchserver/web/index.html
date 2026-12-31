@@ -629,7 +629,7 @@
     <h3 class="sub-h reveal">Leaderboards</h3>
     <div class="tops">
       <a class="card reveal" href="#versus" data-home style="--kind-c:var(--red)"><span class="kind">Versus</span><small>Ranked rating</small><ol id="topVersus"></ol><b class="see">See the leaderboard</b></a>
-      <a class="card reveal" href="#eashl" data-home style="--kind-c:var(--rank-3)"><span class="kind">EASHL</span><small>Points, all time</small><ol id="topEashl"></ol><b class="see">See the leaderboards</b></a>
+      <a class="card reveal" href="#eashl" data-home style="--kind-c:var(--rank-3)"><span class="kind">EASHL</span><small>Points per game, all time</small><ol id="topEashl"></ol><b class="see">See the leaderboards</b></a>
       <a class="card reveal" href="hut" style="--kind-c:var(--rank-4)"><span class="kind">HUT</span><small>Online record</small><ol id="topHut"></ol><b class="see">See the leaderboard</b></a>
     </div>
   </div>
@@ -1428,17 +1428,18 @@
 
   // EASHL's player boards: a period and a category.
   const PRO_COLS = {
-    skaters: [["games", "GP", "Games played"], ["goals", "G", "Goals"], ["assists", "A", "Assists"], ["points", "PTS", "Points"], ["plus_minus", "+/-", "Plus/minus"], ["wins", "W", "Wins"]],
+    skaters: [["games", "GP", "Games played"], ["goals", "G", "Goals"], ["assists", "A", "Assists"], ["points", "PTS", "Points"], ["ppg", "P/GP", "Points per game"], ["plus_minus", "+/-", "Plus/minus"], ["wins", "W", "Wins"]],
     goalies: [["games", "GP", "Games played"], ["wins", "W", "Wins"], ["losses", "L", "Losses"], ["otl", "OTL", "Overtime losses"], ["save_pct", "SV%", "Save percentage"], ["gaa", "GAA", "Goals against average"], ["shutouts", "SO", "Shutouts"]],
   };
-  const PRO_RANKED = { ClubPlayerPointsLB: "points", ClubPlayerGoalsLB: "goals", ClubPlayerAssistsLB: "assists", ClubPlayerWinsLB: "wins",
+  const PRO_RANKED = { ClubPlayerPointsLB: "ppg", ClubPlayerGoalsLB: "goals", ClubPlayerAssistsLB: "assists", ClubPlayerWinsLB: "wins",
                        ClubGoalieWinsLB: "wins", ClubGoalieSavesLB: "save_pct", ClubGoalieShutoutsLB: "shutouts" };
   const pros = { period: "all", board: "ClubPlayerPointsLB", asked: 0 };
   function loadPros() {
     const mine = ++pros.asked;
     api(`/api/eashl/players?period=${pros.period}&board=${pros.board}`).then((d) => {
       if (mine !== pros.asked) return;
-      if (pros.period === "all" && d.board === "ClubPlayerPointsLB") tops("#topEashl", d.players.map((p) => [p.name, `${num(p.points)} pts`]));
+      for (const p of d.players) p.ppg = (p.points / p.games).toFixed(2);
+      if (pros.period === "all" && d.board === "ClubPlayerPointsLB") tops("#topEashl", d.players.map((p) => [p.name, `${p.ppg} P/GP`]));
       if (!$("#prosBoard").children.length)
         picks($("#prosBoard"), d.boards.map((b) => [b.board, b.goalies ? `Goalie ${b.name.toLowerCase()}` : b.name]), pros.board, (v) => { pros.board = v; loadPros(); });
       const cols = PRO_COLS[d.goalies ? "goalies" : "skaters"], main = PRO_RANKED[d.board];
@@ -1447,7 +1448,8 @@
       $("#pros").innerHTML = d.players.length ? d.players.map((p, i) => `<tr data-name="${esc(p.name)}"><td class="pos">${i + 1}</td><td>${plink(p.name)}${p.club ? ` <span class="muted">${esc(p.club)}</span>` : ""}</td>${cols.map(([k]) =>
         `<td class="n ${k === main ? "strong" : k === "games" ? "" : "hide-sm"}">${k === "plus_minus" ? signed(p[k]) : esc(p[k])}</td>`).join("")}</tr>`).join("")
         : `<tr><td class="msg" colspan="9">No EASHL games ${{ week: "this week", month: "this month" }[pros.period] || "yet"}.</td></tr>`;
-      $("#prosNote").textContent = d.min_games > 1 ? `Goalies with fewer than ${d.min_games} games are listed under the others.` : "";
+      $("#prosNote").textContent = d.min_games > 1 ? `Goalies with fewer than ${d.min_games} games are listed under the others.`
+        : d.board === "ClubPlayerPointsLB" ? "Ranked by points per game. The more games you play, the more your average counts." : "";
     }).catch(() => { if (mine === pros.asked) $("#pros").innerHTML = `<tr><td class="msg" colspan="9">${fail("the leaderboard")}</td></tr>`; });
   }
   picks($("#prosPeriod"), PERIODS, pros.period, (v) => { pros.period = v; loadPros(); });
