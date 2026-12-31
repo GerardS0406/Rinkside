@@ -32,6 +32,7 @@ fn mode_name(mode: &str, club_rules: &str, ranked: bool, skaters: Option<&str>) 
         "3" if club_rules.is_empty() || club_rules == "abstain" => "Team Play",
         "3" => match skaters {
             None => "EASHL Drop-In",
+            Some("33") if club_rules == "1" => "EASHL Drop-In (Arcade Threes)",
             Some("3") => "EASHL Drop-In (3v3)",
             Some(_) => "EASHL Drop-In (5v5)",
         },
@@ -110,7 +111,8 @@ fn games(srv: &Server, gm: &Gm) -> Vec<Json> {
             "mode": mode_name(g.attr("OSDK_gameMode").unwrap_or(""), g.attr("ClubRules").unwrap_or(""), g.is_ranked(), Some(g.attr("Skaters").unwrap_or(""))),
             "playing": d.game_state == GameState::IN_GAME,
             "minutes": g.in_game_since.map_or(0, |t| t.elapsed().as_secs() / 60),
-            "capacity": if d.slot_capacities.as_ref().is_some_and(|c| !c.is_empty()) { caps } else { d.max_player_capacity as u32 },
+            "capacity": if super::games::arcade_drop_in(&d.game_attribs) { g.player_capacity() as u32 }
+                else if d.slot_capacities.as_ref().is_some_and(|c| !c.is_empty()) { caps } else { d.max_player_capacity as u32 },
             "players": players,
             "clubs": null,
             "seats": seats,

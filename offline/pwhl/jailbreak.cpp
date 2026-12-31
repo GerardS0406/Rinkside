@@ -17,6 +17,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "shared/runtime/guest_memory.h"
 #include "online/client/match/goal_camera.h"
+#include "online/client/match/match_rules.h"
 #include "online/client/netplay/sim_pass.h"
 
 namespace nhl::pwhl {
@@ -254,6 +255,12 @@ REX_EXTERN(__imp__sub_834D3260);
 extern "C" REX_FUNC(sub_834D3260) {
   using namespace nhl::pwhl;
   if (ctx.lr == 0x834D4538 || ctx.lr == 0x834D45B0) {
+    // Keep the event and actor arguments. Script 16 goes directly to
+    // the skippable replay instead of the bench skate in scripts 13/18.
+    if (nhl::online::ArcadeThrees()) {
+      ctx.r3.s64 = 16;
+      return __imp__sub_834D3260(ctx, base);
+    }
     const int pending = release.load();
     if (pending >= 0 && pending < kPlaying && RuleOn(kJailbreak) && REX_LOAD_U32(kSitcom) == 5) {
       const int team = (pending & kActorMask) / 20;
@@ -282,6 +289,14 @@ extern "C" REX_FUNC(sub_83315808) {
   const uint32_t caller = ctx.lr;
   __imp__sub_83315808(ctx, base);
   if (caller != 0x83326DFC && caller != 0x83326978) return;
+  if (nhl::online::ArcadeThrees() && REX_LOAD_U32(kSitcom) == 5) {
+    // Give the scorer five seconds on the ice. Both the live reaction and
+    // outgoing transition read this deadline. Respect skips and zero timers.
+    constexpr int kCelebrationTicks = 5 * 30;
+    if (!REX_LOAD_U8(kSitcom + 22) && ctx.r3.s32 > 0 && ctx.r3.s32 < kCelebrationTicks)
+      ctx.r3.s64 = kCelebrationTicks;
+    return;
+  }
   ctx.r3.s64 = nhl::referee::Deadline(base, ctx.r3.s32);
   int actor = release.load();
   if (actor < 0 || REX_LOAD_U32(kSitcom) != 5 || REX_LOAD_U8(kSitcom + 22)) return;

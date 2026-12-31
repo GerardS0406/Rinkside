@@ -1302,7 +1302,14 @@ internal class GameManager : GameManagerBase.Server
     // game when the next player joined). An EASHL club game (mode 5) with Skaters "3" is one too.
     public const int ThreeOnThreePlayers = 8;
 
+    public static bool IsArcadeDropIn(IDictionary<string, string>? attribs) =>
+        attribs != null && attribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "3" &&
+        attribs.TryGetValue("ClubRules", out var rules) && rules == "1" &&
+        attribs.TryGetValue("Skaters", out var skaters) && skaters == "33" &&
+        (!attribs.TryGetValue("ClubIDPractice", out var practice) || practice is "" or "0");
+
     public static bool IsThreeOnThree(IDictionary<string, string>? attribs) =>
+        IsArcadeDropIn(attribs) ||
         attribs != null && attribs.TryGetValue("OSDK_gameMode", out var mode) &&
         (mode == "5" || (mode == "3" && attribs.TryGetValue("ClubRules", out var rules) && rules == "1")) &&
         attribs.TryGetValue("Skaters", out var skaters) && skaters == "3";
@@ -1361,7 +1368,7 @@ internal class GameManager : GameManagerBase.Server
 
     // C9: a match in progress that takes spectators is marked for the game's menus: RSLIVE "1",
     // RSMODE, RSWCH (team names: Blaze has none to give). A Team Play game (mode 3 or 5) gets "band",
-    // "3v3" or "5v5": a lobby room shows it beside the controller icon of a member in that game
+    // "Arcade", "3v3" or "5v5": a lobby room shows it beside the controller icon of a member in that game
     // (tools/content/ui_patch.py ROOM; "band" because the room script can only name strings it already has).
     private static SortedDictionary<string, string>? ListedAttributes(ServerGame game)
     {
@@ -1375,7 +1382,7 @@ internal class GameManager : GameManagerBase.Server
 
         var listed = new SortedDictionary<string, string>(attributes ?? new());
         if (addLabel)
-            listed["band"] = attributes?.GetValueOrDefault("Skaters") == "3" ? "3v3" : "5v5";
+            listed["band"] = IsArcadeDropIn(attributes) ? "Arcade" : attributes?.GetValueOrDefault("Skaters") == "3" ? "3v3" : "5v5";
         if (spectator)
         {
             listed["RSLIVE"] = "1";

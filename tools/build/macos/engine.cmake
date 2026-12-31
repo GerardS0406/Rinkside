@@ -57,6 +57,9 @@ set(classified
     shared/runtime/guard_patched.gen.cpp
     shared/runtime/kernel_stubs.cpp
     online/client/diagnostics/score_probe.cpp
+    # Only the Vulkan HUT overlay consumes these two files.
+    online/client/hut/hut_pictures.cpp
+    online/client/hut/hut_site.cpp
     online/client/match/attention.cpp
     online/client/network/http_session.cpp
     online/client/social/discord_presence.cpp

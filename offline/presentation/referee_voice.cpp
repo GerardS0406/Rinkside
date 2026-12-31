@@ -48,7 +48,7 @@ std::vector<int16_t> LoadBank() {
   if (!file.seekg(44).read(reinterpret_cast<char*>(pcm.data()), bytes)) return {};
 #else
   auto module = GetModuleHandleW(nullptr);
-  auto resource = FindResourceW(module, MAKEINTRESOURCEW(10247), MAKEINTRESOURCEW(10));
+  auto resource = FindResourceW(module, L"RINKSIDE_REFEREE_VOICE", MAKEINTRESOURCEW(10));
   if (!resource || SizeofResource(module, resource) != bytes + 44) return {};
   auto data = static_cast<const uint8_t*>(LockResource(LoadResource(module, resource)));
   if (!data) return {};

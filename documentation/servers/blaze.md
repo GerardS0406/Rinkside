@@ -382,10 +382,14 @@ response for `getUserSetGameListSubscription`, so `ZamboniCoreServer.UserSetGame
 `OSDK_matchExact` rules; room lists show games of room members; observers see only their game) and
 `UpdateGameLobbies` batches updates to one pass per 100 ms (`LobbyPassDelayMs`). Browser entries mark spectatable
 in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). Team Play games (mode 3 or 5) get a
-`band` attribute (`3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
+`band` attribute (`Arcade` for Arcade Drop-In, `3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
 `tools/content/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
-`Skaters=3`, or a club game: mode 5, `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
+`Skaters=3` or `33`, or a club game: mode 5, `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
 in `online/client/match/three_on_three.cpp`).
+
+**Arcade Threes** is a Drop-In session with mode 3, `ClubRules=1`, `Skaters=33` and no club practice ID.
+It has three-minute periods and a fixed eight-player limit. The browser and presence report that
+limit even when the original request reserved more slots. See [EASHL 3 on 3](../online/eashl-3v3.md).
 
 **EASHL club searches: 5v5 or 3v3** (`IsClubThreeOnThree`; Rust `matchmaking.rs` `club_three_on_three`). A mode 5 search whose
 first `Skaters` value is `3` is 3v3; `5`, `abstain` or no rule (older games) is 5v5. Searches pair only within a

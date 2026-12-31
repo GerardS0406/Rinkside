@@ -77,6 +77,16 @@ inline void Metal4Officials::Draw(const Reader& reader, const DrawCommand& draw)
       REXLOG_INFO("[metal-officials] enabled={}", enabled_);
     }
   }
+  if (draw.index_count == 6) {
+    const int puck = ShadowPuckValue();
+    const auto* vs = reader.shader(nhl::direct::ShaderStage::kVertex);
+    if (puck != 1 && vs && Bind(vs)->hash == nhl::puck_shadow::kVertex) {
+      nhl::puck_shadow::Tint(puck, *register_file_,
+          [&](uint32_t i, uint32_t v) { WriteRegister(i, v); },
+          [&] { live_.Draw(reader, draw); return true; });
+      return;
+    }
+  }
   if (enabled_ && draw.indexed && draw.index_count >= 6 &&
       (officials_ || (draw.index_count > 1000 && register_file_->GetTextureFetch(16).size_2d.height == 159))) {
     const auto* vs = reader.shader(nhl::direct::ShaderStage::kVertex);

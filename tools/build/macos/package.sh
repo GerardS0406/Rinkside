@@ -11,6 +11,16 @@ bin="$contents/MacOS"
 icons="$stage/RinkSide.iconset"
 mkdir -p "$bin" "$contents/Resources" "$icons"
 cp launcher/macos/Info.plist "$contents/"
+# A local standalone build can share the launcher's installed content.
+# Never copy a user's game or mod files into the bundle.
+if [[ -n "${RINKSIDE_LOCAL_GAME:-}" ]]; then
+    game=$(cd "$RINKSIDE_LOCAL_GAME" && pwd)
+    test -f "$game/default.xex" && test -f "$game/_compiled/db/nhlng.db" || {
+        echo "RINKSIDE_LOCAL_GAME must point to a complete game folder" >&2
+        exit 1
+    }
+    plutil -insert RinkSideLocalGame -string "$game" "$contents/Info.plist"
+fi
 cp offline/presentation/referee.wav "$contents/Resources/"
 # Optional local test build with a warm referee animation cache.
 if [[ -n "${NHL_OFFICIALS_STRIDES:-}" ]]; then

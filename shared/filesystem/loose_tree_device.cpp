@@ -37,6 +37,7 @@
 #endif
 
 #include "shared/frontend/branding.h"
+#include "shared/gameplay/arcade_threes.h"
 #include "shared/app/fast_boot.h"
 #include "shared/input/ps_buttons.h"
 #include "shared/renderer/core/injection_registry.h"
@@ -47,7 +48,7 @@
 #include "online/client/social/chat.h"
 #include "online/client/social/discord_presence.h"
 #include "online/client/network/online.h"
-#include "online/client/network/online.h"
+#include "online/client/match/match_rules.h"
 #include "online/client/spectating/spectate_ui.h"
 
 namespace nhllegacy {
@@ -360,6 +361,10 @@ class LooseTreeEntry final : public fs::Entry {
     // for the asset family of interest (createplayer\sticks, \brands, ...).
     nhl::observer::OnAssetOpen(path());  // the observer's menu walk
 #ifdef NHL_HAVE_VULKAN_BACKEND
+    if (auto data = nhl::branding::ThreesPortrait(path(), host_)) {
+      *out_file = new MemFile(desired_access, this, std::move(data));
+      return X_STATUS_SUCCESS;
+    }
     if (auto data = nhl::branding::QuickSettings(path(), host_)) {
       *out_file = new MemFile(desired_access, this, std::move(data));
       return X_STATUS_SUCCESS;
@@ -457,6 +462,16 @@ class LooseTreeEntry final : public fs::Entry {
       }
     }
 #endif
+    if (nhl::online::ArcadeThrees() && StartsWithCi(path(), "rendering\\icesurface\\") &&
+        EndsWithCi(name_, ".rx2")) {
+      const auto layer = nhl::branding::ThreesIceLayer(name_);
+      if (layer != nhl::branding::ThreesLayer::None) {
+        if (auto data = nhl::branding::ThreesIce(ReadFile(host_), layer)) {
+          *out_file = new MemFile(desired_access, this, data);
+          return X_STATUS_SUCCESS;
+        }
+      }
+    }
     // GM Connected's ice (online/client/gm-connected/gmc_ice.cpp): while GM Connected is open, the Stanley Cup
     // Playoffs ice ad (ice_hotspot_<0|1>_5, and its French version 6) holds the GM Connected logo.
     if (nhl::online::GmcIce() && StartsWithCi(path(), "rendering\\icesurface\\") && IsGmcIceLogo(name_)) {
@@ -531,6 +546,26 @@ class LooseTreeEntry final : public fs::Entry {
       return X_STATUS_SUCCESS;
     }
     if (disk_size_) size_ = allocation_size_ = *disk_size_;
+    if (EndsWithCi(path(), "gamedata\\anim\\anim.cba") && nhl::arcade::UsePlayerBoards()) {
+      auto raw = ReadFile(host_);
+      if (nhl::arcade::ResizePlayerBoards(raw)) {
+        *out_file = new MemFile(desired_access, this,
+                                std::make_shared<const std::vector<uint8_t>>(std::move(raw)));
+        return X_STATUS_SUCCESS;
+      }
+    }
+    // The ordinary branding cache is shared across matches. Keep the
+    // narrowed arena local to the arcade file handle.
+    if (nhl::online::ArcadeThrees() && StartsWithCi(path(), "rendering\\stadium\\") &&
+        EndsWithCi(name_, ".rx2") && (StartsWithCi(name_, "ice_") || StartsWithCi(name_, "stadium_"))) {
+      auto raw = ReadFile(host_);
+      if (nhl::arcade::ResizeVenue(raw, StartsWithCi(name_, "ice_"))) {
+        auto data = nhl::branding::PatchArenaTextures(raw, nullptr, true);
+        if (!data) data = std::make_shared<const std::vector<uint8_t>>(std::move(raw));
+        *out_file = new MemFile(desired_access, this, data);
+        return X_STATUS_SUCCESS;
+      }
+    }
     // RinkSide branding: arena textures with EA logos are served with the logos
     // redrawn (shared/frontend/branding_assets.cpp). The patched copy lives while a handle
     // holds it and is rebuilt on a later open; files without EA art are

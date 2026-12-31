@@ -18,6 +18,7 @@
 // The match's store holds them at gd + 0x7C + 4 x team; the sim copies them from there every tick (sub_8289FF38).
 #include "online/client/spectating/team_records.h"
 
+#include "offline/threes/lineup.h"
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -225,6 +226,8 @@ extern "C" REX_FUNC(sub_833E53B8) {
 extern "C" REX_FUNC(sub_82C37508) {
   const uint32_t kind = ctx.r5.u32, team = ctx.r4.u32, lr = uint32_t(ctx.lr);
   if (kind == kSettingsKind && ctx.r7.u32 == kSettings) nhl::observer::TakeSettings(base, ctx.r6.u32);
+  if (kind == 6 && team < 2 && lr == kLoadWrites[team] && ctx.r7.u32 == kTeam)
+    nhl::threes::PrepareTeam(base, team, ctx.r6.u32);
   __imp__sub_82C37508(ctx, base);
   if (kind == 6 && lr == kLoadWrites[team & 1] && nhl::observer::On()) nhl::observer::TakeTeamRecords(base, "match load");
 }

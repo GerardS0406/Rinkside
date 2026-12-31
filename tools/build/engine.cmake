@@ -184,6 +184,8 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/frontend/ice_partners.cpp
     shared/frontend/modern_team_assets.cpp
 
+    shared/gameplay/arcade_threes.cpp
+    shared/gameplay/threes_score.cpp
     shared/gameplay/camera_director_lock.cpp
     shared/gameplay/goalie_interference.cpp
     shared/gameplay/hybrid_icing.cpp
@@ -197,6 +199,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/input/ps_buttons.cpp
 
     shared/media/movie_shutdown.cpp
+    shared/media/threes_wipe.cpp
 
     shared/profile/profile.cpp
     shared/profile/save_guard.cpp
@@ -212,8 +215,9 @@ list(APPEND RINKSIDE_GAME_SOURCES
     shared/runtime/script_stack_guard.cpp
 )
 
-# Fused operations change hybrid icing decisions in lockstep play.
-set_source_files_properties(shared/gameplay/hybrid_icing.cpp PROPERTIES
+# Keep rounding identical across architectures for hybrid icing decisions
+# and the velocity and position limits on the first strides after a Threes reset.
+set_source_files_properties(shared/gameplay/hybrid_icing.cpp shared/gameplay/arcade_threes.cpp PROPERTIES
     COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-ffp-contract=off>")
 
 # The SDK sets source options during setup. Append afterwards, and only to

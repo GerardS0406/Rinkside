@@ -455,6 +455,14 @@ changing them. There is no automatic merge or sync between computers.
 
 ### Standalone game
 
+For a local build that uses the same roster and art as the Mac launcher, set
+`RINKSIDE_LOCAL_GAME` to the full path of the launcher installation’s `game`
+folder before packaging. This optional path goes in the local app’s Info.plist.
+The files stay in the installation and launcher updates apply on the next start.
+An explicit `RINKSIDE_GAME` still takes priority. Holding Option on a local build
+chooses a different folder for one run and leaves the regular app’s saved path alone.
+Leave the variable unset for portable builds.
+
 Place the app next to `game/` or `RinkSide Library/NHL Legacy/game/`, or pick
 the game directory when prompted. Hold Option during launch to choose a different
 installation. The launcher verifies the same executable hash as the build script.
@@ -833,6 +841,18 @@ The script prints the directory under `out/` containing the log, PPM frames and
 isolated profile. To check another installation or app, pass `--game` or `--app`.
 The executable also accepts `RINKSIDE_GAME` and `RINKSIDE_PROFILE` in its environment.
 
+For visual checks, run `out/macos/RinkSide.app/Contents/MacOS/RinkSide`
+with an absolute `RINKSIDE_GAME` and a disposable `RINKSIDE_PROFILE` under
+`out/`. The launcher sets the refresh clock, Metal resolve and presentation
+defaults, resource paths and working directory before starting the engine.
+Launching `nhllegacy` directly with uncapped timing can produce single-frame
+changes in jersey brightness on the benches during the opening camera shot.
+Check the same shot and live play in both Play Now and NHL Threes using the
+launcher before attributing a difference to the rink. With default display
+settings look for `MetalPresenter: display sync on, upscaling system`.
+`REX_SCREENSHOT` writes `guest_output_<frame>.ppm` into the working directory.
+Keep raw frames in the disposable profile and remove them after inspection.
+
 Run `python3 tools/e2e/macos_graphics.py` with the same optional paths for
 five isolated offline boots. It checks system fit in a window and fullscreen,
 the render target, Metal presentation options and submitted frame caps,
@@ -875,7 +895,11 @@ to test pause, then close the client and reopen the same profile.
 ## Implementation
 
 The top-level CMake project selects [the Mac configuration](../tools/build/macos/configure.cmake)
-on Apple hosts. The Mac manifest shares the function map and adds Metal SDK
+on Apple hosts. The [Mac source inventory](../tools/build/macos/engine.cmake)
+lists `hut_site.cpp` and `hut_pictures.cpp` as platform exceptions because
+only the Vulkan HUT overlay uses them. Both platforms build `hut_squad_reload.cpp`.
+
+The Mac manifest shares the function map and adds Metal SDK
 switch-table and job/replay corrections. A registration table keeps the same
 call order without compiling a single function with thousands of call sites.
 The local compatibility headers adapt ReXGlue's newer hook and logging API.

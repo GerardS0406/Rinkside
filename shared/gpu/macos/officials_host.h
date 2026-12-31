@@ -11,6 +11,7 @@ struct OfficialsHost {
   rex::kernel::GuestAddressSpace* memory;
   bool (*enabled)();
   uint32_t (*goals)();
+  int (*shadow_puck)();
   bool (*announcement)();
 };
 
