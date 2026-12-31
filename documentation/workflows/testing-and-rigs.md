@@ -839,7 +839,7 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `onl
   psql`. The harness removes it on exit. Without Docker, `RINKSIDE_PG_BIN=<folder of initdb, pg_ctl and psql>` makes a
   throwaway cluster of that PostgreSQL in the temp folder instead (`rs-linux-pg-*`), deleted on exit; a killed harness leaves it running (`pg_ctl stop -D <folder>`).
 - `hutpacks` (under a minute, needs PostgreSQL): only the HUT pack checks: buying, and the odds of 300 Peewee, Standard,
-  Premium, Jumbo and Legacy packs each, Change Team cards among them.
+  Premium, Jumbo, Consumables and Legacy packs each, Change Team cards among them; an 80+ in every Jumbo, no healing card in any.
 - `hutcards` (15 s, needs PostgreSQL; part of `conformance --db`): head coach cards (name, picture, boosts, rarity, a squad's own coach,
   the auction search), Change Team cards (applied, refused, sold, a new card set), Equip Best Team, the Jerseys and Logos searches and that every card is sent with all its stats and strings.
 - `hutmarket` (20 s, needs PostgreSQL; part of `conformance --db`): the auction house (bids, Buy Now, card offers, each

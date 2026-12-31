@@ -122,6 +122,13 @@ Card ReadCard(const CardSet* set, const Json& row) {
         SetTeam(c, set, Int(At(*known, 4), -1));
         c.name = word(2), c.about = number(3) ? word(1) + " training, +" + std::to_string(number(3)) : word(1), c.worth = number(3);
       }
+      // By its sub type, as hut-cards.js: 51-56 a goalie's training, 57-62 a skater's. It lasts one game; a position or team change stays.
+      if (c.sub_type >= 51 && c.sub_type <= 62) {
+        static const char* const kTrains[] = {"High", "Low", "Quickness", "Positioning", "Rebound control", "All attributes",
+                                              "Skating", "Shooting", "Hands", "Checking", "Defense", "All attributes"};
+        c.name = kTrains[c.sub_type - 51];
+        c.about = std::string(c.sub_type <= 56 ? "Goalie" : "Skater") + " training" + (known && number(3) ? ", +" + std::to_string(number(3)) : "") + ", lasts 1 game";
+      }
       break;
     case Kind::kHealing:
       if (known) c.name = word(1), c.worth = number(2), c.about = "Injury " + std::to_string(number(2)) + (number(2) == 1 ? " game shorter" : " games shorter");

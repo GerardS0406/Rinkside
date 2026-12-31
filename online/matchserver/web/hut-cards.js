@@ -12,6 +12,9 @@ window.HutCards = (() => {
   const SETS = ["", "Legacy", "Legend"], TIERS = ["", "Bronze", "Silver", "Gold"];
   const kindOf = (t) => (t <= 5 ? "players" : t === 7 ? "coaches" : t === 11 ? "jerseys" : t === 13 ? "logos" : t >= 51 && t <= 81 ? "training"
     : t >= 211 && t <= 214 ? "healing" : t === 12 ? "arenas" : "other");
+  // What an attribute training card raises, by its sub type (51-56 a goalie's, 57-62 a skater's). It lasts one game: the servers
+  // clear it as the game ends (hut/coach.rs). A position or team change (71-81) stays.
+  const TRAINS = ["High", "Low", "Quickness", "Positioning", "Rebound control", "All attributes", "Skating", "Shooting", "Hands", "Checking", "Defense", "All attributes"];
   // The servers' own rules (hut/mod.rs grade, salary).
   const tierOf = (rating, rare) => (rating >= 80 || (!rating && rare) ? 3 : rating >= 70 ? 2 : 1);
   const salary = (a) => Math.round(a.reduce((x, y) => x + y) ** 3 / 500000) - 5;
@@ -47,6 +50,7 @@ window.HutCards = (() => {
       if (kind === "jerseys" || kind === "logos") c.worth = -team(k[1]).l; // NHL first
       c.worth += c.rare * 1e3;
     }
+    if (sub >= 51 && sub <= 62) { c.who = sub <= 56 ? "Goalie" : "Skater"; c.name = TRAINS[sub - 51]; c.sub = `${c.who} training, lasts 1 game`; }
     c.text = fold(`${c.name} ${c.sub} ${team(c.team)?.n || ""}`);
     return c;
   }
@@ -75,7 +79,7 @@ window.HutCards = (() => {
   /** The card's face. */
   function face(c) {
     const colour = team(c.team)?.c[0] || "#77776f";
-    if (c.kind !== "players") return `<span class="hc item g${c.tier}${c.rare ? " rare" : ""}" style="--team:${colour}"><span class="ice"><span class="pic">${itemPicture(c)}</span></span><span class="nm"><b>${esc(c.name)}</b><small>${esc(c.sub)}</small></span></span>`;
+    if (c.kind !== "players") return `<span class="hc item g${c.tier}${c.rare ? " rare" : ""}" style="--team:${colour}"><span class="ice">${c.who ? `<span class="label">${c.who.toUpperCase()}</span>` : ""}<span class="pic">${itemPicture(c)}</span></span><span class="nm"><b>${esc(c.name)}</b><small>${esc(c.sub)}</small></span></span>`;
     const names = c.pos === 5 ? GOALIE : SKATER;
     return `<span class="hc g${c.tier}${c.rare ? " rare" : ""}${c.set === 2 ? " legend" : ""}" style="--team:${colour}"><span class="ice"><span class="num"><b>${c.rating}</b><span>${POS[c.pos]}</span>${team(c.team) ? logo(c.team) : ""}</span>${c.set ? `<span class="label">${SETS[c.set].toUpperCase()}</span>` : ""}${c.photo
       ? `<img class="photo${c.photo === 2 ? " round" : ""}" src="${SITE}img/players/${c.db % 16777216}.webp" alt="" loading="lazy">` : SHAPE}</span><span class="nm"><small>${esc(c.first) || "&nbsp;"}</small><b>${esc(c.last)}</b></span>${c.at

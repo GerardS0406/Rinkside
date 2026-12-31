@@ -322,6 +322,15 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   `[0,0,0,amount,0,0]` (`HutCardFactory.TrainingFaceStat`), `FillConsumableAttributes` fixes older ones at start, and
   `changePlayers` only takes STAT from player cards. Position training (71-78) has no number (labels from the sub
   type). Before 2026-11-28 every training card read "+0". The auction's "not retired" filter only applies to players.
+- **Open: training cards in the game** (player report, 2026-12-31): skater training is drawn with the goalie card's picture,
+  and the card does not say what it raises or for how long. `fcc_trainingcards.cardassetid` (0 goalie, 2 skater, 3 position)
+  is never sent, and a jersey, logo or arena card takes its asset from `STAT[0]` (`sub_82F991C8`), which is 0 on every
+  training card, so `STAT[0] = cardassetid` may be the fix (inferred, not tried: a card that asks for a picture the game
+  lacks hangs New Items, so try it on a local server first, read `sub_82F991C8` and `sub_82FE5670`). The website and
+  the F1 menu say all of it from the sub type (`hut-cards.js` `TRAINS`, `hut_site.cpp` `ReadCard`).
+- **Open: captain and assistant captain cards** (asked for 2026-12-31): the game's search has a Captaincy type (18; the servers
+  look for sub types 79 and 80), but the card set never had such cards, here or upstream. (unknown): their sub types'
+  names, picture and stats, and where a card or squad keeps the letter once `applyCard` used one.
 - **Training lasts one game** (the game's tutorial: "These training boosts only last one game by default"; the card set
   has no Training Duration items): `playGame` ENDING clears `list_training_cards` of the cards the club played with
   (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
@@ -474,7 +483,7 @@ Test: `rinkside-blaze-harness hutsite` and `hutlineup`, `tools/e2e/hut_page_test
   Category, Filters}]}], Limits{cardType: max} }`. `Filters`: `Rating`, `ZRating`, `Zcat` (ranges
   `RangeStart`/`RangeEnd`), `Rare` 0/1, `ZVictory`, `ZLegendary`, `IsAway`, `Alternative`, `PreferredPosition`,
   `Legacy`. Shipped packs (since 2026-12-20 upstream Zamboni's, github.com/ZamboniDevelopment/ZamboniUltimateTeam
-  `packs.yml`: their card counts and training, healing and gear odds, without contract cards; prices and player odds are RinkSide's, below): Starter (id 1, hidden; upstream's arena
+  `packs.yml`: their card counts and training and gear odds, without contract and healing cards; prices and player odds are RinkSide's, below): Starter (id 1, hidden; upstream's arena
   card, and its jerseys and logo are the favourite team's, see Favourite team gear), Peewee (2, store 60, 750),
   Standard (5, 61, 2000), Premium (8, 62, 3500), Jumbo (9, 63, 7000), Consumables (13, 64, 300), Team Items (25, 65,
   500: jerseys, logos, coaches, arenas), Legacy (38, 66, 12000, ours). Upstream's rare arena (`Zcat` 4, arena 7, which
@@ -493,11 +502,20 @@ Test: `rinkside-blaze-harness hutsite` and `hutlineup`, `tools/e2e/hut_page_test
   | Peewee | 13 | 0.6 | 0.15 | 0.02 | 9 / - |
   | Standard | 35 | 3 | 1 | 0.1 | 57 / 32 |
   | Premium | 60 | 7 | 2.5 | 0.3 | 76 / 49 |
-  | Jumbo | 90 | 18 | 7 | 1 | 90 / 75 |
+  | Jumbo | 100 (90 until 2026-12-31) | 18 | 7 | 1 | 90 / 75 |
   | Legacy | 100 | 35 | 14 | 2.5 | 23 / 12 |
 
   The dearer the pack, the fewer coins an 85+ takes: Peewee 125,000, Standard 67,000, Premium 50,000, Jumbo 39,000,
   Legacy 34,000. Peewee is the cheap long shot; four of Legacy's five players stop at 84, the fifth is its hit.
+
+  **Jumbo's sure gold** (2026-12-31, a player's request): one of its six guaranteed players is an 80-84, the other five
+  72-79. One Jumbo in ten had no gold player before. `Player80` of its 12 random items went from 10.46 to 7 (`Player`
+  has the rest), so a pack averages 2.6 gold players (2.2 before) and `hut_economy.py --check` stays in its goals: with
+  the old weight a gold team took 22 online games, under the 25 wanted.
+
+  **No healing cards** (2026-12-31): no pack rolls one, even if a server's own packs.yml lists `Healing` (`NO_CARD_TYPES`,
+  `HutPackFactory.NoCardTypes`, as for contracts). Its weight is `Training`'s in the same pool, so no other odds moved and
+  every pack holds as many cards as before. Healing cards clubs already own can still be used, sold and searched for.
 
   Before, they were picked by `ZRating` and `Rare`, hidden grades from the NHL 12 set. The 2026-12-22 card set (v0.34.3)
   raised the overalls and kept the grades, so "ZRating up to 84" let in cards showing 97. EA published no odds for

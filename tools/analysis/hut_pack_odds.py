@@ -13,7 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2] / "online/zamboni/ZamboniUlti
 OVERALLS = (80, 85, 87, 90)
 # Percent of packs with at least one player at 80+, 85+, 87+, 90+ (documentation/servers/zamboni-hut.md, pack odds).
 TARGETS = {"Starter Pack": (0, 0, 0, 0), "Peewee Pack": (13, 0.6, 0.15, 0.02), "Standard Pack": (35, 3, 1, 0.1),
-           "Premium Pack": (60, 7, 2.5, 0.3), "Jumbo Pack": (90, 18, 7, 1), "Legacy Pack": (100, 35, 14, 2.5)}
+           "Premium Pack": (60, 7, 2.5, 0.3), "Jumbo Pack": (100, 18, 7, 1), "Legacy Pack": (100, 35, 14, 2.5)}
 
 # Percent of packs with at least one Change Team card (training cards of Zcat 5, one an NHL team); 0 for any other pack.
 CHANGE_TEAM_ZCAT = 5
@@ -109,6 +109,17 @@ def change_team(pack):
     return 100 * (1 - none)
 
 
+def never(pack):
+    """What a pack may not hold, or lacks: healing cards (none since 2026-12-31), a Jumbo with no sure 80+."""
+    loot = pack["Loot"]
+    specs = loot.get("Guaranteed", []) + [i for pool in loot.get("Randomized", []) for i in pool["Items"]]
+    wrong = ["holds healing"] if any(s["CardType"] == "Healing" for s in specs) else []
+    if pack["Name"] == "Jumbo Pack" and not any(s["CardType"] == "Player" and int(s["Filters"]["Rating"]["RangeStart"]) >= 80
+                                                for s in loot["Guaranteed"]):
+        wrong.append("no sure 80+")
+    return wrong
+
+
 def main():
     cards = players()
     failed = False
@@ -120,10 +131,11 @@ def main():
         bad = target is not None and any(abs(g - t) > max(t * 0.1, 0.005) for g, t in zip(got, target))
         change, change_target = change_team(pack), CHANGE_TEAM.get(pack["Name"], 0)
         bad_change = abs(change - change_target) > change_target * 0.1
-        failed |= bad or bad_change
+        wrong = never(pack)
+        failed |= bad or bad_change or bool(wrong)
         print(f"{pack['Name']:20}{pack['CoinCost']:>8} coins" + "".join(f"{g:9.2f}" for g in got) + f"{change:13.2f}{change / 32:12.3f}"
               + (f"   not the target {target}" if bad else "")
-              + (f"   team change not {change_target}%" if bad_change else ""))
+              + (f"   team change not {change_target}%" if bad_change else "") + "".join(f"   {w}" for w in wrong))
     return 1 if failed and "--check" in sys.argv[1:] else 0
 
 

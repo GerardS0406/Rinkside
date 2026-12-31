@@ -420,7 +420,7 @@ fn packs(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Stri
 /// The odds players see: 300 packs of a kind and how many hold a player whose card shows 80+, 85+ or 87+.
 /// packs.yml's odds (tools/analysis/hut_pack_odds.py) with room for chance: each bound is 4 or more standard
 /// deviations away. Until 2026-12-23 the packs went by hidden grades: 171 of 300 Standards held an 85+ and
-/// 225 of 300 Jumbos an 87+.
+/// 225 of 300 Jumbos an 87+. Since 2026-12-31 every Jumbo holds an 80+ and no pack a healing card (sub types 95-98, 211-214).
 fn odds(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
     const PACKS: i64 = 300;
     let (mut c, _) = sign(srv.core, ("hut_od", 4260))?;
@@ -432,11 +432,12 @@ fn odds(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Strin
     report.check("HUT: pack odds: the starter pack's 22 players show 79 or less", players == 22 && good == 0,
         format!("{cards} cards, {players} players, {good} at 80+"));
     // (pack, name, (overall, fewest packs, most packs), the fewest and most Change Team cards)
-    let kinds: [(u32, &str, [(i64, i64, i64); 3], (i64, i64)); 5] = [
+    let kinds: [(u32, &str, [(i64, i64, i64); 3], (i64, i64)); 6] = [
         (60, "Peewee", [(80, 14, 64), (85, 0, 10), (87, 0, 5)], (0, 12)),
         (61, "Standard", [(80, 70, 142), (85, 0, 24), (87, 0, 12)], (0, 23)),
         (62, "Premium", [(80, 145, 215), (85, 3, 42), (87, 0, 20)], (2, 33)),
-        (63, "Jumbo", [(80, 245, 295), (85, 26, 84), (87, 3, 42)], (9, 57)),
+        (63, "Jumbo", [(80, 300, 300), (85, 26, 84), (87, 3, 42)], (9, 57)),
+        (64, "Consumables", [(80, 0, 0), (85, 0, 0), (87, 0, 0)], (0, 19)),
         (66, "Legacy", [(80, 300, 300), (85, 71, 139), (87, 17, 67)], (0, 0)),
     ];
     for (ptyp, name, bounds, (fewest_changes, most_changes)) in kinds {
@@ -449,6 +450,12 @@ fn odds(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Strin
         let changes = n(pg, &format!("SELECT count(*) FROM hut_cards WHERE user_id = {id} AND sub_type = 81"));
         report.check(&format!("HUT: pack odds: {PACKS} {name} packs, their Change Team cards"),
             (fewest_changes..=most_changes).contains(&changes), format!("{changes} (want {fewest_changes} to {most_changes})"));
+        // As many cards as the pack says it has: healing's places are filled.
+        let size = match ptyp { 60 => 7, 61 => 12, 62 => 14, 63 => 22, 64 => 6, _ => 5 };
+        let healing = n(pg, &format!("SELECT count(*) FROM hut_cards WHERE user_id = {id} AND sub_type IN (95, 96, 97, 98, 211, 212, 213, 214)"));
+        let short = best.iter().filter(|p| p.len() != size).count();
+        report.check(&format!("HUT: pack odds: {PACKS} {name} packs hold no healing card, {size} cards each"), healing == 0 && short == 0,
+            format!("{healing} healing cards, {short} packs of another size"));
         // Every pack's best overall: (pack, card) pairs against the cards the server saved, 50 packs a query
         // (Windows takes 32,767 characters of command line).
         let mut tops: Vec<i64> = Vec::new();
