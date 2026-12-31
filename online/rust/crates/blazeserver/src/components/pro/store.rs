@@ -93,10 +93,11 @@ impl Pro {
         same(&self.shared, rec, &shared_bytes())
     }
 
-    /// `name`, or `name` 2, 3, … when the position has one of that name.
+    /// `name`, or `name` 2, 3, … when the position has one of that name. A copy of "Build 1" is "Build 2".
     pub fn free_name(&self, slot: usize, name: &str) -> String {
         let taken = |n: &str| self.presets.iter().any(|p| p.slot == slot && p.name.eq_ignore_ascii_case(n));
-        std::iter::once(name.to_string()).chain((2..).map(|i| format!("{} {i}", name.chars().take(NAME - 3).collect::<String>().trim_end())))
+        let bare = name.rsplit_once(' ').filter(|(b, n)| !b.is_empty() && n.len() < 4 && n.bytes().all(|c| c.is_ascii_digit())).map_or(name, |(b, _)| b);
+        std::iter::once(name.to_string()).chain((2..).map(|i| format!("{} {i}", bare.chars().take(NAME - 3).collect::<String>().trim_end())))
             .find(|n| !taken(n)).expect("endless")
     }
 }
