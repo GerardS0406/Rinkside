@@ -70,6 +70,7 @@ symbols with a quick grep before relying on them.
 | [game/mods.md](game/mods.md) | Player mods (`<game>\mods`): files over the game's, Xenia patches (crowd / team order), mods win over branding and Utah, online off while on |
 | [game/referee-announcements.md](game/referee-announcements.md) | Offline penalty calls, signals, voice, camera and replay checks |
 | [game/pwhl.md](game/pwhl.md) | PWHL expansion: its engine patches (rules offline only), roster merge, save conversion |
+| [game/echl.md](game/echl.md) | ECHL and NCAA Division I rosters, uniforms, roster management and online team selection |
 | [game/broadcast-overlays.md](game/broadcast-overlays.md) | Classic Broadcast match overlays (scorebug, goal card, banners, intermission, videos): merge check, packs, rig |
 | [game/env-vars.md](game/env-vars.md) | Every `NHL_*` environment variable the game reads, with effect and file |
 | [online/client-online.md](online/client-online.md) | Game-side online stack: Xbox Live emulation, DNS redirect, tunnel client, friends, rules, Team Play/EASHL/HUT hooks, probes |

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -83,6 +84,26 @@ bool IsGmcIceLogo(std::string_view name) {
 std::string Lower(std::string s) {
   for (char& c : s) c = char(std::tolower((unsigned char)c));
   return s;
+}
+
+// League 18 requests a nonexistent official ID. League 19 reuses ID 1, so
+// only substitute it during the referee load immediately after a women's puck.
+struct OfficialLayer {
+  const char* part;
+  const char* map;
+  std::string Name(unsigned id) const {
+    return std::string("referee") + part + "_0_" + std::to_string(id) + "_" + map + ".rx2";
+  }
+};
+constexpr OfficialLayer kOfficialLayers[] = {
+    {"helmet", "cm"}, {"jersey", "cm"}, {"jersey", "nm"}, {"jersey", "sm"}};
+
+bool IsNcaaWomenPuck(std::string_view name) {
+  if (name.size() != 15 || !name.starts_with("puck_") || !name.ends_with("_cm.rx2")) return false;
+  // Team art IDs in tools/content/data/ncaa.json.
+  unsigned id = 0;
+  const auto end = name.data() + 8;
+  return std::from_chars(name.data() + 5, end, id).ptr == end && id >= 792 && id <= 836;
 }
 
 // What the _mods overlay did while the tree was built (logged once).
@@ -272,6 +293,16 @@ class LooseTreeEntry final : public fs::Entry {
       const auto mods_dir = root / std::filesystem::path(path()).make_preferred();
       if (mods_dir != host_) AddOverlayOnly(mods_dir, names);
     }
+    if (Lower(path()) == "rendering\\referee") {
+      // Aliases must exist before Open: the guest looks up the child first.
+      for (auto layer : kOfficialLayers) {
+        const auto alias = layer.Name(16777216);
+        auto* src = static_cast<LooseTreeEntry*>(GetChild(layer.Name(18)));
+        if (!src || !src->size() || GetChild(alias)) continue;
+        children_.push_back(std::make_unique<LooseTreeEntry>(
+            device_, this, path() + "\\" + alias, src->host_, false, src->size()));
+      }
+    }
   }
 
   void AddOverlayOnly(const std::filesystem::path& mods_dir, std::unordered_set<std::string>& names) {
@@ -302,6 +333,25 @@ class LooseTreeEntry final : public fs::Entry {
       *out_file = new HostFile(desired_access, this, host_);
       return X_STATUS_SUCCESS;
     }
+    // The same loader thread opens the home puck, then the four official
+    // layers. End the substitution on any other asset (including a new puck).
+    static thread_local unsigned women_layers = 0;
+    if (women_layers && StartsWithCi(path(), "rendering\\referee\\")) {
+      const auto name = Lower(name_);
+      for (auto layer : kOfficialLayers) {
+        if (name != layer.Name(1)) continue;
+        --women_layers;
+        auto* src = static_cast<LooseTreeEntry*>(parent()->GetChild(layer.Name(19)));
+        return (src && src->size() ? src : this)->OpenAsset(desired_access, out_file);
+      }
+    }
+    women_layers = 0;
+    if (name_.size() == 15 && StartsWithCi(path(), "rendering\\puck\\") && IsNcaaWomenPuck(Lower(name_)))
+      women_layers = std::size(kOfficialLayers);
+    return OpenAsset(desired_access, out_file);
+  }
+
+  X_STATUS OpenAsset(uint32_t desired_access, fs::File** out_file) {
     // Diagnostic (NHL_LOG_ASSET_OPENS): log every loose asset the guest opens by
     // its logical cache: path + size. Used to observe which assets a frontend
     // picker actually enumerates -- e.g. walking the Create/Edit Player stick

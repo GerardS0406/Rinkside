@@ -883,6 +883,10 @@ other version folder (names starting with a digit). `-Zip` is installed as
 `rinkside-setup-linux`. Linux files go to `<root>/linux/`.
 
 ### `tools/deploy/publish_rosters.ps1`
+The publisher includes the [ECHL and NCAA roster, menus and artwork](game/echl.md#december-30-release)
+by default. Use the unexpanded December 30 staging inputs. Pass `-NoExpansion`
+to omit the overlay from both packs. The optional jersey selection is independent.
+
 The publisher calls `art_pack.py --require-commentary` to rebuild the
 [English commentary bank](game/pwhl.md#preparing-a-content-release) in the staging
 game and include it in `audio-speech`. A generation failure stops the release before upload.

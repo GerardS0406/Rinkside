@@ -304,6 +304,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_FACEOFF_SCALE` | `0` turns off setting on-ice skaters' height scale from their height before online faceoff placement | `online/client/spectating/c1_capture.cpp` |
 | `NHL_TEST_FACEOFF_SCALE` | Rig only: `<scale>[@<NHL_PROFILE_NAME>]`, that copy sets team 0's first on-ice skater's scale before the first placement | `online/client/spectating/c1_capture.cpp` |
 | `NHL_TEST_FACEOFF_HEIGHT` | Rig only: `<object>:<scale>[@<NHL_PROFILE_NAME>]`, that copy takes that object's height as giving that placement scale (copies disagreeing on a human's height) | `online/client/spectating/c1_capture.cpp` |
+| `NHL_ROSTER_FAST_SCAN` | `0` uses the original per-row comparisons for unindexed offline 32-team database searches. Also disabled when NHL_ONLINE is present. | `shared/performance/roster_query.h` |
 | `NHL_LIST_GUARD` | `0` turns off the checked list walk (sub_827992A8) | `offline/franchise/list_guard.cpp` |
 | `NHL_TEST_BAD_LIST_LINK` | Rig only: the n-th list walk from the container iterator (return 0x8279F0B8) sees a link of 01000000 | `offline/franchise/list_guard.cpp` |
 | `NHL_PLAYER_TYPE_GUARD` | `0` turns off the player-type range check (sub_829D2918) | `offline/rosters/player_type_guard.cpp` |

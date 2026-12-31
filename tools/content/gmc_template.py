@@ -27,6 +27,7 @@ class Table:
     def __init__(self, raw, meta):
         self.rec_len = struct.unpack_from(">I", raw, 8)[0]
         self.max_rec, self.cur_rec = struct.unpack_from(">HH", raw, 0x14)
+        self.deleted, self.first_free = struct.unpack_from(">HH", raw, 0x18)
         nf = raw[0x1C]
         self.fields = {}
         for k in range(nf):
@@ -50,12 +51,24 @@ class Table:
         v = (int.from_bytes(self.records[a + b0:a + b1], "big") >> (b1 * 8 - off - bits)) & ((1 << bits) - 1)
         return v + self.meta.get(short, ("", 0))[1]
 
-    def rows(self):
+    def rows(self, live_only=False):
         names = {s: self.meta[s][0] for s in self.fields if s in self.meta}
-        return [{names[s]: self.get(i, s) for s in names} for i in range(self.cur_rec)]
+        free = set()
+        if live_only:
+            # In played careers retired players and other deleted records
+            # still occupy slots. Their first two bytes point to the next slot.
+            slot = self.first_free
+            for _ in range(self.deleted):
+                if slot >= self.cur_rec or slot in free:
+                    raise ValueError("Invalid deleted-record chain")
+                free.add(slot)
+                slot = struct.unpack_from(">H", self.records, slot * self.rec_len)[0]
+            if slot != 0xffff or self.cur_rec > self.max_rec:
+                raise ValueError("Invalid table record counts")
+        return [{names[s]: self.get(i, s) for s in names} for i in range(self.cur_rec) if i not in free]
 
 
-def load(db_path, meta_path, raw=None):
+def load(db_path, meta_path, raw=None, live_only=False):
     root = ET.parse(meta_path).getroot()
     tables_meta = {}
     for tb in root.iter("table"):
@@ -72,7 +85,7 @@ def load(db_path, meta_path, raw=None):
     for i, (short, off) in enumerate(index):
         end = start + (index[i + 1][1] if i + 1 < n else size - start)
         name, fmeta = tables_meta.get(short, (short, {}))
-        out[name] = Table(db[start + off:end], fmeta).rows()
+        out[name] = Table(db[start + off:end], fmeta).rows(live_only)
     return out
 
 
