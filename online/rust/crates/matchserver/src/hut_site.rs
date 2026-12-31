@@ -30,9 +30,11 @@ use std::time::{Duration, Instant};
 pub const OWN: [&str; 10] = ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename", "lineup", "dress"];
 /// Those that change nothing.
 pub const READS: [&str; 3] = ["me", "quote", "lineup"];
-/// EASHL: the player's club and invitations, a change to them, their performance tracker.
-pub const EASHL_OWN: [&str; 3] = ["mine", "act", "tracker"];
-pub const EASHL_READS: [&str; 2] = ["mine", "tracker"];
+/// EASHL: the player's club and invitations, a change to them, their performance tracker, their builds, a change to those, and the
+/// game's own exchange of them (its account calls it).
+pub const EASHL_OWN: [&str; 6] = ["mine", "act", "tracker", "pro", "build", "sync"];
+/// `sync` changes builds, but nothing kept here.
+pub const EASHL_READS: [&str; 4] = ["mine", "tracker", "pro", "sync"];
 
 /// Which of the Blaze server's pages: the first part of their addresses.
 #[derive(Clone, Copy, PartialEq)]
@@ -119,7 +121,11 @@ impl HutSite {
             Area::Eashl if what == "act" => &["name", "abbr", "about"],
             _ => &[],
         };
-        if names.iter().any(|k| crate::namefilter::bad_word(&words(k)).is_some()) {
+        // A pro's first and last name are read together.
+        let set = |k: &str| asked.get("set").and_then(|s| s.get(k)).and_then(Value::as_str).unwrap_or("").replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        let pro = [words("name"), format!("{}_{}", set("first"), set("last"))];
+        if self.area == Area::Eashl && what == "build" && pro.iter().any(|w| crate::namefilter::bad_word(w).is_some())
+            || names.iter().any(|k| crate::namefilter::bad_word(&words(k)).is_some()) {
             return Err(Error::Api(409, "That name isn't allowed. Pick another.".into()));
         }
         let mut body = if self.area == Area::Eashl { asked.clone() } else { Map::new() };
@@ -177,6 +183,7 @@ impl HutSite {
                 format!("clubs/{}", crate::discordbot::quote(&q.trim().to_lowercase()))
             }
             Some(("club", id)) if self.area == Area::Eashl => format!("club/{}", id.parse::<u32>().map_err(|_| self.area.missing())?),
+            None if self.area == Area::Eashl && what == "catalog" => what.to_string(),
             _ if self.area == Area::Eashl => return Err(Error::Api(404, "not found".into())),
             Some((of @ ("club" | "games"), name)) => {
                 let name = py::unquote(name);

@@ -838,7 +838,8 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         return tokio::task::block_in_place(|| site.page(what, req.header_or_empty("If-None-Match")));
     }
     if let Some((site, what)) = area.filter(|(s, w)| post && s.area.own().contains(w)) {
-        let b = body_json(body).await?;
+        // The game's five builds take 7 KB.
+        let b = body_json_within(body, if what == "sync" { 16384 } else { 4096 }).await?;
         let (uid, name) = user(app, req)?;
         if !site.area.reads().contains(&what) {
             let key = uid.to_string();
