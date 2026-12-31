@@ -247,7 +247,12 @@
   const tile = (c, tags = "", fresh = false) => `<button type="button" class="tile${fresh ? " arrived" : ""}" data-card="${c.id}">${face(c)}${tags}</button>`;
   let framed = "", drawn = "";
   // The filters stay as they are while what is under them changes: nobody loses the box they type in.
-  function frame(key, html) { if (framed !== key) { framed = key; drawn = ""; view.innerHTML = html; } }
+  function frame(key, html) {
+    if (framed === key) return;
+    framed = key; drawn = ""; view.innerHTML = html;
+    // A search outlives its box: a new box shows the one still in use.
+    view.querySelectorAll("input[data-in]").forEach((i) => { const [from, name] = INPUTS[i.dataset.in]; i.value = from[name]; });
+  }
   function body(html) { if (html !== drawn) { drawn = html; $("[data-body]", view).innerHTML = html; } }
   function options(select, list, value) {
     const html = list.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join("");

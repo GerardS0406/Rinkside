@@ -109,8 +109,20 @@ try {
   check("leaderboard: nothing of seasons", !/season|division|PTS/i.test(await text("#view")), await text("#view"));
   check("leaderboard: goals of every online game", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Goals"); return [...document.querySelectorAll("#view tbody tr")].find((r) => /web_buyer/.test(r.innerText)).cells[h].innerText; })()`) === "1,205-36");
   await shot("teams-light", "#top");
+  const typeIn = (box, value) => run(`(() => { const i = document.querySelector("[data-in=${box}]"); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await typeIn("q", "game_s");
+  check("leaderboard: a search leaves the team it finds", await until(`document.querySelectorAll("#view tbody tr").length === 1`));
+  await click("#view a.team"); await until(`!!document.querySelector("#view h2")`);
+  await click('[data-tab="teams"]'); await until(`!!document.querySelector("#view tbody tr")`);
+  check("leaderboard: back from a team, the box shows the search still in use", await run(`document.querySelectorAll("#view tbody tr").length === 1 && document.querySelector("[data-in=q]").value`) === "game_s");
+  await typeIn("q", "");
+  check("leaderboard: an emptied search shows every team again", await until(`document.querySelectorAll("#view tbody tr").length === 3`));
   await click('[data-tab="auctions"]');
   check("auctions: cards with prices", await until(`document.querySelectorAll("[data-auction]").length > 1`), await text("[data-count]"));
+  await typeIn("sq", "no such card"); await click('[data-tab="packs"]'); await until(`!!document.querySelector("[data-pack]")`);
+  await click('[data-tab="auctions"]'); await until(`!!document.querySelector("[data-in=sq]")`);
+  check("auctions: back from the packs, the box shows the search still in use", await run(`document.querySelector("[data-in=sq]").value`) === "no such card");
+  await typeIn("sq", ""); await until(`document.querySelectorAll("[data-auction]").length > 1`);
   await click("[data-auction]");
   check("signed out: an auction asks to sign in", await until(`/Sign in/.test(document.querySelector("#sheet").innerText)`));
 
