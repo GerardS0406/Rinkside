@@ -69,6 +69,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_REFEREE_ANNOUNCEMENTS` | Set to 0 to leave offline penalty presentation unchanged. Enabled by default. | [Referee announcements](referee-announcements.md) |
 | `NHL_REFEREE_SIGNAL_REEL` | Set to 1 to show and voice all 28 penalty entries at a single eligible offline stoppage. For presentation testing only. Off by default. | [Signal reel](referee-announcements.md#reviewing-all-28-penalty-entries) |
 | `NHL_REFEREE_VOICE` | Set to 0 to disable the referee voice and arena echo while preserving game audio. English calls are on by default. `NHL_MUTE=1` also silences calls. | [Referee announcements](referee-announcements.md) |
+| `NHL_CAMERA_OWN_SIDE` | `0`: online matches follow the saved CameraPerspective option again, instead of always looking from behind the player's own team | `online/client/match/camera_side.cpp` |
+| `NHL_TEST_CAMERA_PERSPECTIVE` | `<0-4>` (rigs): stands in for the saved CameraPerspective option (0 PreferUp, 1 PreferDown, 2 Alternate, 3 HomeUp, 4 AwayUp) | `online/client/match/camera_side.cpp` |
 | `NHL_GOAL_CAM_HOLD` | `<seconds>` (0-5, default 2.8): after an EASHL goal (not Online Team Play) the gameplay camera stays on this long before the celebration close-up; `0`: the game's own cut (about 0.7 s) | `online/client/match/goal_camera.cpp` |
 | `NHL_GOAL_CAM_HOLD_ANYMODE` | `1`: that hold in every mode (offline rigs) | `online/client/match/goal_camera.cpp` |
 | `NHL_GOAL_CAM_PUSH` | `0`: during the hold the camera does not turn and zoom towards the scorer | `online/client/match/goal_camera.cpp` |

@@ -409,6 +409,14 @@ The controlled forecasts exercise 91 cases. Check these failure modes when chang
 - Hook points: `sub_834665C0` (`Locked<CheckedRefresh>` -> `ObserverCameraRefresh`, then `CamProbeRefreshed`), `sub_83434080`, `sub_83468230`, `sub_83468D50` (`CamProbeCutInOrientation` first), `sub_834677A0` (`CamProbeCutIn` then `Locked<CamGateCutIn>`), `sub_83467988` (`Locked<CamGateCutInKill>`), `sub_83454C70`, `sub_83454748` (`Locked<CamGateReset>`). `ObserverCameraRefresh` is in `online/client/spectating/observer_camera.cpp`; probes are in `shared/diagnostics/camera_probe.cpp` (`NHL_CAM_PROBE=1`).
 - Sim and render threads.
 
+### 7.1b `online/client/match/camera_side.cpp` (NHL_CAMERA_OWN_SIDE)
+
+- The game's CameraPerspective option (profile setting 9, `0x83BEF4E0` + 452) picks the end the camera looks from. Director vf+0x6C
+  (`sub_83454E18`) turns it into the side at +440 (3 home, 4 away, 2 one end all match) as a match starts and as the option changes.
+- Online it is read as PreferUp, so every player attacks up the screen; offline play follows the option. The saved option is not changed.
+- Each call online logs `[camera-side] perspective option <saved>, used <n>: side <+440>`.
+- Rig: `coop_friend_versus.ps1 -OneVsOne` with `NHL_TEST_CAMERA_PERSPECTIVE=1` (and `NHL_CAMERA_OWN_SIDE=0` to see the reports' view).
+
 ### 7.1a `online/client/match/goal_camera.cpp` (NHL_GOAL_CAM_HOLD)
 
 - The gameplay camera lingers after an EASHL goal (club games, Drop-In, lobby sessions; not matchmade Online Team Play) before the celebration close-up (renderer.md 7). Presentation only: the sim
