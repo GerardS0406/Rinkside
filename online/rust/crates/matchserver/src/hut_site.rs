@@ -6,6 +6,9 @@
 //! `POST /api/hut/<OWN>` are the signed-in player's own (Bearer token): Blaze does them (hut/web.rs) for the id that
 //! account's game signs in with, never for a name or id the page sends. None is cached, and none is sent
 //! twice from here: Blaze may have done one whose answer was lost, so the page is told that and asks again itself.
+//!
+//! The EASHL page's `/api/eashl/clubs/<search>`, `/api/eashl/club/<id>` and `POST /api/eashl/<own>` go the same way
+//! (`Area::Eashl`; Blaze's components/clubs_web.rs).
 
 use crate::error::Error;
 use crate::files::etag_given;
@@ -27,6 +30,40 @@ use std::time::{Duration, Instant};
 pub const OWN: [&str; 10] = ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename", "lineup", "dress"];
 /// Those that change nothing.
 pub const READS: [&str; 3] = ["me", "quote", "lineup"];
+/// EASHL: the player's club and invitations, a change to them, their performance tracker.
+pub const EASHL_OWN: [&str; 3] = ["mine", "act", "tracker"];
+pub const EASHL_READS: [&str; 2] = ["mine", "tracker"];
+
+/// Which of the Blaze server's pages: the first part of their addresses.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Area {
+    Hut,
+    Eashl,
+}
+
+impl Area {
+    pub fn path(self) -> &'static str {
+        match self { Area::Hut => "hut", Area::Eashl => "eashl" }
+    }
+
+    pub fn own(self) -> &'static [&'static str] {
+        match self { Area::Hut => &OWN, Area::Eashl => &EASHL_OWN }
+    }
+
+    pub fn reads(self) -> &'static [&'static str] {
+        match self { Area::Hut => &READS, Area::Eashl => &EASHL_READS }
+    }
+
+    /// Off, or on no slot that is up.
+    fn away(self) -> Error {
+        Error::Api(503, match self { Area::Hut => "Hockey Ultimate Team isn't available", Area::Eashl => "EASHL isn't available" }.into())
+    }
+
+    fn missing(self) -> Error {
+        Error::Api(404, match self { Area::Hut => "no HUT team with that name", Area::Eashl => "that club is gone" }.into())
+    }
+}
+
 /// Every club's cards are counted for it.
 const CLUBS_TTL: Duration = Duration::from_secs(15);
 const TTL: Duration = Duration::from_secs(4);
@@ -47,6 +84,7 @@ struct Kept {
 }
 
 pub struct HutSite {
+    pub area: Area,
     /// (slot, address)
     urls: Vec<(String, String)>,
     presence: Arc<Presence>,
@@ -58,10 +96,10 @@ pub struct HutSite {
 }
 
 impl HutSite {
-    pub fn new(blaze_api: Option<&str>, key: Option<&str>, presence: Arc<Presence>) -> Self {
+    pub fn new(area: Area, blaze_api: Option<&str>, key: Option<&str>, presence: Arc<Presence>) -> Self {
         let urls = blaze_apis(blaze_api.unwrap_or("")).iter().filter(|(_, u)| !u.is_empty())
             .map(|(slot, u)| (slot.clone(), u.trim_end_matches('/').to_string())).collect();
-        HutSite { urls, presence, key: key.unwrap_or("").to_string(), kept: Mutex::default(), changes: AtomicU64::new(0),
+        HutSite { area, urls, presence, key: key.unwrap_or("").to_string(), kept: Mutex::default(), changes: AtomicU64::new(0),
             actions: RateLimit::new(20, 10.0) }
     }
 
@@ -72,48 +110,54 @@ impl HutSite {
         all.into_iter().map(|(_, url)| url.as_str()).collect()
     }
 
-    /// `what` (OWN) for the player whose game signs in as `user`. Blocking.
-    pub fn own(&self, what: &str, user: u64, asked: &Map<String, Value>) -> Result<Value, Error> {
-        let mut body = Map::new();
+    /// `what` (Area::own) for the player `who`, whose game signs in as `user`. Blocking.
+    pub fn own(&self, what: &str, user: u64, who: &str, asked: &Map<String, Value>) -> Result<Value, Error> {
         // Blaze has the other rules of a name; the words are the usernames' (namefilter.rs).
         let words = |k: &str| asked.get(k).and_then(Value::as_str).unwrap_or("").replace(|c: char| !c.is_ascii_alphanumeric(), "_");
-        if what == "rename" && ["name", "abbr"].iter().any(|k| crate::namefilter::bad_word(&words(k)).is_some()) {
+        let names: &[&str] = match self.area {
+            Area::Hut if what == "rename" => &["name", "abbr"],
+            Area::Eashl if what == "act" => &["name", "abbr", "about"],
+            _ => &[],
+        };
+        if names.iter().any(|k| crate::namefilter::bad_word(&words(k)).is_some()) {
             return Err(Error::Api(409, "That name isn't allowed. Pick another.".into()));
         }
+        let mut body = if self.area == Area::Eashl { asked.clone() } else { Map::new() };
         for k in ["trade", "credits", "buy", "pack", "cost", "order", "card", "start", "price", "hours", "name", "abbr", "op", "v", "a", "b", "slot"] {
             if let Some(v) = asked.get(k) {
                 body.insert(k.into(), v.clone());
             }
         }
         body.insert("user".into(), json!(user));
+        body.insert("who".into(), json!(who));
         let body = Value::Object(body).to_string();
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(12)).build();
         for base in self.slots().into_iter().filter(|_| !self.key.is_empty()) {
-            let url = format!("{base}/hut/{what}");
+            let url = format!("{base}/{}/{what}", self.area.path());
             let answer = match agent.post(&url).set("X-Observer-Key", &self.key).set("Content-Type", "application/json").send_string(&body) {
                 Ok(r) => r.into_json().map_err(|e| e.to_string()),
                 Err(ureq::Error::Status(400, _)) => return Err(Error::Api(400, "that doesn't look right".into())),
                 Err(ureq::Error::Status(409, r)) => {
                     let why = r.into_json::<Value>().ok().and_then(|j| j["error"].as_str().map(String::from));
-                    return Err(Error::Api(409, why.unwrap_or_else(|| "the auction house refused it".into())));
+                    return Err(Error::Api(409, why.unwrap_or_else(|| "The game's server refused it.".into())));
                 }
                 // The other slot's: this one is on an older build, or not up (it never had the request).
                 Err(ureq::Error::Status(404, _)) => continue,
                 Err(ureq::Error::Transport(t)) if matches!(t.kind(), ureq::ErrorKind::ConnectionFailed | ureq::ErrorKind::Dns) => continue,
                 Err(e) => Err(e.to_string()),
             };
-            if !READS.contains(&what) {
+            if !self.area.reads().contains(&what) {
                 self.changes.fetch_add(1, Ordering::SeqCst);
                 for k in self.kept.lock().unwrap().values() {
                     k.answer.lock().unwrap().1 = None;
                 }
             }
             return answer.map_err(|e| {
-                crate::warn!("HUT page: POST {url}: {e}");
+                crate::warn!("{} page: POST {url}: {e}", self.area.path());
                 Error::Api(504, "The game's server didn't answer in time.".into())
             });
         }
-        Err(Error::Api(503, "Hockey Ultimate Team isn't available".into()))
+        Err(self.area.away())
     }
 
     /// The newest finished online games (results.rs); none when Blaze has no answer. Blocking.
@@ -122,9 +166,18 @@ impl HutSite {
         serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["games"].as_array().cloned()).unwrap_or_default()
     }
 
-    /// The answer to `/api/hut/<what>`. Blocking.
+    /// The answer to `/api/<area>/<what>`. Blocking.
     pub fn page(&self, what: &str, if_none_match: &str) -> Result<Resp, Error> {
         let what = match what.split_once('/') {
+            Some(("clubs", q)) if self.area == Area::Eashl => {
+                let q = py::unquote(q);
+                if q.chars().count() > 40 {
+                    return Err(Error::Api(400, "that's too long".into()));
+                }
+                format!("clubs/{}", crate::discordbot::quote(&q.trim().to_lowercase()))
+            }
+            Some(("club", id)) if self.area == Area::Eashl => format!("club/{}", id.parse::<u32>().map_err(|_| self.area.missing())?),
+            _ if self.area == Area::Eashl => return Err(Error::Api(404, "not found".into())),
             Some((of @ ("club" | "games"), name)) => {
                 let name = py::unquote(name);
                 if !(1..=40).contains(&name.chars().count()) || name.contains('/') {
@@ -136,8 +189,8 @@ impl HutSite {
             _ => return Err(Error::Api(404, "not found".into())),
         };
         match self.answer(&what) {
-            None => Err(Error::Api(503, "Hockey Ultimate Team isn't available".into())),
-            Some(None) => Err(Error::Api(404, "no HUT team with that name".into())),
+            None => Err(self.area.away()),
+            Some(None) => Err(self.area.missing()),
             Some(Some((body, etag))) => {
                 let resp = if etag_given(if_none_match, &etag) { Resp::empty(304) } else { Resp::json_raw(200, body) };
                 Ok(resp.header("ETag", etag).header("Cache-Control", "no-cache"))
@@ -191,7 +244,7 @@ impl HutSite {
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build();
         let mut missing = false;
         for base in self.slots() {
-            let url = format!("{base}/hut/{what}");
+            let url = format!("{base}/{}/{what}", self.area.path());
             let got = agent.get(&url).set("X-Observer-Key", &self.key).call();
             let read = match got {
                 Ok(r) => {
@@ -209,7 +262,7 @@ impl HutSite {
                     let etag: String = py::sha256(&raw).iter().take(8).map(|b| format!("{b:02x}")).collect();
                     return Some(Some((raw.into(), format!("\"{etag}\""))));
                 }
-                Err(e) => crate::warn!("HUT page: GET {url}: {e}"),
+                Err(e) => crate::warn!("{} page: GET {url}: {e}", self.area.path()),
             }
         }
         missing.then_some(None)

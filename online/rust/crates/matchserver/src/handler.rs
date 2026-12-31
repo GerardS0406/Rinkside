@@ -69,6 +69,8 @@ pub struct App {
     pub leaders: crate::leaders::Leaders,
     /// The website's HUT page (hut_site.rs).
     pub hut_site: crate::hut_site::HutSite,
+    /// The EASHL page's clubs and builds, the same way.
+    pub eashl_site: crate::hut_site::HutSite,
     pub hut_pictures: crate::hut_pictures::HutPictures,
     pub rink: RinkFeed,
     pub remote: RemoteSpectate,
@@ -831,21 +833,22 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             None => api(503, "the EASHL player boards aren't available"),
         };
     }
-    if let Some(what) = path.strip_prefix("/api/hut/").filter(|_| get_) {
-        return tokio::task::block_in_place(|| app.hut_site.page(what, req.header_or_empty("If-None-Match")));
+    let area = path.strip_prefix("/api/hut/").map(|w| (&app.hut_site, w)).or_else(|| path.strip_prefix("/api/eashl/").map(|w| (&app.eashl_site, w)));
+    if let Some((site, what)) = area.filter(|_| get_) {
+        return tokio::task::block_in_place(|| site.page(what, req.header_or_empty("If-None-Match")));
     }
-    if let Some(what) = path.strip_prefix("/api/hut/").filter(|w| post && crate::hut_site::OWN.contains(w)) {
+    if let Some((site, what)) = area.filter(|(s, w)| post && s.area.own().contains(w)) {
         let b = body_json(body).await?;
         let (uid, name) = user(app, req)?;
-        if !crate::hut_site::READS.contains(&what) {
+        if !site.area.reads().contains(&what) {
             let key = uid.to_string();
-            if app.hut_site.actions.wait(&key) > 0 {
+            if site.actions.wait(&key) > 0 {
                 return api(429, "Slow down a little, then try again.");
             }
-            app.hut_site.actions.add(&key);
+            site.actions.add(&key);
         }
         let xuid = app.accounts.xuid(&name);
-        return Ok(Resp::json(200, &tokio::task::block_in_place(|| app.hut_site.own(what, xuid, &b))?));
+        return Ok(Resp::json(200, &tokio::task::block_in_place(|| site.own(what, xuid, &name, &b))?));
     }
     if get_ && path == "/api/eashl" {
         return ok(app.records.eashl()?);
@@ -1329,6 +1332,12 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         // The HUT page: its script reads the rest of the address (/hut/auctions, /hut/team/<player>).
         if path == "/hut" || path.starts_with("/hut/") {
             if let Some(r) = files::static_file(app, "/hut.html", inm) {
+                return Ok(r);
+            }
+        }
+        // And the EASHL page (/eashl/club, /eashl/clubs/<club>).
+        if path == "/eashl" || path.starts_with("/eashl/") {
+            if let Some(r) = files::static_file(app, "/eashl.html", inm) {
                 return Ok(r);
             }
         }
