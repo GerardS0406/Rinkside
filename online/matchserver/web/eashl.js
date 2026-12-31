@@ -22,7 +22,7 @@
   };
   let at = where();
 
-  // --- Who is signed in: the home page signs in and keeps it; in the launcher the launcher does (its site_page.rs) ---
+  // --- Who is signed in: the home page signs in and keeps it; in the launcher the launcher does (its hut_page.rs) ---
   const launcher = window.RS_LAUNCHER;
   const session = () => { if (launcher) return launcher.username ? { username: launcher.username, token: "" } : null; try { return JSON.parse(localStorage.getItem("rs-session")); } catch { return null; } };
   let signedIn = session();
