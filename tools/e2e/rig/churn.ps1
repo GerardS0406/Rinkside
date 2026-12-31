@@ -18,6 +18,9 @@
 #                                      spectator <n> once play goes on
 #   live <seconds>                     play must go on within that long for everybody who plays
 #   watch <n>[, <n>...]                those copies press Spectate at once; each must come level with the match
+#   switch <n>                         presses the launcher's Spectate while its game watches a match it came to by "room <n>
+#                                      watch": it must leave that one by itself and come level with the match asked for
+#   scouting <n> <home> <away>         the next Club Scouting screen on <n> (an intermission) must list that many humans
 #   ask <n>                            Spectate with its game closed (kill <n> before); boot <n> and seen <n>
 #                                      then expect the match on its screen by itself
 #   cameras <n>                        goes through every camera with RB, each photographed; the game must use it and draw a match
@@ -288,6 +291,25 @@ function Churn {
                 Say ("the players were back after {0:0} s" -f ($clock.Elapsed.TotalSeconds - $began))
                 try { ChurnUntil "intermission screen closed on Player$n" 6 { (& $top) -notmatch $screens } }
                 finally { WindowShot $n "skip$($i)_play" }
+            }
+            "switch" {
+                $n = [int]$rest; $from = LogSize $n
+                $answer = JoinAs "Player$n" $game -Watch
+                if ($answer -notlike "ok*") { throw "Player$n's Spectate was refused: $answer" }
+                ChurnUntil "switch to the other match on Player$n" 180 {
+                    (LogFrom $n $from) -match "leaving the match on the screen for another[\s\S]*\[observer\] off: [\s\S]*watch game \d+ \(\w*\): joined[\s\S]*\[observer\] caught up"
+                }
+                WindowShot $n "switch$i"
+                Say ("switched after {0:0} s" -f ($clock.Elapsed.TotalSeconds - $began))
+            }
+            "scouting" {
+                $n, $teams = $rest -split "\s+"; $n = [int]$n; $from = LogSize $n
+                foreach ($t in 0, 1) {
+                    ChurnUntil "club scouting of team $t on Player$n" 260 { (LogFrom $n $from) -match "club scouting: (\d+) humans on team $t" }
+                    $listed = [regex]::Match((LogFrom $n $from), "club scouting: (\d+) humans on team $t").Groups[1].Value
+                    if ($listed -ne $teams[$t]) { throw "Player$n's club scouting lists $listed of $($teams[$t]) on team $t" }
+                }
+                Start-Sleep 1; WindowShot $n "scouting$i"
             }
             "ask" {
                 $answer = JoinAs "Player$rest" $game -Watch
