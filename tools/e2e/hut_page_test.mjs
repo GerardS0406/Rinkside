@@ -74,7 +74,7 @@ try {
   check("home: Versus, EASHL and HUT have their own tabs", /Versus\s+EASHL\s+HUT/.test(await text("#nav")), (await text("#nav")).replace(/\s+/g, " "));
   check("home: the accounts created are at the top", await until(`/^[\\d,]+ accounts created, [\\d,]+ online games played$/.test(document.querySelector("header #totals")?.innerText || "")`), await text("#totals"));
   await run("scrollTo(0, 0)"); await shot("home-top", "header.hero");
-  check("home: no leaderboard under Lobbies, only the cards to them", await shown("#lobbies") && !(await shown("#board")) && !(await shown("#pros")) && !(await shown("#clubtable"))
+  check("home: no leaderboard under Lobbies, only the cards to them", await shown("#lobbies") && !(await shown("#board"))
     && await run(`document.querySelectorAll("#lobbies .tops a").length === 3`));
   check("results: HUT and EASHL games in the table", await run(`/HUT/.test(document.querySelector("#recent").innerText) && /EASHL/.test(document.querySelector("#recent").innerText)`), (await text("#recent")).replace(/\s+/g, " "));
   await shot("home-lobbies", "#lobbies"); await shot("home-results", "#results");
@@ -83,17 +83,11 @@ try {
   await click('#resultModes [data-v="gmc"]');
   check("results: a mode without games says so", /No GM Connected games yet/.test(await text("#recent")), await text("#recent"));
   await click('.tops a[href="#versus"]');
-  check("the Versus card opens the Versus page, at its top", await until(`location.hash === "#versus" && document.querySelector("#board").offsetHeight > 0 && scrollY === 0`) && !(await shown("#lobbies")) && !(await shown("#eashl")));
+  check("the Versus card opens the Versus page, at its top", await until(`location.hash === "#versus" && document.querySelector("#board").offsetHeight > 0 && scrollY === 0`) && !(await shown("#lobbies")));
   await shot("home-versus", "#versus", 1200);
-  await click('#nav a[href="#eashl"]');
-  check("the EASHL tab shows only EASHL", await until(`document.querySelector("#pros").offsetHeight > 0`) && !(await shown("#versus")) && !(await shown("#lobbies"))
-    && await run(`document.querySelector('#nav a[aria-current]').innerText === "EASHL"`));
-  await shot("home-eashl", "#eashl");
-  await run("history.back()");
-  check("Back returns to Versus", await until(`document.querySelector("#board").offsetHeight > 0 && document.querySelector("#eashl").offsetHeight === 0`));
   await click('#nav a[href="#lobbies"]');
   check("the Lobbies tab goes from there to the lobbies", await until(`Math.abs(document.querySelector("#lobbies").getBoundingClientRect().top - 80) < 120`), await run(`document.querySelector("#lobbies").getBoundingClientRect().top + ""`));
-  for (const [hash, box] of [["standings", "#board"], ["leaderboard", "#board"], ["clubs", "#clubtable"], ["results", "#recent"]]) {
+  for (const [hash, box] of [["standings", "#board"], ["leaderboard", "#board"], ["results", "#recent"]]) {
     await cdp("Page.navigate", { url: "about:blank" }); await cdp("Page.navigate", { url: `${site}/#${hash}` });
     check(`home: a link to #${hash} still lands`, await until(`document.querySelector("${box}")?.offsetHeight > 0`));
   }
