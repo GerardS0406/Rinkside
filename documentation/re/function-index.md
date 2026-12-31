@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 776 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 778 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -305,7 +305,9 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82A57778` | The game simulation's weighted pick (sub_82A57778(r3 = weights, r4 = count, r5 = total)): a total of 0 divides by zero (a trap, or a random draw that never ends). | hooked | online/gmc_fixes.cpp, online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82A5C4D0` | The simulation's position draw, sub_82A5C4D0(r3 = the draw table, r4, r5) -> a position (0 C, 1 LW, 2 RW, 3 LD, 4 RD), which sub_8298A438 then looks for among a side's players on the ice, drawing again until it ... | hooked | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82A5CBB0` | Adjusts a simulated player's weight percentage by elapsed intervals. The performance stage batches repeated subtractions before the final comparison and minimum clamp. | hooked | online/client/gm-connected/gmc32_patched.gen.cpp | league simulation |
+| `82A5D530` | Category scorer. Records six weighted sums for [skater overalls](../game/skater-overalls.md). | hooked | shared/gameplay/skater_overall.cpp | skater ratings |
 | `82A5E638` | ...l, out[3]): with `full` set, 500 (a constant in the code) plus the XP of every progression level reached (sub_82A5E638, from fe/resource_kernel/xp.brk); without it, one level's XP added to out[] (a level up adds ... | named in comments only | pro_unlocks.cpp | UI only (frontend) |
+| `82A61210` | Combines the categories of a skater and returns the overall in tenths. | hooked | shared/gameplay/skater_overall.cpp | skater ratings |
 | `82A66610` | ...irst rating set (+130: overall and 32 ratings) and the rating weights of the player's position and style (sub_82A66610 sums the table at +212 of *0x83BD8464, sub_82A66948 makes it 0..63, value - 36).... | named in comments only | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82A66948` | ...he rating weights of the player's position and style (sub_82A66610 sums the table at +212 of *0x83BD8464, sub_82A66948 makes it 0..63, value - 36).... | named in comments only | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82A70D30` | League attribute provider (ION_League.GetAllAttributes; r4 league, r5 the attributes): NAME from the league's loc key (sub_82975F88), ASSET_ID (sub_82975F70). League 16 is the CHL's here; the hook makes it the PWHL's (NAME `PWHL`, ASSET_ID 16, `leaguelogos*/l16`). | hooked | favorite_team_probe.cpp | UI only (frontend) |

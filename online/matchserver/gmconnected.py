@@ -26,6 +26,7 @@ import urllib.parse
 import zlib
 
 import gmc_advance
+from gmc_overall import refresh_skater
 import gmc_lines
 import gmc_mailbox
 import gmc_voting
@@ -1033,6 +1034,9 @@ class GmConnected:
             # One parse for the collection: its records then share their field names' strings (parsed
             # one by one, a league's players took 52 MB instead of 22).
             docs = json.loads("[" + ",".join(d for _, d in rows) + "]")
+            if coll == "players":
+                for p in docs:
+                    refresh_skater(p)
             self.store.cache[key] = dict(zip((k for k, _ in rows), docs))
         return self.store.cache[key]
 
@@ -1097,6 +1101,10 @@ class GmConnected:
                                "WHERE league = ? AND coll = ? AND key LIKE '#%'", (league, coll)).fetchone()[0]
         else:
             n = db.execute("SELECT COUNT(*) FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll)).fetchone()[0]
+        if coll == "players":
+            items = [dict(p) for p in items]
+            for p in items:
+                refresh_skater(p)
         keys = [doc_key(coll, d, n + i) for i, d in enumerate(items)]
         db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)",
                        [(league, coll, k, json.dumps(d, ensure_ascii=False)) for k, d in zip(keys, items)])
@@ -2752,6 +2760,7 @@ def prepare_template(tpl):
     """A template as loaded: its years as the game reads them."""
     for p in tpl.get("players", []):
         player_years(p)
+        refresh_skater(p)
     for d in tpl.get("draftpicks", []):
         pick_years(d)
     gmc_repair.template(tpl)

@@ -143,6 +143,7 @@ fn prepare(tpl: &mut J) -> R<()> {
                     return fail("template: a player is not a dict");
                 }
                 fix(x);
+                if &**k == "players" { overall_fit::refresh_skater(x); }
             }
         }
     }
