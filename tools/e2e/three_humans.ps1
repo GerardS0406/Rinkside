@@ -72,7 +72,9 @@
 #   -Afk 2|3         Player2 or Player3 lets go of the controller once play is live, the others play on
 #                    (online/client/match/afk_kick.h; -AfkSeconds <s>, default 30, is the limit players have 120 s of):
 #                    only that player is warned, then taken out, and told why; the others are told, stay in the match and
-#                    stay identical. -Database <conn>: PostgreSQL for Blaze; tools\e2e\afk_kick.ps1 checks the loss there.
+#                    stay identical. -AfkBoxed (with -Afk 2): Player2, the home LW (not the first home player, whom alone the
+#                    game's own "local pro" names), first sits out a minor with the controller down: no warning and no
+#                    removal until he is out of the box, then both. -Database <conn>: PostgreSQL for Blaze; tools\e2e\afk_kick.ps1 checks the loss there.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 #   -Waiting         the waiting list (online/client/match/waiting_players.h): implies -OnlyP1Skips. While Player1 waits on the
@@ -116,6 +118,7 @@ param(
     [ValidateSet("", "yes", "no", "solo", "pause")][string]$Forfeit = "",
     [ValidateSet(0, 2, 3)][int]$Afk = 0,
     [ValidateRange(20, 600)][int]$AfkSeconds = 30,
+    [switch]$AfkBoxed,
     [string]$Database = ""
 )
 $ErrorActionPreference = "Stop"
@@ -323,6 +326,12 @@ try {
     # Player2 answers Player1's forfeit vote 8 s after it comes in, so the panel can be captured.
     if ($Forfeit) { $env:NHL_FORFEIT_TEST = "1"; $env:NHL_FORFEIT_AUTO = "$(if ($Forfeit -in 'solo', 'pause') { 'yes' } else { $Forfeit }):8" }
     if ($Afk) { $env:NHL_AFK_SECONDS = "$AfkSeconds" } else { Remove-Item Env:NHL_AFK_SECONDS -ErrorAction SilentlyContinue }
+    if ($AfkBoxed) {
+        if ($Afk -ne 2) { throw "-AfkBoxed goes with -Afk 2" }
+        $env:NHL_3V3_TEST_LIVE = "1"; $env:NHL_3V3_TEST_DELAYED = "1"; $env:NHL_3V3_TEST_GAP = "60"
+        $env:NHL_3V3_TEST_PENALTIES = "0:0"   # home, roster slot 0: the first line's LW
+        $env:NHL_3V3_TRACE = "1"              # "ice: ... box 0:<time left>", whatever afk_kick.cpp thinks
+    }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot -Tunnel:$Private -Database $Database | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
         foreach ($n in 1..3) { if ($p.CommandLine -like "*online-local\p$n\user*") { $pids[$n] = $p.ProcessId } }
@@ -650,6 +659,18 @@ try {
         if ($Afk) {
             Verdict "Player$Afk is warned" $afkWarned
             Verdict "Player$Afk is taken out" $afkOut
+            if ($AfkBoxed) {
+                # The box from the match's own state (TraceIce), the warning from the notice the player sees.
+                $lines = (LogFrom 2 $liveFrom[2]) -split "`r?`n"
+                $boxed = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "\] ice: team 0 \(\d\): ice [^;]* box 0:\d" })
+                $free = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "\] ice: team 0 \(\d\): ice [^;]* box(;| [1-9])" })
+                $in = if ($boxed.Count) { $boxed[0] } else { -1 }
+                $outOfBox = @($free | Where-Object { $_ -gt $in }) | Select-Object -First 1
+                $told = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "Are you still there|\[afk\] server: out" }) | Select-Object -First 1
+                $at = { param($i) if ($null -ne $i -and $i -ge 0) { $lines[$i].Substring(12, 12) } else { "never" } }
+                Verdict "Player2 sat in the box and came out of it" ($in -ge 0 -and $outOfBox) "in $(& $at $in), out $(& $at $outOfBox)"
+                Verdict "Player2 is neither warned nor taken out until out of the box" ($in -ge 0 -and $outOfBox -and $told -gt $outOfBox) "first told $(& $at $told)"
+            }
             Verdict "Blaze: Player$Afk was away, a loss" (Blaze "Player$Afk was away from the controller: a loss, out of the match")
             foreach ($n in 1..3) {
                 if ($n -eq $Afk) { continue }
