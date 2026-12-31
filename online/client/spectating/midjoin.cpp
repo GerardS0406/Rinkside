@@ -66,6 +66,7 @@ constexpr uint32_t kFacade = 0x83C175CC;       // u32: the 'OnlineGame' facade (
 constexpr uint32_t kInputSystem = 0x83D18BE8;  // u32: NHLInputSystem (+0x14: 12 x {u32 flags, u8 valid})
 constexpr uint32_t kNhlLocal = 0x83D18BEC;     // u32: NhlLocal (+0x1C4 + 8 x slot: own-flag valid byte)
 constexpr uint32_t kLocalSlot = 0x83D18BF1;    // u8
+constexpr uint32_t kSession = 0x83B6DCFC, kLocalSide = 108;  // u32: the online session (+108 this copy's side)
 constexpr uint32_t kQmCount = 0x44, kQmQueues = 8, kQmSlots = 0x4C;
 constexpr uint32_t kCommRows = 0xC60, kCommStarted = 3264;
 constexpr uint32_t kCommSaved = 304, kCommSavedSize = 260;  // the comm: a relay slot's last input's length
@@ -419,6 +420,12 @@ void Give(PPCContext& ctx, uint8_t* base) {
     if (const uint32_t local = REX_LOAD_U32(kNhlLocal)) {
       REXLOG_INFO("[midjoin] own pad input was {}: on", REX_LOAD_U8(local + 432));
       REX_STORE_U8(local + 432, 1);
+    }
+    // The side this copy's player is on: the setup pins a spectator's to 0 (observer.cpp), and the grades on the screen
+    // look for him in that side's lineup only. An away joiner was not found: his position score stayed at F.
+    if (const uint32_t session = REX_LOAD_U32(kSession)) {
+      REXLOG_INFO("[midjoin] own side was {}: {}", int32_t(REX_LOAD_U32(session + kLocalSide)), g_join.team);
+      REX_STORE_U32(session + kLocalSide, g_join.team);
     }
   }
   c = Frame(ctx, base, 0x400);
