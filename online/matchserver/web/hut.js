@@ -3,7 +3,7 @@
 (() => {
   "use strict";
   const { load, read, best, face, logo, facts, link, stars, esc, fold, POS, KINDS, total, has } = window.HutCards;
-  const $ = (s, r = document) => r.querySelector(s);
+  const $ = (s, r = document) => r.querySelector(s), myTeamOnIce = window.HutLineup;
   const num = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
   const view = $("#view"), sheet = $("#sheet"), PAGE = 60;
@@ -21,7 +21,9 @@
   let at = where();
 
   // --- Who is signed in (the home page signs in and keeps it) ---
-  const session = () => { try { return JSON.parse(localStorage.getItem("rs-session")); } catch { return null; } };
+  // In the launcher's HUT tab the launcher does (its hut_page.rs adds the session to each request).
+  const launcher = window.RS_LAUNCHER;
+  const session = () => { if (launcher) return launcher.username ? { username: launcher.username, token: "" } : null; try { return JSON.parse(localStorage.getItem("rs-session")); } catch { return null; } };
   let me = null, signedIn = session();
   // The player's team as last seen, so that the page opens with it; a player without one has nothing of their own here.
   const KEPT = "rs-hut-team";
@@ -50,7 +52,7 @@
     try {
       const r = await fetch(`api/hut/${what}`, { method: "POST", headers: { Authorization: `Bearer ${signedIn.token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await r.json().catch(() => ({}));
-      if (r.status === 401) { signedIn = null; me = null; account(); }
+      if (r.status === 401) { signedIn = null; me = null; myTeamOnIce.forget(); account(); }
       return { ok: r.ok, status: r.status, data };
     } catch { return { ok: false, status: 0, data: {} }; }
   }
@@ -82,7 +84,7 @@
       $("#clubName").textContent = team.team;
       $("#clubAbbr").textContent = team.abbr;
       const c = got.clubs?.data.clubs.find((x) => isMe(x.player));
-      $("#clubLine").textContent = [signedIn.username, ...(!c ? [] : played(c) ? [`Division ${c.division}`, `${record(c.w, c.l, c.otl)} this season`] : ["No online games yet"])].join(" \u00b7 ");
+      $("#clubLine").textContent = [signedIn.username, ...(!c ? [] : played(c) ? [`#${got.clubs.data.clubs.indexOf(c) + 1}`, `${record(c.w, c.l, c.otl)} online`] : ["No online games yet"])].join(" \u00b7 ");
     }
     const purse = $("#coins");
     purse.hidden = !me?.club;
@@ -93,23 +95,20 @@
   }
 
   // --- Leaderboard ---
-  const filters = { q: "", division: "" }, shop = { q: "", kind: "", tier: "", sort: "ending" }, book = { kind: "", shown: PAGE, sell: false, free: false, go: false };
+  const filters = { q: "" }, shop = { q: "", kind: "", tier: "", sort: "ending" }, book = { kind: "", shown: PAGE, sell: false, free: false, go: false };
   const record = (w, l, o) => `${w}-${l}-${o}`;
   const teamCell = (c) => `<a class="team" ${c.player ? `href="${teamHref(c.player)}" data-go` : ""}>${logo(c.logo, c.abbr || c.team)}<span><b>${esc(c.team)}</b><small>${esc(c.player || "No longer here")}</small></span></a>`;
   const playerCell = (c) => (c.player ? `<a href="player/${encodeURIComponent(c.player)}">${esc(c.player)}</a>` : `<span class="fine">No longer here</span>`);
-  const played = (c) => c.w + c.l + c.otl > 0 || c.season > 1;
+  const played = (c) => c.w + c.l + c.otl > 0;
+  const winRate = (c) => (played(c) ? `${Math.floor((100 * c.w) / (c.w + c.l + c.otl))}%` : "–");
   function drawTeams() {
     const all = got.clubs.data.clubs, q = fold(filters.q.trim());
-    const list = all.map((c, i) => ({ c, place: played(c) ? i + 1 : "" })).filter(({ c }) => (!filters.division || c.division === +filters.division && played(c)) && (!q || fold(`${c.team} ${c.player || ""}`).includes(q)));
-    const divisions = [...new Set(all.filter(played).map((c) => c.division))].sort((a, b) => a - b);
-    frame("teams", `<div class="filters"><label class="field"><span class="sr">Find a team or player</span>${GLASS}<input data-in="q" autocomplete="off" spellcheck="false" placeholder="Find a team or player"></label>
-      <select data-in="division" aria-label="Division"></select></div><p class="count" data-count></p><div data-body></div>`);
-    options($("[data-in=division]", view), [["", "All divisions"], ...divisions.map((d) => [d, `Division ${d}`])], filters.division);
-    $("[data-count]", view).textContent = `${plural(list.length, "team")}. Division 1 is the top. A season is 10 online games.`;
-    body(list.length ? `<div class="table-box"><table><caption class="sr">HUT teams, best first. Select a team to see its cards.</caption><thead><tr><th class="l">#</th><th class="l">Team</th><th class="l who">Player</th><th class="l">Division</th>
-      <th><abbr title="Points this season">PTS</abbr></th><th><abbr title="Wins, losses and overtime losses this season">Season</abbr></th>
-      <th class="md"><abbr title="Every HUT game: wins, losses, overtime losses">All time</abbr></th><th class="md"><abbr title="Goals for and against, every online season">Goals</abbr></th><th class="md"><abbr title="Division titles won">Titles</abbr></th><th class="sm"><abbr title="Average rating of the lineup">Lineup</abbr></th><th class="sm">Cards</th></tr></thead><tbody>${list.map(({ c, place }) =>
-      `<tr${isMe(c.player) ? ' class="me"' : ""}><td class="l place">${place}</td><td class="l">${teamCell(c)}</td><td class="l who">${playerCell(c)}</td><td class="l">${played(c) ? `<span class="div d${c.division}">Div ${c.division}</span>` : `<span class="fine">Not started</span>`}</td><td class="strong">${c.points}</td><td>${record(c.w, c.l, c.otl)}</td><td class="md">${record(c.all_w, c.all_l, c.all_otl)}</td><td class="md">${num(c.all_gf)}-${num(c.all_ga)}</td><td class="md">${c.titles}</td><td class="sm">${c.lineup ? `<b class="t${c.lineup >= 80 ? 3 : c.lineup >= 70 ? 2 : 1}">${c.lineup}</b>` : "–"}</td><td class="sm">${num(c.cards)}</td></tr>`).join("")}</tbody></table></div>`
+    const list = all.map((c, i) => ({ c, place: played(c) ? i + 1 : "" })).filter(({ c }) => (!q || fold(`${c.team} ${c.player || ""}`).includes(q)));
+    frame("teams", `<div class="filters"><label class="field"><span class="sr">Find a team or player</span>${GLASS}<input data-in="q" autocomplete="off" spellcheck="false" placeholder="Find a team or player"></label></div><p class="count" data-count></p><div data-body></div>`);
+    $("[data-count]", view).textContent = `${plural(list.length, "team")}. Ranked by win rate and number of wins, online games only.`;
+    body(list.length ? `<div class="table-box"><table><caption class="sr">HUT teams, best first. Select a team to see its cards.</caption><thead><tr><th class="l">#</th><th class="l">Team</th><th class="l who">Player</th><th><abbr title="Wins, losses and overtime losses in online games">Record</abbr></th>
+      <th><abbr title="Share of online games won">Win %</abbr></th><th class="md"><abbr title="Goals for and against in online games">Goals</abbr></th><th class="sm"><abbr title="Average rating of the lineup">Lineup</abbr></th><th class="sm">Cards</th></tr></thead><tbody>${list.map(({ c, place }) =>
+      `<tr${isMe(c.player) ? ' class="me"' : ""}><td class="l place">${place}</td><td class="l">${teamCell(c)}</td><td class="l who">${playerCell(c)}</td><td class="strong">${played(c) ? record(c.w, c.l, c.otl) : `<span class="fine">Not started</span>`}</td><td>${winRate(c)}</td><td class="md">${num(c.gf)}-${num(c.ga)}</td><td class="sm">${c.lineup ? `<b class="t${c.lineup >= 80 ? 3 : c.lineup >= 70 ? 2 : 1}">${c.lineup}</b>` : "–"}</td><td class="sm">${num(c.cards)}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="note">${all.length ? "No team matches." : "No teams yet. Make yours in the game's Hockey Ultimate Team."}</p>`);
   }
 
@@ -124,31 +123,33 @@
     const line = (name, test) => { const l = lineup.filter(test); return l.length ? `<p class="line-name">${name}</p><div class="cards">${l.map((c) => tile(c)).join("")}</div>` : ""; };
     const coach = d.squad?.coach != null ? cards[d.squad.coach] : null;
     // Copies of a card are one tile with a count, but for one up for trade or new.
-    const mine = isMe(d.player) && !!myTeam(), dressed = new Set([...(d.squad?.players || []), d.squad?.coach]);
+    const mine = isMe(d.player) && !!myTeam(), dressed = new Set([...(d.squad?.players || []), d.squad?.coach]), scratched = new Set(d.squad?.scratches);
     if (!mine) book.sell = book.free = false;
-    cards.forEach((c, i) => { c.used = mine && dressed.has(i); });
+    const ice = mine && myTeamOnIce.has();
+    cards.forEach((c, i) => { c.used = mine && dressed.has(i); c.out = mine && scratched.has(i); });
     const pool = cards.filter((c) => !(book.sell && c.mark === 1) && !(book.free && c.used));
     const groups = new Map();
-    for (const c of pool) { const k = `${c.db}/${c.mark}/${c.team}/${c.used}`; const g = groups.get(k); if (g) { g.n++; g.fresh ||= fresh.has(c.id); } else groups.set(k, { c, n: 1, fresh: fresh.has(c.id) }); }
+    for (const c of pool) { const k = `${c.db}/${c.mark}/${c.team}/${c.used}/${c.out}`; const g = groups.get(k); if (g) { g.n++; g.fresh ||= fresh.has(c.id); } else groups.set(k, { c, n: 1, fresh: fresh.has(c.id) }); }
     const collection = [...groups.values()].sort((a, b) => best(a.c, b.c));
     const kinds = Object.keys(KINDS).map((k) => [k, pool.filter((c) => c.kind === k).length]).filter(([, n]) => n);
     if (book.kind && !kinds.some(([k]) => k === book.kind)) book.kind = "";
     const shown = collection.filter(({ c }) => !book.kind || c.kind === book.kind);
-    const tag = (c, n) => [c.used ? `<span class="tag">In your lineup</span>` : "", n > 1 ? `<span class="tag">${n} copies</span>` : "", c.mark === 1 ? `<span class="tag sale">Up for auction</span>` : c.mark === 2 ? `<span class="tag new">New item</span>` : c.mark === 3 ? `<span class="tag">Trade Pile</span>` : ""].join("");
+    const tag = (c, n) => [c.used ? `<span class="tag">In your lineup</span>` : c.out ? `<span class="tag">Scratched</span>` : "", n > 1 ? `<span class="tag">${n} copies</span>` : "", c.mark === 1 ? `<span class="tag sale">Up for auction</span>` : c.mark === 2 ? `<span class="tag new">New item</span>` : c.mark === 3 ? `<span class="tag">Trade Pile</span>` : ""].join("");
     const waiting = cards.filter((c) => c.mark === 2).length;
     document.title = `${d.team} | HUT | RinkSide`;
     frame(key, `<div data-body></div>`);
     // One's own team is at the top of the page already.
     body(`${mine ? "" : `<a class="back" href="hut" data-go><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Leaderboard</a>
       <div class="club-head">${logo(row?.logo ?? cards.find((c) => c.kind === "logos")?.team, row?.abbr || d.team)}<div><h2>${esc(d.team)}</h2><p>${row?.abbr ? `<span class="abbr">${esc(row.abbr)}</span>` : ""}<a href="player/${encodeURIComponent(d.player)}">${esc(d.player)}</a></p></div></div>`}
-      ${row ? `<dl class="stats"><div><dt>Division</dt><dd>${played(row) ? row.division : "–"}</dd><small>${played(row) ? `Season ${row.season}, best division ${row.best_division}` : "No online season yet"}</small></div>
-      <div><dt>This season</dt><dd>${record(row.w, row.l, row.otl)}</dd><small>${plural(row.points, "point")}, goals ${row.gf}-${row.ga}</small></div><div><dt>All time</dt><dd>${record(row.all_w, row.all_l, row.all_otl)}</dd><small>goals ${num(row.all_gf)}-${num(row.all_ga)} online</small></div>
-      <div><dt>Won</dt><dd>${row.titles + row.cups}</dd><small>${plural(row.titles, "division title")}, ${plural(row.cups, "cup")}</small></div><div><dt>Lineup</dt><dd>${row.lineup ?? "–"}</dd><small>average rating</small></div></dl>` : ""}
-      <section class="part"><h3>Lineup</h3>${lineup.length ? line("Forwards", (c) => c.pos < 3) + line("Defense", (c) => c.pos === 3 || c.pos === 4) + line("Goalies", (c) => c.pos === 5) + (coach ? `<p class="line-name">Coach</p><div class="cards">${tile(coach)}</div>` : "") : `<p class="note">No lineup set.</p>`}</section>
+      ${row ? `<dl class="stats"><div><dt>Rank</dt><dd>${played(row) ? got.clubs.data.clubs.indexOf(row) + 1 : "–"}</dd><small>${played(row) ? `of ${plural(got.clubs.data.clubs.filter(played).length, "team")}` : "No online games yet"}</small></div>
+      <div><dt>Online record</dt><dd>${record(row.w, row.l, row.otl)}</dd><small>${played(row) ? `${winRate(row)} won, ` : ""}goals ${num(row.gf)}-${num(row.ga)}</small></div>
+      <div><dt>Cups</dt><dd>${row.cups}</dd><small>won</small></div><div><dt>Lineup</dt><dd>${row.lineup ?? "–"}</dd><small>average rating</small></div></dl>` : ""}
+      <section class="part" id="lineup"><h3>${ice ? "My team" : "Lineup"}</h3>${ice ? `<div class="my-team" data-ice></div>` : lineup.length ? line("Forwards", (c) => c.pos < 3) + line("Defense", (c) => c.pos === 3 || c.pos === 4) + line("Goalies", (c) => c.pos === 5) + (coach ? `<p class="line-name">Coach</p><div class="cards">${tile(coach)}</div>` : "") : `<p class="note">No lineup set.</p>`}</section>
       <section class="part" id="collection"><div class="part-head"><h3>${book.sell ? "Pick a card to sell" : "Collection"}</h3>${mine ? `<button type="button" class="pill${book.sell ? " line" : ""}" ${book.sell ? "data-picked>Done selling" : "data-pick>Sell a card"}</button>` : ""}</div>
       ${book.sell ? `<p class="fine">Pick one to auction it or quick sell it. Cards already up for auction aren't shown.</p>` : ""}${mine ? `<div class="picks which" role="group" aria-label="Which cards"><button type="button" data-free="" aria-pressed="${!book.free}">All my cards</button><button type="button" data-free="1" aria-pressed="${book.free}">Not in my lineup</button></div>` : ""}${waiting && mine && !book.sell ? `<p class="keep"><span>${plural(waiting, "card")} in New Items.</span><button type="button" class="pill" data-keep>Send to collection</button></p>` : ""}
       <div class="picks" role="group" aria-label="Kind of card"><button type="button" data-kind="" aria-pressed="${!book.kind}">All<small>${num(pool.length)}</small></button>${kinds.map(([k, n]) => `<button type="button" data-kind="${k}" aria-pressed="${book.kind === k}">${KINDS[k]}<small>${num(n)}</small></button>`).join("")}</div>
       <div class="cards">${shown.slice(0, book.shown).map(({ c, n, fresh }) => tile(c, tag(c, n), fresh)).join("")}</div>${shown.length > book.shown ? `<button type="button" class="pill line more" data-more>Show more (${num(shown.length - book.shown)})</button>` : ""}</section>`);
+    if (ice) myTeamOnIce.mount($("[data-ice]", view), { name: myTeam().team, abbr: myTeam().abbr, logo: myTeam().logo });
     if (book.go) { book.go = false; $("#collection").scrollIntoView({ block: "start" }); }
   }
 
@@ -208,7 +209,12 @@
   }
   const DRAW = { teams: drawTeams, team: drawTeam, auctions: drawAuctions, packs: drawPacks };
   const needs = () => ({ teams: ["clubs"], auctions: ["auctions"], packs: ["packs"], team: [`club/${encodeURIComponent((at.name || "").toLowerCase())}`, "clubs"] })[at.tab];
-  function draw() { if (needs().every((w) => got[w])) DRAW[at.tab](); }
+  function draw() { if (myTeamOnIce.dragging()) return; if (needs().every((w) => got[w])) DRAW[at.tab](); }
+
+  const onMyTeam = () => at.tab === "team" && isMe(at.name);
+  /** A card of the team on the page, up close. */
+  const openCard = (id) => { const raw = got[needs()[0]]?.data.cards.find((c) => c[7] === id); if (raw) openSheet({ card: read(raw), mine: onMyTeam() }); return raw; };
+  myTeamOnIce.setup({ own, see: openCard, changed: () => refresh() });
 
   const EVERY = { teams: 20000, team: 8000, auctions: 5000, packs: 60000 };
   let asked = 0, timer = 0;
@@ -219,6 +225,9 @@
     try {
       await Promise.all([...needs(), ...["auctions", "clubs"].filter((w) => !needs().includes(w))].map((w) => ask(w).catch((e) => { if (needs()[0] === w || !got[w] && needs().includes(w)) throw e; })));
       if (mine !== asked) return;
+      // The first time the page waits for it, so that the lineup is drawn once.
+      if (onMyTeam()) await (myTeamOnIce.has() ? (myTeamOnIce.refresh(), 0) : myTeamOnIce.refresh());
+      if (mine !== asked) return;
       account(); draw();
       fresh.className = "fresh"; fresh.innerHTML = `<span class="dot"></span>Live`;
       if (got.auctions) $("#openAuctions").textContent = num(got.auctions.data.total);
@@ -228,7 +237,7 @@
       else if (needs().every((w) => got[w])) { fresh.className = "fresh old"; fresh.innerHTML = `<span class="dot"></span>Can't refresh right now`; }
       else { framed = ""; view.innerHTML = `<p class="note">Couldn't load Hockey Ultimate Team. Trying again in a moment.</p>`; }
     }
-    if (!document.hidden) timer = setTimeout(refresh, EVERY[at.tab]);
+    if (!document.hidden && !launcher?.away) timer = setTimeout(refresh, EVERY[at.tab]);
   }
   function show() {
     at = where();
@@ -477,7 +486,7 @@
     if (!b) return;
     const d = b.dataset;
     if ("close" in d) sheet.close();
-    if ("card" in d) { const raw = got[needs()[0]].data.cards.find((c) => c[7] === +d.card); if (raw) openSheet({ card: read(raw), mine: at.tab === "team" && isMe(at.name) }); if (raw && book.sell && b.closest("#collection")) quote(); }
+    if ("card" in d) { const raw = openCard(+d.card); if (raw && book.sell && b.closest("#collection")) quote(); }
     if ("auction" in d) { const x = got.auctions.data.auctions.find((i) => i.id === +d.auction); if (x) openSheet({ auction: x }); }
     if ("pack" in d) openSheet({ pack: got.packs.data.packs.find((p) => p.id === +d.pack) });
     if ("kind" in d) { book.kind = d.kind; book.shown = PAGE; draw(); }
@@ -504,7 +513,7 @@
     const n = Math.floor(Number($("input", e.target).value)) || minBid(open.auction);
     bid(n, false);
   });
-  const INPUTS = { q: [filters, "q"], division: [filters, "division"], sq: [shop, "q"], skind: [shop, "kind"], stier: [shop, "tier"], ssort: [shop, "sort"] };
+  const INPUTS = { q: [filters, "q"], sq: [shop, "q"], skind: [shop, "kind"], stier: [shop, "tier"], ssort: [shop, "sort"] };
   view.addEventListener("input", (e) => { const to = INPUTS[e.target.dataset.in]; if (to) { to[0][to[1]] = e.target.value; shop.shown = PAGE; draw(); } });
   sheet.addEventListener("input", (e) => {
     if (!open?.name) return;
@@ -512,19 +521,40 @@
     open.name[e.target.name] = e.target.value;
     $("[data-name]", sheet).textContent = open.name.team; $("[data-abbr]", sheet).textContent = open.name.abbr;
   });
-  sheet.addEventListener("close", () => { open = null; });
+  // This comes late: another card may be open by then.
+  sheet.addEventListener("close", () => { if (!sheet.open) open = null; });
   setInterval(() => document.querySelectorAll("[data-ends]").forEach((s) => { const e = +s.dataset.ends; s.textContent = left(e); s.classList.toggle("soon", e - now() < 300); }), 1000);
   addEventListener("popstate", show);
   document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(timer); else refresh(); });
-  addEventListener("storage", (e) => { if (e.key === "rs-session") { signedIn = session(); me = null; account(); show(); } });
+  addEventListener("storage", (e) => { if (e.key === "rs-session") { signedIn = session(); me = null; myTeamOnIce.forget(); account(); show(); } });
   addEventListener("scroll", () => $("#nav").classList.toggle("scrolled", scrollY > 8), { passive: true });
+
+  if (launcher) {
+    document.documentElement.classList.add("in-launcher");
+    // Its other pages, and the way out, are the launcher's and the browser's.
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest("a[href]");
+      if (!a || a.matches("[data-go]")) return;
+      e.preventDefault();
+      const to = new URL(a.href);
+      parent.postMessage(to.hash === "#signin" ? { signIn: true } : { link: to.origin === location.origin ? to.pathname + to.hash : to.href }, "*");
+    }, true);
+    addEventListener("message", (e) => {
+      if (e.source !== parent) return;
+      if (e.data.theme) { launcher.theme = e.data.theme; theme(chosen()); }
+      const away = !e.data.shown;
+      if (away === !!launcher.away) return;
+      launcher.away = away;
+      if (away) clearTimeout(timer); else refresh();
+    });
+  }
 
   const theme = (v, save) => {
     document.documentElement.dataset.theme = v === "dark" || (v === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
     [...document.querySelectorAll("#theme button")].forEach((b, i) => { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); if (on) $(".seg-ink").style.transform = `translateX(${i * 36}px)`; });
     if (save) try { localStorage.setItem("rs-theme", v); } catch {}
   };
-  const chosen = () => { try { return localStorage.getItem("rs-theme") || "light"; } catch { return "light"; } };
+  const chosen = () => { if (launcher) return launcher.theme; try { return localStorage.getItem("rs-theme") || "light"; } catch { return "light"; } };
   $("#theme").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) theme(b.dataset.v, true); });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => theme(chosen()));
   theme(chosen());
@@ -534,6 +564,6 @@
   load().then(() => {
     $("#databaseText").textContent = `All ${num(total())} cards, with ratings`;
     $("#fan").innerHTML = stars(3).map(face).join("");
-    drawn = ""; account(); draw(); if (open) sheetDraw();
+    myTeamOnIce.redraw(); drawn = ""; account(); draw(); if (open) sheetDraw();
   }).catch(() => {});
 })();

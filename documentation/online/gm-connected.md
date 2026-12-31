@@ -288,15 +288,10 @@ rows were unusable), so those stay the official league's and each league team (k
 - a league player among the roster's own free agents gets its looks and ratings as well, and is a free agent. Until
   2026-12-23 he kept the official ratings (player report: free agents rated up to 8 off the uploaded roster);
 - the same man under a second id (his name and birth date, a league record already taken) keeps the first row;
-- a placed player whose stored overall is more than `STALE_BY` (5) from what his ratings make gets that overall
-  ([Python](../../online/matchserver/gmc_overall.py), [Rust](../../online/rust/crates/matchserver/src/gmconnected/overall_fit.rs)): roster editors change ratings and leave the stored overall, and GM
-  Connected shows and trades by it (player report 2026-12-15, "Sam Malinski is near 2x trade value as Makar"; one
-  production upload had Makar stored as a 36 and McDavid as a 74). The fit is the roster tools'
-  (`roster_sysdata.overalls`): least squares of the official template's overalls on its ratings per position and
-  player style, else per position, else over all skaters or goalies (a small ridge so groups whose ratings move
-  together still fit; off by about 1 on the official template). A player whose ratings are his official record's
-  keeps the stored overall (48 official players are more than 5 from the fit). On the 2026-12-17 production
-  uploads: the stale one gets 653 overalls (Makar 95, McDavid 99), the others 49-69;
+- skater records get the [same overall as the client](../game/skater-overalls.md) from their current attributes.
+  The roster importer uses the new value before assigning overflow players to farm teams. Both servers refresh
+  the official and custom templates, cached league records on first read, and merged updates before storage.
+  Only goalies retain the five-point stale rating check against the official template fit.
 - an NHL player's rights (`proTeamID`) are his team's; an AHL player's are the roster's;
 - a league team's player on no league team in the roster: a free agent (no deal) when the roster has him in its
   free agents or not at all (`Matcher.roster_ids`: his id when it is him, else his name's); else (a junior or European club, or no row: the official set-up put Seattle's and
@@ -310,7 +305,7 @@ rows were unusable), so those stay the official league's and each league team (k
 
 Team names, logos, arenas and divisions stay the official ones. Checked 2026-11-29 against the live template: the
 shipped roster changes no player's team; a by-position random redraft of all NHL players passes `check` with valid
-lines everywhere. Rig (2026-11-29, online_test.ps1 -Tunnel): a roster save with every NHL team's top three forwards moved one team on (Columbus and Ottawa over the cap) uploaded through `/api/gmc/roster`; Team Select showed the moved players, the league was created from it and two advances ran (82 games simulated, every NHL team still dressed 20). Not checked in the game: players made in Edit Players (unit test only). The server package ships `gmc_template.py`, `gmc_template32.py`, `gmc_overall.py`, `roster_xbox.py` and
+lines everywhere. Rig (2026-11-29, online_test.ps1 -Tunnel): a roster save with every NHL team's top three forwards moved one team on (Columbus and Ottawa over the cap) uploaded through `/api/gmc/roster`; Team Select showed the moved players, the league was created from it and two advances ran (82 games simulated, every NHL team still dressed 20). Not checked in the game: players made in Edit Players (unit test only). The server package ships `skater_overall.py`, `skater-overall.csv`, `gmc_template.py`, `gmc_template32.py`, `gmc_overall.py`, `roster_xbox.py` and
 `tools/content/data/nhlng-roster-meta.xml` (the roster tables' part of the 32-team `nhlng-meta.xml`,
 `python online/matchserver/gmc_roster.py meta <nhlng-meta.xml> <out>`) next to `matchserver.py`.
 
@@ -589,7 +584,7 @@ would empty the new season's tabs. The advance asks the same lists (`sub_82B7112
   `{"playerIds":[...]}` in the order sent (a new season's prospects; before this fix they were all stored as player 0).
   The same body from the same player within `MAIL_REPEAT_SECONDS` gets the same ids: the game's retry made each twice.
 - `player/<id>/update`, `player/update/<x>`: `put_players` merges each section over the stored record. The game sends
-  `p_overall`/`g_overall` as 0 (it computes them); the stored non-zero values are kept (`OVERALLS`).
+  `p_overall`/`g_overall` as 0 (it computes them); a previous non-zero value is the fallback until the merged skater attributes are scored.
 - `player/delete` (body `listPlayerId`), `player/contract/remaining/<years>/list` (`contract_remaining`, Upcoming Free
   Agents screen, `sub_82B26AC8`; the summer's advance asks for `0`, the contracts that have just run out),
   `player/injured/list`, `player/draftable/<year>`, `player/rookies/<year>/promoterookies`.

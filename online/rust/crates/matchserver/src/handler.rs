@@ -69,6 +69,7 @@ pub struct App {
     pub leaders: crate::leaders::Leaders,
     /// The website's HUT page (hut_site.rs).
     pub hut_site: crate::hut_site::HutSite,
+    pub hut_pictures: crate::hut_pictures::HutPictures,
     pub rink: RinkFeed,
     pub remote: RemoteSpectate,
     pub admin: AdminDashboard,
@@ -836,7 +837,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     if let Some(what) = path.strip_prefix("/api/hut/").filter(|w| post && crate::hut_site::OWN.contains(w)) {
         let b = body_json(body).await?;
         let (uid, name) = user(app, req)?;
-        if !matches!(what, "me" | "quote") {
+        if !crate::hut_site::READS.contains(&what) {
             let key = uid.to_string();
             if app.hut_site.actions.wait(&key) > 0 {
                 return api(429, "Slow down a little, then try again.");
@@ -1291,6 +1292,12 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         if let Some(name) = path.strip_prefix("/og/player/").and_then(|n| n.strip_suffix(".png")).filter(|n| !n.is_empty() && !n.contains('/')) {
             let raw = tokio::task::block_in_place(|| app.cards.png(&app.records, &app.leaders, &py::unquote(name)))?;
             return Ok(Resp::new(200, "image/png", raw).header("Cache-Control", "public, max-age=600"));
+        }
+        if let Some(name) = path.strip_prefix("/hut-picture/") {
+            return match tokio::task::block_in_place(|| app.hut_pictures.get(name, &app.web_root)) {
+                Some((file, mime)) => Ok(Resp::new(200, mime, file).header("Cache-Control", "public, max-age=86400")),
+                None => api(404, "no such picture"),
+            };
         }
         if path == "/rosters/latest.json" {
             if let Some(r) = files::rosters_info(app)? {

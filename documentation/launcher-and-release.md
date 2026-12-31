@@ -444,8 +444,14 @@ that calls `clean_old_files` 10 times at 1 s intervals. Then `start_update` (if
 #### `src/app.rs` (`App`)
 `App::new` picks the start page (`Play` when installed or game unsupported, else
 `Install`), `NHLLAUNCHER_TAB=<page>` overrides it. Window pages in `ui/index.html`:
-Play, Lobbies, Profile, Install, Account, Settings. Each long-running task is a
+Play, Lobbies, HUT, Profile, Install, Account, Settings. Each long-running task is a
 `Job<T>` (`jobs.rs`: one thread per slot, result taken once by the next tick).
+
+**HUT** is the website's own HUT page (servers/zamboni-hut.md) in a frame, so it never lags behind the site. `launcher/app/src/hut_page.rs`
+serves it through a `hut:` scheme (`http://hut.localhost` on Windows, `hut://localhost` elsewhere) and adds the player's session to
+`POST /api/hut/*` only; the page never sees it. On Windows Tauri takes that scheme for the launcher's own pages, so what keeps the
+launcher's commands out of the page's reach is its Content-Security-Policy (`connect-src` names only itself and the card site) and
+the frame's `sandbox`: keep both (`tools/e2e/launcher_hut_test.mjs` checks them).
 
 Actions handled in `App::call` (names sent by `app.js`):
 `navigate`, `set_friends_open`, `set_theme`, `log_in`, `create_account`

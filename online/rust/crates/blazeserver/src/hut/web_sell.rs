@@ -23,7 +23,7 @@ fn prices(hut: &Hut) -> (i32, i32, i32, i32) {
 /// Why the player's card cannot be listed (or, not `listing`, quick sold) now; None: it can.
 async fn held_back(c: &impl crate::db::Q, user: i64, card: i64, listing: bool) -> R<Option<&'static str>> {
     let r = c.rows("SELECT h.state_id, h.sub_type, EXISTS (SELECT 1 FROM hut_squad_info s WHERE s.user_id = h.user_id AND s.active \
-            AND (h.card_id = ANY(s.players) OR s.manager = h.card_id)) AS dressed, \
+            AND (h.card_id = ANY(s.players[1:20]) OR s.manager = h.card_id)) AS dressed, \
             (SELECT COUNT(*) FROM hut_cards x WHERE x.user_id = h.user_id AND x.deck_type = 5 AND x.card_id <> h.card_id) AS pile \
         FROM hut_cards h WHERE h.card_id = $1::bigint AND h.user_id = $2::bigint", args![card, user]).await?;
     let Some(r) = r.first() else { return Ok(Some("This card isn't yours any more.")) };
@@ -33,7 +33,7 @@ async fn held_back(c: &impl crate::db::Q, user: i64, card: i64, listing: bool) -
     } else if super::TROPHY_TYPES.iter().any(|t| t.0 == sub) {
         Some("Trophies can't be sold.")
     } else if r.get::<_, bool>("dressed") {
-        Some("This card is in your lineup. Take it out in the game first.")
+        Some("This card is in your lineup. Take it out first.")
     } else if (100..=104).contains(&state) {
         Some("Your team is using this card. Pick another one in the game first.")
     } else if listing && r.get::<_, i64>("pile") >= TRADE_PILE {
@@ -41,6 +41,13 @@ async fn held_back(c: &impl crate::db::Q, user: i64, card: i64, listing: bool) -
     } else {
         None
     })
+}
+
+/// Takes a card that is being sold off its club's scratches (places 21 and up), as the game does before it sells one.
+async fn leave_scratches(c: &impl crate::db::Q, user: i64, card: i64) -> R<()> {
+    c.rows(&format!("UPDATE hut_squad_info SET players = array_replace(players, $1::bigint, 0), site_rev = {} WHERE user_id = $2::bigint AND $1::bigint = ANY(players[21:]) RETURNING 1", super::web_lineup::SITE_REV),
+        args![card, user]).await?;
+    Ok(())
 }
 
 /// What the game pays for a quick sale of the card (card_house.rs discard_card).
@@ -95,6 +102,7 @@ pub async fn sell(hut: &Hut, user: i64, card: i64, start: i32, buy: i32, hours: 
     if buy > most {
         return no(&format!("This card can cost {} coins at most.", most / step * step));
     }
+    leave_scratches(&tx, user, card).await?;
     tx.execute("UPDATE hut_cards SET deck_type = 5 WHERE card_id = $1", &[&card]).await?;
     let q = blaze_proto::types::ISStartRequest { card_id: card, reserve: start, credits: buy, period: (hours * 3600) as i32, ..Default::default() };
     let id = hut.insert_trade_on(&tx, &q, user, &name).await?;
@@ -131,6 +139,7 @@ pub async fn quick(hut: &Hut, user: i64, card: i64, price: i32) -> R<Told> {
     if coins != price {
         return no("This card's quick sell price has changed. Look at it again.");
     }
+    leave_scratches(&tx, user, card).await?;
     tx.execute("DELETE FROM hut_cards WHERE card_id = $1", &[&card]).await?;
     if coins > 0 {
         hut.deposit_on(&tx, user, coins).await?;

@@ -10,6 +10,7 @@
 #include <atomic>
 #include "shared/gameplay/threes_score.h"
 #include "shared/gpu/macos/officials_host.h"
+#include "offline/presentation/referee.h"
 #include "shared/performance/perf_mode.h"
 #include <rex/logging/log_category.h>
 #include <rex/path_settings.h>
@@ -240,7 +241,8 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
         static_cast<rex::kernel::GuestAddressSpace*>(&title.GetGuestHeap()),
         [] { return nhl::perf::ShowFourOfficials(); },
         [] { return nhl::scorer_banner::GoalSequence(); },
-        nhl::arcade::ShadowPuck};
+        nhl::arcade::ShadowPuck,
+        nhl::referee::OnCamera};
     RinkSideInstallOfficials(&officials_);
     nhl::profile::BindContentUser();
     nhl::netplay::input = &GetInput();

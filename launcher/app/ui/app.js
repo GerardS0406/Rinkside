@@ -2204,8 +2204,33 @@
     renderNameColors();
     renderBanners();
     renderSettings();
+    renderHut();
     renderRail();
   }
+
+  // --- HUT (the website's page, in a frame; the Rust side fetches it and signs it in) ---
+
+  const HUT = /Windows/.test(navigator.userAgent) ? "http://hut.localhost" : "hut://localhost";
+  let hutFor = null;
+  const tellHut = () => $(".page.hut iframe")?.contentWindow.postMessage({ theme: S.theme, shown: page === "HUT" }, "*");
+  function renderHut() {
+    const who = `${S.signed_in}|${S.username}|${S.server}`;
+    if (page === "HUT" && hutFor !== who) {
+      hutFor = who;
+      const frame = document.createElement("iframe");
+      frame.title = "HUT";
+      frame.sandbox = "allow-scripts allow-same-origin allow-forms"; // no way to the window or to new ones
+      frame.src = `${HUT}/hut`;
+      frame.onload = tellHut;
+      $(".page.hut").replaceChildren(frame);
+    }
+    tellHut();
+  }
+  addEventListener("message", (e) => {
+    if (e.origin !== HUT || e.source !== $(".page.hut iframe")?.contentWindow) return;
+    if (e.data?.signIn) navigate("Account");
+    else if (typeof e.data?.link === "string") call("open_link", { link: e.data.link });
+  });
 
   fillIcons();
   if (!bridge) {

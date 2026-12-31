@@ -21,6 +21,7 @@ if [[ -n "${RINKSIDE_LOCAL_GAME:-}" ]]; then
     }
     plutil -insert RinkSideLocalGame -string "$game" "$contents/Info.plist"
 fi
+cp offline/presentation/referee.wav "$contents/Resources/"
 # Optional local test build with a warm referee animation cache.
 if [[ -n "${NHL_OFFICIALS_STRIDES:-}" ]]; then
     mkdir -p "$contents/Resources/officials"

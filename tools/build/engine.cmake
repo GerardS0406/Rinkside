@@ -45,6 +45,7 @@ list(APPEND RINKSIDE_CORE_SOURCES
 
     shared/gameplay/anim_object_guard.cpp
     shared/gameplay/animation_blend.cpp
+    shared/gameplay/skater_overall.cpp
 
     shared/media/womens_commentary.cpp
 
@@ -61,6 +62,8 @@ list(APPEND RINKSIDE_GAME_SOURCES
     offline/franchise/live_league.cpp
     offline/franchise/live_start.cpp
 
+    offline/presentation/referee.cpp
+    offline/presentation/referee_voice.cpp
     offline/pwhl/jailbreak.cpp
     offline/pwhl/pwhl.cpp
 
@@ -86,6 +89,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     online/client/gm-connected/league_transport.cpp
 
     online/client/hut/auction_prices.cpp
+    online/client/hut/hut_squad_reload.cpp
     online/client/hut/hut_boosts.cpp
     online/client/hut/hut_coins.cpp
     online/client/hut/hut_favorite.cpp
@@ -221,3 +225,15 @@ function(rinkside_guest_math)
             COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/online/client/netplay/det_log2.h")
     endif()
 endfunction()
+
+
+# The client and both league servers use the same ranges, shares and attribute slots.
+set(skater_table "${CMAKE_CURRENT_SOURCE_DIR}/tools/content/skater-overall.csv")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${skater_table}")
+file(STRINGS "${skater_table}" skater_rows)
+set(skater_data "")
+foreach(row IN LISTS skater_rows)
+    string(APPEND skater_data "{${row}},\n")
+endforeach()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/skater_categories.inc" CONTENT "${skater_data}" @ONLY)
+set_property(SOURCE shared/gameplay/skater_overall.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")

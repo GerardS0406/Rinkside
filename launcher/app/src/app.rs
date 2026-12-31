@@ -754,6 +754,16 @@ impl App {
             && self.install.try_lock().is_ok_and(|install| !install.running)
     }
 
+    /// Who looks at the HUT page (hut_page.rs).
+    pub fn hut_visitor(&self) -> crate::hut_page::Visitor {
+        crate::hut_page::Visitor {
+            server: self.cfg.server.clone(),
+            token: self.cfg.token.clone(),
+            username: self.cfg.username.clone(),
+            theme: self.cfg.theme.clone(),
+        }
+    }
+
     pub fn start_update(&mut self) {
         // A build with no server update channel never pulls the server's releases.
         if !updater::SERVER_UPDATES {
@@ -2481,6 +2491,15 @@ impl App {
             }
 
             "open_kofi" => open_url(KOFI_URL),
+            // A link on the HUT page to another of the website's pages, or away from it.
+            "open_link" => {
+                let link = text("link");
+                if link.starts_with('/') {
+                    open_url(&format!("{}{link}", rinkside_core::config::shown_server(&self.cfg.server)));
+                } else if link.starts_with("https://") {
+                    open_url(&link);
+                }
+            }
 
             "accept_friend" => self.friend_action("POST", text("name")),
             "remove_friend" => self.friend_action("DELETE", text("name")),

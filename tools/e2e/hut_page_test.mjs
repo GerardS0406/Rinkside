@@ -72,6 +72,8 @@ try {
   await cdp("Page.navigate", { url: site + "/" });
   await until(`document.querySelectorAll("#recent .score small").length > 0`);
   check("home: Versus, EASHL and HUT have their own tabs", /Versus\s+EASHL\s+HUT/.test(await text("#nav")), (await text("#nav")).replace(/\s+/g, " "));
+  check("home: the accounts created are at the top", await until(`/^[\\d,]+ accounts created, [\\d,]+ online games played$/.test(document.querySelector("header #totals")?.innerText || "")`), await text("#totals"));
+  await run("scrollTo(0, 0)"); await shot("home-top", "header.hero");
   check("home: no leaderboard under Lobbies, only the cards to them", await shown("#lobbies") && !(await shown("#board")) && !(await shown("#pros")) && !(await shown("#clubtable"))
     && await run(`document.querySelectorAll("#lobbies .tops a").length === 3`));
   check("results: HUT and EASHL games in the table", await run(`/HUT/.test(document.querySelector("#recent").innerText) && /EASHL/.test(document.querySelector("#recent").innerText)`), (await text("#recent")).replace(/\s+/g, " "));
@@ -103,7 +105,9 @@ try {
   check("signed out: no coins, no My team", await run(`document.querySelector("#coins").hidden && document.querySelector("#mine").hidden`));
   check("leaderboard: a column says whose team it is", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Player"); return h > 0 && [...document.querySelectorAll("#view tbody tr")].map((r) => r.cells[h].innerText).sort().join() === "game_seller,other_buyer,web_buyer"; })()`));
   check("signed out: the title, no team of one's own", await run(`document.querySelector("#title").offsetHeight > 0 && document.querySelector("#club").hidden`));
-  check("leaderboard: goals of every season", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Goals"); return [...document.querySelectorAll("#view tbody tr")].find((r) => /web_buyer/.test(r.innerText)).cells[h].innerText; })()`) === "1,205-36");
+  check("leaderboard: 84-1, then 80-8, then the team without an online game", await run(`[...document.querySelectorAll("#view tbody tr")].map((r) => [r.cells[0], r.cells[3], r.cells[4]].map((c) => c.innerText).join(" ")).join()`) === "1 84-1-0 98%,2 80-8-0 90%, Not started –", await text("#view"));
+  check("leaderboard: nothing of seasons", !/season|division|PTS/i.test(await text("#view")), await text("#view"));
+  check("leaderboard: goals of every online game", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Goals"); return [...document.querySelectorAll("#view tbody tr")].find((r) => /web_buyer/.test(r.innerText)).cells[h].innerText; })()`) === "1,205-36");
   await shot("teams-light", "#top");
   await click('[data-tab="auctions"]');
   check("auctions: cards with prices", await until(`document.querySelectorAll("[data-auction]").length > 1`), await text("[data-count]"));
@@ -185,9 +189,12 @@ try {
   check("my team: best cards first", sorted);
   await shot("team-light", "#view");
   const spare = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => { const used = new Set(d.squad.players); return d.cards.findIndex((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0) >= 0 ? d.cards.find((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0)[7] : 0; })`);
+  const scratched = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => d.cards[d.squad.scratches[0]]?.[7] || 0)`);
+  check("my team: a scratched player is marked, and is the one put up for auction next", scratched > 0 && scratched === spare, `${scratched} ${spare}`);
   await run(`document.querySelector('#view [data-kind="players"]')?.click()`);
   for (let i = 0; i < 5 && !(await run(`!!document.querySelector('#view .part:last-child [data-card="${spare}"]')`)); i++) { await click("#view [data-more]"); await sleep(200); }
   await click(`#view .part:last-child [data-card="${spare}"]`); await until(`!!document.querySelector("#sheet [data-sell]")`);
+  check("my team: the mark says Scratched", /Scratched/.test(await text(`#view [data-card="${spare}"]`)));
   await fits("card popup");
   await click("#sheet [data-sell]");
   check("sell: a form with a price guide", await until(`!!document.querySelector("#sheet [data-list]")`), (await text("#sheet .fine")));
@@ -216,6 +223,10 @@ try {
   await shot("sell-all", "#collection");
   await click('[data-free="1"]');
   check("sell a card: only those not in my lineup", await until(`!/In your lineup/.test(document.querySelector("#collection .cards").innerText) && document.querySelectorAll("#collection [data-card]").length > 0`));
+  // One popup closed and the next one opened at once: the second still works.
+  await run(`(() => { const [a, b] = document.querySelectorAll("#collection [data-card]"); a.click(); document.querySelector("#sheet [data-close]").click(); b.click(); })()`);
+  check("popups: one opened right after another closed still works", await until(`document.querySelector("#sheet").open && !!document.querySelector("#sheet [data-list]")`, 6000));
+  await click("#sheet [data-close]");
 
   // From the auction house: to one's own cards, and one quick sold.
   await click('[data-tab="auctions"]'); await until(`!!document.querySelector("[data-list-mine]")`); await sleep(300); await shot("auctions-sell", "#view");

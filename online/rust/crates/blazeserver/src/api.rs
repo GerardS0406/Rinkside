@@ -129,13 +129,15 @@ async fn hut_page(srv: &Server, what: &str) -> (u16, String) {
 /// `POST /<id>/hut/me`, `/bid`, `/open`, `/keep`, `/quote`, `/sell`, `/quick` and `/rename`: the club of the player `user` (the match server knows who is signed in) in
 /// hut::web. 409 {"error"} is a refusal to show the player; 404 a route this build does not have.
 async fn hut_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
-    use crate::hut::{web, web_sell, web_team};
+    use crate::hut::{web, web_lineup, web_sell, web_team};
     let Some(hut) = srv.hut.get() else { return (503, String::new()) };
     let int = |k: &str| j[k].as_i64();
     let price = |k: &str| int(k).and_then(|c| i32::try_from(c).ok()).filter(|c| *c > 0);
     let Some(user) = int("user").filter(|u| *u > 0) else { return (400, String::new()) };
     let got = match what {
         "me" => web::me(hut, user).await.map(Ok),
+        "lineup" => web_lineup::lineup(hut, user, live(srv, user)).await,
+        "dress" => web_lineup::dress(hut, user, j, live(srv, user)).await,
         "keep" => web::keep(hut, user, int("card").unwrap_or(0)).await.map(Ok),
         "quote" => web_sell::quote(hut, user, int("card").unwrap_or(0)).await,
         "sell" => match (int("card"), price("start"), price("price"), int("hours")) {
@@ -168,6 +170,13 @@ async fn hut_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
             (503, String::new())
         }
     }
+}
+
+/// What a player's game is doing: "playing" in a match or a search, "open", or nothing (None).
+fn live(srv: &Server, user: i64) -> Option<&'static str> {
+    let p = srv.player_by_id(user)?;
+    let gm = srv.gm.lock().unwrap();
+    Some(if gm.playing_in(&p).is_some() || gm.queued(&p).is_some() { "playing" } else { "open" })
 }
 
 /// A path segment's %XX escapes decoded (None when they are not UTF-8).

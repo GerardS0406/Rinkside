@@ -24,6 +24,7 @@
     <nav class="tabs" id="tabs" aria-label="Pages">
       <button type="button" data-page="Play" data-label="Play">Play</button>
       <button type="button" data-page="Lobbies" data-label="Lobbies">Lobbies</button>
+      <button type="button" data-page="HUT" data-label="HUT">HUT</button>
       <button type="button" data-page="Profile" data-label="Profile">Profile</button>
       <button type="button" data-page="Install" data-label="Install">Install</button>
       <button type="button" data-page="Mods" data-label="Mods">Mods</button>
@@ -85,6 +86,9 @@
       </section>
 
       <!-- Lobbies: what's going on online -->
+      <!-- HUT: the website's own page (src/hut_page.rs) -->
+      <section class="page hut" data-page="HUT" hidden></section>
+
       <section class="page" data-page="Lobbies" hidden>
         <div class="blueline" aria-hidden="true"></div>
         <div class="inner">
