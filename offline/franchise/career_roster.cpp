@@ -8,9 +8,11 @@
 
 #include <rex/logging.h>
 #include <atomic>
+#include <algorithm>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace nhl::career {
 namespace {
@@ -35,6 +37,18 @@ struct Rows : View {
     Index result;
     for (int i = 0; i < size(); ++i) result[get(i, tag)] = i;
     return result;
+  }
+  void sortByKey() {
+    auto index = by("qEfv");
+    if (index.size() != size()) throw std::runtime_error("Duplicate key in " + t->tag);
+    std::vector<int> keys;
+    for (auto [k, unused] : index) keys.push_back(k);
+    std::sort(keys.begin(), keys.end());
+    const auto bytes = t->rec_len;
+    std::vector<uint8_t> ordered(bytes * size());
+    for (int i = 0; i < size(); ++i)
+      std::memcpy(ordered.data() + bytes * i, Rec(*db, *t, index.at(keys[i])), bytes);
+    std::memcpy(Rec(*db, *t, 0), ordered.data(), ordered.size());
   }
   // Exhibition fields share tags with the equivalent league fields. Never copy
   // club keys (the NCAA and ECHL don't have simulation teams) or biased IDs.
@@ -217,7 +231,10 @@ void DraftBoard(Db& db, Rows& bio, Ratings& skaters, Ratings& goalies, int year)
   REXLOG_INFO("[career-roster] draft board {} returning, {} added", used, board.size() - used);
 }
 
-void Apply(Db& r, Db& d, bool seed) {
+enum class Stage { Clubs, Europe, Final };
+
+void Apply(Db& r, Db& d, Stage stage) {
+  const bool seed = stage != Stage::Final;
   Rows teams(r, "ttOk"), players(r, "cPbu"), bio(d, "MMxP"), states(d, "WRGI");
   Index clubs;
   for (int i = 0; i < teams.size(); ++i) clubs[teams.get(i, "qEfv")] = teams.get(i, "jjMx");
@@ -228,13 +245,64 @@ void Apply(Db& r, Db& d, bool seed) {
   if (seed) {
     // Before the game publishes state 13, it has already allocated the club players.
     // Use Legacy's opening season for initial eligibility only.
-    if (bio.size() == 0 || Rows(d, "cpwZ").size()) return;
+    if (bio.size() == 0 || (stage == Stage::Clubs && Rows(d, "cpwZ").size())) return;
     season = 115;
   }
   if (season <= 0 || season > 250) throw std::runtime_error("Missing first season");
   Ratings skaters(r, d, false), goalies(r, d, true);
   auto existing = bio.by("zIBw"); // roster id plus one, zero is a fictional player
   int next = UniqueKeys(d, bio, skaters, goalies);
+  // Custom-player setup sometimes reserves a key but omits the bio, AI
+  // and gear. Restore the actual junior at that key before Europe starts
+  // allocating at the bio count. The last reservation can be above max(key).
+  if (stage == Stage::Clubs) {
+    Rows remap(d, "kKzq"), leagueTeams(d, "sbGR");
+    auto used = bio.by("qEfv"), roster = players.by("zIBw"), clubRows = leagueTeams.by("gXCm");
+    int restored = 0;
+    for (int m = 0; m < remap.size(); ++m) {
+      const int key = remap.get(m, "qFky"), id = int(remap.get(m, "qEfv")) - 1;
+      if (used.contains(key)) {
+        if (bio.get(used.at(key), "zIBw") != id + 1) throw std::runtime_error("Conflicting custom player");
+        continue;
+      }
+      if (!roster.contains(id) || existing.contains(id + 1) || key >= bio.t->room)
+        throw std::runtime_error("Invalid custom player reservation");
+      const int i = roster.at(id), club = int(players.get(i, "BSXd")) - 1;
+      if (!players.get(i, "NYKk") || !clubRows.contains(club) || !clubs.contains(club) ||
+          clubs.at(club) < 9 || clubs.at(club) > 11)
+        throw std::runtime_error("Unexpected missing custom player outside juniors");
+      const int team = leagueTeams.get(clubRows.at(club), "qEfv");
+      const int b = bio.copy(players, i, key);
+      auto& stats = players.get(i, "aljv") == 4 ? goalies : skaters;
+      stats.insert(id, key);
+      bio.set(b, "zIBw", id + 1);
+      bio.set(b, "BERR", 1); // custom player, independent of position
+      bio.set(b, "BSXd", team + 1);
+      bio.set(b, "yNbZ", team + 1);
+      bio.set(b, "MHEA", clubs.at(club) + 1);
+      bio.set(b, "NfFp", 4);
+      bio.set(b, "ojmP", players.get(i, "tRVs"));
+      if (!players.get(i, "WBbd") && !players.get(i, "Ujcc") && !players.get(i, "uWgv")) {
+        const int month = players.get(i, "pLKJ"), day = players.get(i, "iwsK");
+        bio.set(b, "QPrV", 1);
+        bio.set(b, "WzKY", players.get(i, "dnFq") + 18 + (month > 8 || (month == 8 && day >= 15)));
+        bio.set(b, "QwoG", 1);
+        if (!bio.get(b, "GDhI")) bio.set(b, "GDhI", 1);
+        bio.set(b, "yvUt", 1);
+      }
+      used[key] = existing[id + 1] = b;
+      next = std::max(next, key + 1);
+      ++restored;
+    }
+    if (restored) {
+      for (auto* rows : {&bio, &skaters.ai, &skaters.kit, &goalies.ai, &goalies.kit}) rows->sortByKey();
+      existing = bio.by("zIBw");
+      skaters.league = skaters.ai.by("qEfv");
+      goalies.league = goalies.ai.by("qEfv");
+      REXLOG_INFO("[career-roster] restored {} reserved junior records", restored);
+    }
+    if (next != bio.size()) throw std::runtime_error("Unresolved gaps in club player keys");
+  }
   int rights = 0, pool = 0, echl = 0, growth = 0, added = 0;
   for (int i = 0; i < players.size(); ++i) {
     // A player who is inactive in exhibition can still be on a GM club.
@@ -259,19 +327,21 @@ void Apply(Db& r, Db& d, bool seed) {
     if (!active && insert) continue;
     // Keep all rights, including unsigned prospects the stock import misses
     // when their roster link is unavailable or a European club is not simulated.
-    // Only seed expansion clubs. Legacy still imports European prospects
-    // between this point and the first league read, including rights holders.
-    if (seed && (!insert || !(college || league == 17 || club == 251))) continue;
+    // CHL and unattached players have already had their native pass. Include
+    // missing ones before the live player list is built. Europe runs later.
+    if (seed && !insert) continue;
+    if (stage == Stage::Clubs && !(college || league == 17 || junior || club == -1)) continue;
     if (insert && !draft && !owned) continue;
     int b;
     if (insert) {
       if (bio.size() >= bio.t->room - 512 || next >= bio.t->room) throw std::runtime_error("Draft reserve exhausted");
-      b = bio.copy(players, i, next);
+      const int newKey = next++;
+      b = bio.copy(players, i, newKey);
       bio.set(b, "zIBw", id + 1);
-      bio.set(b, "BERR", goalie);
+      bio.set(b, "BERR", 0);
       bio.set(b, "NfFp", 4);
       bio.set(b, "ojmP", players.get(i, "tRVs"));
-      ratings.insert(id, next++);
+      ratings.insert(id, newKey);
       existing[id + 1] = b;
       ++added;
     } else {
@@ -327,19 +397,23 @@ void Apply(Db& r, Db& d, bool seed) {
 }
 }  // namespace
 
-static void Import(PPCContext&, uint8_t*, bool);
+static void Import(PPCContext&, uint8_t*, Stage);
 
 void NewLeague(PPCContext& ctx, uint8_t* base) {
   staleRookies = 0;
   pending = true;
-  if (nhl_gmc32_offline) Import(ctx, base, true);
+  if (nhl_gmc32_offline) Import(ctx, base, Stage::Clubs);
+}
+
+extern "C" void nhl_bagm32_after_europe(PPCContext& ctx, uint8_t* base) {
+  if (pending && nhl_gmc32_offline) Import(ctx, base, Stage::Europe);
 }
 
 void BeforeLeagueLoad(PPCContext& ctx, uint8_t* base) {
-  if (std::exchange(pending, false) && nhl_gmc32_offline) Import(ctx, base, false);
+  if (std::exchange(pending, false) && nhl_gmc32_offline) Import(ctx, base, Stage::Final);
 }
 
-static void Import(PPCContext& ctx, uint8_t* base, bool seed) {
+static void Import(PPCContext& ctx, uint8_t* base, Stage stage) {
   try {
     auto roster = rosters::ExportRosterSave(ctx, base);
     auto original = rosters::ExportDynasty(ctx, base);
@@ -349,7 +423,7 @@ static void Import(PPCContext& ctx, uint8_t* base, bool seed) {
     if (!Parse(roster, r, &why) || !Parse(edited, d, &why) || !ChainOk(r) || !ChainOk(d))
       throw std::runtime_error("Invalid export " + why);
     int oldCount = Rows(d, "cpwZ").size();
-    Apply(r, d, seed);
+    Apply(r, d, stage);
     Seal(d);
     if (edited == original) return;
     if (!rosters::ImportDynasty(ctx, base, edited)) throw std::runtime_error("Import failed");
@@ -367,7 +441,7 @@ static void Import(PPCContext& ctx, uint8_t* base, bool seed) {
       rosters::ImportDynasty(ctx, base, original);
       throw;
     }
-    staleRookies = oldCount;
+    if (stage == Stage::Final) staleRookies = oldCount;
     REXLOG_INFO("[career-roster] verified league import");
   } catch (const std::exception& e) {
     REXLOG_WARN("[career-roster] keeping original league: {}", e.what());

@@ -82,6 +82,10 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 - `sim_rng.cpp` (2): 82775F58, 8313E798
 - `sim_sync_jobs.cpp` (8): 826FF030, 826FFA00, 826FFB50, 826FFBA8, 828ADFD8, 82E54AC0, 82E56D98, 8340A670
 
+## Roster database
+
+- `shared/performance/roster_query.h` (5): 8279AE00, 8279BE00, 827A9AF8, 827AAB80, 827AAE40
+
 ## Simulation (game rules)
 
 - `online/fight_rules.cpp` (9): 8330EAB0, 833C7BA0, 833D8DF0, 83477BA8, 83478358, 834784D8, 83522198, 83589CF0, 83596948

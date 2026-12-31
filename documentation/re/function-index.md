@@ -835,6 +835,16 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `836B09C8` | A skater's model, each frame (r3 model, +108 his object index; r4 renderer). | hooked | online/client/spectating/midjoin_pro.cpp | render thread |
 | `83739050` | (unknown) D3D9 resource/allocator function observed by the resource-graph tap (shared/gpu/hooks/d3d9_resources.cpp) | hooked | gpu/d3d9_resources.cpp | render/video path |
 
+## Offline roster database
+
+| Address | What it is | Use | Files | Context |
+|---|---|---|---|---|
+| `8279AE00` | AND of two integer results in a T3DB predicate. | named in comments only | shared/performance/roster_query.h | database |
+| `8279BE00` | Compare a packed field against a literal. Low 16 bits of +32 select the operator. | named in comments only | shared/performance/roster_query.h | database |
+| `827A9AF8` | Collect unindexed query results. Offline filter at 827A9C24. | hooked | shared/performance/roster_query.h | database |
+| `827AAB80` | First matching cursor row. Offline filter at 827AABE0. | hooked | shared/performance/roster_query.h | database |
+| `827AAE40` | Next matching cursor row. Offline filter at 827AAE94. | hooked | shared/performance/roster_query.h | database |
+
 ## Jailbreak celebration
 
 The [offline goal sequence](../game/pwhl.md) uses these presentation functions.
