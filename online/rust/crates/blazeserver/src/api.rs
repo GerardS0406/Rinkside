@@ -127,6 +127,53 @@ async fn hut_page(srv: &Server, what: &str) -> (u16, String) {
     }
 }
 
+/// `GET /<id>/eashl/clubs/<search>` (its last part may be empty: every club) and `/eashl/club/<id>`: components/clubs_web.rs.
+async fn eashl_page(srv: &Server, what: &str) -> (u16, String) {
+    use crate::components::clubs_web;
+    let got = match what.split_once('/') {
+        Some(("clubs", q)) => match unquote(q).filter(|q| q.chars().count() <= 40) {
+            Some(q) => clubs_web::find(srv, &q).await.map(Some),
+            None => return (400, String::new()),
+        },
+        Some(("club", id)) => match id.parse::<u32>() {
+            Ok(id) => clubs_web::club(srv, id).await,
+            Err(_) => return (404, String::new()),
+        },
+        _ => return (404, String::new()),
+    };
+    match got {
+        Ok(Some(v)) => (200, v.to_string()),
+        Ok(None) => (404, String::new()),
+        Err(e) => {
+            log_warn!("Api", "eashl/{what}: {e}");
+            (503, String::new())
+        }
+    }
+}
+
+/// `POST /<id>/eashl/mine`, `/act` and `/tracker`: the clubs and the stats of the player `user`, whose name is `who`. As hut_own.
+async fn eashl_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
+    use crate::components::{clubs_web, eashl_stats};
+    let Some(user) = j["user"].as_i64().filter(|u| *u > 0) else { return (400, String::new()) };
+    let got = match what {
+        "mine" => clubs_web::mine(srv, user).await.map(Ok),
+        "act" => match j["who"].as_str().filter(|n| !n.is_empty()) {
+            Some(name) => clubs_web::act(srv, user, name, j).await,
+            None => return (400, String::new()),
+        },
+        "tracker" => eashl_stats::tracker_json(srv, user).await.map(Ok),
+        _ => return (404, String::new()),
+    };
+    match got {
+        Ok(Ok(v)) => (200, v.to_string()),
+        Ok(Err(refused)) => (409, serde_json::json!({"error": refused}).to_string()),
+        Err(e) => {
+            log_warn!("Api", "eashl/{what}: {e}");
+            (503, String::new())
+        }
+    }
+}
+
 /// `POST /<id>/hut/me`, `/bid`, `/open`, `/keep`, `/quote`, `/sell`, `/quick` and `/rename`: the club of the player `user` (the match server knows who is signed in) in
 /// hut::web. 409 {"error"} is a refusal to show the player; 404 a route this build does not have.
 async fn hut_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
@@ -315,6 +362,14 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
             // The Player Stats boards, all-time, this month and this week (the match server's
             // website boards and the leaders' name colours).
             if !key_ok() { (403, String::new()) } else { (200, crate::components::stats::boards_json(&srv, 50).await.to_string()) }
+        }
+        ("GET" | "POST", p) if observers && p.starts_with(&format!("/{id}/eashl/")) => {
+            let what = &p[format!("/{id}/eashl/").len()..];
+            match method {
+                _ if !key_ok() => (403, String::new()),
+                "GET" => eashl_page(&srv, what).await,
+                _ => eashl_own(&srv, what, &serde_json::from_slice(body).unwrap_or_default()).await,
+            }
         }
         ("GET" | "POST", p) if observers && p.starts_with(&format!("/{id}/hut/")) => {
             let what = &p[format!("/{id}/hut/").len()..];
