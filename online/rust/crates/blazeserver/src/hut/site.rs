@@ -102,6 +102,49 @@ pub async fn club(hut: &Hut, player: &str) -> R<Option<Json>> {
     Ok(Some(json!({"player": r.get::<_, String>("name"), "team": col::<String>(r, "team_name"), "squad": squad, "cards": cards})))
 }
 
+/// The most games sent of one player, the newest ones.
+const MAX_GAMES: i64 = 500;
+
+/// A player's online games, newest first: None for a player with no club. Cup games and games against friends are here
+/// too, which the online record leaves out. Who won is the score's, but a player who left early lost to the one who stayed
+/// (the reports' own win and loss flags only say who was home); a tie nobody left alone was never finished ("").
+pub async fn club_games(hut: &Hut, player: &str) -> R<Option<Json>> {
+    let rows = hut.db.rows("SELECT k.blaze_id, k.name FROM known_users k JOIN hut_gamer_info g ON g.user_id = k.blaze_id \
+        WHERE lower(k.name) = lower($1) ORDER BY k.seen DESC, k.blaze_id DESC LIMIT 1", &[player]).await?;
+    let Some(r) = rows.first() else { return Ok(None) };
+    let (user, name): (i64, String) = (r.get(0), r.get(1));
+    // The reports bring these columns: none before the first HUT game.
+    let (cols, games) = (hut.db.columns("reports_hut").await?, hut.db.columns("games").await?);
+    if !cols.contains("scor") {
+        return Ok(Some(json!({"player": name, "games": []})));
+    }
+    let left = |t: &str| {
+        let on: Vec<String> = ["quit", "disc"].iter().filter(|c| cols.contains(**c)).map(|c| format!("COALESCE({t}.{c}, 0) <> 0")).collect();
+        if on.is_empty() { "false".to_string() } else { format!("({})", on.join(" OR ")) }
+    };
+    let overtime = if games.contains("ovrt") { "COALESCE(g.ovrt::text, '0') NOT IN ('0', 'false')" } else { "false" };
+    // A club that is gone has the name it played under.
+    let team = if cols.contains("tnam") { "COALESCE(NULLIF(i.team_name, ''), a.tnam)" } else { "i.team_name" };
+    let rows = hut.db.rows(&format!("SELECT h.scor::int AS gf, a.scor::int AS ga, {} AS i_left, {} AS they_left, {overtime} AS ot, \
+            EXTRACT(EPOCH FROM h.created_at::timestamptz)::float8 AS at, k.name AS player, {team} AS team \
+        FROM reports_hut h JOIN reports_hut a ON a.game_id = h.game_id AND a.user_id <> h.user_id \
+        LEFT JOIN games g ON g.game_id = h.game_id LEFT JOIN known_users k ON k.blaze_id = a.user_id \
+        LEFT JOIN hut_gamer_info i ON i.user_id = a.user_id \
+        WHERE h.user_id = $1::bigint::numeric AND h.scor IS NOT NULL AND a.scor IS NOT NULL ORDER BY h.created_at DESC, h.game_id DESC LIMIT $2::bigint",
+        left("h"), left("a")), args![user, MAX_GAMES]).await?;
+    let list: Vec<Json> = rows.iter().map(|r| {
+        let (gf, ga, me, they, ot) = (r.get::<_, i32>("gf"), r.get::<_, i32>("ga"), r.get::<_, bool>("i_left"), r.get::<_, bool>("they_left"), r.get::<_, bool>("ot"));
+        let (result, left) = match (me, they) {
+            (true, false) => ("l", "player"),
+            (false, true) => ("w", "opponent"),
+            _ => (if gf > ga { "w" } else if gf == ga { "" } else if ot { "otl" } else { "l" }, ""),
+        };
+        json!({"result": result, "gf": gf, "ga": ga, "overtime": ot, "left": left, "created": r.get::<_, f64>("at"),
+            "opponent": {"player": r.get::<_, Option<String>>("player"), "team": r.get::<_, Option<String>>("team")}})
+    }).collect();
+    Ok(Some(json!({"player": name, "games": list})))
+}
+
 /// The newest finished online games between two players. One dropped before a goal decided it has no winner, and is left out.
 pub async fn games(hut: &Hut) -> R<Json> {
     // The reports bring these columns: none before the first HUT game.

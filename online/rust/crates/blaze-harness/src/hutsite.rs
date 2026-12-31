@@ -534,6 +534,34 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
         report.check("results: a club game beside it, newest first", all.iter().any(|g| g["mode"] == "eashl" && g["home"]["team"] == "Harbour Kings" && g["away_score"] == 4 && g["overtime"] == true)
             && all.windows(2).all(|w| w[0]["created"].as_f64() >= w[1]["created"].as_f64()), format!("{all:?}"));
 
+        // ---- one team's games ----
+        report.check("games: 404 for a player without a team", matches!(ureq::get(&format!("{site}/api/hut/games/no_club")).call(), Err(ureq::Error::Status(404, _))), "");
+        let ghost = 990_001u64;
+        // Overtime lost; ahead but left early; behind but the other left; a club that is gone.
+        for (game, mine, theirs, them) in [(880_004u128, line(NAMES[0], 2, true), line(NAMES[1], 3, false), cs),
+            (880_005, line(NAMES[0], 3, true).with("QUIT", 1), line(NAMES[1], 1, false), cs), (880_006, line(NAMES[0], 0, false), line(NAMES[1], 1, true).with("DISC", 1), cs),
+            (880_007, line(NAMES[0], 6, true), line("ghost", 0, false).with("TNAM", "Ghost Town"), ghost)] {
+            let r = cb.call("GameReportingComponent.submitGameReport", &dbchecks::game_report(game, "gameType6", vec![(id(0) as u64, mine), (them, theirs)])).map_err(e)?;
+            report.check("games: the game's report is taken", r.error == 0, format!("{}", r.error));
+        }
+        pg.sql("UPDATE games SET ovrt = 1 WHERE game_id = 880004;
+            UPDATE reports_hut SET created_at = CURRENT_TIMESTAMP - (880008 - game_id)::int * INTERVAL '7 hours'")?;
+        // The match server keeps an answer 4 s.
+        std::thread::sleep(Duration::from_secs(5));
+        let of = |player: &str| -> Result<Vec<Json>, String> { Ok(get(&format!("{site}/api/hut/games/{player}"))?["games"].as_array().cloned().unwrap_or_default()) };
+        let brief = |l: &[Json]| l.iter().map(|g| format!("{}{} {}-{}{} {}", g["result"].as_str().unwrap_or("?"), if g["overtime"] == true { "/ot" } else { "" },
+            g["gf"], g["ga"], g["left"].as_str().unwrap_or("?"), g["opponent"]["team"].as_str().unwrap_or("?"))).collect::<Vec<_>>();
+        let (mine, theirs) = (of("WEB_buyer")?, of(NAMES[1])?);
+        let (a, b) = (teams(0), teams(1));
+        report.check("games: newest first; overtime, who left early, an unfinished one, a club that is gone, none against the CPU",
+            brief(&mine) == ["w 6-0 Ghost Town".to_string(), format!("w 0-1opponent {b}"), format!("l 3-1player {b}"), format!("otl/ot 2-3 {b}"), format!(" 0-0 {b}"), format!("l 2-5 {b}")],
+            format!("{:?}", brief(&mine)));
+        report.check("games: the other team's are the same games the other way round",
+            brief(&theirs) == [format!("l 1-0player {a}"), format!("w 1-3opponent {a}"), format!("w/ot 3-2 {a}"), format!(" 0-0 {a}"), format!("w 5-2 {a}")], format!("{:?}", brief(&theirs)));
+        report.check("games: the opponent's player, no ids", mine[1]["opponent"]["player"] == NAMES[1] && mine[0]["opponent"]["player"].is_null()
+            && !json!(mine).to_string().contains(&id(1).to_string()), format!("{}", mine[1]));
+        report.check("games: a team that never played has none", of(NAMES[2])?.is_empty(), "");
+
         // ---- as big as it may get ----
         if hold == 0 {
             pg.sql("INSERT INTO known_users (blaze_id, xuid, name, seen) SELECT i, i, 'big_' || i, 0 FROM generate_series(1000000, 1001999) i;
@@ -542,12 +570,14 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
                     SELECT 1000000 + i % 2000, '{70,70,70,70,70}', 1, 1 + i % 5000, 0, 0, 50 + i % 45, i % 6, 1, 7 FROM generate_series(1, 300000) i;
                 INSERT INTO hut_squad_info (user_id, squad_name, active, manager, players)
                     SELECT user_id, 'Big', true, 0, (array_agg(card_id))[1:20] FROM hut_cards WHERE user_id >= 1000000 AND user_id < 1002000 GROUP BY user_id;
+                INSERT INTO reports_hut (game_id, user_id, scor, home) SELECT 2000000 + g, 1000000 + CASE WHEN s = 0 THEN g % 100 ELSE 100 + g % 1900 END, s + g % 5, s = 0
+                    FROM generate_series(1, 100000) g, generate_series(0, 1) s;
                 ANALYZE")?;
-            for what in ["clubs", "auctions", "club/big_1000005"] {
+            for what in ["clubs", "auctions", "club/big_1000005", "games/big_1000005"] {
                 let t = Instant::now();
                 let r = ureq::get(&format!("{}/hut/{what}", blaze.api)).set("X-Observer-Key", KEY).call();
                 let ok = r.is_ok_and(|r| r.status() == 200);
-                report.check(&format!("2,000 teams, 300,000 cards: {what} in under a second"), ok && t.elapsed() < Duration::from_secs(1), format!("{} ms", t.elapsed().as_millis()));
+                report.check(&format!("2,000 teams, 300,000 cards, 100,000 games: {what} in under a second"), ok && t.elapsed() < Duration::from_secs(1), format!("{} ms", t.elapsed().as_millis()));
             }
         }
 

@@ -95,7 +95,7 @@
   }
 
   // --- Leaderboard ---
-  const filters = { q: "" }, shop = { q: "", kind: "", tier: "", sort: "ending" }, book = { kind: "", shown: PAGE, sell: false, free: false, go: false };
+  const filters = { q: "" }, shop = { q: "", kind: "", tier: "", sort: "ending" }, book = { kind: "", shown: PAGE, sell: false, free: false, go: false, games: 5, versus: false };
   const record = (w, l, o) => `${w}-${l}-${o}`;
   const teamCell = (c) => `<a class="team" ${c.player ? `href="${teamHref(c.player)}" data-go` : ""}>${logo(c.logo, c.abbr || c.team)}<span><b>${esc(c.team)}</b><small>${esc(c.player || "No longer here")}</small></span></a>`;
   const playerCell = (c) => (c.player ? `<a href="player/${encodeURIComponent(c.player)}">${esc(c.player)}</a>` : `<span class="fine">No longer here</span>`);
@@ -136,21 +136,69 @@
     const shown = collection.filter(({ c }) => !book.kind || c.kind === book.kind);
     const tag = (c, n) => [c.used ? `<span class="tag">In your lineup</span>` : c.out ? `<span class="tag">Scratched</span>` : "", n > 1 ? `<span class="tag">${n} copies</span>` : "", c.mark === 1 ? `<span class="tag sale">Up for auction</span>` : c.mark === 2 ? `<span class="tag new">New item</span>` : c.mark === 3 ? `<span class="tag">Trade Pile</span>` : ""].join("");
     const waiting = cards.filter((c) => c.mark === 2).length;
+    // One's own lineup stays at the top, to change; on another's page the games say more. Drawn on its own: "5m ago" moves on.
+    const games = `<section class="part" id="games" data-games></section>`;
     document.title = `${d.team} | HUT | RinkSide`;
     frame(key, `<div data-body></div>`);
     // One's own team is at the top of the page already.
     body(`${mine ? "" : `<a class="back" href="hut" data-go><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Leaderboard</a>
       <div class="club-head">${logo(row?.logo ?? cards.find((c) => c.kind === "logos")?.team, row?.abbr || d.team)}<div><h2>${esc(d.team)}</h2><p>${row?.abbr ? `<span class="abbr">${esc(row.abbr)}</span>` : ""}<a href="player/${encodeURIComponent(d.player)}">${esc(d.player)}</a></p></div></div>`}
       ${row ? `<dl class="stats"><div><dt>Rank</dt><dd>${played(row) ? got.clubs.data.clubs.indexOf(row) + 1 : "–"}</dd><small>${played(row) ? `of ${plural(got.clubs.data.clubs.filter(played).length, "team")}` : "No online games yet"}</small></div>
-      <div><dt>Online record</dt><dd>${record(row.w, row.l, row.otl)}</dd><small>${played(row) ? `${winRate(row)} won, ` : ""}goals ${num(row.gf)}-${num(row.ga)}</small></div>
+      <div><dt>Online record</dt><dd>${record(row.w, row.l, row.otl)}</dd><small>${played(row) ? `${winRate(row)} won, ` : ""}goals ${num(row.gf)}-${num(row.ga)}</small><button type="button" class="see" data-to-games hidden>See the games</button></div>
       <div><dt>Cups</dt><dd>${row.cups}</dd><small>won</small></div><div><dt>Lineup</dt><dd>${row.lineup ?? "–"}</dd><small>average rating</small></div></dl>` : ""}
-      <section class="part" id="lineup"><h3>${ice ? "My team" : "Lineup"}</h3>${ice ? `<div class="my-team" data-ice></div>` : lineup.length ? line("Forwards", (c) => c.pos < 3) + line("Defense", (c) => c.pos === 3 || c.pos === 4) + line("Goalies", (c) => c.pos === 5) + (coach ? `<p class="line-name">Coach</p><div class="cards">${tile(coach)}</div>` : "") : `<p class="note">No lineup set.</p>`}</section>
-      <section class="part" id="collection"><div class="part-head"><h3>${book.sell ? "Pick a card to sell" : "Collection"}</h3>${mine ? `<button type="button" class="pill${book.sell ? " line" : ""}" ${book.sell ? "data-picked>Done selling" : "data-pick>Sell a card"}</button>` : ""}</div>
+      ${mine ? "" : games}<section class="part" id="lineup"><h3>${ice ? "My team" : "Lineup"}</h3>${ice ? `<div class="my-team" data-ice></div>` : lineup.length ? line("Forwards", (c) => c.pos < 3) + line("Defense", (c) => c.pos === 3 || c.pos === 4) + line("Goalies", (c) => c.pos === 5) + (coach ? `<p class="line-name">Coach</p><div class="cards">${tile(coach)}</div>` : "") : `<p class="note">No lineup set.</p>`}</section>
+      ${mine ? games : ""}<section class="part" id="collection"><div class="part-head"><h3>${book.sell ? "Pick a card to sell" : "Collection"}</h3>${mine ? `<button type="button" class="pill${book.sell ? " line" : ""}" ${book.sell ? "data-picked>Done selling" : "data-pick>Sell a card"}</button>` : ""}</div>
       ${book.sell ? `<p class="fine">Pick one to auction it or quick sell it. Cards already up for auction aren't shown.</p>` : ""}${mine ? `<div class="picks which" role="group" aria-label="Which cards"><button type="button" data-free="" aria-pressed="${!book.free}">All my cards</button><button type="button" data-free="1" aria-pressed="${book.free}">Not in my lineup</button></div>` : ""}${waiting && mine && !book.sell ? `<p class="keep"><span>${plural(waiting, "card")} in New Items.</span><button type="button" class="pill" data-keep>Send to collection</button></p>` : ""}
       <div class="picks" role="group" aria-label="Kind of card"><button type="button" data-kind="" aria-pressed="${!book.kind}">All<small>${num(pool.length)}</small></button>${kinds.map(([k, n]) => `<button type="button" data-kind="${k}" aria-pressed="${book.kind === k}">${KINDS[k]}<small>${num(n)}</small></button>`).join("")}</div>
       <div class="cards">${shown.slice(0, book.shown).map(({ c, n, fresh }) => tile(c, tag(c, n), fresh)).join("")}</div>${shown.length > book.shown ? `<button type="button" class="pill line more" data-more>Show more (${num(shown.length - book.shown)})</button>` : ""}</section>`);
+    drawGames();
     if (ice) myTeamOnIce.mount($("[data-ice]", view), { name: myTeam().team, abbr: myTeam().abbr, logo: myTeam().logo });
     if (book.go) { book.go = false; $("#collection").scrollIntoView({ block: "start" }); }
+  }
+
+  // --- A team's online games, and its record against each opponent ---
+  const gamesKey = () => `games/${encodeURIComponent((at.name || "").toLowerCase())}`;
+  const ago = (t) => {
+    const s = Math.max(0, now() - t), d = new Date(t * 1000);
+    return s < 60 ? "Just now" : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : s < 7 * 86400 ? `${Math.floor(s / 86400)}d ago`
+      : d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(d.getFullYear() !== new Date(now() * 1000).getFullYear() ? { year: "numeric" } : {}) });
+  };
+  const when = (t) => `<time datetime="${new Date(t * 1000).toISOString()}" title="${esc(new Date(t * 1000).toLocaleString())}">${ago(t)}</time>`;
+  const RESULT = { w: ["W", "Won"], l: ["L", "Lost"], otl: ["OTL", "Lost in overtime"], "": ["–", "Not finished"] };
+  // An opponent whose club is gone has a name but no page.
+  const rival = (o) => got.clubs?.data.clubs.find((c) => o.player && c.player && c.player.toLowerCase() === o.player.toLowerCase()) || { team: o.team || "Unknown team", player: null };
+  function drawGames() {
+    const box = $("[data-games]", view), list = got[gamesKey()]?.data.games;
+    if (!box || !list) return;
+    let html = `<div class="part-head"><h3>Games</h3>${list.length ? `<div class="picks" role="group" aria-label="Show"><button type="button" data-versus="" aria-pressed="${!book.versus}">Results</button><button type="button" data-versus="1" aria-pressed="${book.versus}">Opponents</button></div>` : ""}</div>`;
+    const more = (n) => (n > book.games ? `<button type="button" class="pill line more" data-more-games>Show more (${num(n - book.games)})</button>` : "");
+    if (!list.length) html += `<p class="note">No online games yet.</p>`;
+    else if (book.versus) {
+      const all = new Map();
+      for (const g of list) {
+        const k = g.opponent.player ? `p/${g.opponent.player.toLowerCase()}` : `t/${g.opponent.team}`;
+        if (!all.has(k)) all.set(k, { o: g.opponent, n: 0, w: 0, l: 0, otl: 0, gf: 0, ga: 0, last: g.created });
+        const v = all.get(k);
+        v.n++; v.gf += g.gf; v.ga += g.ga;
+        if (g.result) v[g.result]++;
+      }
+      const rows = [...all.values()].sort((a, b) => b.n - a.n || b.last - a.last);
+      html += `<p class="count">${plural(rows.length, "opponent")}, the most played first.</p><div class="table-box"><table><caption class="sr">Record against each opponent. Select one to see that team.</caption><thead><tr><th class="l">Opponent</th><th class="l who">Player</th><th><abbr title="Wins, losses and overtime losses against this opponent">Record</abbr></th><th class="sm">Goals</th><th>Last game</th></tr></thead><tbody>${rows.slice(0, book.games).map((v) => {
+        const c = rival(v.o);
+        return `<tr><td class="l">${teamCell(c)}</td><td class="l who">${playerCell(c)}</td><td class="strong">${record(v.w, v.l, v.otl)}</td><td class="sm">${v.gf}-${v.ga}</td><td>${when(v.last)}</td></tr>`;
+      }).join("")}</tbody></table></div>${more(rows.length)}`;
+    } else {
+      const last = list.filter((g) => g.result).slice(0, 10), won = last.filter((g) => g.result === "w").length;
+      html += `<p class="count">${last.length > 1 ? `Won ${won} of the last ${last.length}. ` : ""}Cup games and games against friends are here too; the online record leaves them out.</p>
+        <div class="table-box"><table><caption class="sr">Online games, newest first. Select one to see the opponent's team.</caption><thead><tr><th class="l">Result</th><th class="l">Opponent</th><th class="l who">Player</th><th>Played</th></tr></thead><tbody>${list.slice(0, book.games).map((g) => {
+        const c = rival(g.opponent), [short, long] = RESULT[g.result];
+        const note = g.left ? (g.left === "player" ? "Left early" : "Opponent left") : !g.result ? "Not finished" : g.overtime ? "Overtime" : "";
+        return `<tr><td class="l"><span class="result"><span class="res r-${g.result || "none"}" title="${long}" aria-hidden="true">${short}</span><span class="sr">${long}</span><span><b>${g.gf}-${g.ga}</b>${note ? `<small>${note}</small>` : ""}</span></span></td><td class="l">${teamCell(c)}</td><td class="l who">${playerCell(c)}</td><td>${when(g.created)}</td></tr>`;
+      }).join("")}</tbody></table></div>${more(list.length)}`;
+    }
+    if (box.drawn !== html) { box.drawn = html; box.innerHTML = html; }
+    const go = $("[data-to-games]", view);
+    if (go) go.hidden = !list.length;
   }
 
   // --- Auction house ---
@@ -223,7 +271,7 @@
     const mine = ++asked, fresh = $("#fresh");
     refreshMe();
     try {
-      await Promise.all([...needs(), ...["auctions", "clubs"].filter((w) => !needs().includes(w))].map((w) => ask(w).catch((e) => { if (needs()[0] === w || !got[w] && needs().includes(w)) throw e; })));
+      await Promise.all([...needs(), ...["auctions", "clubs", ...(at.tab === "team" ? [gamesKey()] : [])].filter((w) => !needs().includes(w))].map((w) => ask(w).catch((e) => { if (needs()[0] === w || !got[w] && needs().includes(w)) throw e; })));
       if (mine !== asked) return;
       // The first time the page waits for it, so that the lineup is drawn once.
       if (onMyTeam()) await (myTeamOnIce.has() ? (myTeamOnIce.refresh(), 0) : myTeamOnIce.refresh());
@@ -241,7 +289,7 @@
   }
   function show() {
     at = where();
-    book.kind = ""; book.shown = PAGE; book.sell = book.free = book.go = false; shop.shown = PAGE;
+    book.kind = ""; book.shown = PAGE; book.sell = book.free = book.go = book.versus = false; book.games = 5; shop.shown = PAGE;
     document.title = { teams: "HUT", auctions: "Auction house | HUT", packs: "Packs | HUT", team: "HUT" }[at.tab] + " | RinkSide";
     document.querySelectorAll("[data-tab]").forEach((a) => {
       const on = a.dataset.tab === (at.tab === "team" ? (isMe(at.name) && myTeam() ? "mine" : "teams") : at.tab);
@@ -491,6 +539,9 @@
     if ("pack" in d) openSheet({ pack: got.packs.data.packs.find((p) => p.id === +d.pack) });
     if ("kind" in d) { book.kind = d.kind; book.shown = PAGE; draw(); }
     if ("more" in d) { if (at.tab === "team") book.shown += PAGE; else shop.shown += PAGE; draw(); }
+    if ("versus" in d) { book.versus = !!d.versus; book.games = 5; drawGames(); }
+    if ("moreGames" in d) { book.games += 20; drawGames(); }
+    if ("toGames" in d) $("#games").scrollIntoView({ block: "start" });
     if ("open" in d) openPack();
     if ("keep" in d) keep(b);
     if ("keepOne" in d) keep(b, open.card.id);

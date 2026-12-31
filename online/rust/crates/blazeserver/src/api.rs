@@ -102,7 +102,7 @@ async fn otp_line(srv: &Server, name: &str) -> (u16, String) {
     }
 }
 
-/// `GET /<id>/hut/clubs`, `/hut/auctions`, `/hut/games`, `/hut/packs` and `/hut/club/<player>`: the website's HUT page (hut::site). 404 for a player
+/// `GET /<id>/hut/clubs`, `/hut/auctions`, `/hut/games`, `/hut/packs`, `/hut/club/<player>` and `/hut/games/<player>`: the website's HUT page (hut::site). 404 for a player
 /// with no club, 503 with HUT off.
 async fn hut_page(srv: &Server, what: &str) -> (u16, String) {
     let Some(hut) = srv.hut.get() else { return (503, String::new()) };
@@ -111,8 +111,9 @@ async fn hut_page(srv: &Server, what: &str) -> (u16, String) {
         "auctions" => crate::hut::site::auctions(hut).await.map(Some),
         "games" => crate::hut::site::games(hut).await.map(Some),
         "packs" => Ok(Some(crate::hut::web::packs(hut))),
-        _ => match what.strip_prefix("club/").and_then(unquote) {
-            Some(name) if !name.is_empty() && name.chars().count() <= 40 => crate::hut::site::club(hut, &name).await,
+        _ => match what.split_once('/').and_then(|(of, name)| Some((of, unquote(name).filter(|n| (1..=40).contains(&n.chars().count()))?))) {
+            Some(("club", name)) => crate::hut::site::club(hut, &name).await,
+            Some(("games", name)) => crate::hut::site::club_games(hut, &name).await,
             _ => return (404, String::new()),
         },
     };
