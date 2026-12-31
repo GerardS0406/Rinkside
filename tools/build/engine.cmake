@@ -155,6 +155,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     online/client/spectating/midjoin_pro.cpp
     online/client/spectating/midjoin_probe.cpp
     online/client/spectating/midjoin_report.cpp
+    online/client/spectating/midjoin_scouting.cpp
     online/client/spectating/midjoin_tags.cpp
     online/client/spectating/midjoin_teams.cpp
     online/client/spectating/team_lines.cpp

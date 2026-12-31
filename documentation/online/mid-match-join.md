@@ -538,6 +538,14 @@ lineup, that of the session's local side (`*0x83B6DCFC` + 108; `sub_82ABC5A8`). 
 position, but middling ones for team and stats. The hand-over (`Give`) now sets the side. The grades that count were
 always right: the match report finds the player by itself.
 
+### Club scouting
+
+The list of both teams' players (`GetClubScoutingResults` -> `sub_82A83E48`) reads the users table each copy fills before
+the match. A joiner's has nobody who plays ("no skaters / goalies to display"), and the players' never listed the joiner.
+Once somebody joined, and on every spectator's copy, its two lookups (`sub_8313DFB8` by lineup slot, `sub_8313E000` by
+position) answer from the lineup while the list is made (`midjoin_scouting.cpp`). Somebody who was there from the start
+keeps their club on the players' copies; a joiner's club, and everybody's on a joiner's copy, is not known.
+
 ### Freezes and crashes while a joiner loads
 
 - The loading movie closes as the joined match starts. Its decode thread could be asleep on a picture buffer a

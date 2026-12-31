@@ -122,6 +122,12 @@ void OfferChooser();
 // or ("*", or taken meanwhile) open the chooser.
 void WantSeat(const std::string& seat);
 bool WantsSeat();
+// The human in a team's lineup slot as a record of the setup's users table (208 bytes at `user`, zeroed by the caller):
+// names, team, slot, owner, position, held skater. False when a CPU has the slot (midjoin_report.cpp).
+bool LineupUser(uint8_t* base, uint32_t user, uint32_t team, uint32_t slot);
+// While this thread makes the club scouting list: its record of a lineup slot, 0 for none (midjoin_scouting.cpp).
+bool Scouting();
+uint32_t ScoutedUser(uint8_t* base, uint32_t slot);
 // A website Watch: only watching (BACK opens the chooser).
 void WatchOnly();
 std::string SeatText(int index);  // 11 -> "H:RW"
