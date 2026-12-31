@@ -160,10 +160,10 @@ void Start(Page::Doing doing, int ticket) {
   if (ticket) p.ticket = ticket, p.doing = doing;
 }
 
-void Close() { g_page.open = {}, g_page.said.clear(); }
+void PutAway() { g_page.open = {}, g_page.said.clear(); }
 
 void OpenCard(const Card& card, bool mine) {
-  Close();
+  PutAway();
   g_page.open.what = Open::kCard, g_page.open.id = card.id, g_page.open.card = card, g_page.open.mine = mine;
 }
 
@@ -428,7 +428,7 @@ void Auctions(rex::ui::ImGuiDrawer* drawer, const Site& site) {
     ImGui::PushID(a.id);
     bool lit = false;
     if (Hit("##auction", at, end, &lit)) {
-      Close();
+      PutAway();
       p.open.what = Open::kAuction, p.open.id = a.id, p.open.card = a.card;
     }
     ImGui::PopID();
@@ -466,7 +466,7 @@ void Packs(rex::ui::ImGuiDrawer* drawer, const Site& site) {
     ImGui::PushID(pack.id);
     bool lit = false;
     if (Hit("##pack", at, ImVec2(at.x + w, at.y + h - gap), &lit)) {
-      Close();
+      PutAway();
       g_page.open.what = Open::kPack, g_page.open.id = pack.id;
     }
     ImGui::PopID();
@@ -628,7 +628,7 @@ void PackForm(rex::ui::ImGuiDrawer* drawer, const Site& site) {
 
 void Opened(rex::ui::ImGuiDrawer* drawer, const Site& site) {
   Page& p = g_page;
-  if (rinkside::Button("Back", rinkside::Kind::Line) || (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) return Close();
+  if (rinkside::Button("Back", rinkside::Kind::Line) || (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) return PutAway();
   ImGui::Dummy(ImVec2(0, Px(4)));
   if (p.open.what == Open::kPack) {
     PackForm(drawer, site);
@@ -653,7 +653,7 @@ void NhlEnhancementsDialog::DrawHutTab() {
   if (const std::string player = nhl::account::Username(); player != p.player) p = {}, p.player = player;
   static const char* const kViews[] = {"My Team", "Teams", "Auctions", "Packs"};
   if (rinkside::Segmented("##hut", &p.view, kViews, 4)) {
-    Close();
+    PutAway();
     p.team.clear();
     p.find[0] = 0, p.kind = p.sort = 0, p.shown = 40;
   }
