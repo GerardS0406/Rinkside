@@ -31,6 +31,7 @@
 #include "online/client/ui/nhl_join_chooser.h"
 #include "online/client/ui/nhl_spectator_menu.h"
 #include "online/client/social/voice.h"
+#include "online/client/match/dodge.h"
 #include "online/client/match/forfeit.h"
 #include "online/client/match/vote_kick.h"
 #include "online/client/match/waiting_players.h"
@@ -704,8 +705,17 @@ float DrawJoinCard(ImGuiIO& io, rex::ui::ImGuiDrawer* drawer, float top) {
   return top;
 }
 
+// What leaving the lobby costs, then the coins or the ban it cost (online/client/match/dodge.h).
+float DrawDodge(ImGuiIO& io, float top) {
+  const auto card = nhl::dodge::Drawn();
+  if (!card) return top;
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  if (top < 0) top = 24.0f * scale;
+  return top + CornerCard(io, top, card->title, card->body, 1.0f, Pal().red) + 10.0f * scale;
+}
+
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
-  const float top = DrawUpdateNotice(io);
+  const float top = DrawDodge(io, DrawUpdateNotice(io));
   DrawMatchNotices(io, DrawJoinCard(io, imgui_drawer(), top));
   nhl::spectator_menu::Draw(ImGui::GetForegroundDrawList(), imgui_drawer(), io);
   DrawVoteKick(io);
