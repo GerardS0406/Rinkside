@@ -42,6 +42,7 @@ cat >gh <<'SCRIPT'
 set -eu
 case "$1 $2" in
     'api repos/rinkside15/Rinkside/commits/v1.2.3') echo "${COMMIT:-abc}" ;;
+    'api repos/rinkside15/Rinkside/compare/v1.2.3...abc') echo "${COMPARE:-ahead}" ;;
     'api repos/rinkside15/Rinkside/releases/latest')
         if [[ "$4" == '.assets[].name' ]]; then echo "${ASSET:-Windows.zip}"
         else echo "${LATEST:-v1.2.3}"; fi ;;
@@ -62,7 +63,9 @@ export COMMIT=abc LATEST=v1.2.3 ASSET=Windows.zip FAIL_UPLOAD=0 MAC_UPDATE_FIXTU
 # PATH contains only grep and our stub. No real gh, network or credentials.
 simulate() { PATH="$work" /bin/bash attach.sh .; }
 if GITHUB_REPOSITORY=owner/fork simulate || GITHUB_WORKFLOW=Release simulate ||
-    GITHUB_REF=refs/heads/master simulate || MAC_PUBLISH_ENABLED=false simulate ||
+    GITHUB_REF=refs/heads/master simulate || GITHUB_REF=refs/heads/other MAC_ATTACH=true simulate ||
+    GITHUB_REF=refs/heads/master MAC_ATTACH=true COMPARE=diverged simulate ||
+    GITHUB_REF=refs/heads/master MAC_ATTACH=true LATEST=v1.2.4 simulate || MAC_PUBLISH_ENABLED=false simulate ||
     MAC_UPDATE_FIXTURE=1 simulate || COMMIT=wrong simulate || LATEST=v1.2.4 simulate ||
     ASSET=rinkside-macos.xml simulate || ASSET=RinkSide-1.2.3-macos-arm64.zip simulate; then exit 1; fi
 [[ ! -f calls ]] || exit 1
@@ -70,5 +73,8 @@ if FAIL_UPLOAD=1 simulate; then exit 1; fi
 [[ $(cat calls) == ./RinkSide-1.2.3-macos-arm64.zip ]] || exit 1
 : >calls
 simulate
+printf '%s\n' ./RinkSide-1.2.3-macos-arm64.zip ./rinkside-macos.xml | cmp - calls
+: >calls
+GITHUB_REF=refs/heads/master MAC_ATTACH=true simulate
 printf '%s\n' ./RinkSide-1.2.3-macos-arm64.zip ./rinkside-macos.xml | cmp - calls
 echo 'Offline build input and publication guard checks passed.'
