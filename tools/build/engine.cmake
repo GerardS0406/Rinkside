@@ -42,6 +42,7 @@ list(APPEND RINKSIDE_CORE_SOURCES
     shared/frontend/apt_trace.cpp
     shared/frontend/favorite_schedule.cpp
     shared/frontend/favorite_team_probe.cpp
+    shared/frontend/menu_text_color.cpp
     shared/frontend/service_guard.cpp
 
     shared/gameplay/anim_object_guard.cpp

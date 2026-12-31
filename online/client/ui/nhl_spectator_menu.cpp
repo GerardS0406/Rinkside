@@ -152,8 +152,8 @@ static void DrawStrip(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO
   const ImVec2 t = bold->CalcTextSizeA(size, FLT_MAX, 0.0f, tag);
   const float k = DrawKeys(nullptr, drawer, keys, 0, 0, size, 0);
   const float w = t.x + k + 4 * pad, x = (io.DisplaySize.x - w) / 2, y = io.DisplaySize.y - h - 22 * s, left = t.x + 2 * pad;
-  d->AddRectFilled({x, y}, {x + w, y + h}, IM_COL32(12, 12, 14, 190), 5 * s);
-  d->AddRectFilled({x, y}, {x + left, y + h}, IM_COL32(200, 16, 46, 230), 5 * s, ImDrawFlags_RoundCornersLeft);
+  d->AddRectFilled({x, y}, {x + w, y + h}, IM_COL32(8, 12, 30, 200), 5 * s);
+  d->AddRectFilled({x, y}, {x + left, y + h}, IM_COL32(8, 100, 190, 235), 5 * s, ImDrawFlags_RoundCornersLeft);
   d->AddText(bold, size, {x + pad, y + (h - t.y) / 2}, IM_COL32(255, 255, 255, 255), tag);
   DrawKeys(d, drawer, keys, x + left + pad, y + h / 2, size, IM_COL32(235, 235, 232, 255));
 }
@@ -183,15 +183,15 @@ void Draw(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO& io) {
     d->AddText(f, size, {right ? tx - m.x : tx, middle - m.y / 2}, c, t.c_str());
     return m.x;
   };
-  constexpr ImU32 white = IM_COL32(248, 248, 246, 255), grey = IM_COL32(150, 152, 158, 255), red = IM_COL32(200, 16, 46, 255);
-  d->AddRectFilled({x, y}, {x + w, y + h}, IM_COL32(12, 12, 14, 240), 6 * s);
-  d->AddRectFilled({x, y}, {x + w, y + head}, IM_COL32(250, 250, 248, 255), 6 * s, ImDrawFlags_RoundCornersTop);
-  d->AddRectFilled({x, y + head - 3 * s}, {x + w, y + head}, red);
-  text(bold, 28 * s, x + pad, y + head / 2, IM_COL32(66, 92, 130, 255), "SPECTATING");
+  constexpr ImU32 white = IM_COL32(248, 248, 246, 255), grey = IM_COL32(150, 152, 158, 255), selector = IM_COL32(8, 100, 190, 255);
+  d->AddRectFilled({x, y}, {x + w, y + h}, IM_COL32(8, 12, 30, 242), 6 * s);
+  d->AddRectFilled({x, y}, {x + w, y + head}, IM_COL32(26, 30, 47, 255), 6 * s, ImDrawFlags_RoundCornersTop);
+  d->AddRectFilled({x, y + head - 3 * s}, {x + w, y + head}, IM_COL32(130, 140, 158, 255));
+  text(bold, 28 * s, x + pad, y + head / 2, white, "SPECTATING");
   for (size_t i = 0; i < rows.size(); ++i) {
     const float top = y + head + row_h * float(i), middle = top + row_h / 2;
     const bool on = i == at;
-    if (on) d->AddRectFilled({x, top}, {x + w, top + row_h}, red);
+    if (on) d->AddRectFilled({x, top}, {x + w, top + row_h}, selector);
     text(on ? bold : regular, 24 * s, x + pad, middle, rows[i].item == kFull ? grey : white, rows[i].label);
     if (!rows[i].value.empty())
       text(on ? bold : regular, 24 * s, x + w - pad, middle, on ? white : grey, on ? "<  " + rows[i].value + "  >" : rows[i].value, true);

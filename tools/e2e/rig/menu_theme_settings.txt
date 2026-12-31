@@ -1,0 +1,72 @@
+wait 3000
+DOWN
+wait 1000
+DOWN
+wait 1000
+DOWN
+wait 1000
+A
+wait 6000
+DOWN
+wait 1000
+DOWN
+wait 1000
+DOWN
+wait 1000
+DOWN
+wait 1000
+DOWN
+wait 1000
+DOWN
+wait 1000
+DOWN
+wait 1000
+DOWN
+wait 1000
+A
+wait 8000
+shot settings
+DOWN
+wait 1000
+DOWN
+wait 1000
+shot settings_row
+A
+wait 7000
+shot settings_open
+B
+wait 4000
+B
+wait 4000
+UP
+wait 1000
+UP
+wait 1000
+A
+wait 8000
+shot roster_management
+A
+wait 9000
+shot roster_open
+B
+wait 4000
+B
+wait 4000
+UP
+wait 1000
+UP
+wait 1000
+UP
+wait 1000
+UP
+wait 1000
+UP
+wait 1000
+UP
+wait 1000
+A
+wait 8000
+shot creation_zone
+A
+wait 9000
+shot creation_open

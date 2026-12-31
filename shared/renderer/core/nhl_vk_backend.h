@@ -117,6 +117,8 @@ class NhlVkCommandProcessor : public rex::graphics::vulkan::VulkanCommandProcess
   bool menu_fxaa_suspended_ = false;
   std::chrono::steady_clock::time_point arena_started_{};
   float arena_view_[64]{};
+  // The main menu's player quad (shared/media/menu_players.h).
+  void AnimateMenuPlayer();
   uint32_t draws_this_frame_ = 0;
   uint32_t last_frame_draws_ = 0;
   FrameLog frame_log_;

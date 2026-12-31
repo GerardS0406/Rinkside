@@ -46,6 +46,7 @@ set(NHLLEGACY_SOURCES
     shared/media/vp6_hooks.cpp
     shared/runtime/guard_patched.gen.cpp
     shared/media/vp6_bridge.cpp
+    shared/media/menu_players.cpp
     # Game-side present_grade_* cvar definitions: the SDK-side color-grade pass
     # was never captured in the title patch, so a from-public-source runtime
     # doesn't define them. Remove when the pass is reimplemented SDK-side.
@@ -430,7 +431,7 @@ target_precompile_headers(nhllegacy PRIVATE
     "$<$<COMPILE_LANGUAGE:CXX>:<rex/system/kernel_state.h$<ANGLE-R>>"
     "$<$<COMPILE_LANGUAGE:CXX>:<rex/graphics/graphics_system.h$<ANGLE-R>>"
     "$<$<COMPILE_LANGUAGE:CXX>:${REXGLUE_ENTRYPOINT_INCLUDE_DIR}/nhllegacy_init.h>")
-set(_nhl_no_pch_regex "(^|/)(account|chat|cpu_affinity|cpu_sampler|dev_watch|favorite_schedule|hang_watchdog|image_dump|injection_registry|live_data|live_score|modern_team_assets|name_tags|netplay|nhl_lobby_pictures|nhl_rating_card|plume_present|present_grade_compat|rinksave/upgrade|shader_seed|spirv_builder|vp6_bridge|windowed_app_main_win)[.](cpp|cc)$")
+set(_nhl_no_pch_regex "(^|/)(account|chat|cpu_affinity|cpu_sampler|dev_watch|favorite_schedule|hang_watchdog|image_dump|injection_registry|live_data|live_score|menu_players|modern_team_assets|name_tags|netplay|nhl_lobby_pictures|nhl_rating_card|plume_present|present_grade_compat|rinksave/upgrade|shader_seed|spirv_builder|vp6_bridge|windowed_app_main_win)[.](cpp|cc)$")
 get_target_property(_nhl_pch_sources nhllegacy SOURCES)
 list(FILTER _nhl_pch_sources INCLUDE REGEX "[.](cpp|cc)$")
 list(REMOVE_ITEM _nhl_pch_sources ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES})

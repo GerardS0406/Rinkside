@@ -153,6 +153,11 @@ function RunOnce([string]$name) {
             try { $f.Position = $seen; $new = (New-Object IO.StreamReader($f)).ReadToEnd(); $seen = $f.Length }
             finally { $f.Close() }
             if ($new.Contains("[db-open] db\nhlng.db")) { $button = "START" }
+            if ($newProfile -and $new.Contains("03_pressstart.big")) {
+                Start-Sleep -Seconds 5   # the boot picture covers it first
+                Send $pad @("shot press_start", "wait 1500")
+                Start-Sleep -Milliseconds 1500
+            }
             if ($new.Contains("nhlmainmenubackground.big")) { $pressing = $false }
             if ($new -match "draws/frame=(8[5-9]|9\d|\d{3,})") { $menu = $true }
         }
