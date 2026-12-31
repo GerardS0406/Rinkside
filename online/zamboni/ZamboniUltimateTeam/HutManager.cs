@@ -286,7 +286,8 @@ public static class HutManager
                 -- of Single Player's opponents).
                 AND EXISTS (SELECT 1 FROM hut_squad_info o WHERE o.user_id = @user_id AND o.squad_id = @squad_id)
             )
-            SELECT s.*, g.team_abbreviation 
+            SELECT s.*, g.team_abbreviation,
+                (SELECT count(*) FROM hut_cards c WHERE c.user_id = s.user_id AND c.captaincy = 2)::int AS assistants
             FROM hut_squad_info AS s 
             INNER JOIN hut_gamer_info AS g ON s.user_id = g.user_id 
             WHERE s.user_id = @user_id
@@ -335,6 +336,7 @@ public static class HutManager
                 mLines = reader.GetFieldValue<int[]>(reader.GetOrdinal("lines")).ToList(),
                 mManager = (await GetCard(reader.GetInt64(reader.GetOrdinal("manager")), userId)).Card,
                 mSquadName = reader.GetString(reader.GetOrdinal("squad_name")),
+                mAssistantCaptains = (byte)reader.GetInt32(reader.GetOrdinal("assistants")),
                 mPlayers = playersOrdered,
                 mStarRating = (uint)reader.GetInt32(reader.GetOrdinal("star_rating")),
                 mSquadId = reader.GetInt32(reader.GetOrdinal("squad_id")),
@@ -1063,6 +1065,7 @@ public static class HutManager
 
         if (request.mLeagueId >= 0) sql.Append(" AND l.leagueid = @league_id");
         if (request.mTeamId >= 0) sql.Append(" AND l.teamid = @team_id");
+        if (request.mCaptaincy > 0) sql.Append(" AND h.captaincy = " + request.mCaptaincy);
 
         sql.Append(" ORDER BY rating DESC");
         if (request.mNumRetrieve > 0) sql.Append(" LIMIT " + request.mNumRetrieve);

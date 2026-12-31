@@ -8,6 +8,7 @@
 //! filters from packs.yml) are numbers this server owns.
 
 pub mod best;
+pub mod captain;
 pub mod coach;
 pub mod daily;
 pub mod lineup;
@@ -91,12 +92,14 @@ pub const TRAINING_POSITION_TYPES: [CardSubType; 8] = [s(71), s(72), s(73), s(74
 /// A Change Team training card (the game's CARDHOUSE_CARD_SUBTYPE_TRAINING_CHANGE_TEAM): its amount is the
 /// NHL team (0-31) its player card then plays for.
 pub const CHANGE_TEAM: CardSubType = CardSubType::CARDHOUSE_CARD_TYPE_TRAINING_CHANGE_TEAM;
+/// The captain and assistant captain cards (captain.rs): their amount goes on every category.
+pub const CAPTAINCY_TYPES: [CardSubType; 2] = [s(79), s(80)];
 pub const HEALING_TYPES: [CardSubType; 4] = [s(211), s(212), s(213), s(214)];
 pub const TEAM_INFORMATION_TYPES: [CardSubType; 2] = [CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_KIT, CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_BADGE];
 pub const ACTIVE_STATES: [CardState; 4] = [CardState(102), CardState(101), CardState(100), CardState(104)];
 
 pub fn training_types() -> Vec<CardSubType> {
-    [&TRAINING_PLAYER_TYPES[..], &TRAINING_GOALIE_TYPES, &TRAINING_POSITION_TYPES, &[CHANGE_TEAM]].concat()
+    [&TRAINING_PLAYER_TYPES[..], &TRAINING_GOALIE_TYPES, &TRAINING_POSITION_TYPES, &CAPTAINCY_TYPES, &[CHANGE_TEAM]].concat()
 }
 
 pub fn consumable_types() -> Vec<CardSubType> {
@@ -313,12 +316,13 @@ impl Hut {
         }
     }
 
-    /// What a card, new or read, is sent with beyond its row: a coach's face, its jersey number, and every
+    /// What a card, new or read, is sent with beyond its row: a coach's or training card's face, its jersey number, and every
     /// stat and string. The game reads a list of cards into one record and writes only what it is sent
     /// (sub_82FAAC00), so a card with fewer keeps those of the card before it: a jersey after a coach took his
     /// STAT[0] as its jersey, one the team has not, and New Items hung for good (issues 541, 549).
     pub fn complete(&self, c: &mut CardData) {
         self.fill_coach(c);
+        fill_training(c);
         // A jersey card's number is the jersey it is (team * 100 + it, online/client/hut/uniforms.cpp).
         c.jersey_number = if c.card_sub_type_id == CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_KIT {
             self.uniform_of(c, c.formation_id == 1) as u8
@@ -336,6 +340,7 @@ impl Hut {
 
     /// A hut_cards row as `club` has it, or would: with that club's head coach. A card another club may get (a
     /// listing, an offer) is shown so to each club; with its owner's coach its boosts changed as it was sold.
+    /// Its letter goes with its club: another one sees none.
     pub fn card_for(&self, r: &Row, club: i64) -> CardData {
         let attrs: Vec<i16> = col(r, "attributes");
         let stats: Vec<i32> = col(r, "list_stats");
@@ -373,7 +378,40 @@ impl Hut {
         if let Some(coach) = self.coaches.lock().unwrap().get(&club) {
             coach::add_to(&mut c, coach);
         }
+        if club == col::<i64>(r, "user_id") {
+            c.captaincy = col::<i16>(r, "captaincy") as u8;
+        }
+        captain::add_to(&mut c);
         c
+    }
+}
+
+/// The game's text keys (HGH, LOW, ...) of what an attribute training card raises, by its sub type from 51: a goalie's
+/// six, then a skater's. As the game's text files spell them, unlike some of fcc_trainingcards.description.
+const TRAINING_KEYS: [&str; 12] = [
+    "HIGH_ABBR3", "LOW_ABBR3", "QUICKNESS_ABBR3", "POSITIONING_ABBR3", "ReboundControl_abbr3", "TXT_ALL",
+    "SKATING_ABBR3", "SHOOTING_ABBR3", "HANDS_ABBR3", "Checking_abbr3", "Defense_abbr3", "TXT_ALL",
+];
+
+/// What the game draws a training card from beyond its amount (STAT[3], store.rs build_non_player_card): its
+/// picture STAT[4] (sub_82F98F10, ASSET_ID) and the text after "+N" STRD[0] (sub_82FE5670), a text key; one the
+/// game has not shows nothing. How long it lasts is the client's to add (online/client/hut/uniforms.cpp). The picture needs both
+/// development/development_N and development_backgrounds/*_N_*, or New Items hangs: a position card's own (3,
+/// fcc_trainingcards.cardassetid) has no background, so it gets the skater's. Worked out from the sub type,
+/// so older cards are right too.
+fn fill_training(c: &mut CardData) {
+    let picture = match c.card_sub_type_id.0 {
+        51..=56 => 0,
+        57..=62 | 71..=78 => 2,
+        79 => 100,
+        80 => 101,
+        _ => return,
+    };
+    let stats = c.list_stats.get_or_insert_default();
+    stats.resize(STAT_SLOTS, 0);
+    stats[4] = picture;
+    if let Some(key) = TRAINING_KEYS.get((c.card_sub_type_id.0 - 51) as usize) {
+        c.list_strings = Some(vec![key.to_string()]);
     }
 }
 

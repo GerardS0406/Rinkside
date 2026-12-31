@@ -56,9 +56,10 @@ namespace ZamboniUltimateTeam
             return cards;
         }
 
-        // No pack holds a contract (RinkSide has no contracts: UltimateTeam.PlayerContracts), even
-        // one a server's own packs.yml still lists.
-        private static readonly string[] NoCardTypes = { "Contract" };
+        // No pack holds a contract (RinkSide has no contracts: UltimateTeam.PlayerContracts) or, since
+        // 2026-12-31, a healing card, even one a server's own packs.yml still lists. The healing cards
+        // clubs already have still work.
+        private static readonly string[] NoCardTypes = { "Contract", "Healing" };
 
         // A pack's cards, not saved yet.
         private static async Task<List<CardData>> RollPackAsync(Pack pack)

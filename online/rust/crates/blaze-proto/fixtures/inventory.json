@@ -3899,6 +3899,15 @@
           "handler": "CardHouseComponent.SetSpecialRewardAsync"
         },
         {
+          "id": 411,
+          "name": "removeCard",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.RemoveCardRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.RemoveCardRequest",
+          "response": "ZamboniUltimateTeam.Responses.RemoveCardResponse",
+          "handler": "CardHouseComponent.RemoveCardAsync"
+        },
+        {
           "id": 701,
           "name": "ISStart",
           "answered": true,
@@ -4209,13 +4218,13 @@
     }
   ],
   "summary": {
-    "commands_declared": 385,
-    "commands_answered": 215,
-    "request_types": 171,
-    "response_types": 132,
+    "commands_declared": 386,
+    "commands_answered": 216,
+    "request_types": 172,
+    "response_types": 133,
     "notifications_sent": 46,
-    "tdf_types_needed": 501,
-    "enums_needed": 117,
+    "tdf_types_needed": 503,
+    "enums_needed": 118,
     "variable_targets": 11,
     "by_assembly": {
       "Blaze3SDK": {
@@ -4237,10 +4246,10 @@
         "fields": 267
       },
       "ZamboniUltimateTeam": {
-        "structs": 130,
+        "structs": 132,
         "unions": 0,
-        "enums": 30,
-        "fields": 608
+        "enums": 31,
+        "fields": 617
       },
       "blazeserver": {
         "structs": 26,

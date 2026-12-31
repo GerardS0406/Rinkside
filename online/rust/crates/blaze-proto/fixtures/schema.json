@@ -17377,6 +17377,36 @@
         }
       ]
     },
+    "ZamboniUltimateTeam.Requests.RemoveCardRequest": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "ATYP",
+          "name": "mRemoveCardType",
+          "ty": {
+            "k": "int",
+            "w": "i32",
+            "enum": "ZamboniUltimateTeam.Structs.RemoveCardType"
+          }
+        },
+        {
+          "tag": "CID",
+          "name": "mCardId",
+          "ty": {
+            "k": "int",
+            "w": "i64"
+          }
+        },
+        {
+          "tag": "UID",
+          "name": "mUserId",
+          "ty": {
+            "k": "int",
+            "w": "i64"
+          }
+        }
+      ]
+    },
     "ZamboniUltimateTeam.Requests.SetSpecialRewardRequest": {
       "tdf_id": 0,
       "fields": [
@@ -17719,6 +17749,14 @@
           "ty": {
             "k": "int",
             "w": "i32"
+          }
+        },
+        {
+          "tag": "CTCY",
+          "name": "mCaptaincy",
+          "ty": {
+            "k": "int",
+            "w": "i8"
           }
         },
         {
@@ -18998,6 +19036,30 @@
       "tdf_id": 0,
       "fields": []
     },
+    "ZamboniUltimateTeam.Responses.RemoveCardResponse": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "CDAT",
+          "name": "mCardDataList",
+          "ty": {
+            "k": "list",
+            "e": {
+              "k": "struct",
+              "n": "ZamboniUltimateTeam.Structs.CardData"
+            }
+          }
+        },
+        {
+          "tag": "UID",
+          "name": "mUserId",
+          "ty": {
+            "k": "int",
+            "w": "i64"
+          }
+        }
+      ]
+    },
     "ZamboniUltimateTeam.Responses.SetSpecialRewardResponse": {
       "tdf_id": 0,
       "fields": [
@@ -19177,6 +19239,14 @@
           "name": "mTeamName",
           "ty": {
             "k": "string"
+          }
+        },
+        {
+          "tag": "NMAT",
+          "name": "mAssistantCaptains",
+          "ty": {
+            "k": "int",
+            "w": "u8"
           }
         },
         {
@@ -19833,6 +19903,14 @@
           "ty": {
             "k": "int",
             "w": "i64"
+          }
+        },
+        {
+          "tag": "CTCY",
+          "name": "mCaptaincy",
+          "ty": {
+            "k": "int",
+            "w": "u8"
           }
         },
         {
@@ -20665,6 +20743,14 @@
           "name": "mSquadName",
           "ty": {
             "k": "string"
+          }
+        },
+        {
+          "tag": "NMAT",
+          "name": "mAssistantCaptains",
+          "ty": {
+            "k": "int",
+            "w": "u8"
           }
         },
         {
@@ -22951,7 +23037,8 @@
         "CARDHOUSE_CARD_TYPE_TRAINING_PLAYER_POS_LW_RW": "76",
         "CARDHOUSE_CARD_TYPE_TRAINING_PLAYER_POS_RD_LD": "77",
         "CARDHOUSE_CARD_TYPE_TRAINING_PLAYER_POS_LD_RD": "78",
-        "CARDHOUSE_CARD_TYPE_CREATE_PLAYER": "80",
+        "CARDHOUSE_CARD_TYPE_TRAINING_CAPTAIN": "79",
+        "CARDHOUSE_CARD_TYPE_TRAINING_ASSISTANT": "80",
         "CARDHOUSE_CARD_TYPE_TRAINING_CHANGE_TEAM": "81",
         "CARDHOUSE_CARD_TYPE_CONTRACT_STAFF": "86",
         "CARDHOUSE_CARD_TYPE_HEALING_FITNESS_PLAYER": "95",
@@ -23184,6 +23271,13 @@
         "CARDHOUSE_PGSTATE_ENDING": "2",
         "CARDHOUSE_PGSTATE_MIDDLE": "3",
         "CARDHOUSE_PGSTATE_DEBUG": "4"
+      }
+    },
+    "ZamboniUltimateTeam.Structs.RemoveCardType": {
+      "w": "i32",
+      "values": {
+        "REMOVE_CARD_CAPTAIN": "1",
+        "REMOVE_CARD_ASSISTANT": "2"
       }
     },
     "ZamboniUltimateTeam.Structs.RequestContext": {

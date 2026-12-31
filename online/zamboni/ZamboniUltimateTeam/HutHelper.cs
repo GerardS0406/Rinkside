@@ -32,13 +32,37 @@ public static class HutHelper
         return boosts;
     }
 
-    // What a card, new or read, is sent with beyond its row: a coach's face, its jersey number, and every
+    // The words of an attribute training card, by its sub type from 51: a goalie's six, then a skater's.
+    private static readonly string[] TrainingKeys =
+    {
+        "HIGH_ABBR3", "LOW_ABBR3", "QUICKNESS_ABBR3", "POSITIONING_ABBR3", "ReboundControl_abbr3", "TXT_ALL",
+        "SKATING_ABBR3", "SHOOTING_ABBR3", "HANDS_ABBR3", "Checking_abbr3", "Defense_abbr3", "TXT_ALL",
+    };
+    public const int PictureStat = 4;
+
+    // What the game draws a training card from beyond its amount (STAT[3], HutCardFactory.TrainingFaceStat): its picture
+    // STAT[4] (sub_82F98F10, ASSET_ID) and the text after "+N" STRD[0] (sub_82FE5670), a text key; one the game
+    // has not shows nothing. How long it lasts is the client's to add (online/client/hut/uniforms.cpp). The picture needs both development/development_N
+    // and development_backgrounds/*_N_*, or New Items hangs: a position card's own (3, fcc_trainingcards.cardassetid)
+    // has no background, so it gets the skater's. Worked out from the sub type, so older cards are right too.
+    private static void FillTraining(ref CardData card)
+    {
+        var type = (int)card.mCardSubTypeId;
+        var picture = type switch { >= 51 and <= 56 => 0, >= 57 and <= 62 or >= 71 and <= 78 => 2, 79 => 100, 80 => 101, _ => -1 };
+        if (picture < 0) return;
+        card.mListStats = (card.mListStats ?? new List<int>()).Concat(new int[StatSlots]).Take(StatSlots).ToList();
+        card.mListStats[PictureStat] = picture;
+        if (type <= 62) card.mListStrings = new List<string> { TrainingKeys[type - 51] };
+    }
+
+    // What a card, new or read, is sent with beyond its row: a coach's or training card's face, its jersey number, and every
     // stat and string. The game reads a list of cards into one record and writes only what it is sent
     // (sub_82FAAC00), so a card with fewer keeps those of the card before it: a jersey after a coach took his
     // STAT[0] as its jersey, one the team has not, and New Items hung for good (issues 541, 549).
     public static void Complete(ref CardData card)
     {
         HutCoach.Fill(ref card);
+        FillTraining(ref card);
         // A jersey card's number is the jersey it is: its team's current home or away jersey
         // (the game's uniform id is team * 100 + it; online/client/hut/uniforms.cpp reads it).
         card.mJerseyNumber = card.mCardSubTypeId == CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT
@@ -50,7 +74,7 @@ public static class HutHelper
 
     // viewer: the club whose head coach the card is shown with, its owner's when null. A card another club may
     // get (a listing, an offer) is shown to each club as that club would have it: with its owner's coach its
-    // boosts changed as it was sold.
+    // boosts changed as it was sold. Its letter goes with its club: another one sees none.
     public static CardData ReadCardData(NpgsqlDataReader reader, long? viewer = null)
     {
         var cardData = new CardData
@@ -81,7 +105,10 @@ public static class HutHelper
         cardData.mGrade = Grade(cardData.mRating, cardData.mRareFlag);
         Complete(ref cardData);
         if (cardData.mDiscardPrice <= 0 || IsFreeCard(cardData)) cardData.mDiscardPrice = QuickSellPrice(cardData);
-        HutCoach.AddTo(ref cardData, viewer ?? reader.GetInt64(reader.GetOrdinal("user_id")));
+        var owner = reader.GetInt64(reader.GetOrdinal("user_id"));
+        HutCoach.AddTo(ref cardData, viewer ?? owner);
+        if ((viewer ?? owner) == owner) cardData.mCaptaincy = (byte)reader.GetInt16(reader.GetOrdinal("captaincy"));
+        HutCaptain.AddTo(ref cardData);
         return cardData;
     }
 

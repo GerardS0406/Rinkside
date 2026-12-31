@@ -128,6 +128,8 @@ const TABLES: &[&str] = &[
                 CREATE INDEX IF NOT EXISTS hut_cards_user_deck_sub ON hut_cards (user_id, deck_type, sub_type);",
     // A Change Team card's team (store.rs change_team): NULL for a card on its player's own team.
     "ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS changed_team INTEGER",
+    // A player card's letter (captain.rs): 0 none, 1 captain, 2 assistant captain.
+    "ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS captaincy SMALLINT NOT NULL DEFAULT 0",
     // When the website last changed a squad (web_lineup.rs).
     "ALTER TABLE hut_squad_info ADD COLUMN IF NOT EXISTS site_rev BIGINT NOT NULL DEFAULT 0",
     "CREATE TABLE IF NOT EXISTS hut_tournaments (
@@ -360,7 +362,7 @@ pub async fn fix_up(db: &Db) -> Result<(), Error> {
           FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 78 AND cardinality(h.attributes) = 0", &[]).await?;
     db.exec("UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0] \
           FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 62 \
-          AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0]", &[]).await?;
+          AND h.list_stats[4] IS DISTINCT FROM LEAST(t.amount, 127)", &[]).await?;
     db.exec("UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0] \
           FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type BETWEEN 211 AND 214 \
           AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0]", &[]).await?;

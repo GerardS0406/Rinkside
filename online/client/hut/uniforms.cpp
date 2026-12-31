@@ -95,6 +95,8 @@ extern "C" REX_FUNC(sub_82F999D0) {
 // 6400000 + team away) is its jersey's picture (fe/ion/artassets/jerseys/jersey_*), named by
 // the game from its team and asset (info +140: the jersey's number, see sub_82F999D0) as its
 // kit details do (sub_82F720E0(team, asset, &name, size)).
+// An attribute training card (fcc_trainingcards 5003001-5003056) says "+3 SKT" (info +48, a string object:
+// begin, end): the game has no text for how long it lasts, one game, so that is added here.
 REX_EXTERN(__imp__sub_82FE5670);
 extern "C" REX_FUNC(sub_82FE5670) {
   const uint32_t info = ctx.r7.u32, dbid = ctx.r5.u32 & 0xFFFFFF;
@@ -121,6 +123,17 @@ extern "C" REX_FUNC(sub_82FE5670) {
     c.r4.u64 = 0x8232E12C;  // "%s"
     c.r5.u64 = name;
     sub_826EF3E0(c, base);
+  } else if (dbid >= 5003001 && dbid <= 5003056) {
+    const uint32_t begin = REX_LOAD_U32(info + 48), end = REX_LOAD_U32(info + 52);
+    if (begin == 0 || end <= begin || end - begin > 32) return;
+    uint32_t n = 0;
+    for (uint32_t p = begin; p < end; p++) REX_STORE_U8(name + n++, REX_LOAD_U8(p));
+    while (n && REX_LOAD_U8(name + n - 1) == ' ') n--;  // a server that sends no word
+    for (const char* s = ", 1 GAME"; *s; s++) REX_STORE_U8(name + n++, *s);
+    c.r3.u64 = info + 48;
+    c.r4.u64 = name;
+    c.r5.u64 = name + n;
+    sub_825B5838(c, base);
   }
 }
 
