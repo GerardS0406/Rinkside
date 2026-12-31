@@ -32,6 +32,7 @@
 #include "shared/app/macos/keyboard.h"
 #include "shared/frontend/favorite_schedule.h"
 #include "shared/frontend/modern_teams.h"
+#include "online/client/eashl/pro_sync.h"
 #include "online/client/spectating/spectate_ui.h"
 #include "online/client/spectating/spectate_ui_assets.h"
 #include "online/client/spectating/observer.h"
@@ -98,6 +99,7 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceOverlay(const std::filesyste
     if (auto photo = nhl::branding::ThreesPortrait(guest_path, path)) return photo;
     if (auto settings = nhl::branding::QuickSettings(guest_path, path)) return settings;
     if (auto icon = nhl::ps_buttons::Serve(guest_path, path)) return icon;
+    nhl::pro_sync::OnAssetOpen(guest_path);
     nhl::online::OnAssetOpen(guest_path);
     nhl::chat::OnAssetOpen(guest_path);
     if (auto movie = nhl::spectate_ui::ServeAsset(guest_path)) return movie;
@@ -268,6 +270,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     nhl::schedule::Initialize(user);
     nhl::save_guard::Initialize(user);
     nhl::roster_upgrade::Initialize(user);
+    nhl::pro_sync::Initialize(user);
     // Keep local data patches and optional mod folders out of public matchmaking.
     const char* installed = std::getenv("RINKSIDE_ROSTER_ROOT");
     const bool online_roster = installed && *installed;

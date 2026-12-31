@@ -344,7 +344,7 @@ if(NHLLEGACY_BUILD_TRACE_TOOLS AND WIN32)
     add_subdirectory(tools/replay)
 endif()
 
-set_source_files_properties(offline/franchise/live_data.cpp shared/frontend/favorite_schedule.cpp online/client/profile/name_tags.cpp online/client/profile/account.cpp online/client/hut/hut_site.cpp online/client/social/discord_presence.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
+set_source_files_properties(offline/franchise/live_data.cpp shared/frontend/favorite_schedule.cpp online/client/profile/name_tags.cpp online/client/profile/account.cpp online/client/hut/hut_site.cpp online/client/eashl/pro_sync.cpp online/client/social/discord_presence.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
 target_link_libraries(nhllegacy PRIVATE winhttp bcrypt)
 # timeBeginPeriod (shared/performance/cpu_affinity.cpp).
 target_link_libraries(nhllegacy PRIVATE winmm)

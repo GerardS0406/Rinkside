@@ -16,6 +16,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 
+#include "online/client/eashl/pro_sync.h"
 #include "online/client/match/session_state.h"
 #include "online/client/social/chat.h"
 #include "shared/runtime/guest_memory.h"
@@ -110,5 +111,6 @@ extern "C" REX_FUNC(sub_82FAB5A8) {
 // The menus' step: the thread their scripts load and save the squad on.
 extern "C" REX_FUNC(sub_82996650) {
   if (g_wanted.load(std::memory_order_relaxed) && g_known && !nhl::chat::InMatch() && !nhl::online::detail::MatchActive()) Ask(ctx, base);
+  nhl::pro_sync::MenuStep(ctx, base);
   __imp__sub_82996650(ctx, base);
 }

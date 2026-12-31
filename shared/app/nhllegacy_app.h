@@ -12,6 +12,7 @@
 #include "shared/frontend/favorite_schedule.h"
 #include "shared/app/language.h"
 #include "offline/rosters/roster_upgrade.h"
+#include "online/client/eashl/pro_sync.h"
 #include "shared/diagnostics/dev_pad.h"
 #include "shared/diagnostics/crash_report.h"
 #include "shared/diagnostics/hang_watchdog.h"
@@ -213,6 +214,7 @@ class NhllegacyApp : public rex::ReXApp {
     nhl::language::Initialize(user_data_root());
     nhl::save_guard::Initialize(user_data_root());  // before anything reads a save
     nhl::roster_upgrade::Initialize(user_data_root());  // old roster saves, upgraded at boot
+    nhl::pro_sync::Initialize(user_data_root());
     nhl::branding::StartWelcomeFetch();  // answered while the runtime sets up
     // PERF (Intel hybrid): pin the process to P-cores before any guest/SDK threads
     // spin up. Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid.
