@@ -213,6 +213,7 @@ Bytes WithGearPages(const Bytes &original) {
       const unsigned show = a.Label(), out = a.Label();
       a.Reg(1).Mem("mHutLineup").Op({K::kNot});
       a.Branch(K::kIf, out);
+      OnEvent(a, "EVENT_RS_LINEUP_READ", "rsReread");  // a listener hears one event
       a.Int(0).Reg(1).Mem("mHutLineup").CallAny("GetIsReadOnly");
       a.Branch(K::kIf, out);
       for (const char *state : {"STATE_SCREEN", "STATE_DOCK"}) {
