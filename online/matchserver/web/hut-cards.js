@@ -13,7 +13,7 @@ window.HutCards = (() => {
   const kindOf = (t) => (t <= 5 ? "players" : t === 7 ? "coaches" : t === 11 ? "jerseys" : t === 13 ? "logos" : t >= 51 && t <= 81 ? "training"
     : t >= 211 && t <= 214 ? "healing" : t === 12 ? "arenas" : "other");
   // What an attribute training card raises, by its sub type (51-56 a goalie's, 57-62 a skater's). It lasts one game: the servers
-  // clear it as the game ends (hut/coach.rs). A position or team change (71-81) stays.
+  // clear it as the game ends (hut/coach.rs). A position or team change and a letter (71-81) stay.
   const TRAINS = ["High", "Low", "Quickness", "Positioning", "Rebound control", "All attributes", "Skating", "Shooting", "Hands", "Checking", "Defense", "All attributes"];
   // The servers' own rules (hut/mod.rs grade, salary).
   const tierOf = (rating, rare) => (rating >= 80 || (!rating && rare) ? 3 : rating >= 70 ? 2 : 1);
@@ -51,6 +51,7 @@ window.HutCards = (() => {
       c.worth += c.rare * 1e3;
     }
     if (sub >= 51 && sub <= 62) { c.who = sub <= 56 ? "Goalie" : "Skater"; c.name = TRAINS[sub - 51]; c.sub = `${c.who} training, lasts 1 game`; }
+    if (sub === 79 || sub === 80) Object.assign(c, { name: sub === 79 ? "Captain" : "Assistant captain", sub: `+${81 - sub} to all attributes, for good`, amount: 81 - sub, worth: 99 + c.rare * 1e3 });
     c.text = fold(`${c.name} ${c.sub} ${team(c.team)?.n || ""}`);
     return c;
   }

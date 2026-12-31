@@ -17,6 +17,8 @@ TARGETS = {"Starter Pack": (0, 0, 0, 0), "Peewee Pack": (13, 0.6, 0.15, 0.02), "
 
 # Percent of packs with at least one Change Team card (training cards of Zcat 5, one an NHL team); 0 for any other pack.
 CHANGE_TEAM_ZCAT = 5
+# The same percents hold for the captain and assistant captain cards together (Zcat 6: one captain, two assistants).
+CAPTAINCY_ZCAT = 6
 CHANGE_TEAM = {"Peewee Pack": 1, "Standard Pack": 3, "Premium Pack": 5, "Jumbo Pack": 10, "Consumables Pack": 2}
 
 
@@ -94,17 +96,17 @@ def odds(pack, cards, overall):
     return 100 * (1 - none)
 
 
-def change_team(pack):
-    """The chance of a Change Team card, those of a pack's guaranteed training (none names Zcat 5) left out."""
+def of_zcat(pack, own):
+    """The chance of a training card of Zcat `own` (5 or 6), which no pack's guaranteed training may name."""
     def holds(item):
         zcat = item.get("Filters", {}).get("Zcat", {"RangeStart": 0, "RangeEnd": 99})
-        return item["CardType"] == "Training" and int(zcat["RangeStart"]) <= CHANGE_TEAM_ZCAT <= int(zcat["RangeEnd"])
+        return item["CardType"] == "Training" and int(zcat["RangeStart"]) <= own <= int(zcat["RangeEnd"])
     assert not any(holds(s) for s in pack["Loot"].get("Guaranteed", [])), pack["Name"]
     none = 1.0
     for pool in pack["Loot"].get("Randomized", []):
         weights = {k: float(v) for k, v in pool["Weights"].items()}
         items = [i for i in pool["Items"] if holds(i)]
-        assert all(i["Filters"]["Zcat"] == {"RangeStart": "5", "RangeEnd": "5"} for i in items if "Filters" in i), pack["Name"]
+        assert all(i["Filters"]["Zcat"] == {"RangeStart": str(own), "RangeEnd": str(own)} for i in items if "Filters" in i), pack["Name"]
         none *= (1 - sum(weights[i["Category"]] for i in items) / sum(weights.values())) ** int(pool["Count"])
     return 100 * (1 - none)
 
@@ -123,19 +125,20 @@ def never(pack):
 def main():
     cards = players()
     failed = False
-    print(f"{'percent of packs with a player at':34}" + "".join(f"{o}+".rjust(9) for o in OVERALLS) + "  team change  one team's")
+    print(f"{'percent of packs with a player at':34}" + "".join(f"{o}+".rjust(9) for o in OVERALLS) + "  team change  one team's  captaincy")
     for pack in parse((ROOT / "packs.yml").read_text(encoding="utf-8"))["Packs"]:
         got = [odds(pack, cards, o) for o in OVERALLS]
         target = TARGETS.get(pack["Name"])
         # A tenth of the target either way: the weights are rounded.
         bad = target is not None and any(abs(g - t) > max(t * 0.1, 0.005) for g, t in zip(got, target))
-        change, change_target = change_team(pack), CHANGE_TEAM.get(pack["Name"], 0)
-        bad_change = abs(change - change_target) > change_target * 0.1
+        change, change_target = of_zcat(pack, CHANGE_TEAM_ZCAT), CHANGE_TEAM.get(pack["Name"], 0)
+        letters = of_zcat(pack, CAPTAINCY_ZCAT)
+        bad_change = any(abs(x - change_target) > change_target * 0.1 for x in (change, letters))
         wrong = never(pack)
         failed |= bad or bad_change or bool(wrong)
-        print(f"{pack['Name']:20}{pack['CoinCost']:>8} coins" + "".join(f"{g:9.2f}" for g in got) + f"{change:13.2f}{change / 32:12.3f}"
+        print(f"{pack['Name']:20}{pack['CoinCost']:>8} coins" + "".join(f"{g:9.2f}" for g in got) + f"{change:13.2f}{change / 32:12.3f}{letters:11.2f}"
               + (f"   not the target {target}" if bad else "")
-              + (f"   team change not {change_target}%" if bad_change else "") + "".join(f"   {w}" for w in wrong))
+              + (f"   team change or captaincy not {change_target}%" if bad_change else "") + "".join(f"   {w}" for w in wrong))
     return 1 if failed and "--check" in sys.argv[1:] else 0
 
 

@@ -13,6 +13,10 @@ public struct CardData
     
     [TdfMember("CID")] 
     public long mCardId;
+
+    // A player card's letter (HutCaptain): 0 none, 1 captain, 2 assistant captain.
+    [TdfMember("CTCY")]
+    public byte mCaptaincy;
     
     [TdfMember("DBID")] 
     public uint mCardDbId; //The players databaseId, (Refer nhlng.db file and nhlviewng/tdbview program)

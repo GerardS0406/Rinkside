@@ -96,6 +96,7 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         // ENDING, so no extra reward; unanswered it was a "command not found" error.
         306 => Ok(Struct::new()),
         409 => c.apply_salary_cap(ApplySalaryCapRequest::from_struct(req)?).await,
+        411 => c.remove_card(RemoveCardRequest::from_struct(req)?).await,
         410 => c.set_special_reward(SetSpecialRewardRequest::from_struct(req)?).await,
         701 => {
             let q = ISStartRequest::from_struct(req)?;
@@ -569,8 +570,8 @@ impl Ctx<'_> {
         let t = consumable.card_sub_type_id;
         let mut training = None;
         if hut::TRAINING_PLAYER_TYPES.contains(&t) || hut::TRAINING_GOALIE_TYPES.contains(&t) {
-            // The card's own training (as read it holds its coach's too) plus this card's boost;
-            // the answer shows the coach's on top.
+            // The card's own training (as read it holds its coach's and letter's too) plus this
+            // card's boost; the answer shows theirs on top.
             let (slot, amount) = {
                 let s = h.statics().await?;
                 let tc = s.training(consumable.card_db_id)?;
@@ -581,6 +582,7 @@ impl Ctx<'_> {
             if let Some(coach) = h.coaches.lock().unwrap().get(&self.user) {
                 hut::coach::add_to(&mut card, coach);
             }
+            hut::captain::add_to(&mut card);
             training = Some(own);
         } else if t == CardSubType::CARDHOUSE_CARD_TYPE_CONTRACT_PLAYER {
             let v = h.statics().await?.contract_value(consumable.card_db_id)?;
@@ -593,6 +595,17 @@ impl Ctx<'_> {
             card.preferred_position_id = to as u8;
             card.formation_id = to as u8;
             card.card_sub_type_id = CardSubType(to as i16);
+        } else if hut::CAPTAINCY_TYPES.contains(&t) {
+            // The game leaves out a player who has the letter; whatever it lets through that does nothing keeps the card.
+            let letter = if t == hut::CAPTAINCY_TYPES[0] { hut::captain::CAPTAIN } else { hut::captain::ASSISTANT };
+            let changed = h.give_letter(self.user, card.card_id, consumable.card_id, letter).await?;
+            if changed.is_empty() {
+                return code(hut::ERR_UNKNOWN);
+            }
+            // The player first, then the old captain without his C. For an assistant only the player: the game
+            // counts one more assistant for each card in the answer (sub_82FBDD48).
+            let cards = h.cards(&changed, self.user, None).await?;
+            return Ok(ApplyCardResponse { card_id: q.card_id, card_data_list: Some(cards), user_id: 0 }.to_struct());
         } else if t == hut::CHANGE_TEAM {
             let team = h.statics().await?.training(consumable.card_db_id)?.amount;
             // The game itself allows it on any card: one it does nothing for is kept.
@@ -613,6 +626,20 @@ impl Ctx<'_> {
         }
         let card = h.update_card(card, self.user, None).await?;
         Ok(ApplyCardResponse { card_id: q.card_id, card_data_list: Some(vec![card]), user_id: 0 }.to_struct())
+    }
+
+    /// Takes a player's letter off: the game asks for the old captain before a new one's applyCard, and for
+    /// an assistant to be replaced. The answer's cards go into the game's card cache.
+    async fn remove_card(&self, q: RemoveCardRequest) -> A {
+        let letter = match q.remove_card_type {
+            RemoveCardType::REMOVE_CARD_CAPTAIN => hut::captain::CAPTAIN,
+            RemoveCardType::REMOVE_CARD_ASSISTANT => hut::captain::ASSISTANT,
+            _ => return code(hut::ERR_UNKNOWN),
+        };
+        self.hut.owned_card(q.card_id, self.user).await?;
+        self.hut.take_letter(self.user, q.card_id, letter).await?;
+        let cards = self.hut.cards(&[q.card_id], self.user, None).await?;
+        Ok(RemoveCardResponse { card_data_list: Some(cards), user_id: 0 }.to_struct())
     }
 
     async fn apply_salary_cap(&self, q: ApplySalaryCapRequest) -> A {
@@ -887,6 +914,7 @@ fn squad_response(s: SquadInfo, team_name: Option<String>, logo_card_db_id: u32,
         logo_card_db_id,
         manager: s.manager,
         team_name,
+        assistant_captains: s.assistant_captains,
         players: s.players,
         star_rating: s.star_rating as i32,
         squad_id: s.squad_id,

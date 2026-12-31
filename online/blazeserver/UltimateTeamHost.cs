@@ -246,7 +246,7 @@ public class UltimateTeamHost : IServerProvider
             // (HutCardFactory.TrainingFaceStat); cards made before showed "+0".
             "UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0] " +
             "  FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 62 " +
-            "  AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0]; " +
+            "  AND h.list_stats[4] IS DISTINCT FROM LEAST(t.amount, 127); " +
             "UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0] " +
             "  FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type BETWEEN 211 AND 214 " +
             "  AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0]; " +

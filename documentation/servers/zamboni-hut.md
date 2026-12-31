@@ -110,12 +110,13 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 401 | createPack | `CreatePackAsync` | finds the pack by `PackStoreId` (state != 0) else by `PackId`; a hidden pack (state 0, the starter pack) only for a club with no player cards (`HutManager.HasPlayerCards`); a free pack's cards quick-sell for 1 coin; `HutPackFactory.OpenPackAsync`; `CARDHOUSE_ERR_NOT_ENOUGH_CREDITS` if it cannot be paid |
 | 402 | viewCards | `ViewCardsAsync` | cards by id, any club's, in one query; a missing `CARD` list gets no cards, an unknown id a zeroed card and a WARN |
 | 403 | discardCard | `DiscardCardAsync` | quick sell: deletes the caller's card (not one up for trade) and only then pays its own `mDiscardPrice` |
-| 405 | applyCard | `ApplyCardAsync` | apply a consumable: training, contract (uses capped at 255), healing, position change, team change; consumes it (one target only; neither may be up for trade) |
+| 405 | applyCard | `ApplyCardAsync` | apply a consumable: training, contract (uses capped at 255), healing, position change, team change, captain, assistant captain; consumes it (one target only; neither may be up for trade) |
 | 406 | changePlayers | `ChangePlayersAsync` | after a game, one card at a time: injuries, stats, contract decrement (not in sandbox; never below 0); skips cards up for trade |
 | 407 | stickerBookCard | `StickerBookCardAsync` | move a card into the collection (sticker book) deck |
 | 408 | getStaffBonus | `GetStaffBonusAsync` | all zero |
 | 409 | applySalaryCap | `ApplySalaryCapAsync` | set a player's salary cap value |
 | 410 | setSpecialReward | `SetSpecialRewardAsync` | `COIN` = the coins paid. Extras > Redeem Coin Reward sends it with `RWRD` 4096 (NHL Moments Live, gone: 0), then 512 and `PARM` = the coins the game's other modes earned (`HutOutsideCoins.Pay`, see Key flows). Extras > Returning User Reward sends 1024 after `getPersistenceInfo` (no earlier HUT here: 0) |
+| 411 | removeCard | `RemoveCardAsync` | take the C or an A off a player (`ATYP`, `CID`, `UID`); answers with the player's card |
 | 701 | ISStart | `ISStartAsync` | list a card: `HutTradeManager.InsertTrade`; a start or buy-out (0 = none) over the card's `PriceCeiling` is listed at the ceiling (see Key flows: auction coin transfers) |
 | 702 | ISSearch | `ISSearchAsync` | `SearchTradesAsync` |
 | 703 | ISViewTrade | `ISViewTradeAsync` | `ViewTradeAsync`; `REM` 1 clears a finished trade of the caller's (as seller or bidder) from the trade pile (`HardDeleteTrade`) |
@@ -174,7 +175,7 @@ Enums (in `Structs/`; several ids are marked unconfirmed in code): `DeckType` (`
 `UNASSIGNED` 6, `STICKERBOOK` 7 = the collection, `INBOX` 8, `GENERAL` 9), `CardState` (`FREE` 1, `ONLINESWAP` 4
 = listed or offered, `ACTIVE_BADGE` 100, `ACTIVE_HOME_KIT` 101, `ACTIVE_AWAY_KIT` 102, `ACTIVE_STADIUM` 104),
 `CardSubType` (0-5 player positions C/LW/RW/LD/RD/GK, 7 head coach, 11 kit, 12 stadium, 13 badge, 51-62 training,
-71-78 position training, 81 Change Team, 145-148 trophies, 201 and 86 contracts, 211-214 healing, ...), `TradeState` (1 active,
+71-78 position training, 79 captain, 80 assistant captain, 81 Change Team, 145-148 trophies, 201 and 86 contracts, 211-214 healing, ...), `TradeState` (1 active,
 2 canceled, 3 expired, 4 closed), `OfferState` (1 active, 2 accepted, 3 rejected, 4 canceled, 5 outbid,
 6 trade closed, 7 winning bid), `PackType` (config `PackId`), `StorePackId` (store ids), `MatchResult`,
 `PlayGameState`, `TournamentType`, plus search enums (`CardSearchTypeParameter`, `CardSubTypeSearchParameter`,
@@ -322,47 +323,36 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   `[0,0,0,amount,0,0]` (`HutCardFactory.TrainingFaceStat`), `FillConsumableAttributes` fixes older ones at start, and
   `changePlayers` only takes STAT from player cards. Position training (71-78) has no number (labels from the sub
   type). Before 2026-11-28 every training card read "+0". The auction's "not retired" filter only applies to players.
-- **Open: training cards in the game** (player report, 2026-12-31): skater training is drawn with the goalie card's picture,
-  and the card does not say what it raises or for how long. Cause read from the recompiled code on 2026-12-31;
-  **not implemented and not tried in the game**:
-  - **Picture = `STAT[4]`**, not `STAT[0]`. `sub_82FAAC00` copies the six `STAT` values to +56..+76, `sub_82F98F10` copies +72
-    to the consumable's record +616, `sub_82FE5670` makes it info +144 and `sub_82F84C70` gives it to the scripts as `ASSET_ID`
-    and `ICON_ASSET_ID`. The servers send 0, the goalie picture. `STAT[4] = fcc_trainingcards.cardassetid` (0 goalie,
-    2 skater, 3 position) should be right for sub types 51-62 and 71-78; Change Team (81) is set to 200 by the game itself.
-    The game has `artassets/cards/development/development_N.big` for N = 0, 1, 2, 3, 9, 40, 100, 101, 200, 300, 400 and
-    `development_backgrounds/common_N_G` and `rare_N_G` (G = 1-3) for all of those but 400. That these files are what `ASSET_ID`
-    picks is inferred from their names. A picture the game lacks hangs New Items: local server first.
-  - **Attribute text = the first string (`STRD[0]`)**. The face's text is `"+%d %s"`: `STAT[3]`, then `STRD[0]` as a
-    localization key (`sub_82F99980` = record +672, `sub_82FDD0B0` looks it up). The servers send it empty.
-    `fcc_trainingcards.description` (`SKATING_ABBR3`, `HIGH_ABBR3`, `ALL`, ...) looks made for it; that those keys are in the
-    game's text files is (unknown).
-  - **Duration**: the game has no duration field on a training card's face (`TRAINING_DURATION` is a player card's, and
-    `sub_82F83690` sets it). The card's description is the text `TrainingCardBio_AllPlayers` (skater) or
-    `GKTrainingCardBio_1Player` (goalie) with the attribute's name (`sub_82FE5670`); whether that text says one game is (unknown).
-  - Best place: `Hut::complete` (`mod.rs`) and `HutHelper.Complete`, where `fill_coach` / `HutCoach.Fill` already fill a card as
-    it is sent. Cards made before are then right too, and `fix_up` / `FillConsumableAttributes`, which reset the stored `STAT`
-    of 51-62 to `[0,0,0,amount,0,0]` at every start, can stay as they are.
-  - The website and the F1 menu already say all of it from the sub type (`hut-cards.js` `TRAINS`, `hut_site.cpp` `ReadCard`).
-- **Open: captain and assistant captain cards** (asked for 2026-12-31). The game supports them; the card set and both servers
-  do not (`applyCard` refuses sub types 79 and 80). Read from the recompiled code on 2026-12-31, **not implemented**:
-  - Sub type **79 is the captain, 80 the assistant** (`CARDHOUSE_CARD_SUBTYPE_TRAINING_PLAYER_CAPTAIN` / `_ASSISTANT`; the
-    servers' enum calls 80 CREATE_PLAYER, which is wrong). `sub_82FE5670` names them `HUT_Captain` / `HUT_Assistant`, sets the
-    picture itself (100 / 101, both in the game's files) and shows "+`STAT[3]` All".
-  - **A player card keeps the letter in `CTCY`**, a uint8 of its CardData neither server has (tag `0x8F48F900`, offset 60, in
-    the table `sub_837C4FF8` fills): 0 none, **1 captain, 2 assistant** (`IS_CAPTAIN` / `IS_ASSISTANT_CAPTAIN`, `sub_82F83690`).
-  - Rules (`sub_82F7DCA8`): a card does nothing on a player who already has that letter. The preview (`sub_82F7EE00`) shows
-    `STAT[3]` on all five categories, but -1 for an assistant card on a captain and +1 for a captain card on an assistant, so
-    a captain's boost looks to be one more than an assistant's (inferred).
-  - (unknown): the amounts EA used; whether the game adds the boost from `CTCY` or the server must (in `TRNG`, which one game
-    clears, so a lasting boost would need its own place); one captain and two assistants per squad, or no limit; odds. Next to
-    read: the other readers of the letter (`sub_82F54948`, `sub_82F560C8`, `sub_82F74CD0`, `sub_82F7B0E0`, `sub_82F82DE0`,
-    `sub_82FC5E50`; some may read another structure's +60), `sub_82FB2150` (a category's value) and the text
-    `TXT_HUT_TUTORIAL_CAPTAINCY_CONTENT`.
-  - Needs: rows in `fcc_trainingcards`, `CTCY` in both servers' CardData and `schema.json`, a `hut_cards` column, `applyCard`
-    for 79 and 80, a pack group, and harness checks.
-  - Text files (`fe/loc/nhl_eng_us.db`): both keys and texts are Huffman coded. Records start at 0x78, 16 bytes each (key offset,
-    text offset, hash), then the string data, which starts with the tree. Reading each tree branch as (value, next node)
-    gave nonsense; (next node, value) is the next thing to try.
+- **Training card faces** (2026-12-31; `fill_training` in `hut/mod.rs`, `HutHelper.FillTraining`): filled as a card is sent, so
+  cards made before are right too.
+  - **Picture = `STAT[4]`** (`sub_82FAAC00` -> `sub_82F98F10` record +616 -> `sub_82FE5670` -> `ASSET_ID`). `cardsmain.big`'s
+    `DevelopmentCard` loads two files with it: `artassets/cards/development/development_<n>` and
+    `development_backgrounds/<common|rare>_<n>_<level>`. Sent: 0 goalie, 2 skater. Backgrounds exist for 0, 1, 2, 9, 40, 100,
+    101, 200 and 300 only. **Never send 3 or 400**: they have a picture and no background, and a file the game lacks hangs New
+    Items. So position cards (71-78) are sent 2, though `fcc_trainingcards.cardassetid` says 3. The game sets 200 for Change
+    Team and 100 / 101 for the captain cards itself.
+  - **Words = `STRD[0]`**: the face is `"+%d %s"` of `STAT[3]` and `STRD[0]`, a localization key; a key the game has not shows nothing, plain
+    words too. Sent: `HIGH_ABBR3` LOW `QUICKNESS_ABBR3` `POSITIONING_ABBR3` `ReboundControl_abbr3` for goalies, `SKATING_ABBR3`
+    SHOOTING HANDS `Checking_abbr3` `Defense_abbr3` for skaters (HGH, SKT, ...), `TXT_ALL` for all, spelled as in the
+    text files (`fcc_trainingcards.description` is not always). The game has no text for how long it lasts, so the client
+    adds ", 1 GAME" (`uniforms.cpp`, the `sub_82FE5670` hook; `+3 SKT, 1 GAME`); an older client shows `+3 SKT`. Its own keys (`TrainingCardBio_AllPlayers`,
+    `GKTrainingCardBio_1Player`) are not in its text files. Position cards take their label from the sub type.
+  - Seen in the game on 2026-12-31: every picture, New Items, an assistant and a captain card applied. **Not yet seen**: the
+    words with these keys and ", 1 GAME" (compiled only), a captain replaced, a third assistant.
+- **Captain and assistant captain cards** (2026-12-31; `hut/captain.rs`, `HutCaptain.cs`): sub types 79 and 80,
+  `fcc_trainingcards` 5003097 (+2) and 5003098-5003099 (+1), rare, from packs.
+  - **The letter** is `hut_cards.captaincy`, sent as `CTCY` in the owner's CardData: 0 none, 1 captain, 2 assistant. It stays
+    until it is taken off, replaced or the player is sold (a listed player is shown without it).
+  - **The boost** (+2 / +1 on all five categories) is RinkSide's choice; EA's amounts are not known, only that the captain's is
+    double (the game's tutorial). The game adds nothing for `CTCY` (`sub_82FB2150`: a category is `ATTR` + `TRNG`), so the servers
+    add it to `TRNG` as the card is sent. It is not in `list_training_cards`, which a game's end clears.
+  - **Limits** (`sub_82FBDD48`): one captain, two assistants a club. `applyCard` with a captain card moves the C: the answer has
+    the new captain first, then the old one. A third assistant is refused: the menu asks whom to replace and sends `removeCard`
+    (411: `ATYP` 1 captain / 2 assistant, `CID`, `UID`) first. An assistant's answer must hold only his card: the game counts
+    one more assistant for every card in it. An assistant made captain leaves an A free.
+  - `NMAT`, the number of assistants, goes in the squad (`SQAD` of 711) and at the top level of the 707 answer; `CTCY` 2 in
+    a My Collection search (`stickerBookSearch`) asks for the assistants.
+  - Check: `rinkside-blaze-harness hutcards`; in the game, `tools/e2e/hut_training_cards.ps1`.
 - **Training lasts one game** (the game's tutorial: "These training boosts only last one game by default"; the card set
   has no Training Duration items): `playGame` ENDING clears `list_training_cards` of the cards the club played with
   (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
@@ -569,6 +559,8 @@ Test: `rinkside-blaze-harness hutsite` and `hutlineup`, `tools/e2e/hut_page_test
 
   Their weight (`TeamChange` in packs.yml) is taken from `Training`, so no other odds moved. `hut_pack_odds.py --check`
   covers them.
+- **Captain card odds** (2026-12-31): the same as Change Team's, any of the three (`Captaincy` in packs.yml, weight taken
+  from `Training`); one in three is a captain, two are assistants. The same check covers them.
 - **Coin income** (2026-12-23): `Completion` 1000 and online 250%. Per game, projected from 138 production games of
   2026-12-22/23 (only Completion and the percent moved, so the rest of each total carries over; both kinds take about
   18 minutes, so this is also the pay per hour):

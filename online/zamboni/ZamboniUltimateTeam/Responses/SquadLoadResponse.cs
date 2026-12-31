@@ -41,6 +41,10 @@ public struct SquadLoadResponse
     [TdfMember("NAME")] 
     public string mTeamName;
     
+    // As SquadInfo's.
+    [TdfMember("NMAT")]
+    public byte mAssistantCaptains;
+
     [TdfMember("PLRS")] 
     public List<CardData> mPlayers;
     

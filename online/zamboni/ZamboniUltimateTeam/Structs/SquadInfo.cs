@@ -38,6 +38,10 @@ public struct SquadInfo
     [TdfMember("NAME")] 
     public string mSquadName;
 
+    // How many assistant captains the club has: the game refuses a third (and asks who to replace) from it.
+    [TdfMember("NMAT")]
+    public byte mAssistantCaptains;
+
     [TdfMember("PLRS")] 
     public List<CardData> mPlayers;
     

@@ -24,6 +24,8 @@
 # TeamChange (Zcat 5, one card for each of the 32 NHL teams, each as likely) takes its weight from Training's, so it
 # moves nothing else. Packs with at least one, and with one given team's (a 32nd of it):
 #   Peewee 1% / 0.03%, Standard 3% / 0.09%, Premium 5% / 0.16%, Jumbo 10% / 0.32%, Consumables 2% / 0.06%; no other pack.
+# Captaincy (Zcat 6: one captain and two assistant captain cards, each as likely, so 1 captain to 2 assistants) has the
+# same weights as TeamChange, from Training's too: 1% / 3% / 5% / 10% / 2% of those packs hold at least one; no other pack.
 # EA never published the NHL 13-16 odds; these are estimates from its Gold Pack (5,000 pucks, 3 rares) and later games'
 # (documentation/servers/zamboni-hut.md, pack odds). The Starter Pack stops at 79.
 # Prices are RinkSide's (2026-12-21; a game pays about 1,200 offline, 2,900 online): Peewee 750, Standard 2,000, Premium 3,500,
@@ -132,8 +134,9 @@ Packs:
         Player85: 0.098
         Player87: 0.028
         Player90: 0.0043
-        Training: 39.78
+        Training: 39.56
         TeamChange: 0.22
+        Captaincy: 0.22
       Items:
       - Category: Player
         CardType: Player
@@ -177,6 +180,12 @@ Packs:
           Zcat:
             RangeStart: 5
             RangeEnd: 5
+      - Category: Captaincy
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 6
+            RangeEnd: 6
 - PackId: 5
   PackStoreId: 61
   CoinCost: 2000
@@ -208,8 +217,9 @@ Packs:
         Player85: 0.24
         Player87: 0.107
         Player90: 0.012
-        Training: 28.64
+        Training: 28.28
         TeamChange: 0.36
+        Captaincy: 0.36
         Kit: 15
         Badge: 15
       Items:
@@ -255,6 +265,12 @@ Packs:
           Zcat:
             RangeStart: 5
             RangeEnd: 5
+      - Category: Captaincy
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 6
+            RangeEnd: 6
       - Category: Kit
         CardType: Kit
         Filters:
@@ -330,8 +346,9 @@ Packs:
         Player85: 0.9
         Player87: 0.43
         Player90: 0.058
-        Training: 44.02
+        Training: 43.04
         TeamChange: 0.98
+        Captaincy: 0.98
         Coach: 1
         Stadium: 0.1
         Kit: 13.9
@@ -378,6 +395,12 @@ Packs:
           Zcat:
             RangeStart: 5
             RangeEnd: 5
+      - Category: Captaincy
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 6
+            RangeEnd: 6
       - Category: Coach
         CardType: Coach
         Filters:
@@ -475,8 +498,9 @@ Packs:
         Player85: 1.81
         Player87: 0.92
         Player90: 0.15
-        Training: 43.45
+        Training: 41.90
         TeamChange: 1.55
+        Captaincy: 1.55
         Coach: 1
         Stadium: 0.5
         Kit: 5
@@ -517,6 +541,12 @@ Packs:
           Zcat:
             RangeStart: 5
             RangeEnd: 5
+      - Category: Captaincy
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 6
+            RangeEnd: 6
       - Category: Coach
         CardType: Coach
         Filters:
@@ -562,8 +592,9 @@ Packs:
             RangeEnd: 2
     - Count: 2
       Weights:
-        Training: 59.2
+        Training: 58.4
         TeamChange: 0.8
+        Captaincy: 0.8
         Training4: 5
         TrainingPos: 15
       Items:
@@ -579,6 +610,12 @@ Packs:
           Zcat:
             RangeStart: 5
             RangeEnd: 5
+      - Category: Captaincy
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 6
+            RangeEnd: 6
       - Category: Training4
         CardType: Training
         Filters:

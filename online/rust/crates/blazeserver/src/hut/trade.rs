@@ -22,8 +22,8 @@ pub fn price_ceiling(c: &CardData) -> i32 {
     let player = c.card_sub_type_id.0 <= CardSubType::CARDHOUSE_CARD_TYPE_PLAYER_GK.0;
     let high = if player {
         match c.rating { 0..=69 => 1_500, 70..=74 => 3_000, 75..=79 => 7_500, 80..=84 => 25_000, 85..=89 => 60_000, _ => 150_000 }
-    } else if c.card_sub_type_id == super::CHANGE_TEAM {
-        // The rarest item, and a club wants one team's.
+    } else if c.card_sub_type_id == super::CHANGE_TEAM || super::CAPTAINCY_TYPES.contains(&c.card_sub_type_id) {
+        // The rarest items, and a club wants one team's Change Team card.
         25_000
     } else {
         5_000
@@ -145,9 +145,9 @@ impl Hut {
                 15 => types(&super::TRAINING_PLAYER_TYPES),
                 16 => types(&super::TRAINING_GOALIE_TYPES),
                 17 => types(&super::TRAINING_POSITION_TYPES),
-                // The game's search offers captaincy and duration items too; there are none here.
-                18 => sub_types(&[CardSubType(79), CardSubType(80)]),
+                18 => types(&super::CAPTAINCY_TYPES),
                 19 => one(super::CHANGE_TEAM.0),
+                // Training duration items: there are none here.
                 22 => one(82),
                 26 => one(211),
                 27 => one(212),
@@ -647,10 +647,10 @@ async fn free_card(tx: &Tx<'_>, card: i64, user: i64) -> R<()> {
     Ok(())
 }
 
-/// A card up for trade to its new owner's unassigned items, free, one more owner; fails (the whole
+/// A card up for trade to its new owner's unassigned items, free, one more owner, without its letter; fails (the whole
 /// settlement rolls back) when the old owner no longer has it up for trade.
 async fn move_card(tx: &Tx<'_>, card: i64, from: i64, to: i64) -> R<()> {
-    let r = tx.rows("UPDATE hut_cards SET user_id = $3::bigint, state_id = 1, owners = owners + 1, deck_type = 6 \
+    let r = tx.rows("UPDATE hut_cards SET user_id = $3::bigint, state_id = 1, owners = owners + 1, deck_type = 6, captaincy = 0 \
         WHERE card_id = $1::bigint AND user_id = $2::bigint AND state_id = 4 RETURNING 1", args![card, from, to]).await?;
     if r.len() != 1 {
         return code(ERR_TRADE_MISMATCH);

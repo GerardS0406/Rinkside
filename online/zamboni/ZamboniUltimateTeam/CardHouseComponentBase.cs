@@ -35,6 +35,7 @@ public static class CardHouseComponentBase
         getStaffBonus = 408,
         applySalaryCap = 409,
         setSpecialReward = 410,
+        removeCard = 411,
         ISStart = 701,
         ISSearch = 702,
         ISViewTrade = 703,
@@ -105,6 +106,7 @@ public static class CardHouseComponentBase
             CardHouseComponentCommand.applyCard => typeof(ApplyCardRequest),
             CardHouseComponentCommand.getStaffBonus => typeof(NumericRequest),
             CardHouseComponentCommand.applySalaryCap => typeof(ApplySalaryCapRequest),
+            CardHouseComponentCommand.removeCard => typeof(RemoveCardRequest),
             CardHouseComponentCommand.squadSave => typeof(SquadSaveRequest),
             CardHouseComponentCommand.getSquadList => typeof(NumericRequest),
             CardHouseComponentCommand.stickerBookCard => typeof(StickerBookCardRequest),
@@ -169,6 +171,7 @@ public static class CardHouseComponentBase
             CardHouseComponentCommand.changePlayers => typeof(ChangePlayersResponse),
             CardHouseComponentCommand.getStaffBonus => typeof(StaffBonusResponse),
             CardHouseComponentCommand.applySalaryCap => typeof(ApplySalaryCapResponse),
+            CardHouseComponentCommand.removeCard => typeof(RemoveCardResponse),
             CardHouseComponentCommand.applyCard => typeof(ApplyCardResponse),
             CardHouseComponentCommand.squadSave => typeof(SquadSaveResponse),
             CardHouseComponentCommand.getSquadList => typeof(SquadListResponse),
@@ -280,6 +283,12 @@ public static class CardHouseComponentBase
             throw new BlazeRpcException(Blaze3RpcError.ERR_COMMAND_NOT_FOUND);
         }
         
+        [BlazeCommand((ushort)CardHouseComponentCommand.removeCard)]
+        public virtual Task<RemoveCardResponse> RemoveCardAsync(RemoveCardRequest request, BlazeRpcContext context)
+        {
+            throw new BlazeRpcException(Blaze3RpcError.ERR_COMMAND_NOT_FOUND);
+        }
+
         [BlazeCommand((ushort)CardHouseComponentCommand.applySalaryCap)]
         public virtual Task<ApplySalaryCapResponse> ApplySalaryCapAsync(ApplySalaryCapRequest request, BlazeRpcContext context)
         {

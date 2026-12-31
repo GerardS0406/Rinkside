@@ -256,7 +256,7 @@ pub fn packs_only(exe: &Path, out: &Path) -> serde_json::Value {
     crate::conformance::finish(report, started, serde_json::json!({}))
 }
 
-/// `hutcards`: only the coach cards and the Change Team cards, a few minutes less than the whole set.
+/// `hutcards`: only the training, captain, coach and Change Team cards, a few minutes less than the whole set.
 pub fn cards_only(exe: &Path, out: &Path) -> serde_json::Value {
     let report = Report::default();
     let started = std::time::Instant::now();
@@ -266,6 +266,8 @@ pub fn cards_only(exe: &Path, out: &Path) -> serde_json::Value {
         pg.reset().and_then(|_| dbchecks::seed_hut(&pg))?;
         let srv = dbchecks::start(exe, &out.join("main"), &pg, &fake, &[format!("HutStartingCredits: {}", STARTING_CREDITS - DAY_1).as_str()])?;
         report.section("HUT: training", || training(&report, &srv, &pg));
+        report.section("HUT: training card faces", || training_faces(&report, &srv, &pg));
+        report.section("HUT: captains", || captains(&report, &srv, &pg));
         report.section("HUT: the head coach", || coach(&report, &srv, &pg));
         report.section("HUT: equip best", || equip_best(&report, &srv, &pg));
         report.section("HUT: coach cards", || coach_cards(&report, &srv, &pg, exe, &out.join("coach"), &fake));
@@ -345,6 +347,8 @@ pub fn run(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
         report.section("HUT: discardCard", || discard(report, &srv, pg));
         report.section("HUT: online seasons", || seasons(report, &srv, pg));
         report.section("HUT: training", || training(report, &srv, pg));
+        report.section("HUT: training card faces", || training_faces(report, &srv, pg));
+        report.section("HUT: captains", || captains(report, &srv, pg));
         report.section("HUT: the head coach", || coach(report, &srv, pg));
         report.section("HUT: coach cards", || coach_cards(report, &srv, pg, exe, &dir.join("coach"), fake));
         report.section("HUT: whole cards", || whole_cards(report, &srv, pg));
@@ -440,6 +444,7 @@ fn odds(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Strin
         (64, "Consumables", [(80, 0, 0), (85, 0, 0), (87, 0, 0)], (0, 19)),
         (66, "Legacy", [(80, 300, 300), (85, 71, 139), (87, 17, 67)], (0, 0)),
     ];
+    let mut captain_cards = (0, 0);
     for (ptyp, name, bounds, (fewest_changes, most_changes)) in kinds {
         pg.sql(&format!("DELETE FROM hut_cards WHERE user_id = {id}; UPDATE hut_general_info SET pucks = 100000000 WHERE user_id = {id}"))?;
         let mut best = Vec::new();
@@ -450,6 +455,12 @@ fn odds(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Strin
         let changes = n(pg, &format!("SELECT count(*) FROM hut_cards WHERE user_id = {id} AND sub_type = 81"));
         report.check(&format!("HUT: pack odds: {PACKS} {name} packs, their Change Team cards"),
             (fewest_changes..=most_changes).contains(&changes), format!("{changes} (want {fewest_changes} to {most_changes})"));
+        // As often as Change Team cards, so the same bounds.
+        let letters = n(pg, &format!("SELECT count(*) FROM hut_cards WHERE user_id = {id} AND sub_type IN (79, 80)"));
+        captain_cards.0 += n(pg, &format!("SELECT count(*) FROM hut_cards WHERE user_id = {id} AND sub_type = 79"));
+        captain_cards.1 += letters;
+        report.check(&format!("HUT: pack odds: {PACKS} {name} packs, their captain and assistant cards"),
+            (fewest_changes..=most_changes).contains(&letters), format!("{letters} (want {fewest_changes} to {most_changes})"));
         // As many cards as the pack says it has: healing's places are filled.
         let size = match ptyp { 60 => 7, 61 => 12, 62 => 14, 63 => 22, 64 => 6, _ => 5 };
         let healing = n(pg, &format!("SELECT count(*) FROM hut_cards WHERE user_id = {id} AND sub_type IN (95, 96, 97, 98, 211, 212, 213, 214)"));
@@ -471,7 +482,17 @@ fn odds(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Strin
                 tops.len() as i64 == PACKS && (fewest..=most).contains(&hit), format!("{hit} of {} (want {fewest} to {most})", tops.len()));
         }
     }
+    // One captain to two assistants, four standard deviations either way.
+    let (captains, all) = (captain_cards.0 as f64, captain_cards.1 as f64);
+    report.check("HUT: pack odds: one captain card in three of them", all > 20.0 && (captains - all / 3.0).abs() <= 4.0 * (all * 2.0 / 9.0).sqrt(),
+        format!("{captains} of {all}"));
     Ok(())
+}
+
+/// The picture (STAT[4]) of a training card: the goalie, the skater (a position card's too: its own has no
+/// background), the C, the A.
+fn picture(sub: i128) -> i128 {
+    match sub { 57..=62 | 71..=78 => 2, 79 => 100, 80 => 101, _ => 0 }
 }
 
 /// What a HUT login says of the daily reward: (DLRW, not 0 shows the popup; COND, the days received: the card
@@ -1293,7 +1314,7 @@ fn training(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), S
     let amount = n(pg, &format!("SELECT amount FROM fcc_trainingcards WHERE carddbid = {db}")) as i128;
     let slot = n(pg, &format!("SELECT attributeslot FROM fcc_trainingcards WHERE carddbid = {db}")) as i128;
     report.check("HUT: training: a training card shows its amount in STAT[3] (the card face) and in every attribute",
-        amount > 0 && ints_of(tc, "STAT") == [0, 0, 0, amount, 0, 0] && ints_of(tc, "ATTR") == [amount; 8],
+        amount > 0 && ints_of(tc, "STAT") == [0, 0, 0, amount, picture(sub(tc)), 0] && ints_of(tc, "ATTR") == [amount; 8],
         format!("amount {amount}, STAT {:?}, ATTR {:?}", ints_of(tc, "STAT"), ints_of(tc, "ATTR")));
     // 51-56 train a goalie, 57-62 a skater.
     let goalie = sub(tc) <= 56;
@@ -1317,6 +1338,211 @@ fn training(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), S
     report.check("HUT: training: a game's end clears its cards' training even when its start was not seen", stored_training(pg, target) == "{}",
         stored_training(pg, target));
     Ok(())
+}
+
+// 13b. The face of every training card of the card set (guest sub_82FE5670): "+N" from STAT[3], the picture from
+// STAT[4], what it raises and for how long from STRD[0]. Ways to get it wrong: a picture number with no picture
+// or no background, which hangs New Items for good (the pictures the game has: 0, 1, 2, 9, 40, 100, 101, 200, 300;
+// 3 has no background); the words of the category next to it, or of a goalie on a skater's card; a text over the
+// face's 15 characters; a new card right and an old one, stored without any of it, not.
+fn training_faces(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
+    let (mut c, _) = sign(srv.core, ("hut_tf", 4328))?;
+    let id = c.id;
+    club(&mut c, "HUT Training Faces")?;
+    let rows = pg.sql("SELECT carddbid || '|' || cardsubtype || '|' || amount || '|' || attributeslot FROM fcc_trainingcards WHERE cardsubtype <> 81 ORDER BY carddbid")?;
+    let set: Vec<Vec<i128>> = rows.lines().map(|l| l.trim().split('|').filter_map(|x| x.parse().ok()).collect()).collect();
+    let mut cards = Vec::new();
+    for r in &set {
+        cards.push(bare_card(pg, id, r[0] as i64, r[1] as i64, "{}", &format!("{{0,0,0,{},0,0}}", r[2]))?);
+    }
+    let shown = view(&mut c, &cards)?;
+    let word = |sub: i128, slot: i128| -> String {
+        let words = if sub <= 56 { ["HIGH_ABBR3", "LOW_ABBR3", "QUICKNESS_ABBR3", "POSITIONING_ABBR3", "ReboundControl_abbr3"] }
+            else { ["SKATING_ABBR3", "SHOOTING_ABBR3", "HANDS_ABBR3", "Checking_abbr3", "Defense_abbr3"] };
+        (if slot < 0 { "TXT_ALL" } else { words[slot as usize] }).to_string()
+    };
+    let bad: Vec<String> = set.iter().zip(&shown).filter(|(r, x)| {
+        let text = if r[1] <= 62 { word(r[1], r[3]) } else { String::new() };
+        ints_of(x, "STAT") != [0, 0, 0, r[2], picture(r[1]), 0] || strings_of(x, "STRD") != [text.as_str(), "", "", ""]
+    }).map(|(r, x)| format!("{} (sub type {}): STAT {:?} STRD {:?}", r[0], r[1], ints_of(x, "STAT"), strings_of(x, "STRD"))).collect();
+    let kinds: std::collections::BTreeSet<i128> = set.iter().map(|r| r[1]).collect();
+    report.check("HUT: training card faces: every training card says its amount, its picture and what it raises, by the game's own text key",
+        shown.len() == set.len() && kinds.len() == 22 && bad.is_empty(), format!("{} cards of {} kinds, {} wrong: {:?}", set.len(), kinds.len(), bad.len(), bad.first()));
+    Ok(())
+}
+
+// 13c. Captain (sub type 79) and assistant captain cards (80). A player card's letter is CTCY (1 captain, 2
+// assistant); it adds +2 or +1 to every category for as long as he has it. Ways to get it wrong: a boost stored with
+// the training, so one game ends it or a second letter adds up; two captains or three assistants (also from two
+// requests at once); a consumable lost to a refusal; the old captain left with his C; more than one card in an
+// assistant's answer, which the game counts as more assistants; a letter that is sold with its card, or shown to
+// the clubs that may buy it; a letter lost to a position or Change Team card or a new sign-in; NMAT, from which the game knows that
+// there are two, wrong; the search for the assistants to replace answering with everybody.
+fn captains(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
+    let (mut c, _) = sign(srv.core, ("hut_cp", 4329))?;
+    let id = c.id;
+    club(&mut c, "HUT Captains")?;
+    let ids = starter(&mut c)?;
+    let men = players(&mut c, &ids)?;
+    to_sticker_book(&mut c, &men)?;
+    let cards = view(&mut c, &men)?;
+    let skaters: Vec<i64> = cards.iter().filter(|x| (0..=4).contains(&sub(x))).map(cid).collect();
+    let goalie = cards.iter().find(|x| sub(x) == 5).map(cid).ok_or("no goalie")?;
+    let (p, q, r, s) = (skaters[0], skaters[1], skaters[2], skaters[3]);
+    squad_save(&mut c, 0, "Captains", 1, &[1], &men)?;
+    let squad = squad_list(&mut c)?.1;
+
+    // One of each from Jumbo packs, which hold one in ten.
+    let (mut seen, mut opened) = (Vec::<Struct>::new(), 0);
+    while (!seen.iter().any(|x| sub(x) == 79) || !seen.iter().any(|x| sub(x) == 80)) && opened < 400 {
+        pg.sql(&format!("UPDATE hut_general_info SET pucks = 10000 WHERE user_id = {id}"))?;
+        let r = must(&mut c, "createPack", Struct::new().with("PTYP", 63u32))?;
+        seen.extend(r.body.list("CDAT").unwrap_or(&[]).iter().filter_map(|x| x.as_struct()).filter(|x| matches!(sub(x), 79 | 80)).cloned());
+        opened += 1;
+    }
+    let again = view(&mut c, &seen.iter().map(cid).collect::<Vec<_>>())?;
+    report.check("HUT: captains: both kinds come from Jumbo packs: +2 and +1, the C and the A, rare; in the pack and afterwards",
+        seen.iter().chain(&again).all(|x| ints_of(x, "STAT") == [0, 0, 0, 81 - sub(x), picture(sub(x)), 0] && x.int("RARE") == Some(1) && x.int("GRAD") == Some(3) && whole(x))
+            && again.iter().any(|x| sub(x) == 79) && again.iter().any(|x| sub(x) == 80),
+        format!("{opened} packs: {:?}", again.iter().map(|x| (sub(x), ints_of(x, "STAT"))).collect::<Vec<_>>()));
+
+    let give = |kind: i64| bare_card(pg, id, if kind == 79 { 5_003_097 } else { 5_003_098 }, kind, "{}", "{}");
+    let apply = |c: &mut Client, card: i64, to: i64| ch(c, "applyCard", Struct::new().with("CID", card).with("CIDT", ids_value(&[to])));
+    let answer = |r: &Reply| -> Vec<(i64, i128, Vec<i128>)> {
+        r.body.list("CDAT").unwrap_or(&[]).iter().filter_map(|x| x.as_struct()).map(|x| (cid(x), x.int("CTCY").unwrap_or(-1), ints_of(x, "TRNG"))).collect()
+    };
+    let letter = |c: &mut Client, card: i64| -> Result<(i128, Vec<i128>), String> {
+        let x = view_one(c, card)?;
+        Ok((x.int("CTCY").unwrap_or(-1), ints_of(&x, "TRNG")))
+    };
+    let assistants = |c: &mut Client| -> Result<i128, String> {
+        let r = must(c, "squadLoad", Struct::new().with("SQID", squad))?;
+        let active = must(c, "squadLoadActive", Struct::new().with("TUID", 0))?.body.strukt("SQAD").and_then(|s| s.int("NMAT"));
+        Ok(r.body.int("NMAT").filter(|n| active == Some(*n)).unwrap_or(-1))
+    };
+    let of = |v: i128| vec![v; 5];
+
+    // A player with training of his own.
+    pg.sql(&format!("UPDATE hut_cards SET list_training_cards = '{{3,0,0,0,5}}' WHERE card_id = {p}"))?;
+    let card = give(79)?;
+    let a = apply(&mut c, card, p)?;
+    let now = letter(&mut c, p)?;
+    report.check("HUT: captains: a captain card: the C and +2 on every category over his training, in the answer and afterwards; the card is gone",
+        a.error == 0 && answer(&a) == [(p, 1, vec![5, 2, 2, 2, 7])] && now == (1, vec![5, 2, 2, 2, 7]) && card_row(pg, card).is_empty()
+            && stored_training(pg, p) == "{3,0,0,0,5}", format!("{} {:?}, then {now:?}, stored {}", err(a.error), answer(&a), stored_training(pg, p)));
+    let a = apply(&mut c, card, q)?;
+    report.check("HUT: captains: the used-up card a second time is refused", a.error != 0 && letter(&mut c, q)?.0 == 0, err(a.error));
+    must(&mut c, "playGame", play(1, 0, 0, &[p]))?;
+    must(&mut c, "playGame", play(2, 2, 0, &[p]))?;
+    let now = letter(&mut c, p)?;
+    report.check("HUT: captains: a game ends his training, not his C and its +2", now == (1, of(2)), format!("{now:?}"));
+    let train = bare_card(pg, id, 5_003_029, 57, "{}", "{}")?;
+    let (slot, amount) = (n(pg, "SELECT attributeslot FROM fcc_trainingcards WHERE carddbid = 5003029"), n(pg, "SELECT amount FROM fcc_trainingcards WHERE carddbid = 5003029") as i128);
+    let a = apply(&mut c, train, p)?;
+    let want: Vec<i128> = (0..5).map(|i| 2 + if slot < 0 || i == slot { amount } else { 0 }).collect();
+    let now = letter(&mut c, p)?;
+    report.check("HUT: captains: a training card on the captain adds to it, in the answer and afterwards", a.error == 0 && answer(&a) == [(p, 1, want.clone())] && now == (1, want.clone()),
+        format!("{} {:?}, then {now:?}, want {want:?}", err(a.error), answer(&a)));
+    pg.sql(&format!("UPDATE hut_cards SET list_training_cards = '{{}}' WHERE card_id = {p}"))?;
+
+    // The second captain takes the C.
+    let card = give(79)?;
+    let a = apply(&mut c, card, q)?;
+    let now = (letter(&mut c, p)?, letter(&mut c, q)?);
+    report.check("HUT: captains: a second captain takes the C: the answer has him first, then the old one without it",
+        a.error == 0 && answer(&a) == [(q, 1, of(2)), (p, 0, vec![])] && now == ((0, vec![]), (1, of(2))), format!("{} {:?}, then {now:?}", err(a.error), answer(&a)));
+
+    // Two assistants, a goalie one of them; not a third.
+    let (a1, a2, a3) = (give(80)?, give(80)?, give(80)?);
+    let one = apply(&mut c, a1, r)?;
+    let two = apply(&mut c, a2, goalie)?;
+    let count = assistants(&mut c)?;
+    report.check("HUT: captains: two assistants: the A and +1, only the player in each answer; the squad says there are two (NMAT)",
+        answer(&one) == [(r, 2, of(1))] && answer(&two) == [(goalie, 2, of(1))] && count == 2, format!("{:?} {:?}, NMAT {count}", answer(&one), answer(&two)));
+    let third = apply(&mut c, a3, s)?;
+    let same = apply(&mut c, a3, r)?;
+    let captain = give(79)?;
+    let own = apply(&mut c, captain, q)?;
+    let item = apply(&mut c, a3, captain)?;
+    report.check("HUT: captains: refused with the card kept: a third assistant, an assistant again, the captain again, a card that is no player",
+        [&third, &same, &own, &item].iter().all(|r| r.error != 0) && !card_row(pg, a3).is_empty() && !card_row(pg, captain).is_empty() && letter(&mut c, s)?.0 == 0,
+        format!("{} {} {} {}", err(third.error), err(same.error), err(own.error), err(item.error)));
+
+    // The menu's way to a third: who are the assistants, one gives up his A, the new one gets it.
+    let find = |c: &mut Client, letter: Option<i8>| -> Result<Vec<i64>, String> {
+        let mut q = Struct::new().with("CTYP", 1).with("LEAG", -1).with("TEAM", -1).with("NUMR", 0).with("STRT", 0);
+        if let Some(l) = letter {
+            q = q.with("CTCY", l);
+        }
+        Ok(cids(&must(c, "stickerBookSearch", q)?.body, "SRES"))
+    };
+    let (mut found, all, any) = (find(&mut c, Some(2))?, find(&mut c, None)?, find(&mut c, Some(-1))?);
+    found.sort_unstable();
+    let mut both = vec![r, goalie];
+    both.sort_unstable();
+    report.check("HUT: captains: My Collection searched for assistants has the two, and every player when not asked for them",
+        found == both && all.len() == any.len() && all.len() >= men.len(), format!("{found:?} want {both:?}; all {} {}", all.len(), any.len()));
+    let remove = |c: &mut Client, kind: i32, card: i64| ch(c, "removeCard", Struct::new().with("ATYP", kind).with("CID", card).with("UID", 0));
+    let wrong = remove(&mut c, 1, r)?;
+    let kept = letter(&mut c, r)?.0;
+    let gone = remove(&mut c, 2, r)?;
+    let now = assistants(&mut c)?;
+    let new = apply(&mut c, a3, s)?;
+    report.check("HUT: captains: removeCard takes an A off (not as a C), which makes room for another",
+        wrong.error == 0 && kept == 2 && gone.error == 0 && answer(&gone) == [(r, 0, vec![])] && now == 1 && answer(&new) == [(s, 2, of(1))] && assistants(&mut c)? == 2,
+        format!("{} letter {kept}; {} {:?}, NMAT {now}; {} {:?}", err(wrong.error), err(gone.error), answer(&gone), err(new.error), answer(&new)));
+
+    // An assistant made captain leaves his A.
+    let a = apply(&mut c, captain, s)?;
+    let count = assistants(&mut c)?;
+    report.check("HUT: captains: an assistant made captain has the C and its +2 only, and leaves an A free",
+        a.error == 0 && answer(&a) == [(s, 1, of(2)), (q, 0, vec![])] && count == 1, format!("{} {:?}, NMAT {count}", err(a.error), answer(&a)));
+
+    // Two last cards at once.
+    let (x, y) = (give(80)?, give(80)?);
+    let (mut c2, _) = sign(srv.core, ("hut_cp", 4329))?;
+    let same_time = std::thread::scope(|t| {
+        let h = t.spawn(|| apply(&mut c2, x, p));
+        let second = apply(&mut c, y, q);
+        (h.join().map(|r| r.map(|r| r.error)).unwrap_or(Err("panicked".into())), second.map(|r| r.error))
+    });
+    drop(c2);
+    let (mut c, _) = sign(srv.core, ("hut_cp", 4329))?;
+    let holders = |l: i32| n(pg, &format!("SELECT count(*) FROM hut_cards WHERE user_id = {id} AND captaincy = {l}"));
+    report.check("HUT: captains: two assistant cards at the same moment with one A free: never three", holders(2) == 2 && holders(1) == 1,
+        format!("{same_time:?}: {} captains, {} assistants", holders(1), holders(2)));
+
+    // Another club: neither its cards for this one nor this one's for its players; sold, the letter stays behind.
+    let (mut b, _) = sign(srv.core, ("hut_cq", 4330))?;
+    club(&mut b, "HUT Captain Buyer")?;
+    pg.sql(&format!("UPDATE hut_general_info SET pucks = 100000 WHERE user_id = {}", b.id))?;
+    let theirs = starter(&mut b)?;
+    let his = players(&mut b, &theirs)?[0];
+    let spare = give(79)?;
+    let (r1, r2, r3) = (apply(&mut c, spare, his)?, apply(&mut b, spare, his)?, remove(&mut b, 1, s)?);
+    report.check("HUT: captains: refused with everything kept: another club's player, card or letter",
+        [&r1, &r2, &r3].iter().all(|r| r.error != 0) && !card_row(pg, spare).is_empty() && letter(&mut c, s)?.0 == 1 && letter(&mut b, his)?.0 == 0,
+        format!("{} {} {}", err(r1.error), err(r2.error), err(r3.error)));
+    let tid = list_card(&mut c, s, 100, 1000, 3600)?;
+    let item = list_card(&mut c, spare, 100, 20_000, 3600)?;
+    let on_sale = apply(&mut c, a3, s)?;
+    let theirs = search_by(&mut b, 1, 0, -1)?;
+    let offered = found_letter(&theirs, tid);
+    let by_kind = search_by(&mut b, 4, 18, -1)?;
+    must(&mut b, "ISOfferTrade", Struct::new().with("TID", tid).with("CRED", 1000))?;
+    let sold = letter(&mut b, s)?;
+    report.check("HUT: captains: a captain up for sale is shown without his letter and its boost, and the buyer gets him so; the auction finds the cards by their kind",
+        offered == Some((0, vec![])) && sold == (0, vec![]) && on_sale.error != 0 && found_card(&by_kind, item, 79) && holders(1) == 0,
+        format!("listed {offered:?}, sold {sold:?}, by kind {}", found_card(&by_kind, item, 79)));
+    Ok(())
+}
+
+fn found_letter(r: &Reply, tid: i64) -> Option<(i128, Vec<i128>)> {
+    found(r, tid).map(|x| (x.int("CTCY").unwrap_or(-1), ints_of(&x, "TRNG")))
+}
+
+fn found_card(r: &Reply, tid: i64, kind: i128) -> bool {
+    r.error == 0 && found(r, tid).is_some_and(|x| sub(&x) == kind)
 }
 
 // Equip Best Team (stickerBookSearch type 900) and My Collection's Jerseys and Logos tabs.
@@ -2245,10 +2471,10 @@ fn reloaded(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), S
     pg.sql("BEGIN; UPDATE fcc_trainingcards SET amount = 77 WHERE cardsubtype <> 81; \
         UPDATE hut_static_files SET sha = 'another server' WHERE file = 'fcc12_trainingcards.sql'; COMMIT;")?;
     starter(&mut c)?;
-    let got = pg.sql(&format!("SELECT string_agg(attributes::text || ' ' || list_stats::text, ' ') FROM hut_cards \
+    let got = pg.sql(&format!("SELECT string_agg(attributes::text || ' ' || list_stats[4]::text, ' ') FROM hut_cards \
         WHERE user_id = {id} AND sub_type BETWEEN 51 AND 62"))?;
     report.check("HUT: a training card table another server reloads shows in the next pack's training card (attributes, STAT[3])",
-        got.trim() == "{77,77,77,77,77,77,77,77} {0,0,0,77,0,0}", format!("training card attributes and STAT {got:?}"));
+        got.trim() == "{77,77,77,77,77,77,77,77} 77", format!("training card attributes and STAT {got:?}"));
     Ok(())
 }
 

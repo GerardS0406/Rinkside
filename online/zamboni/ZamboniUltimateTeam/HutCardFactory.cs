@@ -22,7 +22,7 @@ public static class HutCardFactory
     {
         CardState cardState = CardState.CARDHOUSE_CARDSTATE_FREE;
         var attributes = await ConsumableAttributes(dbId, cardSubType);
-        var rare = (byte)(cardSubType == CardHouseComponent.ChangeTeam ? 1 : 0);
+        var rare = (byte)(cardSubType == CardHouseComponent.ChangeTeam || CardHouseComponent.CaptaincyTypes.Contains(cardSubType) ? 1 : 0);
         var card = new CardData()
         {
             mAttributes = attributes,
@@ -102,12 +102,13 @@ public static class HutCardFactory
     // from STAT[3], not from their attributes: the game copies STAT[3] into the card's amount
     // (sub_82F98F10) and formats "+%d %s" from it (sub_82FE5670). Empty, every one read "+0".
     // UltimateTeamHost.FillConsumableAttributes fills the cards made before. A Change Team card
-    // shows the team of that number.
+    // shows the team of that number, a captain or assistant card "+N All".
     public const int TrainingFaceStat = 3;
 
     private static List<int> TrainingFaceStats(CardSubType subType, List<byte> attributes)
     {
-        if (!((int)subType is >= 51 and <= 62 || subType == CardHouseComponent.ChangeTeam || CardHouseComponent.HealingTypes.Contains(subType)) ||
+        if (!((int)subType is >= 51 and <= 62 || subType == CardHouseComponent.ChangeTeam ||
+              CardHouseComponent.CaptaincyTypes.Contains(subType) || CardHouseComponent.HealingTypes.Contains(subType)) ||
             attributes.Count == 0)
             return new List<int>();
         var stats = new List<int>(new int[HutHelper.StatSlots]);
