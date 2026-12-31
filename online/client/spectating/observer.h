@@ -71,7 +71,8 @@ const char* LiveGamesHint();
 // Website "Watch" (online/client/spectating/spectate_remote.cpp): joins Blaze game `gameId` from wherever
 // the user is, through the game's own accepted-invite flow, which sends the JoinGame on the
 // game's own thread; Blaze's C8 makes it a spectate join. Busy while in a game (lobby or
-// match, as a player or spectator) or an offline match; it never takes a player out of a game.
+// match, as a player or spectator) or an offline match; it never takes a player out of a game (a
+// spectator is taken out of theirs first by spectate_remote.cpp).
 enum class SpectateRequest { Started, Busy, NotOnline, Failed };
 SpectateRequest RequestSpectate(uint64_t gameId);
 // From Started until the spectate setup begins (RSOBS seen) or fails (60 s, or a game joined
