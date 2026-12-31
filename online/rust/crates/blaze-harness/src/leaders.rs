@@ -122,7 +122,7 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         let (week, month) = starts(now);
 
         // Skaters, then goalies. A minute's margin on each side of the starts.
-        let names = ["Old_Star", "Last_Week", "This_Monday", "Today_Two", "Last_Month", "The_First", "No_Goals", "One_Perfect", "Three_Good", "Three_Better"];
+        let names = ["Old_Star", "Last_Week", "This_Monday", "Today_Two", "Last_Month", "The_First", "No_Goals", "One_Perfect", "Three_Good", "Three_Better", "Many_Games", "Fewer_Games"];
         let skater = |player, at, goals| Game { player, at, goalie: false, goals, saves: 0 };
         let goalie = |player, at, saves| Game { player, at, goalie: true, goals: 0, saves };
         let recent = now - 30;
@@ -132,6 +132,9 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
             games.push(goalie(8, recent - n, 90));
             games.push(goalie(9, recent - n, 95));
         }
+        // More points in more games against more points a game.
+        games.extend((0..40).map(|n| skater(10, now - 300 * DAY - n, 1)));
+        games.extend((0..15).map(|n| skater(11, now - 300 * DAY - n, 2)));
         let mut sql = String::from("DO $$ DECLARE c TEXT; BEGIN FOREACH c IN ARRAY string_to_array('post,swin,gwin,got,gendphase,quit,disc,sgls,sass,splu,shit,gsht,gsav,gso,gmin,sovr,spos,stem,ssta,govr,gpos,gtem,gsta', ',') LOOP
             EXECUTE format('ALTER TABLE reports_otp ADD COLUMN IF NOT EXISTS %I BIGINT', c); END LOOP; END $$;\n");
         for (i, name) in names.iter().chain(&["Walk_Over"]).enumerate() {
@@ -147,12 +150,12 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         }
         // Won today because every opponent left, and nothing else.
         sql += "INSERT INTO eashl_games (game_id, created) VALUES (900, 0);
-            INSERT INTO eashl_walkovers (game_id, user_id, xp_game, xp_win, created_at, post) VALUES (900, 9010, 50, 25, timezone('utc', now()), 4);\n";
+            INSERT INTO eashl_walkovers (game_id, user_id, xp_game, xp_win, created_at, post) VALUES (900, 9012, 50, 25, timezone('utc', now()), 4);\n";
         pg.sql(&sql)?;
 
         // Independent of the servers' SQL: a skater's goals since `from`, those with a game, most first.
         let goals = |from: i64| {
-            let mut v: Vec<(i64, &str)> = (0..7).filter(|p| games.iter().any(|g| g.player == *p && g.at >= from))
+            let mut v: Vec<(i64, &str)> = (0..7).chain(10..12).filter(|p| games.iter().any(|g| g.player == *p && g.at >= from))
                 .map(|p| (games.iter().filter(|g| g.player == p && g.at >= from).map(|g| g.goals).sum(), names[p])).collect();
             v.sort_by_key(|x| -x.0);
             v
@@ -201,6 +204,13 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
             report.check(&format!("game, {when}: the board answers with its own name and size"), g.str("BNAM") == Some(name.as_str()) && g.int("LBSZ").unwrap_or(0) as usize >= want.len(),
                 format!("{:?} {:?}", g.str("BNAM"), g.int("LBSZ")));
         }
+        let points = board(&mut c, "ClubPlayerPointsLB")?;
+        let at = |name: &str| points.iter().position(|r| r.1 == name).unwrap_or(usize::MAX);
+        report.check("game: Points by points a game, few games counting less: 2 a game in 15 over 1 a game in 40, both over 9 in one", at("Fewer_Games") < at("Many_Games")
+            && at("Many_Games") < at("Last_Week") && at("Last_Week") < at("No_Goals"), format!("{points:?}"));
+        let g = ok(&mut c, "StatsComponent.getLeaderboardGroup", Struct::new().with("NAME", "ClubPlayerPointsLB"))?;
+        let ppg = columns(&g).iter().position(|c| format!("{c:?}").contains("ppg"));
+        report.check("game: the P/GP column", ppg.is_some_and(|i| points.iter().any(|r| r.1 == "Fewer_Games" && r.4[i] == "2.00")), format!("{ppg:?}"));
         let wins = board(&mut c, "ClubPlayerWinsLB_week")?;
         report.check("game, week: a win by walkover counts", wins.iter().any(|r| r.1 == "Walk_Over" && r.3 == "1"), format!("{wins:?}"));
         let saves: Vec<String> = board(&mut c, "ClubGoalieSavesLB_week")?.into_iter().map(|r| r.1).collect();

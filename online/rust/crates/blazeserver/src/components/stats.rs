@@ -243,7 +243,7 @@ fn real_tree(folder: &str, boards: &[TreeBoard]) -> Vec<LeaderboardTreeNode> {
     nodes
 }
 
-/// A Player Stats board: every pro with an EASHL game, by one of their totals.
+/// A Player Stats board: every pro with an EASHL game, by one of their totals (Points: weighted_points).
 pub struct PlayerBoard {
     pub board: &'static str,
     pub name: &'static str,
@@ -252,7 +252,7 @@ pub struct PlayerBoard {
 }
 
 pub const PLAYER_BOARDS: [PlayerBoard; 7] = [
-    PlayerBoard { board: "ClubPlayerPointsLB", name: "Points", goalies: false, by: |p| p.goals + p.assists },
+    PlayerBoard { board: "ClubPlayerPointsLB", name: "Points", goalies: false, by: weighted_points },
     PlayerBoard { board: "ClubPlayerGoalsLB", name: "Goals", goalies: false, by: |p| p.goals },
     PlayerBoard { board: "ClubPlayerAssistsLB", name: "Assists", goalies: false, by: |p| p.assists },
     PlayerBoard { board: "ClubPlayerWinsLB", name: "Wins", goalies: false, by: |p| p.wins },
@@ -260,6 +260,20 @@ pub const PLAYER_BOARDS: [PlayerBoard; 7] = [
     PlayerBoard { board: "ClubGoalieSavesLB", name: "Save %", goalies: true, by: |p| per_mille(p.saves, p.shots_against) },
     PlayerBoard { board: "ClubGoalieShutoutsLB", name: "Shutouts", goalies: true, by: |p| p.shutouts },
 ];
+
+/// What the Points board ranks by, in thousandths: points a game, as if everyone had also played this
+/// many games without a point. So 923 points in 212 games beat 1088 in 500, and one big game beats neither.
+const PHANTOM_GAMES: i64 = 25;
+
+fn weighted_points(p: &BoardPlayer) -> i64 {
+    1000 * (p.goals + p.assists) / (p.games + PHANTOM_GAMES)
+}
+
+/// Points a game as shown.
+fn points_a_game(p: &BoardPlayer) -> String {
+    let hundredths = if p.games > 0 { (200 * (p.goals + p.assists) + p.games) / (2 * p.games) } else { 0 };
+    format!("{}.{:02}", hundredths / 100, hundredths % 100)
+}
 
 const SAVES_BOARD: &str = "ClubGoalieSavesLB";
 
@@ -354,7 +368,7 @@ fn player_row(b: &PlayerBoard, p: BoardPlayer) -> Entry {
     let n = |v: i64| v.to_string();
     let (save, gaa) = goalie_averages(&p);
     let mut stats = if b.goalies { vec![n(p.games), n(p.wins), n(p.losses), n(p.otl), save, gaa, n(p.shutouts)] }
-        else { vec![n(p.games), n(p.goals), n(p.assists), n(p.goals + p.assists), n(p.plus_minus), n(p.wins)] };
+        else { vec![n(p.games), n(p.goals), n(p.assists), n(p.goals + p.assists), points_a_game(&p), n(p.plus_minus), n(p.wins)] };
     stats.push(p.club.clone());
     stats.push(p.name.clone());
     // The lobby's player card in one line, where the pro's last name was (online/client/lobby/lobby_pictures.cpp).
@@ -372,7 +386,7 @@ fn player_columns(b: &PlayerBoard) -> Vec<StatDescSummary> {
             card(column("savepct", "SV%", "~nam", 62, "center"), 20), card(column("gaa", "GAA", "~nam", 62, "center"), 19), card(num("shutouts", "SO", 50), 21)]);
     } else {
         c.extend([num("games", "GP", 54), card(num("goals", "G", 54), 13), card(num("assists", "A", 54), 14), card(num("points", "PTS", 58), 15),
-            num("plusminus", "+/-", 54), card(num("wins", "W", 54), 27)]);
+            column("ppg", "P/GP", "~nam", 50, "center"), num("plusminus", "+/-", 54), card(num("wins", "W", 54), 27)]);
     }
     c.extend([hidden("club", "~nam", 9), hidden("firstname", "~nam", 22), hidden("lastname", "~nam", 23), hidden("overall", "~num", 12), hidden("position", "~num", 24),
         hidden("teamplay", "~num", 25), hidden("stats", "~num", 26)]);

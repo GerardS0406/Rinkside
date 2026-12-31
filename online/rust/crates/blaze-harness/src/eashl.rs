@@ -405,9 +405,9 @@ fn club_seasons(report: &Report, home: &mut Client, away: &mut Client, pg: &Pg, 
     let career = rows(&ok(home, "StatsComponent.getFilteredLeaderboard", Struct::new().with("NAME", "ClubInviteLB").with("IDLS", client::ints(&[me])))?);
     let r = row(&b, me);
     report.check("EASHL Player Stats: a pro's row is their career's, with the card's cells for its columns", otype(&g, "ETYP") == (0x7802, 1)
-        && r.len() == columns(&g).len() && r.len() == 15 && career.len() == 1 && r[2..7] == career[0].4[2..7] && r[8] == "EASHL Home" && r[9] == "ea_home"
-        && r[10].contains("   LVL "), format!("{r:?} career {career:?}"));
-    report.check("EASHL Player Stats: by points", b.windows(2).all(|w| w[0].3.parse::<i64>().unwrap_or(-1) >= w[1].3.parse::<i64>().unwrap_or(-1)) && b.len() >= 2, format!("{b:?}"));
+        && r.len() == columns(&g).len() && r.len() == 16 && career.len() == 1 && r[2..6] == career[0].4[2..6] && r[7] == career[0].4[6] && r[9] == "EASHL Home" && r[10] == "ea_home"
+        && r[11].contains("   LVL "), format!("{r:?} career {career:?}"));
+    report.check("EASHL Player Stats: by weighted points a game", b.windows(2).all(|w| w[0].3.parse::<i64>().unwrap_or(-1) >= w[1].3.parse::<i64>().unwrap_or(-1)) && b.len() >= 2, format!("{b:?}"));
     let goalies = board(home, "ClubGoalieSavesLB")?;
     let own = rows(&ok(home, "StatsComponent.getCenteredLeaderboard", Struct::new().with("NAME", "ClubGoalieSavesLB").with("CENT", me).with("COUN", 1))?);
     report.check("EASHL Player Stats: a pro never in net is not on the goalies' board; their own row is zeros, last", goalies.iter().all(|r| r.0 != me)

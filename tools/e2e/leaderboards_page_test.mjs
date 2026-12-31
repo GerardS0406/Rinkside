@@ -54,8 +54,11 @@ try {
   await cdp("Page.navigate", { url: site + "/#eashl" });
 
   check("EASHL players: all-time goals and the category buttons", await until(`document.querySelectorAll("#prosBoard button").length === 7`));
+  check("EASHL points, all time: by points a game, few games counting less", await until(`document.querySelector("#pros a.name")?.textContent === "Old_Star"`)
+    && (await names("#pros")).slice(1, 3).join() === "Fewer_Games,Many_Games" && await run(`document.querySelector("#pros tr:nth-child(2) .strong").textContent === "2.00" && document.querySelector("#prosNote").textContent.includes("points per game")`), (await names("#pros")).join(", "));
+  await shot("points-light", "#prosPeriod");
   await press("#prosBoard", "ClubPlayerGoalsLB");
-  check("EASHL goals, all time: the career leader first", await until(`document.querySelector("#pros a.name")?.textContent === "Old_Star"`), (await names("#pros")).join(", "));
+  check("EASHL goals, all time: the career leader first", await until(`document.querySelector("#pros tr:nth-child(2) a.name")?.textContent === "Many_Games"`) && (await names("#pros"))[0] === "Old_Star", (await names("#pros")).join(", "));
   await until(`document.querySelector("#pros a.name.lead")`);
   const gold = await lead("#pros", "Old_Star");
   check("the leader's name glows in gold", /lead-1/.test(gold) && !/none/.test(gold), gold);
@@ -82,7 +85,7 @@ try {
   check("a phone's page does not scroll sideways", await run(`document.documentElement.scrollWidth <= innerWidth`), await run(`document.documentElement.scrollWidth + " of " + innerWidth`));
   await cdp("Emulation.clearDeviceMetricsOverride");
   await cdp("Page.navigate", { url: site + "/player/Old_Star" });
-  check("the profile names the boards led", await until(`document.querySelectorAll(".chip.lead-1").length === 3`), await run(`[...document.querySelectorAll(".chip.lead")].map((c) => c.textContent).join(" | ")`));
+  check("the profile names the boards led", await until(`document.querySelectorAll(".chip.lead-1").length === 2`), await run(`[...document.querySelectorAll(".chip.lead")].map((c) => c.textContent).join(" | ")`));
   await shot("profile", ".p-head");
   check("no script errors", !errors.length, errors.join(" | "));
 } finally {
