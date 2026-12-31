@@ -190,7 +190,7 @@ Bytes WithTitle(const Bytes &original, const Art &art) {
     const auto layout = Describe(data);
     if (layout.w != 2048 || layout.h != 1024 || layout.format != kDxt5 || layout.max_level)
       throw std::runtime_error("unexpected title background");
-    auto rink = Art(10237).Draw(1280, 720, false);
+    auto rink = Art(10250).Draw(1280, 720, false);
     for (unsigned y = 0; y < rink.h; ++y) {
       const float shade = .78f - .57f * std::clamp((float(y) - 310.f) / 250.f, 0.f, 1.f);
       for (unsigned x = 0; x < rink.w; ++x) {

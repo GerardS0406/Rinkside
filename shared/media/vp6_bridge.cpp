@@ -49,6 +49,75 @@
 #include <windows.h>
 #include "shared/media/broadcast_caption.h"
 
+// Runs ffmpeg.exe (beside the game, or NHL_VP6_FFMPEG) with its output on a pipe.
+bool SpawnFfmpeg(const std::wstring& args, void*& process, void*& pipe) {
+  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+  HANDLE rd = nullptr, wr = nullptr;
+  if (!CreatePipe(&rd, &wr, &sa, 8 << 20)) return false;
+  SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+  const wchar_t* path = _wgetenv(L"NHL_VP6_FFMPEG");
+  std::wstring cmd = L"\"" + std::wstring(path && *path ? path : L"ffmpeg.exe") + L"\" " + args;
+  // Hand ffmpeg only its stdout (and stderr if that is inheritable), never
+  // the game's own inheritable sockets and files: a child holding a copy
+  // keeps the game's endpoints open after the game closes them.
+  HANDLE inherit[2] = {wr, nullptr};
+  DWORD n_inherit = 1;
+  HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+  DWORD err_flags = 0;
+  if (err && err != INVALID_HANDLE_VALUE &&
+      GetHandleInformation(err, &err_flags) &&
+      (err_flags & HANDLE_FLAG_INHERIT)) {
+    inherit[n_inherit++] = err;
+  } else {
+    err = nullptr;
+  }
+  SIZE_T attr_size = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
+  std::vector<uint8_t> attr_buf(attr_size);
+  auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_buf.data());
+  BOOL ok = InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size);
+  const bool attrs_init = ok;
+  if (ok) {
+    ok = UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                   inherit, n_inherit * sizeof(HANDLE),
+                                   nullptr, nullptr);
+  }
+  STARTUPINFOEXW si{};
+  si.StartupInfo.cb = sizeof(si);
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdOutput = wr;
+  si.StartupInfo.hStdError = err;
+  si.lpAttributeList = attrs;
+  PROCESS_INFORMATION pi{};
+  if (ok) {
+    ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE,
+                        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                        nullptr, nullptr, &si.StartupInfo, &pi);
+  }
+  const DWORD spawn_err = GetLastError();
+  if (attrs_init) DeleteProcThreadAttributeList(attrs);
+  CloseHandle(wr);
+  if (!ok) {
+    CloseHandle(rd);
+    SetLastError(spawn_err);
+    return false;
+  }
+  // Ends with the game, however the game ends: on a busy PC ffmpeg may not get to notice
+  // that nobody reads its pipe any more.
+  static const HANDLE job = [] {
+    const HANDLE made = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (made) SetInformationJobObject(made, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
+    return made;
+  }();
+  if (job) AssignProcessToJobObject(job, pi.hProcess);
+  CloseHandle(pi.hThread);
+  process = pi.hProcess;
+  pipe = rd;
+  return true;
+}
+
 namespace {
 
 std::mutex recap_mutex;
@@ -208,73 +277,22 @@ void StopMovie() {
   s.frame_size.store(0);
 }
 
-std::string FfmpegPath() {
-  if (const char* e = std::getenv("NHL_VP6_FFMPEG"); e && *e) return e;
-  return "ffmpeg.exe";  // PATH
-}
-
 bool StartMovie(const std::string& host_path) {
   BridgeState& s = S();
   StopMovie();
-  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-  HANDLE rd = nullptr, wr = nullptr;
-  if (!CreatePipe(&rd, &wr, &sa, 8 << 20)) return false;
-  SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-  std::string cmd = "\"" + FfmpegPath() +
-                    "\" -v error -i \"" + host_path +
-                    "\" -map 0:v:0 -f rawvideo -pix_fmt yuv420p pipe:1";
-  // Hand ffmpeg only its stdout (and stderr if that is inheritable), never
-  // the game's own inheritable sockets and files: a child holding a copy
-  // keeps the game's endpoints open after the game closes them.
-  HANDLE inherit[2] = {wr, nullptr};
-  DWORD n_inherit = 1;
-  HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
-  DWORD err_flags = 0;
-  if (err && err != INVALID_HANDLE_VALUE &&
-      GetHandleInformation(err, &err_flags) &&
-      (err_flags & HANDLE_FLAG_INHERIT)) {
-    inherit[n_inherit++] = err;
-  } else {
-    err = nullptr;
-  }
-  SIZE_T attr_size = 0;
-  InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
-  std::vector<uint8_t> attr_buf(attr_size);
-  auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_buf.data());
-  BOOL ok = InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size);
-  const bool attrs_init = ok;
-  if (ok) {
-    ok = UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                   inherit, n_inherit * sizeof(HANDLE),
-                                   nullptr, nullptr);
-  }
-  STARTUPINFOEXA si{};
-  si.StartupInfo.cb = sizeof(si);
-  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-  si.StartupInfo.hStdOutput = wr;
-  si.StartupInfo.hStdError = err;
-  si.lpAttributeList = attrs;
-  PROCESS_INFORMATION pi{};
-  std::vector<char> cmdbuf(cmd.begin(), cmd.end());
-  cmdbuf.push_back(0);
-  if (ok) {
-    ok = CreateProcessA(nullptr, cmdbuf.data(), nullptr, nullptr, TRUE,
-                        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-                        nullptr, nullptr, &si.StartupInfo, &pi);
-  }
-  const DWORD spawn_err = GetLastError();
-  if (attrs_init) DeleteProcThreadAttributeList(attrs);
-  CloseHandle(wr);
-  if (!ok) {
-    CloseHandle(rd);
-    BridgeLog("spawn FAILED err=%lu cmd=%s", spawn_err, cmd.c_str());
+  const std::string args = "-v error -i \"" + host_path + "\" -map 0:v:0 -f rawvideo -pix_fmt yuv420p pipe:1";
+  std::wstring wide(args.size(), L'\0');
+  wide.resize(size_t(MultiByteToWideChar(CP_ACP, 0, args.c_str(), int(args.size()), wide.data(),
+                                         int(wide.size()))));
+  HANDLE proc = nullptr, rd = nullptr;
+  if (!SpawnFfmpeg(wide, proc, rd)) {
     // Remember the path so the publish hook doesn't retry the spawn per
     // frame (e.g. ffmpeg not installed) - the guest's own frames show.
+    BridgeLog("spawn FAILED err=%lu for %s", GetLastError(), host_path.c_str());
     s.host_path = host_path;
     return false;
   }
-  CloseHandle(pi.hThread);
-  s.proc = pi.hProcess;
+  s.proc = proc;
   s.pipe_rd = rd;
   s.host_path = host_path;
   s.frames_served = 0;

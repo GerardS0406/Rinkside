@@ -1,0 +1,69 @@
+wait 3000
+shot main
+DOWN
+wait 1000
+DOWN
+wait 1000
+DOWN
+wait 1000
+A
+wait 6000
+shot customize
+DOWN
+wait 1000
+DOWN
+wait 1000
+A
+wait 7000
+shot media_hub
+B
+wait 4000
+B
+wait 4000
+UP
+wait 1000
+UP
+wait 1000
+UP
+wait 1000
+A
+wait 5000
+shot play
+DOWN
+wait 1000
+DOWN
+wait 1000
+A
+wait 5000
+shot quick_modes
+B
+wait 4000
+UP
+wait 1000
+UP
+wait 1000
+A
+wait 11000
+shot select_teams
+RIGHT
+wait 1500
+A
+wait 9000
+shot select_jerseys
+A
+wait 7000
+shot advance_popup
+DOWN
+wait 1000
+DOWN
+wait 1000
+A
+wait 8000
+shot game_settings
+DOWN
+wait 1000
+DOWN
+wait 1000
+DOWN
+wait 1000
+shot game_settings_row

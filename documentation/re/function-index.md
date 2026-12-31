@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 778 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 779 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -71,6 +71,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82460570` | Dispatch a selected speech event with its source arguments. In Arcade Threes, decline play-by-play events before sentence construction. | hooked | womens_commentary.cpp | presentation / English commentary |
 | `82464AA0` | Converts a bool in r3 to the Apt (front-end scripts) value returned to the scripts (call-site comment "the bool as the scripts' value"). | called / referenced in code | online/three_on_three.cpp | session setup |
 | `82465270` | The Apt natives' argument k as its Apt value (r3 = k, 0 is the first; reads the argument stack at 0x83D953D8); the OSDK natives read their arguments with it. | called / referenced in code | online/otp_card.cpp | UI only (frontend) |
+| `82474C58` | Apt TextField property setter: r4 the value holding the field, r5 the property name, r6 the value. The dark menu theme turns a black textColor (a focused row) white. | hooked | shared/frontend/menu_text_color.cpp | front end |
 | `82478EB8` | Makes the Apt return value from an int in r3 (inferred from its call sites in `favorite_team_probe.cpp` and `online/client/hut/uniforms.cpp`, which pass a team/uniform id and return `r3` to the scripts; no comment in code). | called / referenced in code | favorite_team_probe.cpp, online/client/hut/uniforms.cpp, online/otp_card.cpp | UI only; net + session setup |
 | `8247AE78` | Reads an Apt (front-end script) value as an int (r3 in, int out in r3); used by Apt native hooks to read their argument. | called / referenced in code | language.cpp, online/client/hut/uniforms.cpp, online/otp_card.cpp | UI only; net + session setup |
 | `82483F48` | Guard on the front end's script value stack (the recursive interpreter sub_82483F48 / sub_82489A18 / sub_8248CC38 / sub_82485268). | named in comments only | script_stack_guard.cpp | UI only (frontend) |

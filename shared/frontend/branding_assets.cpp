@@ -1,5 +1,6 @@
 #include "online/client/network/online.h"
 #include "shared/frontend/branding.h"
+#include "shared/media/menu_players.h"
 #include "shared/gameplay/arcade_threes.h"
 #include "offline/rosters/roster_upgrade.h"
 #include "offline/mods/mods.h"
@@ -1040,6 +1041,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     complete = false;
     REXLOG_WARN("[branding] autosave notice kept: {}", e.what());
   }
+  native_menu::FinishScreens(root, cache, complete);
   return complete;
 }
 void WriteNotification(const std::filesystem::path &root, const std::filesystem::path &cache) {
@@ -1086,6 +1088,9 @@ void StartWelcomeFetch() {
 void PrepareAssets(const std::filesystem::path &root,
                    const std::filesystem::path &cache) {
   g_menu_root = root;
+#ifndef __APPLE__
+  if (NativeMenuThemeEnabled()) nhl::menu_players::Start(cache);
+#endif
   auto stamp_path = cache;
   stamp_path += ".inputs";
   std::string stored;

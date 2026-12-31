@@ -400,7 +400,7 @@ Bytes WithLiveFormat(const Bytes &original) {
       a.S("RSgrid:board 0").Op({0x26});
       if (start) {
         a.Reg(1).Mem("mainFrameTitle").Set(3);
-        LobbyField(a,3,"rsFormat",16002,591,-1,380,17,0xc01132,"");
+        LobbyField(a,3,"rsFormat",16002,591,-1,380,17,0x5aaef5,"");
         a.Reg(2).S("rsBoard").Reg(1).Op({K::kSetMember});
         a.Reg(1).S("rsThree");
         CoopAllowed(a); // In OTP the native answers whether this session is 3v3.
@@ -431,7 +431,7 @@ Bytes WithLiveFormat(const Bytes &original) {
         a.Reg(3).Mem("mainFrameTitle").Mem("rsFormat").S("text").Reg(6).Op({K::kSetMember});
         a.Int(17).S(kHudFont).Int(2).S("TextFormat").Op({K::kNewObject}).Int(1);
         a.Reg(3).Mem("mainFrameTitle").Mem("rsFormat").CallPop("setTextFormat");
-        a.Reg(3).Mem("mainFrameTitle").Mem("rsFormat").S("textColor").Int(0xc01132).Op({K::kSetMember});
+        a.Reg(3).Mem("mainFrameTitle").Mem("rsFormat").S("textColor").Int(0x5aaef5).Op({K::kSetMember});
         a.Bind(unchanged);
         CoopAllowed(a);
         a.Set(5);
