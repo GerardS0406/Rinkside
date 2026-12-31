@@ -81,6 +81,13 @@ window.HutCards = (() => {
       ? `<img class="photo${c.photo === 2 ? " round" : ""}" src="${SITE}img/players/${c.db % 16777216}.webp" alt="" loading="lazy">` : SHAPE}</span><span class="nm"><small>${esc(c.first) || "&nbsp;"}</small><b>${esc(c.last)}</b></span>${c.at
       ? `<span class="cats">${c.at.map((n, i) => `<span><b>${n}</b><span>${names[i]}</span></span>`).join("")}</span>` : ""}</span>`;
   }
+  /** A player's or coach's card as the lines of the game's My Team show it: league, position and type beside the picture. */
+  function wide(c, type) {
+    const t = team(c.team);
+    const pic = c.kind === "coaches" ? itemPicture(c) : c.photo ? `<img class="photo" src="${SITE}img/players/${c.db % 16777216}.webp" alt="" draggable="false">` : SHAPE;
+    return `<span class="wc g${c.tier}"><span class="wc-side"><i>${esc(c.set ? SETS[c.set] : t ? D.leagues[t.l].slice(0, 4) : "")}</i><span>${c.kind === "coaches" ? "HC" : POS[c.pos]}</span><span>${esc(type)}</span><b>${c.rating || ""}</b></span>
+      <span class="wc-pic">${t ? logo(c.team) : ""}${pic}</span></span>`;
+  }
   document.addEventListener("error", (e) => { if (e.target instanceof HTMLImageElement && e.target.classList.contains("photo")) e.target.outerHTML = SHAPE; }, true);
 
   /** [label, value] lines about a card. */
@@ -97,5 +104,5 @@ window.HutCards = (() => {
     const teams = new Set(), all = (D ? D.players : []).filter((k) => !k[13] && k[15] === 1).sort((a, b) => b[6] - a[6]);
     return all.filter((k) => !teams.has(k[4]) && teams.add(k[4])).slice(0, n).map((k) => read([k[0], k[3], k[6], k[12], k[4], ""]));
   }
-  return { load, read, best, face, logo, facts, link, stars, esc, fold, POS, KINDS, total: () => (D ? D.total : 0), has: (c) => known.has(c.db) };
+  return { load, read, best, face, wide, logo, facts, link, stars, esc, fold, POS, SKATER, GOALIE, KINDS, total: () => (D ? D.total : 0), has: (c) => known.has(c.db) };
 })();

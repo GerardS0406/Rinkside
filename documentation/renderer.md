@@ -60,6 +60,7 @@ The renderer applies changes between frames. Turning the crew off clears the cac
 | Persisted settings file (`nhl_enhancements.ini`) | `shared/renderer/core/nhl_settings.h` (`LoadSettings`, `SaveSetting`, `Load*`/`Save*`) |
 | Startup, main menu, online rooms and side selection | `shared/renderer/core/nhl_frontend.inc`, `shared/input/menu_kbm.cpp`, `online/client/lobby/lobby_pictures.cpp` |
 | F1 menu (tabs, rows, theming, drag/resize) | `shared/renderer/core/nhl_overlay.{h,cpp}`: `NhlEnhancementsDialog` |
+| F1 menu's HUT page (teams, auctions, packs, My Team on the ice) | `shared/renderer/core/nhl_overlay_hut.cpp`, `nhl_overlay_hut_lineup.cpp`; its data and pictures `online/client/hut/hut_site.*`, `hut_pictures.*` ([servers/zamboni-hut.md](servers/zamboni-hut.md)) |
 | F1 menu look (palette, toggle, segmented, buttons) | `shared/renderer/core/rinkside_style.h`, namespace `rinkside` |
 | FPS / ping corner readout | `NhlEnhancementsDialog::DrawFpsCounter`, `UpdatePresentStats`, `DrawCounterSettings` |
 | Game invite prompt / invite picker / in-match card | `DrawInvitePrompt`, `DrawInvitePicker`, `DrawGamePopupList`, `DrawInviteCard` in `nhl_overlay.cpp` |

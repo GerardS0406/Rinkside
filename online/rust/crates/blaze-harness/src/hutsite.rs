@@ -2,7 +2,8 @@
 //! (`--match <rinkside-match>`). The same players are signed in to the website and to the game (as the
 //! account's own game would, under its XUID), and what one side does is read on the other.
 //!
-//! `--hold <s>` keeps the servers up afterwards for tools/e2e/hut_page_test.mjs, which signs in as `web_buyer`.
+//! `--hold <s>` keeps the servers up afterwards for tools/e2e/hut_page_test.mjs, which signs in as `web_buyer`, and after `hutlineup`
+//! for tools/e2e/hut_lineup_test.mjs (`other_buyer`).
 //!
 //! What could fail: a coin or card made or lost (every section ends with the count of both), a bid, buy-out, pack or listing done
 //! twice for a repeated or simultaneous request, one refused by the game's rules but not here, someone else's
@@ -41,13 +42,13 @@ fn xuid(name: &str) -> u64 {
 }
 
 #[derive(Clone)]
-struct Web {
+pub struct Web {
     site: String,
     token: String,
 }
 
 impl Web {
-    fn post(&self, what: &str, body: Json) -> (u16, Json) {
+    pub fn post(&self, what: &str, body: Json) -> (u16, Json) {
         let r = ureq::post(&format!("{}/api/hut/{what}", self.site)).set("Authorization", &format!("Bearer {}", self.token)).timeout(Duration::from_secs(20)).send_json(body);
         match r {
             Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r.into_json().unwrap_or(Json::Null)),
@@ -64,18 +65,18 @@ fn get(url: &str) -> Result<Json, String> {
 }
 
 /// `n` requests at the same moment.
-fn at_once<T: Send + 'static>(jobs: Vec<Box<dyn FnOnce() -> T + Send>>) -> Vec<T> {
+pub fn at_once<T: Send + 'static>(jobs: Vec<Box<dyn FnOnce() -> T + Send>>) -> Vec<T> {
     let gate = std::sync::Arc::new(std::sync::Barrier::new(jobs.len()));
     let all: Vec<_> = jobs.into_iter().map(|j| { let g = gate.clone(); std::thread::spawn(move || { g.wait(); j() }) }).collect();
     all.into_iter().map(|t| t.join().unwrap()).collect()
 }
 
-pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
+pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) -> Json {
     let report = Report::default();
     let started = Instant::now();
     report.section("HUT on the website", || {
         let fake = FakeMatch::start().map_err(e)?;
-        let pg = Pg::start("hutsite")?;
+        let pg = Pg::start(if lineup { "hutlineup" } else { "hutsite" })?;
         pg.reset().and_then(|_| dbchecks::seed_hut(&pg))?;
         let blaze = dbchecks::start(exe, &out.join("blaze"), &pg, &fake, &["HutStartingCredits: 50000", "GameReportTrust: Off", &format!("ObserverKey: {KEY}")])?;
         let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
@@ -137,8 +138,21 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         let id = |n: usize| xuid(NAMES[n]) as i64;
         // The buyer is in a third season: 5-2 in goals so far, 1200-34 in the ones before.
         pg.sql(&format!("INSERT INTO user_settings (user_id, config_key, config_value) VALUES ({}, 'HutSeason', json_build_object('Season', 3, \
-            'Division', 9, 'Wins', 1, 'GoalsFor', 5, 'GoalsAgainst', 2, 'PastWins', 9, 'PastGoalsFor', 1200, 'PastGoalsAgainst', 34)::text)", id(0)))?;
+            'Division', 9, 'Wins', 1, 'GoalsFor', 5, 'GoalsAgainst', 2, 'PastWins', 83, 'PastLosses', 1, 'BestDivision', 9, 'PastGoalsFor', 1200, 'PastGoalsAgainst', 34)::text)", id(0)))?;
+        // The seller won less but is in a better division; the other team has only Single Player games.
+        pg.sql(&format!("INSERT INTO user_settings (user_id, config_key, config_value) VALUES ({}, 'HutSeason', json_build_object('Season', 9, \
+            'Division', 1, 'Wins', 8, 'PastWins', 72, 'PastLosses', 8, 'BestDivision', 1)::text)", id(1)))?;
+        pg.sql(&format!("UPDATE hut_general_info SET stats[9] = 50, stats[10] = 1 WHERE user_id IN ({}, {})", id(0), id(2)))?;
         let n = |q: &str| pg.sql(q).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(-1);
+        if lineup {
+            let stranger = games[1].2[0];
+            crate::hutsite_lineup::lineup(&report, &pg, &other, &nobody, &mut games[2].0, id(2), stranger)?;
+            if hold > 0 {
+                println!("site: {site}  (sign in: {} / {PASSWORD}), up for {hold} s", NAMES[2]);
+                std::thread::sleep(Duration::from_secs(hold));
+            }
+            return Ok(());
+        }
         // Coins in purses and in standing bids; every card.
         let money = || n("SELECT (SELECT SUM(pucks) FROM hut_general_info) + (SELECT COALESCE(SUM(credits), 0) FROM hut_offer_info WHERE offer_state IN (1, 7))");
         let all_cards = || n("SELECT COUNT(*) FROM hut_cards");
@@ -149,7 +163,7 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
 
         // ---- who may ask ----
         let anyone = Web { site: site.clone(), token: "wrong".into() };
-        for what in ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename"] {
+        for what in ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename", "lineup", "dress"] {
             let r = anyone.post(what, json!({"user": id(0), "trade": 1, "credits": 1, "pack": 60, "cost": 750, "order": "aaaaaaaaaaaa", "name": "Stolen HC", "abbr": "STL"}));
             report.check(&format!("not signed in: {what} is refused"), r.0 == 401, format!("{r:?}"));
         }
@@ -465,15 +479,29 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64) -> Json {
         let clubs: Json = serde_json::from_str(&text).map_err(e)?;
         report.check("public: every club, no coins, no ids", clubs["clubs"].as_array().map(Vec::len) == Some(3) && !text.contains("coins") && NAMES.iter().all(|x| !text.contains(&xuid(x).to_string())), &text);
         let mine = clubs["clubs"].as_array().and_then(|c| c.iter().find(|c| c["player"] == NAMES[0])).cloned().unwrap_or_default();
-        report.check("public: a team's goals this season and in all its seasons", [&mine["gf"], &mine["ga"], &mine["all_gf"], &mine["all_ga"]] == [5, 2, 1205, 36], format!("{mine}"));
+        report.check("public: a team's goals in every online game", [&mine["gf"], &mine["ga"]] == [1205, 36], format!("{mine}"));
+        let order: Vec<_> = clubs["clubs"].as_array().into_iter().flatten().map(|c| (c["player"].as_str().unwrap_or(""), c["w"].as_i64(), c["l"].as_i64())).collect();
+        report.check("public: 84-1 is ahead of 80-8 in a better division, Single Player games count for nothing",
+            order == [(NAMES[0], Some(84), Some(1)), (NAMES[1], Some(80), Some(8)), (NAMES[2], Some(0), Some(0))], format!("{order:?}"));
+        report.check("public: nothing of seasons", ["season", "division", "points", "titles", "promotions"].iter().all(|k| mine.get(*k).is_none()), format!("{mine}"));
         let c = ureq::get(&format!("{site}/api/hut/club/WEB_buyer")).call().map_err(e)?.into_string().map_err(e)?;
         report.check("public: a team by its player's name in any case, its lineup of 20, no coins", serde_json::from_str::<Json>(&c).is_ok_and(|c| c["squad"]["players"].as_array().map(Vec::len) == Some(20) || c["squad"]["players"].as_array().is_some_and(|p| p.len() >= 18)) && !c.contains("coins"), &c[..c.len().min(300)]);
         let r = ureq::get(&format!("{site}/api/hut/clubs")).set("If-None-Match", &etag).call().map_err(e)?;
         report.check("public: an unchanged answer is a 304", r.status() == 304 || r.header("ETag") != Some(&etag), format!("{}", r.status()));
         let r = ureq::get(&format!("{site}/api/hut/club/no_club")).call();
         report.check("public: 404 for a player without a team", matches!(r, Err(ureq::Error::Status(404, _))), "");
-        for page in ["/hut", "/hut/auctions", "/hut/team/web_buyer", "/hut.js", "/hut-cards.js", "/hut.css", "/packs/wrapper-0.webp"] {
+        for page in ["/hut", "/hut/auctions", "/hut/team/web_buyer", "/hut.js", "/hut-cards.js", "/hut-lineup.js", "/hut-lineup.css", "/hut.css", "/packs/wrapper-0.webp"] {
             report.check(&format!("page {page}"), ureq::get(&format!("{site}{page}")).call().is_ok_and(|r| r.status() == 200), "");
+        }
+        // What the F1 menu draws with; the teams and the list come from the card site.
+        for picture in ["packs/wrapper-0", "teams/1"] {
+            let mut png = Vec::new();
+            let r = ureq::get(&format!("{site}/hut-picture/{picture}.png")).timeout(Duration::from_secs(20)).call().map(|r| std::io::Read::read_to_end(&mut r.into_reader(), &mut png));
+            report.check(&format!("the game's picture {picture} is a PNG"), r.is_ok() && png.starts_with(b"\x89PNG\r\n\x1a\n"), format!("{} bytes", png.len()));
+        }
+        report.check("the game's list of cards", get(&format!("{site}/hut-picture/cards.json")).is_ok_and(|l| l["players"].as_array().is_some_and(|p| p.len() > 1000)), "");
+        for wrong in ["packs/wrapper-999.png", "packs/player-0.png", "packs/..%2fhut.png", "players/abc.png", "players/1.webp", "other.json"] {
+            report.check(&format!("no picture {wrong}"), matches!(ureq::get(&format!("{site}/hut-picture/{wrong}")).call(), Err(ureq::Error::Status(404, _))), "");
         }
 
         // ---- results ----

@@ -21,6 +21,7 @@ mod friends;
 mod gmconnected;
 mod handler;
 mod http;
+mod hut_pictures;
 mod hut_site;
 mod leaders;
 mod listings;
@@ -362,6 +363,7 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         otp_lines,
         leaders,
         hut_site,
+        hut_pictures: Default::default(),
         rink,
         remote: spectate::RemoteSpectate::default(),
         admin,

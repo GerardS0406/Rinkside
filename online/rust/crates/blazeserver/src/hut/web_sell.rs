@@ -33,7 +33,7 @@ async fn held_back(c: &impl crate::db::Q, user: i64, card: i64, listing: bool) -
     } else if super::TROPHY_TYPES.iter().any(|t| t.0 == sub) {
         Some("Trophies can't be sold.")
     } else if r.get::<_, bool>("dressed") {
-        Some("This card is in your lineup. Take it out in the game first.")
+        Some("This card is in your lineup. Take it out first.")
     } else if (100..=104).contains(&state) {
         Some("Your team is using this card. Pick another one in the game first.")
     } else if listing && r.get::<_, i64>("pile") >= TRADE_PILE {
@@ -45,7 +45,7 @@ async fn held_back(c: &impl crate::db::Q, user: i64, card: i64, listing: bool) -
 
 /// Takes a card that is being sold off its club's scratches (places 21 and up), as the game does before it sells one.
 async fn leave_scratches(c: &impl crate::db::Q, user: i64, card: i64) -> R<()> {
-    c.rows("UPDATE hut_squad_info SET players = array_replace(players, $1::bigint, 0) WHERE user_id = $2::bigint AND $1::bigint = ANY(players[21:]) RETURNING 1",
+    c.rows(&format!("UPDATE hut_squad_info SET players = array_replace(players, $1::bigint, 0), site_rev = {} WHERE user_id = $2::bigint AND $1::bigint = ANY(players[21:]) RETURNING 1", super::web_lineup::SITE_REV),
         args![card, user]).await?;
     Ok(())
 }

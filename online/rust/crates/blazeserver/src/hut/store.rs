@@ -831,6 +831,14 @@ impl Hut {
         Ok(!r.is_empty())
     }
 
+    /// The game is about to read its squad: what it saves from then on is a change of what it has read. Asked before the
+    /// squad itself, so a change the website makes in between is not taken for read.
+    pub async fn reading_squad(&self, user: i64) -> R<()> {
+        let r = self.db.rows("SELECT COALESCE(MAX(site_rev), 0) FROM hut_squad_info WHERE user_id = $1::bigint", args![user]).await?;
+        self.clubs.lock().unwrap().entry(user).or_default().squad_rev = Some(r[0].get(0));
+        Ok(())
+    }
+
     pub async fn rename_squad(&self, name: &str, user: i64, squad_id: i32) -> R<i32> {
         let r = self.db.rows("UPDATE hut_squad_info SET squad_name = $1 WHERE squad_id = $2::int AND user_id = $3::bigint RETURNING squad_id",
             &[name, &squad_id.to_string(), &user.to_string()]).await?;
@@ -867,7 +875,7 @@ impl Hut {
             let a = [user.to_string(), (q.chemistry as i32).to_string(), (q.formation as i32).to_string(),
                 arr(q.lines.as_deref().unwrap_or_default()), q.manager.to_string(), name, players, q.rating_defensive.to_string(),
                 q.rating_goalies.to_string(), q.rating_offensive.to_string(), (q.star_rating as i32).to_string(), q.squad_id.to_string()];
-            let a: Vec<&str> = a.iter().map(String::as_str).collect();
+            let mut a: Vec<&str> = a.iter().map(String::as_str).collect();
             if q.squad_id == 0 {
                 self.db.rows(&with_coach("INSERT INTO hut_squad_info (user_id, chemistry, formation_id, lines, manager, squad_name, players, \
                         rating_def, rating_gk, rating_off, star_rating, active) \
@@ -875,11 +883,14 @@ impl Hut {
                         NOT EXISTS (SELECT 1 FROM hut_squad_info WHERE user_id = $1::bigint) WHERE $12::int = 0"), &a).await?
             } else {
                 // Only a squad of the caller's that exists: a new squad always takes the next id. Its name stays: squadRename changes
-                // it, and the one sent here can be from before the website renamed the team.
+                // it, and the one sent here can be from before the website renamed the team. A game that has not read the website's
+                // last change to the squad would undo it with the squad it has in memory (web_lineup.rs).
+                let read = self.clubs.lock().unwrap().get(&user).and_then(|c| c.squad_rev).unwrap_or(self.began).to_string();
+                a.push(&read);
                 self.db.rows(&with_coach("UPDATE hut_squad_info SET chemistry = $2::int, formation_id = $3::int, lines = $4::int[], \
                         manager = $5::bigint, squad_name = COALESCE(NULLIF(squad_name, ''), $6), players = $7::bigint[], rating_def = $8::int, rating_gk = $9::int, \
                         rating_off = $10::int, star_rating = $11::int \
-                    WHERE squad_id = $12::int AND user_id = $1::bigint"), &a).await?
+                    WHERE squad_id = $12::int AND user_id = $1::bigint AND site_rev <= $13::bigint"), &a).await?
             }
         };
         let r = rows.first().ok_or(HutError::Code(ERR_UNKNOWN))?;

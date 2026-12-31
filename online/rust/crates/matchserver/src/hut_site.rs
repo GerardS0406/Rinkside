@@ -22,8 +22,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// What a signed-in player asks: their coins, a bid or buy-out, a pack, New Items to the collection, what a card sells for, a listing, a quick sale, their team's name.
-pub const OWN: [&str; 8] = ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename"];
+/// What a signed-in player asks: their coins, a bid or buy-out, a pack, New Items to the collection, what a card sells for, a listing, a quick sale, their team's name,
+/// their lineup and a change to it.
+pub const OWN: [&str; 10] = ["me", "bid", "open", "keep", "quote", "sell", "quick", "rename", "lineup", "dress"];
+/// Those that change nothing.
+pub const READS: [&str; 3] = ["me", "quote", "lineup"];
 /// Every club's cards are counted for it.
 const CLUBS_TTL: Duration = Duration::from_secs(15);
 const TTL: Duration = Duration::from_secs(4);
@@ -77,7 +80,7 @@ impl HutSite {
         if what == "rename" && ["name", "abbr"].iter().any(|k| crate::namefilter::bad_word(&words(k)).is_some()) {
             return Err(Error::Api(409, "That name isn't allowed. Pick another.".into()));
         }
-        for k in ["trade", "credits", "buy", "pack", "cost", "order", "card", "start", "price", "hours", "name", "abbr"] {
+        for k in ["trade", "credits", "buy", "pack", "cost", "order", "card", "start", "price", "hours", "name", "abbr", "op", "v", "a", "b", "slot"] {
             if let Some(v) = asked.get(k) {
                 body.insert(k.into(), v.clone());
             }
@@ -99,7 +102,7 @@ impl HutSite {
                 Err(ureq::Error::Transport(t)) if matches!(t.kind(), ureq::ErrorKind::ConnectionFailed | ureq::ErrorKind::Dns) => continue,
                 Err(e) => Err(e.to_string()),
             };
-            if !matches!(what, "me" | "quote") {
+            if !READS.contains(&what) {
                 self.changes.fetch_add(1, Ordering::SeqCst);
                 for k in self.kept.lock().unwrap().values() {
                     k.answer.lock().unwrap().1 = None;

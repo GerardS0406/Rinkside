@@ -444,8 +444,25 @@ the same rows and the same locks as the game's calls, so the two cannot disagree
 - **What the game sees**: each change raises the club's version counters, so the game reads its decks again the next time it
   asks. CardHouse has no notification from the server: a screen already open in the game shows a change made on the website
   when it next asks, not by itself. Its actions always meet the current state.
+- **The lineup** (`hut/lineup.rs` the moves, `lineup_math.rs` salary, chemistry, links and ratings, `web_lineup.rs` the requests; the page is
+  `web/hut-lineup.js`). `POST /api/hut/lineup` reads it, `/api/hut/dress` changes it: `swap` two slots of the lines, `put` a card in a
+  slot, `reserve` it at a place 20-29, `remove`, `coach`, or `best` (Equip Best Team, the game's own: `best.rs`). The server makes every
+  move by the game's rules, saves the whole squad and answers with it; nothing on the page works a line or a rating out.
+- **Two editors of one lineup**: every request carries the version `v` it was made on, and an older one is refused (409) with nothing
+  changed. The game sends no version: it reads its squad on entering the hub and My Team (711), keeps it, and saves all of it
+  (708). `hut_squad_info.site_rev` goes up with each change made outside the game; a 708 from a game that hasn't read the squad since is
+  refused (`CARDHOUSE_ERR_UNKNOWN`), or it would undo the change. The game then asks for its squad again by itself, as it does after
+  a change in the F1 menu (`online/client/hut/hut_squad_reload.cpp`). It keeps the squad twice, and only the load the scripts ask for
+  copies the one the reply fills to the one the screens draw and save: the hook does it after every load, then sends the event
+  `EVENT_RS_LINEUP_READ`, at which My Team draws itself again (`hut_lineup_assets.inc` `rsReread`). An older client keeps showing its old
+  lineup until HUT is opened anew; its saves are refused or, once it has read the squad, put the old lineup back.
+  Not while a match is on: the teams of a match are the ones it was set up with.
+- **The same page elsewhere**: the launcher's HUT tab is this page (../launcher-and-release.md), and the F1 menu's HUT page asks the same
+  requests and draws them itself (`online/client/hut/hut_site.*`, `shared/renderer/core/nhl_overlay_hut*.cpp`). Its pictures come from
+  `GET /hut-picture/...` (`hut_pictures.rs`): PNG, as a game under Proton can't decode the site's WebP, and the card site's list of names.
 
-Test: `rinkside-blaze-harness hutsite` and `tools/e2e/hut_page_test.mjs` (../workflows/testing-and-rigs.md).
+Test: `rinkside-blaze-harness hutsite` and `hutlineup`, `tools/e2e/hut_page_test.mjs`, `tools/e2e/hut_lineup_test.mjs`, and in the game
+`tools/e2e/hut_lineup_sync.ps1` (../workflows/testing-and-rigs.md).
 
 ## Config files (working directory; copied from `hut/` of the Blaze build)
 

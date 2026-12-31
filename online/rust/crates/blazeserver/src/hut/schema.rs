@@ -128,6 +128,8 @@ const TABLES: &[&str] = &[
                 CREATE INDEX IF NOT EXISTS hut_cards_user_deck_sub ON hut_cards (user_id, deck_type, sub_type);",
     // A Change Team card's team (store.rs change_team): NULL for a card on its player's own team.
     "ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS changed_team INTEGER",
+    // When the website last changed a squad (web_lineup.rs).
+    "ALTER TABLE hut_squad_info ADD COLUMN IF NOT EXISTS site_rev BIGINT NOT NULL DEFAULT 0",
     "CREATE TABLE IF NOT EXISTS hut_tournaments (
                     user_id BIGINT,
                     tournament_type INTEGER,

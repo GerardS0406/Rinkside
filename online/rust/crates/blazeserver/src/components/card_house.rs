@@ -141,7 +141,7 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         802 => {
             let q = StickerBookSearchRequest::from_struct(req)?;
             if q.collection_search_card_type.0 == hut::best::EQUIP_BEST {
-                hut.equip_best(c.user).await.map_err(|e| fail(802, e))?;
+                hut::web_lineup::equip_best(hut, c.user).await.map_err(|e| fail(802, e))?;
                 return Ok(StickerBookSearchResponse { search_results: Some(vec![]), auction_history: Some(vec![]) }.to_struct());
             }
             let cards = hut.sticker_search(c.user, &q).await.map_err(|e| fail(802, e))?;
@@ -791,6 +791,7 @@ impl Ctx<'_> {
 
     async fn squad_load_active(&self, q: SquadLoadActiveRequest) -> A {
         let h = self.hut;
+        h.reading_squad(self.user).await?;
         h.refresh_coach(self.user, 0).await?;
         let squads = h.squad_list(self.user).await?;
         let Some(first) = squads.first() else { return code(hut::ERR_UNKNOWN) };
@@ -818,6 +819,9 @@ impl Ctx<'_> {
                 Some(first) if h.full_lineup(user, first.squad_id).await? => squad_id = first.squad_id,
                 _ => return code(hut::ERR_UNKNOWN),
             }
+        }
+        if make_active {
+            h.reading_squad(user).await?;
         }
         h.refresh_coach(user, if make_active { squad_id } else { 0 }).await?;
         // The game shows the club's name: the club's own, not its squad's.
