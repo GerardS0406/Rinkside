@@ -6,6 +6,9 @@
 //! - only in the game: the game's is kept;
 //! - only here: the game gets it;
 //! - on both sides: the one from here is played, and the game's stays as another build of the position, so nothing is lost.
+//!
+//! `start`: the game's first call since it was started. Builds that are all a new profile's then mean its save was lost, not that the
+//! player took everything off: the ones from here are played.
 
 use std::collections::BTreeMap;
 
@@ -74,7 +77,8 @@ pub async fn sync(srv: &Server, user: i64, who: &str, j: &Json) -> R<Json> {
         log_info!("EASHL", "{who}: the game brought their pro");
         return Ok(json!({"rev": 1}));
     };
-    let known = seen > 0 && seen <= pro.rev;
+    let lost = j["start"] == true && theirs.iter().all(|(slot, b)| untouched(b, *slot)) && pro.presets.iter().any(|p| p.active && !untouched(&p.build, p.slot));
+    let known = seen > 0 && seen <= pro.rev && !lost;
     let shared = !pro.shares(any) && known && pro.shared_rev <= seen;
     let changed: Vec<(&usize, &Build)> = theirs.iter().filter(|(slot, b)| pro.active(**slot).is_none_or(|p| !alike(&p.build, b, **slot))).collect();
     if shared || !changed.is_empty() {

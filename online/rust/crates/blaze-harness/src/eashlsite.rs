@@ -61,6 +61,8 @@ fn builds(pro: &Json, slot: i64) -> Vec<Json> {
 struct Game {
     recs: Vec<(usize, Vec<u8>, Vec<i64>)>,
     seen: i64,
+    /// Not synced since it was started.
+    start: bool,
     web: Web,
 }
 
@@ -82,7 +84,7 @@ impl Game {
             }
             (slot, r, vec![-1; 27])
         });
-        Game { recs: recs.to_vec(), seen: 0, web: web.clone() }
+        Game { recs: recs.to_vec(), seen: 0, start: false, web: web.clone() }
     }
 
     fn at(&mut self, slot: usize) -> &mut (usize, Vec<u8>, Vec<i64>) {
@@ -94,6 +96,7 @@ impl Game {
         if bring {
             let b: Map<String, Json> = self.recs.iter().map(|(s, r, b)| (s.to_string(), json!({"rec": r.iter().map(|b| format!("{b:02x}")).collect::<String>(), "boosts": b}))).collect();
             j["builds"] = b.into();
+            j["start"] = self.start.into();
         }
         self.web.post("sync", j)
     }
@@ -250,7 +253,7 @@ fn pros(report: &Report, pg: &Pg, me: &Web, mate: &Web, nobody: &Web) -> Result<
     report.check("set active, the game has it", r.0 == 200 && one_each() && pc.at(0).1[162] == 7 && pc.at(0).1[137] == 29 && pc.at(0).1[580..584] == [0; 4] && pc.at(0).2 == vec![-1; 27], "");
     report.check("the active build can't be deleted", me.post("build", json!({"do": "delete", "id": sniper})).0 == 409, "");
     let r = me.post("build", json!({"do": "rename", "id": sniper, "name": c["name"]}));
-    report.check("two builds of a position never have one name", r.0 == 200 && builds(&r.1, 0).iter().any(|b| b["name"] == "Build 1 2"), format!("{:?}", builds(&r.1, 0)));
+    report.check("two builds of a position never have one name", r.0 == 200 && builds(&r.1, 0).iter().any(|b| b["name"] == "Build 2"), format!("{:?}", builds(&r.1, 0)));
 
     // ---- both sides ----
     pc.at(0).1[418] = 11;
@@ -285,6 +288,22 @@ fn pros(report: &Report, pg: &Pg, me: &Web, mate: &Web, nobody: &Web) -> Result<
     again.at(1).1[140] = 45;
     again.sync(true);
     report.check("the same once more keeps it once", builds(&me.pro(), 1).len() == before, "");
+
+    // ---- a save lost ----
+    let lost = |start: bool| { let mut g = Game::new(me); (g.seen, g.start) = (me.pro()["rev"].as_i64().unwrap_or(0), start); g };
+    let b = active(&me.pro(), 1);
+    save(me, &b, json!({"type": b["type"], "ratings": b["ratings"], "boosts": boosts(&[(0, 0)])}));
+    let was = me.pro();
+    let mut pc = lost(true);
+    pc.sync(true);
+    report.check("a PC whose save was lost gets every build back", me.pro()["positions"] == was["positions"] && me.pro()["shared"] == was["shared"] && pc.at(1).2[0] == 0 && pc.at(0).1.starts_with(b"Sample"), format!("{was} / {}", me.pro()));
+    let mut pc = lost(false);
+    pc.sync(true);
+    report.check("a player who starts all over in the game's editor does so", active(&was, 1)["boosts"][0] == 0 && active(&me.pro(), 1)["boosts"][0] == -1, active(&me.pro(), 1).to_string());
+    let mut pc = lost(true);
+    pc.at(3).1[140] = 45;
+    pc.sync(true);
+    report.check("builds changed while the server was away count at the next start", active(&me.pro(), 3)["ratings"][10] == 81, active(&me.pro(), 3).to_string());
 
     // ---- at once ----
     let mut two = Game::new(mate);

@@ -214,6 +214,7 @@ void Step(PPCContext& ctx, uint8_t* base) {
   static Known known;
   static uint32_t seen = 0;  // the builds as the last look found them
   static bool asking = false, whole = false;
+  static bool started = false;  // synced since the game was started, or this account signed in
 
   const auto now = Clock::now();
   if (now < look) return;
@@ -226,6 +227,7 @@ void Step(PPCContext& ctx, uint8_t* base) {
     account = who;
     known = Load(account);
     ask = {};
+    started = false;
   }
 
   const bool editing = g_editing.load(std::memory_order_relaxed);
@@ -272,6 +274,7 @@ void Step(PPCContext& ctx, uint8_t* base) {
       next.before = local;
       REXLOG_INFO("[eashl] took {} build(s) from the server (rev {})", set.size(), next.rev);
     }
+    started = true;
     if (next.rev != known.rev || next.local != known.local) Keep(account, next);
     known = next;
     seen = next.local;
@@ -289,7 +292,10 @@ void Step(PPCContext& ctx, uint8_t* base) {
     question["seen"] = 0;
   else {
     question["seen"] = known.rev;
-    if (changed) question["builds"] = Builds(base, profile);
+    if (changed) {
+      question["builds"] = Builds(base, profile);
+      if (!started) question["start"] = true;  // a new profile's builds now mean its save was lost: the server's are played
+    }
   }
   whole = false;
   asking = true;
