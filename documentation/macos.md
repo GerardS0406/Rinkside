@@ -896,8 +896,8 @@ to test pause, then close the client and reopen the same profile.
 
 The top-level CMake project selects [the Mac configuration](../tools/build/macos/configure.cmake)
 on Apple hosts. The [Mac source inventory](../tools/build/macos/engine.cmake)
-lists `hut_site.cpp` and `hut_pictures.cpp` as platform exceptions because
-only the Vulkan HUT overlay uses them. Both platforms build `hut_squad_reload.cpp`.
+lists `hut_site.cpp`, `hut_pictures.cpp`, `eashl_site.cpp` and `eashl_rules.cpp` as platform exceptions because
+only the Vulkan overlay's HUT and EASHL pages use them. Both platforms build `hut_squad_reload.cpp` and `pro_sync.cpp`.
 
 The Mac manifest shares the function map and adds Metal SDK
 switch-table and job/replay corrections. A registration table keeps the same
