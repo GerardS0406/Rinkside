@@ -138,7 +138,11 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
         let id = |n: usize| xuid(NAMES[n]) as i64;
         // The buyer is in a third season: 5-2 in goals so far, 1200-34 in the ones before.
         pg.sql(&format!("INSERT INTO user_settings (user_id, config_key, config_value) VALUES ({}, 'HutSeason', json_build_object('Season', 3, \
-            'Division', 9, 'Wins', 1, 'GoalsFor', 5, 'GoalsAgainst', 2, 'PastWins', 9, 'PastGoalsFor', 1200, 'PastGoalsAgainst', 34)::text)", id(0)))?;
+            'Division', 9, 'Wins', 1, 'GoalsFor', 5, 'GoalsAgainst', 2, 'PastWins', 83, 'PastLosses', 1, 'BestDivision', 9, 'PastGoalsFor', 1200, 'PastGoalsAgainst', 34)::text)", id(0)))?;
+        // The seller won less but is in a better division; the other team has only Single Player games.
+        pg.sql(&format!("INSERT INTO user_settings (user_id, config_key, config_value) VALUES ({}, 'HutSeason', json_build_object('Season', 9, \
+            'Division', 1, 'Wins', 8, 'PastWins', 72, 'PastLosses', 8, 'BestDivision', 1)::text)", id(1)))?;
+        pg.sql(&format!("UPDATE hut_general_info SET stats[9] = 50, stats[10] = 1 WHERE user_id IN ({}, {})", id(0), id(2)))?;
         let n = |q: &str| pg.sql(q).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(-1);
         if lineup {
             let stranger = games[1].2[0];
@@ -475,7 +479,11 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
         let clubs: Json = serde_json::from_str(&text).map_err(e)?;
         report.check("public: every club, no coins, no ids", clubs["clubs"].as_array().map(Vec::len) == Some(3) && !text.contains("coins") && NAMES.iter().all(|x| !text.contains(&xuid(x).to_string())), &text);
         let mine = clubs["clubs"].as_array().and_then(|c| c.iter().find(|c| c["player"] == NAMES[0])).cloned().unwrap_or_default();
-        report.check("public: a team's goals this season and in all its seasons", [&mine["gf"], &mine["ga"], &mine["all_gf"], &mine["all_ga"]] == [5, 2, 1205, 36], format!("{mine}"));
+        report.check("public: a team's goals in every online game", [&mine["gf"], &mine["ga"]] == [1205, 36], format!("{mine}"));
+        let order: Vec<_> = clubs["clubs"].as_array().into_iter().flatten().map(|c| (c["player"].as_str().unwrap_or(""), c["w"].as_i64(), c["l"].as_i64())).collect();
+        report.check("public: 84-1 is ahead of 80-8 in a better division, Single Player games count for nothing",
+            order == [(NAMES[0], Some(84), Some(1)), (NAMES[1], Some(80), Some(8)), (NAMES[2], Some(0), Some(0))], format!("{order:?}"));
+        report.check("public: nothing of seasons", ["season", "division", "points", "titles", "promotions"].iter().all(|k| mine.get(*k).is_none()), format!("{mine}"));
         let c = ureq::get(&format!("{site}/api/hut/club/WEB_buyer")).call().map_err(e)?.into_string().map_err(e)?;
         report.check("public: a team by its player's name in any case, its lineup of 20, no coins", serde_json::from_str::<Json>(&c).is_ok_and(|c| c["squad"]["players"].as_array().map(Vec::len) == Some(20) || c["squad"]["players"].as_array().is_some_and(|p| p.len() >= 18)) && !c.contains("coins"), &c[..c.len().min(300)]);
         let r = ureq::get(&format!("{site}/api/hut/clubs")).set("If-None-Match", &etag).call().map_err(e)?;

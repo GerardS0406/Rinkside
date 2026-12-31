@@ -343,12 +343,11 @@ void Teams(rex::ui::ImGuiDrawer* drawer, const Site& site) {
   ImGui::SetNextItemWidth(Px(280));
   ImGui::InputTextWithHint("##find", "Find a team or player", p.find, sizeof(p.find));
   const std::string q = hut_site::Fold(p.find);
-  if (!ImGui::BeginTable("##clubs", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
+  if (!ImGui::BeginTable("##clubs", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
   ImGui::TableSetupColumn("#");
   ImGui::TableSetupColumn("Team", ImGuiTableColumnFlags_WidthStretch);
-  ImGui::TableSetupColumn("Division");
-  ImGui::TableSetupColumn("Points");
   ImGui::TableSetupColumn("Record");
+  ImGui::TableSetupColumn("Win %");
   ImGui::TableSetupColumn("Lineup");
   ImGui::TableHeadersRow();
   int rank = 0;
@@ -357,7 +356,8 @@ void Teams(rex::ui::ImGuiDrawer* drawer, const Site& site) {
     if (!q.empty() && hut_site::Fold(c.team + " " + c.player).find(q) == std::string::npos) continue;
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    ImGui::Text("%d", rank);
+    if (c.Played()) ImGui::Text("%d", rank);
+    else ImGui::TextUnformatted("-");
     ImGui::TableNextColumn();
     ImGui::PushID(rank);
     if (ImGui::Selectable("##open", false, ImGuiSelectableFlags_SpanAllColumns)) p.team = c.player, p.find[0] = 0, p.kind = 0, p.shown = 40;
@@ -372,11 +372,10 @@ void Teams(rex::ui::ImGuiDrawer* drawer, const Site& site) {
     ImGui::SameLine();
     ImGui::TextColored(rinkside::P().ink3, "%s", c.player.c_str());
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(c.Played() ? std::to_string(c.division).c_str() : "-");
+    ImGui::Text("%d-%d-%d", c.w, c.l, c.otl);
     ImGui::TableNextColumn();
-    ImGui::Text("%d", c.points);
-    ImGui::TableNextColumn();
-    ImGui::Text("%d-%d-%d", c.all_w, c.all_l, c.all_otl);
+    if (c.Played()) ImGui::Text("%d%%", 100 * c.w / (c.w + c.l + c.otl));
+    else ImGui::TextUnformatted("-");
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(c.lineup ? std::to_string(c.lineup).c_str() : "-");
   }

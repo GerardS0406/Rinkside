@@ -145,10 +145,8 @@ Card ReadCard(const CardSet* set, const Json& row) {
 Club ReadClub(const Json& j) {
   Club c;
   c.team = Text(j, "team"), c.player = Text(j, "player"), c.abbr = Text(j, "abbr"), c.logo = Int(j, "logo", -1);
-  c.division = Int(j, "division"), c.season = Int(j, "season"), c.points = Int(j, "points");
   c.w = Int(j, "w"), c.l = Int(j, "l"), c.otl = Int(j, "otl");
-  c.all_w = Int(j, "all_w"), c.all_l = Int(j, "all_l"), c.all_otl = Int(j, "all_otl");
-  c.titles = Int(j, "titles"), c.cups = Int(j, "cups"), c.lineup = Int(j, "lineup"), c.cards = Int(j, "cards");
+  c.cups = Int(j, "cups"), c.lineup = Int(j, "lineup"), c.cards = Int(j, "cards");
   return c;
 }
 

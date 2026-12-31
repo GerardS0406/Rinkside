@@ -31,9 +31,9 @@ struct Card {
 
 struct Club {
   std::string team, player, abbr;
-  int logo = -1, division = 0, season = 0, points = 0, w = 0, l = 0, otl = 0, all_w = 0, all_l = 0, all_otl = 0;
-  int titles = 0, cups = 0, lineup = 0, cards = 0;
-  bool Played() const { return w + l + otl > 0 || season > 1; }
+  int logo = -1, w = 0, l = 0, otl = 0;  // online games
+  int cups = 0, lineup = 0, cards = 0;
+  bool Played() const { return w + l + otl > 0; }
 };
 struct Auction {
   int id = 0, start = 0, bid = 0, buy = 0, bids = 0;

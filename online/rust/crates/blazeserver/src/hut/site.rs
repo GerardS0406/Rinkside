@@ -1,5 +1,5 @@
 //! What the website's HUT page shows (`GET /<id>/hut/...`, asked for by the match server's hut_site.rs): every
-//! club with its Online Seasons record, one club's lineup and cards, and the open auctions. Coins, bidders
+//! club with its online record, one club's lineup and cards, and the open auctions. Coins, bidders
 //! and Blaze ids stay out: the page is public. A card goes as its DBID: the page has the card set (names, ratings, pictures)
 //! from the card database site, and a player's name and rating are here for a card that site does not have yet.
 
@@ -31,7 +31,7 @@ pub fn card(r: &Row) -> Vec<Json> {
         json!((col::<i16>(r, "rare_flag") != 0) as u8), json!(col::<i32>(r, "team_id")), json!(r.get::<_, Option<String>>("name"))]
 }
 
-/// Every club, best first as in the game's standings, but clubs that never played an online game last.
+/// Every club, best online record first (seasons.rs `score`), the ones that never played online last.
 pub async fn clubs(srv: &Server, hut: &Hut) -> R<Json> {
     let mut extra: HashMap<i64, Row> = hut.db.rows(&format!("SELECT g.user_id, k.name, k.seen, g.team_abbreviation, \
             COALESCE(i.stats[12], 0) AS cups, b.team_id AS logo, s.lineup, COALESCE(n.cards, 0)::int AS cards, COALESCE(n.gold, 0)::int AS gold \
@@ -50,8 +50,11 @@ pub async fn clubs(srv: &Server, hut: &Hut) -> R<Json> {
         let at = (col::<i64>(r, "seen"), *user);
         named.entry(name.to_lowercase()).and_modify(|x| *x = at.max(*x)).or_insert(at);
     }
-    let (mut played, mut rest) = (vec![], vec![]);
-    for s in super::seasons::standings(srv).await {
+    let mut all = super::seasons::standings(srv).await;
+    // Stable: equal ones keep the game's order.
+    all.sort_by(|a, b| b.score().unwrap_or(-1.0).total_cmp(&a.score().unwrap_or(-1.0)));
+    let mut clubs = vec![];
+    for s in all {
         let Some(r) = extra.remove(&s.user) else { continue };
         let player = r.get::<_, Option<String>>("name").filter(|n| named[&n.to_lowercase()].1 == s.user);
         let mut c = s.json();
@@ -64,10 +67,9 @@ pub async fn clubs(srv: &Server, hut: &Hut) -> R<Json> {
         for k in ["cards", "gold"] {
             c[k] = json!(col::<i32>(&r, k));
         }
-        if s.played() { played.push(c) } else { rest.push(c) }
+        clubs.push(c);
     }
-    played.append(&mut rest);
-    Ok(json!({"clubs": played}))
+    Ok(json!({"clubs": clubs}))
 }
 
 /// One club's lineup and every card it has: None for a player with no club.

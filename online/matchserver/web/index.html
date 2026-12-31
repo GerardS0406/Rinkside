@@ -602,7 +602,7 @@
     <div class="tops">
       <a class="card reveal" href="#versus" data-home style="--kind-c:var(--red)"><span class="kind">Versus</span><small>Ranked rating</small><ol id="topVersus"></ol><b class="see">See the leaderboard</b></a>
       <a class="card reveal" href="#eashl" data-home style="--kind-c:var(--rank-3)"><span class="kind">EASHL</span><small>Points, all time</small><ol id="topEashl"></ol><b class="see">See the leaderboards</b></a>
-      <a class="card reveal" href="hut" style="--kind-c:var(--rank-4)"><span class="kind">HUT</span><small>Division and points</small><ol id="topHut"></ol><b class="see">See the leaderboard</b></a>
+      <a class="card reveal" href="hut" style="--kind-c:var(--rank-4)"><span class="kind">HUT</span><small>Online record</small><ol id="topHut"></ol><b class="see">See the leaderboard</b></a>
     </div>
   </div>
 </section>
@@ -1350,7 +1350,7 @@
   function tops(id, rows) {
     $(id).innerHTML = rows.slice(0, 3).map(([name, value], i) => `<li><i>${i + 1}</i><span>${esc(name)}</span><b>${esc(value)}</b></li>`).join("") || "<li>No games yet</li>";
   }
-  api("/api/hut/clubs").then((d) => tops("#topHut", d.clubs.filter((c) => c.all_w + c.all_l + c.all_otl > 0).map((c) => [c.team, `Div ${c.division}, ${c.points} pts`])))
+  api("/api/hut/clubs").then((d) => tops("#topHut", d.clubs.filter((c) => c.w + c.l + c.otl > 0).map((c) => [c.team, `${c.w}-${c.l}-${c.otl}`])))
     .catch(() => { $("#topHut").innerHTML = ""; });
 
   // --- Standings ----------------------------------------------------------------------

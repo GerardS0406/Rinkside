@@ -103,7 +103,9 @@ try {
   check("signed out: no coins, no My team", await run(`document.querySelector("#coins").hidden && document.querySelector("#mine").hidden`));
   check("leaderboard: a column says whose team it is", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Player"); return h > 0 && [...document.querySelectorAll("#view tbody tr")].map((r) => r.cells[h].innerText).sort().join() === "game_seller,other_buyer,web_buyer"; })()`));
   check("signed out: the title, no team of one's own", await run(`document.querySelector("#title").offsetHeight > 0 && document.querySelector("#club").hidden`));
-  check("leaderboard: goals of every season", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Goals"); return [...document.querySelectorAll("#view tbody tr")].find((r) => /web_buyer/.test(r.innerText)).cells[h].innerText; })()`) === "1,205-36");
+  check("leaderboard: 84-1, then 80-8, then the team without an online game", await run(`[...document.querySelectorAll("#view tbody tr")].map((r) => [r.cells[0], r.cells[3], r.cells[4]].map((c) => c.innerText).join(" ")).join()`) === "1 84-1-0 98%,2 80-8-0 90%, Not started –", await text("#view"));
+  check("leaderboard: nothing of seasons", !/season|division|PTS/i.test(await text("#view")), await text("#view"));
+  check("leaderboard: goals of every online game", await run(`(() => { const h = [...document.querySelectorAll("#view thead th")].findIndex((t) => t.innerText === "Goals"); return [...document.querySelectorAll("#view tbody tr")].find((r) => /web_buyer/.test(r.innerText)).cells[h].innerText; })()`) === "1,205-36");
   await shot("teams-light", "#top");
   await click('[data-tab="auctions"]');
   check("auctions: cards with prices", await until(`document.querySelectorAll("[data-auction]").length > 1`), await text("[data-count]"));
