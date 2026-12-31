@@ -231,9 +231,9 @@ def pack_odds(rows):
 
 def kept_cards(prev, orig, db, have):
     """Cards of the previous set (`prev`, {carddbid: row}) that the new one drops (a player off
-    his club's roster after an update) are kept when the player is one of NHL Legacy's own
-    (the game's original roster has him under that id and name, not one a roster pack added)
-    and the roster still has him: a player who owns the card keeps it. The card keeps its
+    his club's roster after an update) are kept when the roster still has him under that id
+    and name (the name in the game's original roster or on the previous card: a roster pack can
+    give an id to someone else): a player who owns the card keeps it. The card keeps its
     previous team; position, number and ratings are the roster's (as in his games)."""
     now, first = names_of(db), names_of(orig)
     bio, ratings, overall = db.tables["cPbu"], ratings_of(db), overalls_of(db)
@@ -242,7 +242,7 @@ def kept_cards(prev, orig, db, have):
     for cid, row in prev.items():
         if cid >= 1 << 24 or cid in have or cid not in ratings or cid not in row_of:
             continue
-        if not now.get(cid) or now[cid][:2] != first.get(cid, (None, None))[:2]:
+        if not now.get(cid) or now[cid][:2] not in (first.get(cid, (None, None))[:2], (row["firstname"], row["lastname"])):
             continue
         out.append(card(bio, row_of[cid], ratings[cid], int(row["teamid"]) + 1, cid, row, 0, overall.get(cid)))
     return out
@@ -509,7 +509,7 @@ def main():
     kept = kept_cards(read_dump(prev_path), orig, db, {r["carddbid"] for r in rows}) if prev_path.exists() else []
     rows += kept
     pack_odds(rows)
-    print(f"{len(kept)} cards of NHL Legacy's own players kept from {prev_path} (off a club roster now)")
+    print(f"{len(kept)} cards of players still in the roster kept from {prev_path} (off a club roster now)")
     legacy = legacy_cards(orig, db, old, teams)
     rows += legacy
     pwhl_teams = {team for team, league in db_leagues(db).items() if league == PWHL_LEAGUE}
