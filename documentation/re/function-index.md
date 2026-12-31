@@ -475,7 +475,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8309A360` | Function pointers sub_8309A360 calls out of the processor object (node+8). | named in comments only | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
 | `830A7EE8` | The game's mixer frame (sub_830A93D8) hands work to the mixer thread pool through sub_830A7EE8(state, arg): it pops nodes {job, next} from the list at state+616 and runs each job through its vtable (+12 = job ... | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
 | `830A93D8` | The game's mixer frame (sub_830A93D8) hands work to the mixer thread pool through sub_830A7EE8(state, arg): it pops nodes {job, next} from the list at state+616 and runs each job through its vtable (+12 = job ... | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
-| `830AB9B0` | ..._830ABBF8 copies the mixer's interleaved frame into a planar 6 x 256 float buffer, post-processes it with sub_830AB9B0(state, buffer), then submits it).... | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
+| `830AB9B0` | Post-process the planar 5.1 game mix before submission | hooked | offline/presentation/referee_voice.cpp (Metal), shared/diagnostics/audio_probe.cpp (Vulkan) | mix the offline referee announcement and arena echo before optional NHL_MIX_DUMP capture |
 | `830ABBF8` | NHL_MIX_DUMP=<file.wav>: record the game's 5.1 mix exactly as submitted to the SDK (sub_830ABBF8 copies the mixer's interleaved frame into a planar 6 x 256 float buffer, post-processes it with sub_830AB9B0(state, ... | named in comments only | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
 | `830AE7D0`* | Audio job probe (`NHL_AUDIO_PROBE_CALL`): counts calls, last `lr` and r3 when `NHL_AUDIO_JOBS` is set, then runs the original. What the function does: (unknown). | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
 | `830B0D70`* | Audio job probe (`NHL_AUDIO_PROBE_CALL`): counts calls, last `lr` and r3 when `NHL_AUDIO_JOBS` is set, then runs the original. What the function does: (unknown). | hooked | audio_probe.cpp | diagnostic / audio fixes on the mixer thread (env-gated) |
@@ -661,7 +661,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8330DF90` | Sets a skater's energy rates from his ratings (r3 the object at +192). | called / referenced in code | online/client/spectating/midjoin_pro.cpp | sim |
 | `8330E038` | The same, its second half (r3 the object at +192). | called / referenced in code | online/client/spectating/midjoin_pro.cpp | sim |
 | `8330EAB0` | The Y check of a human player's input update sub_83522198 is the call to sub_8330EAB0(input, 30, 2) returning to 0x83522FEC, with the player in r28; a Y is stamped with the record index. | hooked | online/fight_rules.cpp | sim (lockstep-sensitive) |
-| `83310128` | (unknown; no comment in code) | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
+| `83310128` | Appends team, roster slot, infraction and flags to the pending list at penalty box +8, stride 8, count +2168. | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
 | `83311140` | ... get, sub_83381B00 set); +432 an overtime phase the callers below test (2 as it starts, 3 once under way) sub_83311140(team) a penalty: one skater fewer, never below 3 (a further one waits) sub_8330BEA0(team) a ... | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `83311BA8` | Back to 5 on 5 (a reset, a new game): regulation rules again. | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `833145B8` | Loads a skater's ratings from his created-player fields (r3 team, r4 roster index) into object `+0x4D8`. | named in comments only | online/client/spectating/midjoin_leave.cpp | sim |
@@ -835,14 +835,16 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `836B09C8` | A skater's model, each frame (r3 model, +108 his object index; r4 renderer). | hooked | online/client/spectating/midjoin_pro.cpp | render thread |
 | `83739050` | (unknown) D3D9 resource/allocator function observed by the resource-graph tap (shared/gpu/hooks/d3d9_resources.cpp) | hooked | gpu/d3d9_resources.cpp | render/video path |
 
-## Jailbreak celebration
+## Jailbreak celebration and referee announcements
 
-The [offline goal sequence](../game/pwhl.md) uses these presentation functions.
+The [offline goal sequence](../game/pwhl.md) and [referee announcements](../game/referee-announcements.md) share the following presentation functions.
 The main table covers the existing penalty and scorebug hooks at `8331AB60` and `829BCC18`.
 
 | Address | What it is | Use | Files | Context |
 |---|---|---|---|---|
-| `83315808` | Stoppage duration. The calls from `sub_83326AC8` at 0x83326DF8 and `sub_83326950` at 0x83326974 control the handoff from goal reactions to STORYTELLER and the transition lead. Jailbreak extends that slot for its celebration. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `83315808` | Stoppage duration. The calls from `sub_83326AC8` at 0x83326DF8 and `sub_83326950` at 0x83326974 control the handoff from goal reactions to STORYTELLER and the transition lead. Jailbreak extends that slot for its celebration. For a single offline penalty with a captured stance, the referee announcement adds 180 ticks at the original replay cue. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
+| `8330B3B0` | Initializes the penalty info passed by the typed minor rig, as in the normal minor helper at 83488270. | called | shared/diagnostics/test_events.cpp | test only |
+| `83614AD0` | Jersey number from the active lineup of a render object, as used by the name and number stamp. | called | offline/presentation/referee.cpp | render, offline only |
 | `8335CB90` | Playback service vf+72 returns the render record for global player r4. The record holds visibility at +12 and the 174 world-space bone matrices at +128. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
 | `8335CC38` | Playback service vf+104 returns the prop angles. Entries 0 and 1 control the away and home penalty box doors. | named in comments only | offline/pwhl/jailbreak.cpp | render, offline only |
 | `83434860` | Camera field of view in f1. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
@@ -850,7 +852,7 @@ The main table covers the existing penalty and scorebug hooks at `8331AB60` and 
 | `834D21C8` | Maps script names to presentation IDs. Entries 53 and 54 select the home and away bench celebrations (13 and 18). | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `834D3260` | Presentation script request. At 0x834D4534 and 0x834D45AC, Jailbreak selects the bench script in r3, team in r4 and credited scorer in r5. | hooked | offline/pwhl/jailbreak.cpp | presentation, offline only |
 | `834D4188` | Builds the goal presentation event. A deflection can select a defender for the reaction instead of the scorer. | named in comments only | offline/pwhl/jailbreak.cpp | presentation, offline only |
-| `8361CAE8` | Scene update after playback, before culling and the skinning jobs. Jailbreak temporarily supplies its cast’s poses and a render-thread camera here. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
+| `8361CAE8` | Scene update after playback, before culling and the skinning jobs. Jailbreak and the penalty announcement supply temporary poses and a render-thread camera here. | hooked | offline/pwhl/jailbreak.cpp | render, offline only |
 
 ## Animation blend and scope checks
 

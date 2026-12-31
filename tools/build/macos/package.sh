@@ -11,6 +11,7 @@ bin="$contents/MacOS"
 icons="$stage/RinkSide.iconset"
 mkdir -p "$bin" "$contents/Resources" "$icons"
 cp launcher/macos/Info.plist "$contents/"
+cp offline/presentation/referee.wav "$contents/Resources/"
 # Optional local test build with a warm referee animation cache.
 if [[ -n "${NHL_OFFICIALS_STRIDES:-}" ]]; then
     mkdir -p "$contents/Resources/officials"

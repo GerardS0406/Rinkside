@@ -13,6 +13,7 @@ namespace crew_gpu = rex::xenos;
 using CrewProcessor = MetalCommandProcessor;
 #else
 #include "online/client/match/scorer_banner.h"
+#include "offline/presentation/referee.h"
 namespace nhl::graphics {
 namespace crew_gpu = rex::graphics::xenos;
 using CrewProcessor = NhlVkCommandProcessor;
@@ -1165,8 +1166,21 @@ struct CrewProcessor::Officials {
 #endif
   }
 
+  // Keep the native referee and shadow for the entire announcement
+  // pass. Preserve the crew cache and replay history across this cut.
+  uint64_t checked_swap = ~uint64_t{0};
+  bool announcement = false;
   bool handle(CrewProcessor& cp, crew_gpu::PrimitiveType type, unsigned count,
               IndexBufferInfo* indices, bool major) {
+    if (checked_swap != swaps(cp)) {
+      checked_swap = swaps(cp);
+#ifdef NHL_METAL_OFFICIALS
+      announcement = officials_host.load(std::memory_order_acquire)->announcement();
+#else
+      announcement = nhl::referee::OnCamera();
+#endif
+    }
+    if (announcement) return false;
     auto& regs = *cp.register_file_;
     const auto bones = regs.GetTextureFetch(16);
     const auto shader = shader_hash(cp.active_vertex_shader_);
