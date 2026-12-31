@@ -22,7 +22,8 @@ const BOARDS_TTL: f64 = 300.0;
 /// After an answer that failed.
 const BOARDS_RETRY: f64 = 20.0;
 const TOP_TTL: Duration = Duration::from_secs(10);
-const MAX_BODY: u64 = 4 * 1024 * 1024;
+/// Every EASHL player is in six of the boards, some 200 bytes each time.
+const MAX_BODY: u64 = 32 * 1024 * 1024;
 
 /// The colours by place, gold, silver and bronze: `color` is the text on the ice (deep enough to read
 /// on white), `glow` the halo there and the text on the menus' dark ground.

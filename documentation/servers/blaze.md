@@ -738,7 +738,7 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   player card's order. Save % lists goalies with under 10 games (5 a month, 3 a week: `qualifying_games`) after the others.
   Points ranks by points / (games + 25) (`weighted_points`), so points a game count and a few big games don't lead; the
   skaters' boards show the plain average as P/GP.
-  `GET /<id>/boards` (API port, observer key) has the seven EASHL boards of each period, 50 rows each, with how many of
+  `GET /<id>/boards` (API port, observer key) has the seven EASHL boards of each period, 50 rows each (Points and Save % everyone, which the website sorts), with how many of
   the first three count as leaders (none with a zero): the match server's `/api/eashl/players` and leaders' name tags.
   **HUT for the website** (`hut/site.rs`, `web.rs`, `web_sell.rs`; API port, observer key): see "The website's HUT tab" in
   [zamboni-hut.md](zamboni-hut.md).

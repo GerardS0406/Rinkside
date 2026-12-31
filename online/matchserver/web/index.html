@@ -343,6 +343,12 @@
   .field input::placeholder { color: var(--ink-3); }
   .find .pill { min-height: 50px; padding: 0 22px; }
   .find .field { min-width: 0; }
+  /* A column's title sorts by it. A phone has only the sorted column, so it picks from a list. */
+  th button { font: inherit; color: inherit; white-space: nowrap; }
+  th button:hover, th[aria-sort] button { color: var(--ink); }
+  th[aria-sort] button::after { content: " \2193"; }
+  th[aria-sort="ascending"] button::after { content: " \2191"; }
+  .sort-by { display: none; min-height: 50px; padding: 0 12px; border: 0; border-radius: var(--r-m); background: var(--ground-2); box-shadow: inset 0 0 0 1px var(--rule); font: inherit; font-size: 15px; font-weight: 600; color: var(--ink); }
 
   .feed { list-style: none; padding: 0; display: grid; gap: 10px; margin-top: 20px; font-variant-numeric: tabular-nums; }
   .feed li { padding: 14px 18px; border-radius: var(--r-l); background: var(--ground-2); }
@@ -504,6 +510,7 @@
     .p-elo { grid-column: 1 / -1; text-align: left; }
     .p-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .hide-sm { display: none; }
+    .sort-by { display: block; max-width: 45%; }
     .table-box { padding: 4px 14px; }
     .results th:first-child, .results td:first-child, .results th:last-child { display: none; } .results tr { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; border-top: 1px solid var(--rule); } .results thead tr { border: 0; } .results td, .results th { border: 0; } .results td { height: auto; padding-top: 10px; } .results td.side { white-space: normal; }
     .results td.msg { display: block; grid-column: 1 / -1; } .results td.when { display: block; grid-column: 1 / -1; padding: 4px 0 10px; text-align: center; font-size: 12px; } .results td.when .kind { display: inline-flex; }
@@ -672,7 +679,11 @@
     <h2 id="h-eashl" class="reveal">EASHL</h2>
     <h3 class="sub-h reveal">Players</h3>
     <div class="picks reveal" id="prosPeriod" role="group" aria-label="Period"></div>
-    <div class="picks reveal" id="prosBoard" role="group" aria-label="Category"></div>
+    <div class="picks reveal" id="prosGroup" role="group" aria-label="Skaters or goalies"></div>
+    <div class="find reveal">
+      <label class="field"><span class="sr">Find a player or club</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="prosFind" autocomplete="off" spellcheck="false" placeholder="Find a player"></label>
+      <select class="sort-by" id="prosSort" aria-label="Sort by"></select>
+    </div>
     <div class="table-box reveal">
       <table class="board">
         <caption class="sr">EASHL player leaderboard. Select a player to open their profile.</caption>
@@ -681,6 +692,7 @@
       </table>
     </div>
     <p class="muted" id="prosNote" style="margin-top:12px;font-size:14px"></p>
+    <button type="button" class="pill line more" id="prosMore" hidden>Show more</button>
     <h3 class="sub-h reveal" id="clubs">Clubs</h3>
     <div class="two">
       <div class="reveal">
@@ -1441,33 +1453,71 @@
   picks($("#boardPeriod"), PERIODS, "all", loadBoard);
   loadBoard("all");
 
-  // EASHL's player boards: a period and a category.
+  // EASHL's players: a period, skaters or goalies, everyone in one list that is sorted and searched here.
   const PRO_COLS = {
     skaters: [["games", "GP", "Games played"], ["goals", "G", "Goals"], ["assists", "A", "Assists"], ["points", "PTS", "Points"], ["ppg", "P/GP", "Points per game"], ["plus_minus", "+/-", "Plus/minus"], ["wins", "W", "Wins"]],
     goalies: [["games", "GP", "Games played"], ["wins", "W", "Wins"], ["losses", "L", "Losses"], ["otl", "OTL", "Overtime losses"], ["save_pct", "SV%", "Save percentage"], ["gaa", "GAA", "Goals against average"], ["shutouts", "SO", "Shutouts"]],
   };
-  const PRO_RANKED = { ClubPlayerPointsLB: "ppg", ClubPlayerGoalsLB: "goals", ClubPlayerAssistsLB: "assists", ClubPlayerWinsLB: "wins",
-                       ClubGoalieWinsLB: "wins", ClubGoalieSavesLB: "save_pct", ClubGoalieShutoutsLB: "shutouts" };
-  const pros = { period: "all", board: "ClubPlayerPointsLB", asked: 0 };
+  // The board each list comes from, and the column it is already sorted by (the server weighs the games played).
+  const PRO_LISTS = { skaters: ["ClubPlayerPointsLB", "ppg"], goalies: ["ClubGoalieSavesLB", "save_pct"] };
+  const PRO_PAGE = 50;
+  const pros = { period: "all", group: "skaters", by: "ppg", worst: false, shown: PRO_PAGE, data: null, asked: 0 };
+  // Everyone by the picked column with their place in it, which stays theirs when the order is turned round or a name is looked for.
+  function sortedPros() {
+    const { by, group, data } = pros, most = group === "goalies" ? "wins" : "points";
+    // An average of a few games says little: these goalies come after the others either way.
+    const few = (p) => (by === "gaa" || by === "save_pct") && p.games < data.min_games;
+    const list = by === PRO_LISTS[group][1] ? data.players.slice() : data.players.slice().sort((x, y) => few(x) - few(y)
+      || (by === "gaa" ? x.gaa - y.gaa : y[by] - x[by]) || y[most] - x[most] || x.games - y.games || (x.name < y.name ? -1 : 1));
+    const placed = list.map((p, i) => ({ p, place: i + 1 }));
+    return pros.worst ? [...placed.filter(({ p }) => !few(p)).reverse(), ...placed.filter(({ p }) => few(p))] : placed;
+  }
+  function drawPros() {
+    const { by, group, data, worst } = pros, cols = PRO_COLS[group], q = $("#prosFind").value.trim().toLowerCase();
+    if (!data) return;
+    const list = sortedPros().filter(({ p }) => !q || p.name.toLowerCase().includes(q) || (p.club || "").toLowerCase().includes(q));
+    const cls = (k) => k === by || k === "games" ? "" : " hide-sm";
+    // A low goals against average is the best one: best first is upwards there.
+    const order = (by === "gaa") === worst ? "descending" : "ascending";
+    const focused = document.activeElement?.dataset.sort;
+    $("#prosHead").innerHTML = `<tr><th class="pos" scope="col">#</th><th scope="col">Player</th>${cols.map(([k, t, full]) =>
+      `<th class="n${cls(k)}" scope="col"${k === by ? ` aria-sort="${order}"` : ""}><button type="button" data-sort="${k}"><abbr title="${full}">${t}</abbr></button></th>`).join("")}</tr>`;
+    if (focused) $(`#prosHead [data-sort="${focused}"]`)?.focus();
+    $("#prosSort").innerHTML = cols.map(([k, , full]) => `<option value="${k}"${k === by ? " selected" : ""}>${full}</option>`).join("");
+    $("#pros").innerHTML = list.slice(0, pros.shown).map(({ p, place }) => `<tr data-name="${esc(p.name)}"><td class="pos">${place}</td><td>${plink(p.name)}${p.club ? ` <span class="muted">${esc(p.club)}</span>` : ""}</td>${cols.map(([k]) =>
+      `<td class="n${k === by ? " strong" : cls(k)}">${k === "plus_minus" ? signed(p[k]) : esc(p[k])}</td>`).join("")}</tr>`).join("")
+      || `<tr><td class="msg" colspan="9">${data.players.length ? "No player matches." : `No EASHL games ${{ week: "this week", month: "this month" }[pros.period] || "yet"}.`}</td></tr>`;
+    $("#prosMore").hidden = list.length <= pros.shown;
+    const why = by === "ppg" ? "Ranked by points per game. The more games you play, the more your average counts."
+      : by === "gaa" || by === "save_pct" ? `Goalies with fewer than ${data.min_games} games are listed under the others.` : "";
+    $("#prosNote").textContent = list.length ? `${num(Math.min(pros.shown, list.length))} of ${num(list.length)} ${list.length === 1 ? group.slice(0, -1) : group}. ${why}` : "";
+  }
   function loadPros() {
     const mine = ++pros.asked;
-    api(`/api/eashl/players?period=${pros.period}&board=${pros.board}`).then((d) => {
+    api(`/api/eashl/players?period=${pros.period}&board=${PRO_LISTS[pros.group][0]}`).then((d) => {
       if (mine !== pros.asked) return;
       for (const p of d.players) p.ppg = (p.points / p.games).toFixed(2);
-      if (pros.period === "all" && d.board === "ClubPlayerPointsLB") tops("#topEashl", d.players.map((p) => [p.name, `${p.ppg} P/GP`]));
-      if (!$("#prosBoard").children.length)
-        picks($("#prosBoard"), d.boards.map((b) => [b.board, b.goalies ? `Goalie ${b.name.toLowerCase()}` : b.name]), pros.board, (v) => { pros.board = v; loadPros(); });
-      const cols = PRO_COLS[d.goalies ? "goalies" : "skaters"], main = PRO_RANKED[d.board];
-      $("#prosHead").innerHTML = `<tr><th class="pos" scope="col">#</th><th scope="col">Player</th>${cols.map(([k, t, full]) =>
-        `<th class="n ${k === main || k === "games" ? "" : "hide-sm"}" scope="col"><abbr title="${full}">${t}</abbr></th>`).join("")}</tr>`;
-      $("#pros").innerHTML = d.players.length ? d.players.map((p, i) => `<tr data-name="${esc(p.name)}"><td class="pos">${i + 1}</td><td>${plink(p.name)}${p.club ? ` <span class="muted">${esc(p.club)}</span>` : ""}</td>${cols.map(([k]) =>
-        `<td class="n ${k === main ? "strong" : k === "games" ? "" : "hide-sm"}">${k === "plus_minus" ? signed(p[k]) : esc(p[k])}</td>`).join("")}</tr>`).join("")
-        : `<tr><td class="msg" colspan="9">No EASHL games ${{ week: "this week", month: "this month" }[pros.period] || "yet"}.</td></tr>`;
-      $("#prosNote").textContent = d.min_games > 1 ? `Goalies with fewer than ${d.min_games} games are listed under the others.`
-        : d.board === "ClubPlayerPointsLB" ? "Ranked by points per game. The more games you play, the more your average counts." : "";
-    }).catch(() => { if (mine === pros.asked) $("#pros").innerHTML = `<tr><td class="msg" colspan="9">${fail("the leaderboard")}</td></tr>`; });
+      if (pros.period === "all" && !d.goalies) tops("#topEashl", d.players.map((p) => [p.name, `${p.ppg} P/GP`]));
+      pros.data = d;
+      drawPros();
+    }).catch(() => {
+      if (mine !== pros.asked) return;
+      pros.data = null; $("#prosMore").hidden = true; $("#prosNote").textContent = "";
+      $("#pros").innerHTML = `<tr><td class="msg" colspan="9">${fail("the leaderboard")}</td></tr>`;
+    });
   }
-  picks($("#prosPeriod"), PERIODS, pros.period, (v) => { pros.period = v; loadPros(); });
+  // The old list stays up until the new one is there, but takes no more clicks: its columns may not be the new ones.
+  const pickPros = (change) => { Object.assign(pros, change, { shown: PRO_PAGE, data: null }); loadPros(); };
+  const sortPros = (by, worst) => { Object.assign(pros, { by, worst, shown: PRO_PAGE }); drawPros(); };
+  picks($("#prosPeriod"), PERIODS, pros.period, (period) => pickPros({ period }));
+  picks($("#prosGroup"), [["skaters", "Skaters"], ["goalies", "Goalies"]], pros.group, (group) => pickPros({ group, by: PRO_LISTS[group][1], worst: false }));
+  $("#prosHead").addEventListener("click", (e) => {
+    const by = e.target.closest("[data-sort]")?.dataset.sort;
+    if (by && pros.data) sortPros(by, by === pros.by && !pros.worst);
+  });
+  $("#prosSort").addEventListener("change", (e) => { if (pros.data) sortPros(e.target.value, false); });
+  $("#prosFind").addEventListener("input", () => { pros.shown = PRO_PAGE; drawPros(); });
+  $("#prosMore").addEventListener("click", () => { pros.shown += PRO_PAGE; drawPros(); });
   loadPros();
 
   for (const id of ["#board", "#pros"]) $(id).addEventListener("click", (e) => {

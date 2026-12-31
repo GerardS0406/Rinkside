@@ -100,9 +100,14 @@ fn full_size(report: &Report, pg: &Pg, blaze: &dyn Fn() -> Result<Blaze, String>
     if let Ok(t) = &text {
         std::fs::write(out.join("boards-full.json"), t).map_err(e)?;
     }
-    let rows = text.as_ref().ok().and_then(|t| serde_json::from_str::<Json>(t).ok()).and_then(|v| v["boards"].as_array().map(|b| b.iter().filter(|b| b["rows"].as_array().map(Vec::len) == Some(50)).count()));
+    let rows = text.as_ref().ok().and_then(|t| serde_json::from_str::<Json>(t).ok()).map(|v| {
+        let size = |b: &Json| b["rows"].as_array().map_or(0, Vec::len);
+        let whole = |b: &Json| ["ClubPlayerPointsLB", "ClubGoalieSavesLB"].iter().any(|n| b["board"] == *n);
+        let all = v["boards"].as_array().cloned().unwrap_or_default();
+        (all.iter().filter(|b| !whole(b) && size(b) == 50).count(), all.iter().filter(|b| whole(b) && size(b) > 50).count())
+    });
     std::fs::write(out.join("postgres-slow.log"), pg.log()).map_err(e)?;
-    report.check("full size: every board's first count, all 21 of them", rows == Some(21), format!("{rows:?} full boards; {}", text.err().unwrap_or_default()));
+    report.check("full size: every board's first count, 15 of 50 rows and the 6 with everyone", rows == Some((15, 6)), format!("{rows:?} boards; {}", text.err().unwrap_or_default()));
     report.check("full size: the first count takes under 5 s (the API drops an answer after 10)", took < 5.0, format!("{took:.2} s"));
     println!("full size: the first count took {took:.2} s");
     Ok(())

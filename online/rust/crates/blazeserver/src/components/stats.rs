@@ -275,6 +275,7 @@ fn points_a_game(p: &BoardPlayer) -> String {
     format!("{}.{:02}", hundredths / 100, hundredths % 100)
 }
 
+const POINTS_BOARD: &str = "ClubPlayerPointsLB";
 const SAVES_BOARD: &str = "ClubGoalieSavesLB";
 
 fn player_board(name: &str) -> Option<(&'static PlayerBoard, Period)> {
@@ -334,7 +335,8 @@ async fn player_entries(srv: &Server, b: &PlayerBoard, period: Period) -> Vec<En
 }
 
 /// Every Player Stats board's first `limit` rows, for the match server (`GET /<id>/boards`: the website's
-/// boards and the leaders' name colours). `leaders`: how many of the first three lead it (a
+/// boards and the leaders' name colours). Points and Save % have everyone: the website sorts and searches these two
+/// lists itself. `leaders`: how many of the first three lead it (a
 /// total of 0 or too few games leads nothing).
 pub async fn boards_json(srv: &Server, limit: usize) -> serde_json::Value {
     let mut out = Vec::new();
@@ -343,7 +345,8 @@ pub async fn boards_json(srv: &Server, limit: usize) -> serde_json::Value {
             let all = ranked_players(srv, b, period).await;
             let least = qualifying_games(b, period);
             let leaders = all.iter().take(3).take_while(|p| p.games >= least && (b.by)(p) > 0).count();
-            let rows: Vec<_> = all.iter().take(limit).map(|p| {
+            let most = if [POINTS_BOARD, SAVES_BOARD].contains(&b.board) { all.len() } else { limit };
+            let rows: Vec<_> = all.iter().take(most).map(|p| {
                 let (save, gaa) = goalie_averages(p);
                 serde_json::json!({"name": p.name, "club": p.club, "games": p.games, "wins": p.wins, "losses": p.losses, "otl": p.otl, "goals": p.goals,
                     "assists": p.assists, "points": p.goals + p.assists, "plus_minus": p.plus_minus, "save_pct": save, "gaa": gaa, "shutouts": p.shutouts})
