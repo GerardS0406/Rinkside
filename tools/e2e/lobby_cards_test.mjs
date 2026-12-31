@@ -77,7 +77,7 @@ const READ = (card, live, team, rosters, abbr) => `[...document.querySelectorAll
     (lists[i] ? [...lists[i].children].map((li) => [text(li.querySelector(".pos")), text(li.querySelector("a > span:last-child, :scope > span:last-child"))].filter(Boolean).join(" ")).join(", ") : "-"));
   const b = c.getBoundingClientRect(), last = c.lastElementChild.getBoundingClientRect();
   return { live: text(c.querySelector(${JSON.stringify(live)})), teams, all: text(c), over: c.scrollWidth > c.clientWidth || last.bottom > b.bottom,
-    group: c.parentElement.className, size: Math.round(b.width) + "x" + Math.round(b.height),
+    free: c.querySelectorAll(".free").length, group: c.parentElement.className, size: Math.round(b.width) + "x" + Math.round(b.height),
     buttons: [...c.querySelectorAll(".lb-go, .watch-row")].map((e) => Math.round(b.bottom - e.getBoundingClientRect().bottom))[0] };
 })`;
 // The cards of each grid that differ in size, or whose buttons sit at another height; "" when they all match.
@@ -210,15 +210,21 @@ try {
     game("12", "Versus", [someone("user_13")], [someone("user_14")], { join: join({ access: "friends" }), events: [goal(1)] }),
     game("13", "HUT", [someone("user_15")], [someone("user_16")]),
     game("14", "EASHL Drop-In (3v3)", [someone("user_17")], [], { playing: false, score: null, sides: null, quality: null, watchable: false, join: join({ ok: true, why: "", in_progress: false, watch: false }) }),
+    game("17", "EASHL Drop-In (5v5)", side("c", 6), side("d", 6), { playing: false, score: null, sides: null, quality: null, watchable: false, join: join({ why: "it's full", in_progress: false, watch: false }) }),
+    game("18", "EASHL Club", side("e", 2), side("f", 3), { playing: false, score: null, sides: null, quality: null, watchable: false, join: join({ ok: true, why: "", in_progress: false, watch: false }),
+      clubs: [{ name: "Night Owls", players: side("e", 2) }, { name: "Ice Dogs", players: side("f", 3) }] }),
     game("15", "EASHL Drop-In (3v3)", side("a", 2), side("b", 1), { join: join({ ok: true, why: "", access: "password", open: ["A:RW", "H:C", "H:G"] }) }),
     game("16", "Ranked", [someone("WWWWWWWWWWWWWWWW")], [someone("WWWWWWWWWWWWWWWx")], { score: null, sides: null }),
   ] };
   fs.writeFileSync(path.join(dir, "busy.json"), JSON.stringify(busy, null, 1));
   const checkBusy = (where, cards) => {
-    step(`${where}, busy: every game has a card, team games apart from one-on-ones`, cards.length === 7 && new Set(cards.map((c) => c.group)).size === 2, cards.map((c) => c.group).join(","));
+    step(`${where}, busy: every game has a card, lobbies, team games and one-on-ones apart`, cards.length === 9 && new Set(cards.map((c) => c.group)).size === 3, cards.map((c) => c.group).join(","));
     step(`${where}, busy: the cards of a grid are all the same size`, phone(where) || uneven(cards) === "", phone(where) ? "one column, own heights" : uneven(cards) || cards.map((c) => c.size).join(","));
     step(`${where}, busy: nothing runs out of a card`, cards.every((c) => !c.over));
-    step(`${where}, busy: a lobby shows its open spots`, (cards.find((c) => /user_17/.test(c.all)).all.match(/Open/g) || []).length === 11);
+    const lobby = cards.find((c) => /user_17/.test(c.all));
+    step(`${where}, busy: a lobby shows its open spots`, lobby.free === 11, String(lobby.free));
+    step(`${where}, busy: a lobby's clubs have their players`, cards.some((c) => /Night Owls user_1e, user_2e.*Ice Dogs user_1f/.test(c.all)));
+    step(`${where}, busy: a lobby is no taller than a team game`, phone(where) || +lobby.size.split("x")[1] < +cards.find((c) => /team/.test(c.group)).size.split("x")[1], lobby.size);
   };
   for (const width of [1280, 390]) {
     await open(`http://127.0.0.1:${PORT}/`, width, `document.querySelectorAll("#games .game").length === 4`);

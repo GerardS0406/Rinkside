@@ -2054,6 +2054,11 @@
     .map((s) => ({ free: true, position: s.slice(2) }))].sort((a, b) => rank(a) - rank(b));
   // One player against another; every other game has teams of players, and a wider card.
   const isDuel = (g) => +int(g.capacity) <= 2 && (g.players || []).length <= 2;
+  // A team game that hasn't started: nobody has a position yet, so its seats are one row and the names go below.
+  const isFilling = (g) => !g.playing && !isDuel(g);
+  const lbNames = (list) => list.map((p) => esc(p.username)).join(", ");
+  const lbFilling = (g, open) => `<ul class="lb-seats" aria-hidden="true">${(g.players || []).map((p) => `<li class="avatar" title="${esc(p.username)}">${face(p.avatar, initialOf(p.username))}</li>`).join("")}${'<li class="free"></li>'.repeat(open)}</ul>${
+    g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => `<p class="lb-names"><b>${esc(c.name || "No club")}</b> ${lbNames(c.players)}</p>`).join("") : `<p class="lb-names">${lbNames(g.players || [])}</p>`}`;
   function teamsOf(g) {
     if (!g.sides) return null;
     const [away, home] = ["away", "home"].map((s) => (g.sides[s] || []).slice().sort((a, b) => rank(a) - rank(b)));
@@ -2086,11 +2091,11 @@
     const awayTrails = sc ? trail(sc.away_score, sc.home_score) : "", homeTrails = sc ? trail(sc.home_score, sc.away_score) : "";
     const board = sc ? `<div class="lb-board">${team("Away", "away", sc.away, awayTrails)}
         <p class="lb-score"><strong class="${awayTrails}">${int(sc.away_score)}</strong><i>-</i><strong class="${homeTrails}">${int(sc.home_score)}</strong></p>${team("Home", "home", sc.home, homeTrails)}</div>`
-      : !g.playing && !isDuel(g) && cap ? `<p class="lb-count"><strong>${players.length}</strong> of ${cap} players</p>` : "";
+      : isFilling(g) && cap ? `<p class="lb-count"><strong>${players.length}</strong> of ${cap} players</p>` : "";
     // Who's playing: an EASHL club game by club, two players one against the other, else everyone.
     const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
       : players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [players[0]]], [null, [players[1]]]] : null;
-    const who = teams ? `<div class="lb-rosters">${lbPeople(withOpen(g, teams.away, "A"), null, posTag)}${lbPeople(withOpen(g, teams.home, "H"), null, posTag)}</div>${
+    const who = isFilling(g) ? lbFilling(g, open) : teams ? `<div class="lb-rosters">${lbPeople(withOpen(g, teams.away, "A"), null, posTag)}${lbPeople(withOpen(g, teams.home, "H"), null, posTag)}</div>${
         teams.rest.length ? `<p class="lb-rest">Team not known yet</p>${lbPeople(teams.rest)}` : ""}`
       : sides
       ? `<div class="lb-versus">${sides.map(([name, list], i) => `<div class="lb-side${i ? " right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${lbPeople(list)}</div>`)
@@ -2143,9 +2148,9 @@
     return `<div class="lb-join"><p class="lb-access"><span>${access}</span>${n ? `<span>${n} watching</span>` : ""}${no ? `<span>${no}</span>` : ""}</p>${
       seats || pass ? `<div class="lb-pick">${seats}${pass}</div>` : ""}<div class="lb-go">${join}${watch}</div></div>`;
   }
-  // Team games and one-on-ones each in their own grid, where every card has the same size.
+  // Lobbies still filling up, team games and one-on-ones each in their own grid, where every card has the same size.
   function lbGames(games) {
-    const groups = [["Team games", "team", games.filter((g) => !isDuel(g))], ["One on one", "duel", games.filter(isDuel)]].filter(([, , list]) => list.length);
+    const groups = [["Filling up", "filling", games.filter(isFilling)], ["Team games", "team", games.filter((g) => g.playing && !isDuel(g))], ["One on one", "duel", games.filter(isDuel)]].filter(([, , list]) => list.length);
     return groups.map(([name, kind, list]) => `${groups.length > 1 ? `<h3 class="lb-group">${name}</h3>` : ""}<div class="lb-grid ${kind}">${list.map(lbGame).join("")}</div>`).join("");
   }
   const lobbyGame = (id) => ((S.lobbies && S.lobbies.games) || []).find((g) => String(g.id) === String(id));
