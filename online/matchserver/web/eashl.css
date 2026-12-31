@@ -4,6 +4,11 @@
 th button { font: inherit; color: inherit; } th button:hover { color: var(--ink); }
 th[aria-sort] { color: var(--ink); } th[aria-sort] button::after { content: " \2193"; } th[aria-sort="ascending"] button::after { content: " \2191"; }
 .named-cell a { font-weight: 700; color: var(--ink); text-decoration: none; } .named-cell a:hover { text-decoration: underline; text-underline-offset: .2em; }
+/* A leaderboard's first three, as on the home page. */
+.name.lead { font-weight: 800; color: color-mix(in srgb, var(--lead) 72%, var(--ink)); text-shadow: 0 0 10px color-mix(in srgb, var(--lead) 55%, transparent); }
+:root[data-theme="dark"] .name.lead { color: var(--lead); text-shadow: 0 0 6px color-mix(in srgb, var(--lead) 60%, transparent), 0 0 16px color-mix(in srgb, var(--lead) 55%, transparent); }
+.lead-1 { --lead: #d08a00; } .lead-2 { --lead: #4d86b0; } .lead-3 { --lead: #c4581f; }
+:root[data-theme="dark"] .lead-1 { --lead: #ffc52e; } :root[data-theme="dark"] .lead-2 { --lead: #a9dcff; } :root[data-theme="dark"] .lead-3 { --lead: #ff9455; }
 .named-cell small { margin-left: 8px; font-size: 13px; font-weight: 500; color: var(--ink-3); } .named-cell .dot { margin-right: 8px; }
 tr.still { cursor: default; } tr.still .pill { min-height: 34px; padding: 0 14px; font-size: 13px; }
 h4 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.02em; }

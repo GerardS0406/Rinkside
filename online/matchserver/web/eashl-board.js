@@ -16,7 +16,9 @@ window.EashlBoard = (() => {
   const PAGE = 50;
   const pros = { period: "all", group: "skaters", by: "ppg", worst: false, shown: PAGE, q: "", data: null };
   const picks = (name, list, value) => `<div class="picks" role="group">${list.map(([v, t]) => `<button type="button" data-${name}="${v}" aria-pressed="${v === value}">${t}</button>`).join("")}</div>`;
-  const player = (n) => `<a href="player/${encodeURIComponent(n)}">${esc(n)}</a>`;
+  // The leaderboards' first three, by lower-cased name: their place, for the name's glow.
+  let leaders = {};
+  const player = (n) => `<a class="name${leaders[n.toLowerCase()] ? ` lead lead-${leaders[n.toLowerCase()]}` : ""}" href="player/${encodeURIComponent(n)}">${esc(n)}</a>`;
 
   // Everyone by the picked column with their place in it, which stays theirs when the order is turned round or a name is looked for.
   function sorted() {
@@ -52,9 +54,10 @@ window.EashlBoard = (() => {
   }
   const url = () => `eashl/players?period=${pros.period}&board=${LISTS[pros.group][0]}`;
   async function loadPlayers() {
-    const asked = url(), d = await api.get(asked);
+    const asked = url(), [d, l] = await Promise.all([api.get(asked), api.get("leaders").catch(() => null)]);
     if (asked !== url()) return;
     for (const p of d.players) p.ppg = (p.points / Math.max(1, p.games)).toFixed(2);
+    if (l) leaders = Object.fromEntries(Object.entries(l.leaders).map(([n, { place }]) => [n.toLowerCase(), +place]));
     pros.data = d;
   }
 
