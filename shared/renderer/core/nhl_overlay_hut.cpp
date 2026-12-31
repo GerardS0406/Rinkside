@@ -319,7 +319,7 @@ void MyTeam(rex::ui::ImGuiDrawer* drawer, const Site& site) {
 void Teams(rex::ui::ImGuiDrawer* drawer, const Site& site) {
   Page& p = g_page;
   if (!p.team.empty()) {
-    if (rinkside::Button("Back to all teams", rinkside::Kind::Line)) return void(p.team.clear());
+    if (rinkside::Button("Back to all teams", rinkside::Kind::Line)) return void((p.team.clear(), p.find[0] = 0));
     if (site.team.asked != p.team) return rinkside::Note("Loading...");
     if (site.team.missing) return rinkside::Note("This player has no team any more.");
     const auto& t = site.team;
