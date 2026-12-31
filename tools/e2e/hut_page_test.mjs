@@ -79,7 +79,7 @@ try {
   check("results: HUT and EASHL games in the table", await run(`/HUT/.test(document.querySelector("#recent").innerText) && /EASHL/.test(document.querySelector("#recent").innerText)`), (await text("#recent")).replace(/\s+/g, " "));
   await shot("home-lobbies", "#lobbies"); await shot("home-results", "#results");
   await click('#resultModes [data-v="hut"]');
-  check("results: the HUT button shows HUT games only", await run(`document.querySelectorAll("#recent tr").length === 1 && /HUT/.test(document.querySelector("#recent").innerText)`));
+  check("results: the HUT button shows HUT games only", await run(`document.querySelectorAll("#recent tr").length > 0 && [...document.querySelectorAll("#recent tr")].every((r) => /HUT/.test(r.innerText))`));
   await click('#resultModes [data-v="gmc"]');
   check("results: a mode without games says so", /No GM Connected games yet/.test(await text("#recent")), await text("#recent"));
   await click('.tops a[href="#versus"]');
@@ -184,10 +184,43 @@ try {
   await run("scrollTo(0, 0)"); await click("#clubCards");
   check("my collection: goes to the cards", await until(`(() => { const c = document.querySelector("#collection"); return !!c && Math.abs(c.getBoundingClientRect().top) < 200; })()`));
   await click("#mine");
-  check("my team: lineup and collection", await until(`document.querySelectorAll("#view .part").length === 2 && document.querySelectorAll("#view [data-card]").length > 25`), await text("#view .club-head"));
+  check("my team: lineup and collection", await until(`document.querySelectorAll("#view .part").length === 3 && document.querySelectorAll("#view [data-card]").length > 25`), await text("#view .club-head"));
   const sorted = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => { const m = new Map(d.cards.map((c) => [c[7], c])); const l = [...document.querySelectorAll("#view .part:last-child [data-card]")].map((b) => m.get(+b.dataset.card)).filter((c) => c[1] <= 5).map((c) => c[2]); return l.length > 5 && l.every((x, i) => !i || l[i - 1] >= x); })`);
   check("my team: best cards first", sorted);
   await shot("team-light", "#view");
+
+  // Its games: under one's own lineup, and right under the record on another's page.
+  const parts = () => run(`[...document.querySelectorAll("#view .part")].map((p) => p.id).join()`);
+  const rows = () => run(`[...document.querySelectorAll("#games tbody tr")].map((r) => [r.querySelector(".res").innerText, r.querySelector(".result b").innerText, r.querySelector(".result small")?.innerText || "", r.querySelector(".team b").innerText].join(" ")).join(" | ")`);
+  check("games: under my lineup", (await parts()) === "lineup,games,collection", await parts());
+  check("games: the newest five, with who left early and overtime", /^W 6-0  Ghost Town \| W 0-1 Opponent left .+ \| L 3-1 Left early .+ \| OTL 2-3 Overtime .+ \| – 0-0 Not finished [^|]+$/.test(await rows()), await rows());
+  check("games: an opponent whose club is gone has no link", await run(`!document.querySelector("#games tbody tr .team").getAttribute("href")`));
+  check("games: when each was played", await run(`[...document.querySelectorAll("#games time")].map((t) => t.innerText).join()`) === "7h ago,14h ago,21h ago,1d ago,1d ago", await run(`[...document.querySelectorAll("#games time")].map((t) => t.innerText).join()`));
+  await shot("games-light", "#games");
+  await click("#games [data-more-games]");
+  check("games: Show more has the rest", await run(`document.querySelectorAll("#games tbody tr").length === 6 && !document.querySelector("#games [data-more-games]")`));
+  await click('#games [data-versus="1"]');
+  const versus = () => run(`[...document.querySelectorAll("#games tbody tr")].map((r) => [r.cells[2], r.cells[3]].map((c) => c.innerText).join(" ")).join(" | ")`);
+  check("games: the record against each opponent, the most played first", (await versus()) === "1-2-1 7-10 | 1-0-0 6-0", await versus());
+  await shot("games-opponents", "#games");
+  await sleep(9000);
+  check("games: still the opponents after the page refreshed itself", (await versus()) === "1-2-1 7-10 | 1-0-0 6-0");
+  await run("scrollTo(0, 0)"); await click("#view [data-to-games]"); await sleep(900);
+  check("games: the record leads to them", await run(`Math.abs(document.querySelector("#games").getBoundingClientRect().top - 90) < 60`), await run(`document.querySelector("#games").getBoundingClientRect().top + ""`));
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 760, deviceScaleFactor: 1, mobile: true });
+  await shot("games-opponents-phone", "#games"); await click('#games [data-versus=""]'); await shot("games-phone", "#games");
+  check("games: no sideways scrolling on a phone", await run(`[document.documentElement, document.querySelector("#games .table-box")].every((e) => e.scrollWidth <= e.clientWidth + 1)`), await run(`document.querySelector("#games .table-box").scrollWidth + " in " + document.querySelector("#games .table-box").clientWidth`));
+  await cdp("Emulation.clearDeviceMetricsOverride"); await sleep(200);
+  await click("#games tbody tr:nth-child(2) td:last-child");
+  check("games: a press on one opens the opponent's team, its games right under its record", await until(`/game_seller$/.test(location.pathname) && document.querySelectorAll("#games tbody tr").length === 5`) && (await parts()) === "games,lineup,collection", await parts());
+  check("games: the same games from the other side", /^L 1-0 Left early .+ \| W 1-3 Opponent left .+ \| W 3-2 Overtime /.test(await rows()), await rows());
+  await run(`document.documentElement.dataset.theme = "dark"`); await run("scrollTo(0, 0)"); await sleep(300);
+  { const r = await cdp("Page.captureScreenshot", { format: "png" }); writeFileSync(join(dir, "games-other-dark.png"), Buffer.from(r.result.data, "base64")); }
+  await run(`document.documentElement.dataset.theme = "light"`);
+  await cdp("Page.navigate", { url: site + "/hut/team/other_buyer" });
+  check("games: a team without any says so", await until(`/No online games yet/.test(document.querySelector("#games")?.innerText || "")`) && await run(`document.querySelector("#view [data-to-games]").hidden`));
+  await cdp("Page.navigate", { url: site + "/hut/team/web_buyer" });
+  await until(`document.querySelectorAll("#view .part:last-child [data-card]").length > 5`);
   const spare = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => { const used = new Set(d.squad.players); return d.cards.findIndex((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0) >= 0 ? d.cards.find((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0)[7] : 0; })`);
   const scratched = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => d.cards[d.squad.scratches[0]]?.[7] || 0)`);
   check("my team: a scratched player is marked, and is the one put up for auction next", scratched > 0 && scratched === spare, `${scratched} ${spare}`);
@@ -292,7 +325,7 @@ try {
   await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
   const there = `http://127.0.0.1:${proxy.address().port}/rinkside`;
   await cdp("Page.navigate", { url: there + "/hut/team/web_buyer" });
-  check("in a folder: a team opened by its address", await until(`document.querySelectorAll("#view .part").length === 2`), await run("location.pathname"));
+  check("in a folder: a team opened by its address", await until(`document.querySelectorAll("#view .part").length === 3`), await run("location.pathname"));
   await click('[data-tab="packs"]');
   check("in a folder: tabs, addresses and pictures", await until(`document.querySelectorAll("[data-pack]").length >= 5 && [...document.querySelectorAll(".pack img")].every((i) => i.complete && i.naturalWidth > 0)`) && (await run("location.pathname")) === "/rinkside/hut/packs", await run("location.pathname"));
   const here = (path, shows) => until(`location.href === ${JSON.stringify(there + path)} && (${shows})`);

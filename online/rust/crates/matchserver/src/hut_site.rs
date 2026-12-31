@@ -1,5 +1,5 @@
 //! The website's HUT page (`/hut`, web/hut.html): `GET /api/hut/clubs`, `/api/hut/auctions`, `/api/hut/packs` and
-//! `/api/hut/club/<player>`, passed on from the Blaze server (`GET <blaze api>/hut/...`, X-Observer-Key; blazeserver hut/site.rs). Blaze is asked for one answer at
+//! `/api/hut/club/<player>` and `/api/hut/games/<player>`, passed on from the Blaze server (`GET <blaze api>/hut/...`, X-Observer-Key; blazeserver hut/site.rs). Blaze is asked for one answer at
 //! most every few seconds however many people have the page open, and only while somebody has; the page polls, and an
 //! answer it already has is a 304.
 //!
@@ -124,16 +124,16 @@ impl HutSite {
 
     /// The answer to `/api/hut/<what>`. Blocking.
     pub fn page(&self, what: &str, if_none_match: &str) -> Result<Resp, Error> {
-        let what = match what.strip_prefix("club/") {
-            Some(name) => {
+        let what = match what.split_once('/') {
+            Some((of @ ("club" | "games"), name)) => {
                 let name = py::unquote(name);
                 if !(1..=40).contains(&name.chars().count()) || name.contains('/') {
                     return Err(Error::Api(404, "no HUT team with that name".into()));
                 }
-                format!("club/{}", crate::discordbot::quote(&name.to_lowercase()))
+                format!("{of}/{}", crate::discordbot::quote(&name.to_lowercase()))
             }
             None if matches!(what, "clubs" | "auctions" | "packs") => what.to_string(),
-            None => return Err(Error::Api(404, "not found".into())),
+            _ => return Err(Error::Api(404, "not found".into())),
         };
         match self.answer(&what) {
             None => Err(Error::Api(503, "Hockey Ultimate Team isn't available".into())),
@@ -198,7 +198,7 @@ impl HutSite {
                     let mut raw = Vec::new();
                     r.into_reader().take(MAX_BODY).read_to_end(&mut raw).map(|_| raw).map_err(|e| e.to_string())
                 }
-                Err(ureq::Error::Status(404, _)) if what.starts_with("club/") => {
+                Err(ureq::Error::Status(404, _)) if what.contains('/') => {
                     missing = true;
                     continue;
                 }
