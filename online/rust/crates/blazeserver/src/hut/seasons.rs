@@ -461,13 +461,14 @@ impl Standing {
         (s.past_wins + s.wins, s.past_losses + s.losses, s.past_otl + s.otl)
     }
 
-    /// What the website ranks by: the win rate the online record proves (the lower end of its 95% Wilson
-    /// interval), so 84-1 beats 80-8 and neither a 1-0 nor a 100-100 gets past them. None: no online game.
+    /// What the website ranks by: the Bayesian average of the online win rate, as if every team had also
+    /// played PHANTOM_GAMES and won half, so 84-1 beats 80-8 and neither a 1-0 nor a 100-100 gets past
+    /// them. None: no online game.
     pub fn score(&self) -> Option<f64> {
         let (w, l, otl) = self.online();
-        let (n, z2) = ((w + l + otl) as f64, 1.96f64 * 1.96);
-        let p = w as f64 / n;
-        (n > 0.0).then(|| ((p + z2 / (2.0 * n) - 1.96 * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt()) / (1.0 + z2 / n)).max(0.0))
+        const PHANTOM_GAMES: f64 = 20.0;
+        let n = (w + l + otl) as f64;
+        (n > 0.0).then(|| (w as f64 + PHANTOM_GAMES * 0.5) / (n + PHANTOM_GAMES))
     }
 
     /// The website's row (site.rs): the online record.
