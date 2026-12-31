@@ -90,11 +90,13 @@ impl Club {
         let (places, coach) = hut.best(tx, user).await?;
         self.squad.places = places;
         self.coach = coach.unwrap_or(self.coach);
-        // The Line Assistant takes the best of all 30 by their rating: without the reserves nobody who cannot play gets in.
-        let reserves = self.squad.places[DRESSED..].to_vec();
-        self.squad.places[DRESSED..].fill(0);
+        // The Line Assistant takes the best of all 30 for each position by rating alone: a reserve who cannot play stays out of its sight.
+        let out: std::collections::HashSet<i64> = self.shown.iter().filter(|c| c["uses"].as_i64() <= Some(0) || c["hurt"].as_i64() > Some(0))
+            .filter_map(|c| c["id"].as_i64()).collect();
+        let hidden: Vec<(usize, i64)> = (DRESSED..self.squad.places.len()).map(|i| (i, self.squad.places[i])).filter(|(_, c)| out.contains(c)).collect();
+        hidden.iter().for_each(|(i, _)| self.squad.places[*i] = 0);
         self.squad.build(&self.cards);
-        self.squad.places[DRESSED..].copy_from_slice(&reserves);
+        hidden.iter().for_each(|(i, c)| self.squad.places[*i] = *c);
         Ok(())
     }
 
