@@ -130,6 +130,8 @@ const TABLES: &[&str] = &[
     "ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS changed_team INTEGER",
     // A player card's letter (captain.rs): 0 none, 1 captain, 2 assistant captain.
     "ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS captaincy SMALLINT NOT NULL DEFAULT 0",
+    // The training cards on a player card (coach.rs set_training); counts only while it has training.
+    "ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS training_used SMALLINT NOT NULL DEFAULT 0",
     // When the website last changed a squad (web_lineup.rs).
     "ALTER TABLE hut_squad_info ADD COLUMN IF NOT EXISTS site_rev BIGINT NOT NULL DEFAULT 0",
     "CREATE TABLE IF NOT EXISTS hut_tournaments (
