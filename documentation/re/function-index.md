@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 778 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 779 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -139,6 +139,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `826EB1D8` | (unknown; no comment in code) | hooked | favorite_team_probe.cpp | UI only (frontend) |
 | `826EB708` | a new list | called / referenced in code | online/client/hut/uniforms.cpp | net + session setup (UI thread and net pump |
 | `826EBA18` | list[i] = jersey | hooked | favorite_team_probe.cpp, online/client/hut/uniforms.cpp | UI only; net + session setup |
+| `826EC6D8` | Sends a save/load message (r3: 8 words: 0x8217F420, id, u32[0x83D940B0], controller, up to 4 save groups or -1). Id 0x10AD0005 saves (`ION_SaveLoad.ProgressSaveFlow`, sub_826EDDC8); the profile's group is vfn +32 of the object at [u32[0x83D940B0] + 92], the rosters' vfn +36. | called / referenced in code | online/client/eashl/pro_sync.cpp | UI only (frontend) |
 | `826EF3E0` | (unknown; no comment in code) | called / referenced in code | online/client/hut/uniforms.cpp | net + session setup (UI thread and net pump |
 | `826EF6F8` | The lookup is ION_Localization.LocalizeString (sub_826F3830): it reads its key with sub_826EF6F8(0) and hands the text to the scripts with sub_826EAF48(&string). | hooked | online/version_refusal.cpp, online/otp_card.cpp | net + session setup (UI thread and net pump |
 | `826F0128` | ION_GameSetup.GetUniform(side) (sub_826F0128), the jersey Select Jerseys starts on: a HUT club's is still one of its kits; it is that kit's NHL jersey. | hooked | online/client/hut/uniforms.cpp | net + session setup (UI thread and net pump |
@@ -258,7 +259,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `828C2048` | Siblings sub_828C2048 / sub_828C20A0 / sub_828C2150: the same component lookup, then the component's +4 / +8 / +16; a null object/container answers 0 (2026-12-03 lobby-wide abort at lr 828C20C8). | hooked | online/client/match/component_guards.cpp | simulation |
 | `828C20F8` | sub_828C20F8(object): component of the container at object +64 (vtable +8, type 0x317458A7), then its +12; a null object/container answers 0 (lobby-wide null-call abort, 0.27-0.29.0). | hooked | online/client/match/component_guards.cpp | simulation |
 | `82958E68` | The shop screens and the equipped-boost check (sub_82958E68, which empties slots holding something locked) ask three functions, made to answer "unlocked": sub_82BC2B48(store, item) a boost / max boost ... | named in comments only | pro_unlocks.cpp | UI only (frontend) |
-| `82959F60` | Picks the created player's build in a profile (r3 profile, r4 build: C 0, LW 1, RW 2, LD 3, RD 4, G 5). | called / referenced in code | online/client/spectating/midjoin_pro.cpp | sim |
+| `82959F60` | Picks the created player's build in a profile (r3 profile, r4 build: C 0, LW 1, RW 2, LD 3, RD 4, G 5; -1 reads the current one's boosts again). | called / referenced in code | online/client/spectating/midjoin_pro.cpp, online/client/eashl/pro_sync.cpp | sim |
 | `829619D0` | Builds the created player of a profile into 556 bytes (r3 profile, r4 1, r5 out, r6 build, r7 1); sub_83216710 is the lobby's caller. | called / referenced in code | online/client/spectating/midjoin_pro.cpp | sim |
 | `82966270` | A pro being stored (sub_82966270(owner, 1, pro, slot, ...)): its record, 604 bytes at owner + 0x10000 - 30072 + 4 + 604 * slot (slot -1: the current one, the int at the array's start), keeps the XP per category at ... | hooked | pro_unlocks.cpp | UI only (frontend) |
 | `8296B2A8` | the menus' text lookup (r4 = out, r5 = key, r6 = room): r3 = 0 and an empty text for an unknown key | hooked | online/client/gm-connected/gmc_period.cpp | league UI/service (offline sim of league games, not the live match) |

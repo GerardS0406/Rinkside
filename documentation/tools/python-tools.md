@@ -209,6 +209,9 @@ Online, players only match with the same roster, so the roster pack's SHA-256s a
 ### tools/content/hut_lineup_data.py
 - Makes what the website's lineup editor needs of each HUT player and the Blaze server lacks (`online/rust/crates/blazeserver/data/hut-players.txt`: hand, player type, ratings, each team's league). `python tools/content/hut_lineup_data.py --game "<...>/NHL Legacy/game"`; run it again whenever `hut_cards.py` made new cards.
 
+### tools/content/eashl_pro_art.py
+- Makes the pictures of My Pro for the website, the launcher and the F1 menu (`online/matchserver/web/pro`): every piece of equipment, head and color that `tools/content/eashl-pro.json` names, the shop's equipment and boost badges, the editor's tab icons. `python tools/content/eashl_pro_art.py --game "<...>/NHL Legacy/game"`. Consumers: documentation/servers/eashl-pro.md.
+
 ### tools/content/ip_regions.py
 - Makes the Blaze servers' table of which part of the world an IPv4 address is in (`online/rust/crates/blazeserver/data/ip-regions.txt`, built into both), from ip-location-db's `user-country` data (PDDL 1.0; SHA-256 checked). `python tools/content/ip_regions.py [--csv FILE]`; `--look ADDRESS` tells an address's region. Run every few months. Consumers: documentation/servers/blaze.md, "Players' regions".
 
