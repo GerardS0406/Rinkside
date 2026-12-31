@@ -15,6 +15,7 @@ pub mod messaging;
 pub mod osdk;
 pub mod playgroups;
 pub mod redirector;
+pub mod pro;
 pub mod reporting;
 pub mod rooms;
 pub mod stats;

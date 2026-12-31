@@ -17,7 +17,8 @@ use tokio::net::TcpStream;
 use crate::log::{log_error, log_info, log_warn};
 use crate::state::{self, Server};
 
-const MAX_REQUEST: usize = 8192;
+/// The largest is the game's five builds (components/pro/sync.rs): 7 KB.
+const MAX_REQUEST: usize = 32768;
 
 pub async fn listen(srv: Arc<Server>, addr: SocketAddr) -> std::io::Result<()> {
     let listener = crate::net::bind(addr).inspect_err(|e| log_error!("Api", "API not started on {addr}: {e}"))?;
@@ -139,6 +140,7 @@ async fn eashl_page(srv: &Server, what: &str) -> (u16, String) {
             Ok(id) => clubs_web::club(srv, id).await,
             Err(_) => return (404, String::new()),
         },
+        None if what == "catalog" => return (200, crate::components::pro::catalog::PAGE.to_string()),
         _ => return (404, String::new()),
     };
     match got {
@@ -151,9 +153,10 @@ async fn eashl_page(srv: &Server, what: &str) -> (u16, String) {
     }
 }
 
-/// `POST /<id>/eashl/mine`, `/act` and `/tracker`: the clubs and the stats of the player `user`, whose name is `who`. As hut_own.
+/// `POST /<id>/eashl/mine`, `/act` and `/tracker`: the clubs and the stats of the player `user`, whose name is `who`; `/pro`, `/build`
+/// and `/sync`: their builds (components/pro). As hut_own.
 async fn eashl_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
-    use crate::components::{clubs_web, eashl_stats};
+    use crate::components::{clubs_web, eashl_stats, pro};
     let Some(user) = j["user"].as_i64().filter(|u| *u > 0) else { return (400, String::new()) };
     let got = match what {
         "mine" => clubs_web::mine(srv, user).await.map(Ok),
@@ -161,6 +164,9 @@ async fn eashl_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
             Some(name) => clubs_web::act(srv, user, name, j).await,
             None => return (400, String::new()),
         },
+        "pro" => pro::web::mine(srv, user).await.map(Ok),
+        "build" => pro::web::act(srv, user, j["who"].as_str().unwrap_or(""), j).await,
+        "sync" => pro::sync::sync(srv, user, j["who"].as_str().unwrap_or(""), j).await.map(Ok),
         "tracker" => eashl_stats::tracker_json(srv, user).await.map(Ok),
         _ => return (404, String::new()),
     };
