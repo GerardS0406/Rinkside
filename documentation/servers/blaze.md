@@ -288,6 +288,22 @@ controller was matched with one opponent after another. `RefuseSearchAfterSplit`
 once if it comes within 30 s (`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`: the game shows "No opponents found..." with
 Browse / Create Game Session / Cancel and stays there); the search after that is taken. `IsOpenFor` fills no lobby with a
 marked player in it. Tests: `tools/tests/test_versus_afk.ps1` (stand-in players), `tools/e2e/versus_afk_queue.ps1` (game copies).
+**Dodging** (Rust only, `components/dodge.rs`). The opponent's name shows in the lobby, and about 1 in 5 HUT pairings and
+1 in 6 ranked ones ended within a minute of it (production, 2026-12-24 to 31). Leaving a searched HUT or ranked Versus game
+between the pairing and the puck drop is a dodge:
+- HUT: coins, 1,000 / 2,000 / 4,000 / 8,000 for a day's 1st / 2nd / 3rd / further dodge, never under an empty balance
+  (`hut/dodge.rs`, [zamboni-hut.md](zamboni-hut.md)).
+- Ranked Versus: no ranked search (and no joining a ranked game) for 2 / 5 / 10 / 20 minutes. `startMatchmaking` answers
+  NO_JOINABLE_GAMES, so the game shows its own "No opponents found..." beside RinkSide's card with the time left.
+  Unranked Versus stays open. Bans are in memory: a server restart or slot switch forgets them.
+
+Days are UTC. Not a dodge: leaving once the opponent has left, more than 180 s after the pairing (99% of HUT matches dropped
+the puck within 114 s; the opponent is away, or the match does not load), a link reported lost, a kick, a drain, a failed game
+server. The player's own leaving is its `removePlayer` (which comes about 0.1 s before the relay's `PlayerLeaving`), a
+new search or another game. A game whose Blaze connection closes is let off once a day, then it is a dodge.
+Messages are chat type `'dodg'`, lines listed in `components/dodge.rs`. Both games are sent `warn` as they meet and answer
+`seen` once the card is drawn (`online/client/match/dodge.cpp`); a game that did not answer (an older one, or the Mac, which
+draws no such cards) is never punished. Tests: `rinkside-blaze-harness dodge`, `tools/e2e/dodge_penalty.ps1`.
 **HUT searches never fill an open game** (`matchmaking.rs` `open_for`, mode 6): a match whose opponent left, or a lobby
 opened for a friend, cannot take a searcher's team, and the searcher gets "An error has occurred transferring your Hockey
 Ultimate Team info to your opponent" (production, 2026-12-14 to 24: 37 of 37 failed, one idle host turning away every HUT

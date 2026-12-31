@@ -12,7 +12,7 @@
 #   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\content\ui_patch.py
 #   -Away <1|2>      the idle player (default 1)
 #   -Probe "a,b,c"   Player1 only: from the main menu, press each (dev-pad lines) and shoot, then stop
-#   -Budget <s>      abort after this many seconds (default 600)
+#   -Budget <s>      abort after this many seconds (default 750)
 # Writes <Out>\summary.txt (steps and PASS/FAIL verdicts), shots\p<N>_*.png, nhllegacy_p<N>.log, blaze.log.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
@@ -21,7 +21,7 @@ param(
     [string]$Probe = "",
     [ValidateSet(1, 2)][int]$Away = 1,
     [string]$LeavePresses = "B,wait 2500,shot p_02b_leave_prompt,UP,wait 600,A",
-    [int]$Budget = 600
+    [int]$Budget = 750
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -211,6 +211,9 @@ try {
         Pause 4
     }
     Say "Player$leaver back at Online Versus Play"
+    # The Rust server bans it from the ranked search for leaving (tools\e2e\dodge_penalty.ps1).
+    $ban = [regex]::Match((BlazeText), "Player$leaver dodged .* no ranked search for (\d+) s").Groups[1].Value
+    if ($ban) { Pause ([int]$ban) }
     Pause 4
     Send $leaver @("A 150")
     Until "Player$leaver searching again" 30 { (Searches $leaver) -gt $from }

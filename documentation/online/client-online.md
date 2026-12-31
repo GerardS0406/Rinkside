@@ -41,6 +41,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | 3-minute period length option | `online/client/match/period_length.cpp` `sub_831ECC80` |
 | EASHL/HUT hub menu items removed | `online/client/ui/seasons_menu.cpp` `sub_831855A8`, `sub_83185758`, `sub_82C43360` |
 | HUT jersey/logo cards, club jerseys, shared club values | `online/client/hut/uniforms.cpp` and `online/client/hut/online_lineup.cpp` (`sub_82F999C8`, `sub_82F999D0`, `sub_82FE5670`, `sub_826F2770`, `sub_826F0128`, `sub_82F7A7E8`, `sub_82F82470`) |
+| Dodge warning, coins lost, ranked ban card | `online/client/match/dodge.cpp` (drawn by `online/client/ui/nhl_chat_overlay.cpp`) |
 | HUT store coins only | `online/client/hut/hut_store.cpp` `sub_82F74128` |
 | HUT starting goalie | `online/client/hut/hut_goalie.cpp` `sub_82FCF050` |
 | Sign-in country step wait | `online/client/profile/sign_in.cpp` `sub_82E6DF78`, `SignInStarted` |

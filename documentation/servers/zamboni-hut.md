@@ -588,6 +588,11 @@ Test: `rinkside-blaze-harness hutsite` and `hutlineup`, `tools/e2e/hut_page_test
   game's start, so what their game sends later counts for nothing. Then the relay drops them, and the opponent's game
   ends as after any player leaving. Test: `tools/e2e/hut_afk_disconnect.ps1`.
 
+  **Dodging an online match** (`hut/dodge.rs`; the rules are in [blaze.md](blaze.md), "Dodging"): 1,000 / 2,000 / 4,000 /
+  8,000 coins for a day's 1st / 2nd / 3rd / further one. An online game pays about 2,840 (the median of 400, December
+  2026), so the first costs about a third of a game and the third more than one. The day's count is the club's
+  `hut_tournaments` row `tournament_type` 13 (`"<day>:<dodges>"`), written in the transaction that takes the coins.
+
   **Daily limit on offline coins** (2026-12-25, `OfflineCoinsPerDay` in `hut-config.yml`, 15,000; 0: none): offline games
   pay a club at most this a UTC day, whatever the client says, so a macro the client misses, or an older client, stops
   there. That is about 12 games, 3.5 hours, two Jumbo Packs; the players of 2026-12-22/23 averaged 3 games a day. The game that
