@@ -82,8 +82,16 @@ public struct CardData
     [TdfMember("TMID")] 
     public uint mTeamId;
     
+    // How many games his training lasts, and how many training cards he has on him: the card's Training view
+    // ("Training 1/2, Duration 1") and its training mark. The game allows MORL of them.
+    [TdfMember("TRDR")]
+    public byte mTrainingDuration;
+
     [TdfMember("TRNG")] 
     public List<int> mListTrainingCards;
+
+    [TdfMember("TRUD")]
+    public byte mTrainingUsed;
     
     [TdfMember("USRE")] 
     public byte mUsesRemaining; //Contract

@@ -93,9 +93,11 @@ impl Hut {
         Ok(rows.first().and_then(|r| r.get::<_, Option<Vec<i32>>>(0)).unwrap_or_default())
     }
 
-    /// Only the owner's card, and not one up for trade.
+    /// Its training with one more training card on it. Only the owner's card, and not one up for trade.
     pub async fn set_training(&self, card_id: i64, user: i64, training: &[i32]) -> R<()> {
-        self.db.exec("UPDATE hut_cards SET list_training_cards = $3::int[] WHERE card_id = $1::bigint AND user_id = $2::bigint \
+        self.db.exec("UPDATE hut_cards SET list_training_cards = $3::int[], \
+            training_used = CASE WHEN cardinality(list_training_cards) = 0 THEN 1 ELSE GREATEST(training_used, 1) + 1 END \
+            WHERE card_id = $1::bigint AND user_id = $2::bigint \
             AND state_id <> 4", args![card_id, user, arr(training)]).await?;
         Ok(())
     }

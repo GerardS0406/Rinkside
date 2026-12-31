@@ -185,6 +185,7 @@ public static class UltimateDatabase
                 ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS changed_team INTEGER;
                 -- A player card's letter (HutCaptain): 0 none, 1 captain, 2 assistant captain.
                 ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS captaincy SMALLINT NOT NULL DEFAULT 0;
+                ALTER TABLE hut_cards ADD COLUMN IF NOT EXISTS training_used SMALLINT NOT NULL DEFAULT 0;
                 -- Every query of a player's cards names the player, most the deck and some the sub type.
                 CREATE INDEX IF NOT EXISTS hut_cards_user_deck_sub ON hut_cards (user_id, deck_type, sub_type);";
 

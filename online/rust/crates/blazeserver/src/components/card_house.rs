@@ -579,6 +579,8 @@ impl Ctx<'_> {
             };
             let own = hut::coach::train(&h.training(card.card_id, self.user).await?, slot, amount);
             card.list_training_cards = Some(own.clone());
+            let used = card.training_used.saturating_add(1);
+            hut::set_training_used(&mut card, used);
             if let Some(coach) = h.coaches.lock().unwrap().get(&self.user) {
                 hut::coach::add_to(&mut card, coach);
             }

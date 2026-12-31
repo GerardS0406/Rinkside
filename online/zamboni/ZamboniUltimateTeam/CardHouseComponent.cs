@@ -1118,6 +1118,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 training = HutHelper.Train(await HutManager.GetTraining(updated.mCardId), trainingCard.AttributeSlot,
                     trainingCard.Amount);
                 updated.mListTrainingCards = training;
+                HutHelper.SetTrainingUsed(ref updated, updated.mTrainingUsed + 1);
                 HutCoach.AddTo(ref updated, userId);
                 HutCaptain.AddTo(ref updated);
                 break;
