@@ -23,9 +23,9 @@ The [shared table](../../tools/content/skater-overall.csv) contains six forward 
 
 - Online Versus keeps the existing roster selection and version checks. The synchronized copy of the built-in roster and a validated private roster get fresh cached overalls in memory before the game computes their matchmaking versions. The installed database and the original save are unchanged. A public match does not load a personal update.
 - GM Connected computes the stored value from the current attributes on template creation, league load and player writes. Both match servers use the first rating set (delta) when populated, otherwise the base ratings. Incomplete records keep their fallback. Skaters do not use a fitted estimate. Goalie handling stays unchanged.
-- HUT builds current skater cards from the shared game roster and historical skater cards from the shipped original attributes. Both servers consume the same generated player card SQL. The five displayed category means, training boosts and pack configuration are separate. The generator reassigns hidden grades in overall order. In this update 34 cards change rarity, including three goalies whose overalls did not change. The existing card-set refresh updates owned cards when a new set is loaded.
+- HUT keeps the overalls its cards had before this formula: a card's numbers never change with a roster ([zamboni-hut.md](../servers/zamboni-hut.md), "Player card ratings and designs"). Only cards of players new to HUT use the formula, with the shared roster's attributes.
 
-Release the client, match server, and HUT static card set together. A client build alone cannot update a running server or publish the attributes of a custom roster. Rebuild the card set and template when the shared roster changes.
+Release the client and match server together. A client build alone cannot update a running server or publish the attributes of a custom roster. Rebuild the template when the shared roster changes.
 
 ## Test with an existing Roster Suite export
 
@@ -55,7 +55,7 @@ The run folder holds the roster loaded by the game, a log, gameplay screenshots 
 
 ## Cross-mode verification
 
-Check for a disabled online hook, forward and defense table swaps, offset or rounding errors, loss of extra credit, and stale saved values. Check the current GM Connected attributes after progression and when reopening a league, including records with empty deltas. Incomplete records must keep their fallback, and goalies must keep their existing calculation. Verify that the same roster with different cached overalls produces the same skaters. Match HUT by player ID and variant against the corresponding current or historical roster, never by name or the five rounded card categories. Keep the original roster, profile and game data unchanged.
+Check for a disabled online hook, forward and defense table swaps, offset or rounding errors, loss of extra credit, and stale saved values. Check the current GM Connected attributes after progression and when reopening a league, including records with empty deltas. Incomplete records must keep their fallback, and goalies must keep their existing calculation. Verify that the same roster with different cached overalls produces the same skaters. Keep the original roster, profile and game data unchanged.
 
 With the matching installed data, run the following from the repository root. The verification directory contains a copy of the input save and template and two player maps. Keep it local.
 
