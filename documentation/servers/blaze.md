@@ -301,7 +301,8 @@ Days are UTC. Not a dodge: leaving once the opponent has left, more than 180 s a
 the puck within 114 s; the opponent is away, or the match does not load), a link reported lost, a kick, a drain, a failed game
 server. The player's own leaving is its `removePlayer` (which comes about 0.1 s before the relay's `PlayerLeaving`), a
 new search or another game. A game whose Blaze connection closes is let off once a day, then it is a dodge.
-Messages are chat type `'dodg'`, lines listed in `components/dodge.rs`. Both games are sent `warn` as they meet and answer
+Messages are chat type `'dodg'`, lines listed in `components/dodge.rs`. A search is answered with
+`search` (what a dodge will cost, before there is anyone to dodge) and, if it ends without a match, `over`. Both games are sent `warn` as they meet and answer
 `seen` once the card is drawn (`online/client/match/dodge.cpp`); a game that did not answer (an older one, or the Mac, which
 draws no such cards) is never punished. Tests: `rinkside-blaze-harness dodge`, `tools/e2e/dodge_penalty.ps1`.
 **HUT searches never fill an open game** (`matchmaking.rs` `open_for`, mode 6): a match whose opponent left, or a lobby

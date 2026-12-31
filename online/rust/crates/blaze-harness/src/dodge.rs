@@ -4,7 +4,8 @@
 //! under zero; the day's count not going up, or not starting again the next day; a player charged who was not warned,
 //! who left when the opponent had, whose link was reported lost, whose game dropped (once a day), or after the match;
 //! a dodge while the match loads left free; a ban that does not hold, holds for unranked Versus or the opponent,
-//! never ends, or does not get longer. The last takes the first ban's two minutes: everything else runs beside it.
+//! never ends, or does not get longer; a search that does not say what a dodge will cost, says it for a mode where it
+//! costs nothing, or leaves its card up when cancelled. The last takes the first ban's two minutes: everything else runs beside it.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -31,8 +32,18 @@ fn search(c: &mut Client, mode: &str, roster: &str, settings: u32) -> Result<u32
     c.call("GameManager.startMatchmaking", &s.with("GSET", settings)).map(|r| r.error).map_err(e)
 }
 
-/// The next dodge line, as its fields.
+/// The next dodge line, as its fields; the ones a search brings are for `any_line`.
 fn line(c: &mut Client, wait: Duration) -> Option<Vec<String>> {
+    let until = Instant::now() + wait;
+    loop {
+        let l = any_line(c, until.saturating_duration_since(Instant::now()))?;
+        if l[0] != "search" {
+            return Some(l);
+        }
+    }
+}
+
+fn any_line(c: &mut Client, wait: Duration) -> Option<Vec<String>> {
     let n = c.wait_note("MessagingComponent.NotifyMessage", wait, |n| n.strukt("PYLD").and_then(|p| p.int("TYPE")) == Some(DODGE as i128))?;
     let text = client::map_strings(n.strukt("PYLD")?, "ATTR").first()?.1.clone();
     Some(text.split('\t').map(String::from).collect())
@@ -47,6 +58,18 @@ fn seen(c: &mut Client) -> Result<(), String> {
         .with("ATTR", Value::Map(Map { key: T_INT, val: T_STRING, items: vec![(Value::Int(0xFF02), Value::from("seen"))] }))
         .with("FLAG", 0u32).with("TYPE", DODGE).with("TIDS", client::ints(&[0]))
         .with("TTYP", Value::ObjectType(ObjectType { component: 4, ty: 1 }))).map(drop).map_err(e)
+}
+
+/// One searches alone and cancels: what it is told as each happens.
+fn alone(c: &mut Client, mode: &str, settings: u32) -> Result<(Option<Vec<String>>, Option<Vec<String>>), String> {
+    c.notes.clear();
+    let error = search(c, mode, "alone", settings)?;
+    if error != 0 {
+        return Err(format!("{}: search refused, {}", c.name, error_name(error)));
+    }
+    let begun = any_line(c, 2 * S);
+    c.call("GameManager.cancelMatchmaking", &Struct::new().with("MSID", 0u32)).map_err(e)?;
+    Ok((begun, any_line(c, 2 * S)))
 }
 
 /// Both search and are matched: the game's id.
@@ -95,6 +118,8 @@ impl Hut<'_> {
     fn fines(&self) -> Result<(), String> {
         let r = self.report;
         let (mut a, mut b) = self.clubs("dga", 8100, 3500)?;
+        let (begun, ended) = alone(&mut a, "6", 2)?;
+        r.check("a HUT search says what a dodge will cost, and that it ended when cancelled", is(&begun, "search hut 1000") && is(&ended, "over"), format!("{begun:?} {ended:?}"));
         for (i, (warn, fined, left)) in [("warn hut 1000 180", "fined 1000 2000", 2500), ("warn hut 2000 180", "fined 2000 4000", 500), ("warn hut 4000 180", "fined 500 8000", 0),
             ("warn hut 8000 180", "fined 0 8000", 0)].into_iter().enumerate() {
             let g = pair(&mut a, &mut b, "6", "dga", 2)?;
@@ -110,6 +135,8 @@ impl Hut<'_> {
                 is(&la, fined) && is(&lb, "over") && more.is_none() && pucks(self.pg, &a) == left && pucks(self.pg, &b) == 3500,
                 format!("{la:?} {lb:?} {more:?}, coins {} and {}", pucks(self.pg, &a), pucks(self.pg, &b)));
         }
+        let (begun, _) = alone(&mut a, "6", 2)?;
+        r.check("a dodger's next search says the higher price", is(&begun, "search hut 8000"), format!("{begun:?}"));
         self.pg.sql(&format!("UPDATE hut_tournaments SET tournament_data = convert_to((extract(epoch FROM now())::bigint / 86400 - 1)::text || ':4', 'UTF8') \
             WHERE user_id = {} AND tournament_type = 13", a.id))?;
         pair(&mut a, &mut b, "6", "dga", 2)?;
@@ -187,6 +214,8 @@ impl Hut<'_> {
 fn ranked(r: &Report, core: SocketAddr) -> Result<(), String> {
     let (mut a, _) = sign(core, ("dgra", 8140))?;
     let (mut b, _) = sign(core, ("dgrb", 8141))?;
+    let (begun, ended) = alone(&mut a, "1", OPEN_RANKED)?;
+    r.check("ranked: a search says what a dodge will cost, and that it ended when cancelled", is(&begun, "search versus 120") && is(&ended, "over"), format!("{begun:?} {ended:?}"));
     let g = pair(&mut a, &mut b, "1", "dgr", OPEN_RANKED)?;
     let (wa, wb) = (line(&mut a, 3 * S), line(&mut b, 3 * S));
     r.check("ranked: both are warned of a ban of 2 minutes", is(&wa, "warn versus 120 180") && is(&wb, "warn versus 120 180"), format!("{wa:?} {wb:?}"));
@@ -227,6 +256,8 @@ fn ranked(r: &Report, core: SocketAddr) -> Result<(), String> {
 fn unranked(r: &Report, core: SocketAddr) -> Result<(), String> {
     let (mut a, _) = sign(core, ("dgua", 8150))?;
     let (mut b, _) = sign(core, ("dgub", 8151))?;
+    let (begun, ended) = alone(&mut a, "1", 2)?;
+    r.check("an unranked Versus search says nothing of dodging", begun.is_none() && ended.is_none(), format!("{begun:?} {ended:?}"));
     pair(&mut a, &mut b, "1", "dgu", 2)?;
     let w = line(&mut a, 2 * S);
     r.check("an unranked Versus game warns nobody", w.is_none(), format!("{w:?}"));

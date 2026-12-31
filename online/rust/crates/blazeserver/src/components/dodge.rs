@@ -3,9 +3,10 @@
 //! - HUT (OSDK_gameMode 6): the dodger loses coins, more for each dodge of the day (hut/dodge.rs).
 //! - Ranked Versus: the dodger may not search ranked Versus for a while, longer for each dodge of the day (`BANS`).
 //!   Kept in memory: a restarted server has forgotten them.
-//! Both games are told what leaving costs as they meet, over chat (MessagingComponent), type 'dodg', the line in
+//! A game is told what leaving a match will cost while it searches, and both are as they meet, over chat (MessagingComponent), type 'dodg', the line in
 //! attribute 0xFF02 (online/client/match/dodge.cpp on the game side):
-//!   server -> game: "warn\t<hut|versus>\t<coins|seconds>\t<seconds it holds>", "over" (leaving is free again),
+//!   server -> game: "search\t<hut|versus>\t<coins|seconds>" (a search began; nothing to pay yet),
+//!                   "warn\t<hut|versus>\t<coins|seconds>\t<seconds it holds>", "over" (leaving is free again, or the search ended),
 //!                   "fined\t<coins taken>\t<the next one>", "banned\t<seconds left>"
 //!   game -> server: "seen" (the warning is on the screen)
 //! Only a game that said "seen" pays: an older one shows no warning.
@@ -20,8 +21,9 @@ use std::time::{Duration, Instant};
 use blaze_proto::types::*;
 
 use crate::components::forfeit_vote::send_line;
+use crate::components::matchmaking::rule;
 use crate::log::{log_info, log_warn};
-use crate::state::games::{lobby, Game, Gm};
+use crate::state::games::{lobby, Game, Gm, Queued};
 use crate::state::{Player, Server};
 
 pub const DODGE_TYPE: u32 = 0x646F_6467; // 'dodg'
@@ -66,6 +68,43 @@ fn today() -> i64 {
 
 fn send(to: &Player, line: &str) {
     send_line(to, DODGE_TYPE, line);
+}
+
+/// Leaving a match this search finds would cost something.
+fn costs(r: &StartMatchmakingRequest) -> Option<bool> {
+    match rule(r, "OSDK_gameMode").as_str() {
+        "6" => Some(true),
+        "1" if r.game_settings.0 & GameSettings::Ranked.0 != 0 => Some(false),
+        _ => None,
+    }
+}
+
+/// A search began: its player is told, before there is anyone to dodge, what that will cost.
+pub fn searching(srv: &Arc<Server>, gm: &Gm, p: &Arc<Player>, session: u32) {
+    let Some(hut) = gm.queued(p).and_then(|q| costs(&q.req)) else { return };
+    if !hut {
+        return send(p, &format!("search\tversus\t{}", gm.dodges.next_ban(p.id()).as_secs()));
+    }
+    let (srv, p) = (srv.clone(), p.clone());
+    tokio::spawn(async move {
+        let Some(hut) = srv.hut.get() else { return };
+        match hut.next_dodge_fine(p.id()).await {
+            Ok(fine) => {
+                let gm = srv.gm.lock().unwrap();
+                if gm.queued(&p).is_some_and(|q| q.session == session) {
+                    send(&p, &format!("search\thut\t{fine}"));
+                }
+            }
+            Err(e) => log_warn!(LOGGER, "{}: not told what a dodge costs: {e:?}", p.name),
+        }
+    });
+}
+
+/// A search ended without a match.
+pub fn search_over(q: &Queued) {
+    if costs(&q.req).is_some() {
+        send(&q.player, "over");
+    }
 }
 
 /// The second player is in: both are told what leaving costs.

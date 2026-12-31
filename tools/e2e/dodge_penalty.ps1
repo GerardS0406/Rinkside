@@ -1,6 +1,6 @@
 # Leaving a searched online game before its puck drop costs something (online/client/match/dodge.cpp,
 # online/rust/crates/blazeserver/src/components/dodge.rs), with two real game copies, the local servers and a throwaway
-# PostgreSQL cluster. They are matched, both are shown what leaving costs, and Player1 backs out of the lobby.
+# PostgreSQL cluster. Player1 searches first and is shown what a dodge will cost; they are matched, both are shown what leaving costs, and Player1 backs out of the lobby.
 #   -Mode hut     Player1 loses 1,000 coins, Player2 none.
 #   -Mode ranked  Player1's next ranked search is refused and it is shown the time left.
 #
@@ -120,7 +120,11 @@ try {
         # Play > Online > Online Versus Play: Ranked Quick Match is the selected tile (versus_afk_queue.ps1).
         Step "2_versus" "A 150;wait 2500;DOWN 150;wait 1500;DOWN 150;wait 1500;DOWN 150;wait 1500;A 150;wait 2500;DOWN 150;wait 1500;A 150;wait 6000"
     }
-    foreach ($n in 1, 2) { Send $n "A" }
+    Send 1 "A"
+    Check "Player1 is told what a dodge costs while it searches" (WaitLog { LogText 1 } "\[dodge\] search card shown: $(if ($Mode -eq 'hut') { '1000 coins' } else { '120 s ban' })" 20)
+    Start-Sleep 1
+    WindowShot 1 "5b_searching"
+    Send 2 "A"
     foreach ($n in 1, 2) { Check "Player$n is shown the warning" (WaitLog { LogText $n } "\[dodge\] warning shown: $(if ($Mode -eq 'hut') { '1000 coins' } else { '120 s ban' })" 40) }
     Start-Sleep 4
     foreach ($n in 1, 2) { WindowShot $n "6_warned" }
