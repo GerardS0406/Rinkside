@@ -143,8 +143,15 @@ ReXGlue headers and the renderer.
 - **Memory.** `MemoryWatch` write-protects pages the renderer has copied, so that a write by the game marks them as
   changed. Each caught write is slow, so memory and textures that change in nearly every frame are not watched but
   copied whenever new commands arrive.
-- **Copies for the CPU.** Small copies (`NHL_VK_READBACK_MAX_LEN`) are written back to guest memory, which painted
-  gear needs.
+- **Copies for the CPU.** `DirectCommandProcessor::CpuReads` normally skips copies over
+  `NHL_VK_READBACK_MAX_LEN` (3,000,000 bytes) to avoid waiting for the GPU on every frame. For pro photos
+  and equipment, [composite_readback.cpp](../shared/media/composite_readback.cpp) temporarily sets
+  `readback_resolve_ignore_size_gate` until the game can read the pixels. This includes the 1280×720 frame
+  (3,686,400 bytes) cropped for Live the Life and EASHL portraits, and 1024×1024 custom jerseys. Otherwise
+  the game can save leftover bytes as the portrait. An already damaged photo needs a new capture.
+  On Windows, run `tools\e2e\pro_head_test.ps1 -Out out\pro-direct -Env 'NHL_DIRECT_RENDERER=1,NHL_TEST_P1_ENV=NHL_VK_SS=1.5'`
+  to check the shared capture path via Edit Pro and inspect the saved PNG. For Live the Life, apply a player
+  appearance change and check Career Statistics before and after reloading the career.
 - **Shaders** are compiled on worker threads and saved in the folder `direct_shaders`, or `NHL_DIRECT_SHADERS`. A draw
   whose shader is not ready is left out. Compiling needs `shaderc_shared.dll` beside the game. Everything drawn with
   before is made again when the game opens, behind the intro and menus (a few seconds): `known.bin` lists the pipelines
