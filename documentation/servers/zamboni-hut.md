@@ -323,14 +323,46 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   `changePlayers` only takes STAT from player cards. Position training (71-78) has no number (labels from the sub
   type). Before 2026-11-28 every training card read "+0". The auction's "not retired" filter only applies to players.
 - **Open: training cards in the game** (player report, 2026-12-31): skater training is drawn with the goalie card's picture,
-  and the card does not say what it raises or for how long. `fcc_trainingcards.cardassetid` (0 goalie, 2 skater, 3 position)
-  is never sent, and a jersey, logo or arena card takes its asset from `STAT[0]` (`sub_82F991C8`), which is 0 on every
-  training card, so `STAT[0] = cardassetid` may be the fix (inferred, not tried: a card that asks for a picture the game
-  lacks hangs New Items, so try it on a local server first, read `sub_82F991C8` and `sub_82FE5670`). The website and
-  the F1 menu say all of it from the sub type (`hut-cards.js` `TRAINS`, `hut_site.cpp` `ReadCard`).
-- **Open: captain and assistant captain cards** (asked for 2026-12-31): the game's search has a Captaincy type (18; the servers
-  look for sub types 79 and 80), but the card set never had such cards, here or upstream. (unknown): their sub types'
-  names, picture and stats, and where a card or squad keeps the letter once `applyCard` used one.
+  and the card does not say what it raises or for how long. Cause read from the recompiled code on 2026-12-31;
+  **not implemented and not tried in the game**:
+  - **Picture = `STAT[4]`**, not `STAT[0]`. `sub_82FAAC00` copies the six `STAT` values to +56..+76, `sub_82F98F10` copies +72
+    to the consumable's record +616, `sub_82FE5670` makes it info +144 and `sub_82F84C70` gives it to the scripts as `ASSET_ID`
+    and `ICON_ASSET_ID`. The servers send 0, the goalie picture. `STAT[4] = fcc_trainingcards.cardassetid` (0 goalie,
+    2 skater, 3 position) should be right for sub types 51-62 and 71-78; Change Team (81) is set to 200 by the game itself.
+    The game has `artassets/cards/development/development_N.big` for N = 0, 1, 2, 3, 9, 40, 100, 101, 200, 300, 400 and
+    `development_backgrounds/common_N_G` and `rare_N_G` (G = 1-3) for all of those but 400. That these files are what `ASSET_ID`
+    picks is inferred from their names. A picture the game lacks hangs New Items: local server first.
+  - **Attribute text = the first string (`STRD[0]`)**. The face's text is `"+%d %s"`: `STAT[3]`, then `STRD[0]` as a
+    localization key (`sub_82F99980` = record +672, `sub_82FDD0B0` looks it up). The servers send it empty.
+    `fcc_trainingcards.description` (`SKATING_ABBR3`, `HIGH_ABBR3`, `ALL`, ...) looks made for it; that those keys are in the
+    game's text files is (unknown).
+  - **Duration**: the game has no duration field on a training card's face (`TRAINING_DURATION` is a player card's, and
+    `sub_82F83690` sets it). The card's description is the text `TrainingCardBio_AllPlayers` (skater) or
+    `GKTrainingCardBio_1Player` (goalie) with the attribute's name (`sub_82FE5670`); whether that text says one game is (unknown).
+  - Best place: `Hut::complete` (`mod.rs`) and `HutHelper.Complete`, where `fill_coach` / `HutCoach.Fill` already fill a card as
+    it is sent. Cards made before are then right too, and `fix_up` / `FillConsumableAttributes`, which reset the stored `STAT`
+    of 51-62 to `[0,0,0,amount,0,0]` at every start, can stay as they are.
+  - The website and the F1 menu already say all of it from the sub type (`hut-cards.js` `TRAINS`, `hut_site.cpp` `ReadCard`).
+- **Open: captain and assistant captain cards** (asked for 2026-12-31). The game supports them; the card set and both servers
+  do not (`applyCard` refuses sub types 79 and 80). Read from the recompiled code on 2026-12-31, **not implemented**:
+  - Sub type **79 is the captain, 80 the assistant** (`CARDHOUSE_CARD_SUBTYPE_TRAINING_PLAYER_CAPTAIN` / `_ASSISTANT`; the
+    servers' enum calls 80 CREATE_PLAYER, which is wrong). `sub_82FE5670` names them `HUT_Captain` / `HUT_Assistant`, sets the
+    picture itself (100 / 101, both in the game's files) and shows "+`STAT[3]` All".
+  - **A player card keeps the letter in `CTCY`**, a uint8 of its CardData neither server has (tag `0x8F48F900`, offset 60, in
+    the table `sub_837C4FF8` fills): 0 none, **1 captain, 2 assistant** (`IS_CAPTAIN` / `IS_ASSISTANT_CAPTAIN`, `sub_82F83690`).
+  - Rules (`sub_82F7DCA8`): a card does nothing on a player who already has that letter. The preview (`sub_82F7EE00`) shows
+    `STAT[3]` on all five categories, but -1 for an assistant card on a captain and +1 for a captain card on an assistant, so
+    a captain's boost looks to be one more than an assistant's (inferred).
+  - (unknown): the amounts EA used; whether the game adds the boost from `CTCY` or the server must (in `TRNG`, which one game
+    clears, so a lasting boost would need its own place); one captain and two assistants per squad, or no limit; odds. Next to
+    read: the other readers of the letter (`sub_82F54948`, `sub_82F560C8`, `sub_82F74CD0`, `sub_82F7B0E0`, `sub_82F82DE0`,
+    `sub_82FC5E50`; some may read another structure's +60), `sub_82FB2150` (a category's value) and the text
+    `TXT_HUT_TUTORIAL_CAPTAINCY_CONTENT`.
+  - Needs: rows in `fcc_trainingcards`, `CTCY` in both servers' CardData and `schema.json`, a `hut_cards` column, `applyCard`
+    for 79 and 80, a pack group, and harness checks.
+  - Text files (`fe/loc/nhl_eng_us.db`): both keys and texts are Huffman coded. Records start at 0x78, 16 bytes each (key offset,
+    text offset, hash), then the string data, which starts with the tree. Reading each tree branch as (value, next node)
+    gave nonsense; (next node, value) is the next thing to try.
 - **Training lasts one game** (the game's tutorial: "These training boosts only last one game by default"; the card set
   has no Training Duration items): `playGame` ENDING clears `list_training_cards` of the cards the club played with
   (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
