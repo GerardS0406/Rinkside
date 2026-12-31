@@ -80,10 +80,9 @@ public static class HutTradeManager
                 case CardSubTypeSearchParameter.SEARCH_TRAINING_PLAYER: sql.Append(" AND sub_type = ANY(@trainingPlayerTypes)"); break;
                 case CardSubTypeSearchParameter.SEARCH_TRAINING_GOALIE: sql.Append(" AND sub_type = ANY(@trainingGoalieTypes)"); break;
                 case CardSubTypeSearchParameter.SEARCH_TRAINING_POSITION: sql.Append(" AND sub_type = ANY(@trainingPositionTypes)"); break;
-                // The game's search offers captaincy and duration items too; there are none here.
                 case CardSubTypeSearchParameter.SEARCH_TRAINING_CAPTAINCY: sql.Append(" AND sub_type IN (79, 80)"); break;
                 case CardSubTypeSearchParameter.SEARCH_TRAINING_CHANGE_TEAM: sql.Append(" AND sub_type = " + (int)CardHouseComponent.ChangeTeam); break;
-                case CardSubTypeSearchParameter.SEARCH_TRAINING_DURATION: sql.Append(" AND sub_type = 82"); break;
+                case CardSubTypeSearchParameter.SEARCH_TRAINING_DURATION: sql.Append(" AND sub_type = 82"); break; // there are none here
                 case CardSubTypeSearchParameter.SEARCH_HEALING_ANY_INJURY: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_HEALING_HEALTH_ALL); break;
                 case CardSubTypeSearchParameter.SEARCH_HEALING_TORSO: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_HEALING_HEALTH_TORSO); break;
                 case CardSubTypeSearchParameter.SEARCH_HEALING_ARMS: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_HEALING_HEALTH_ARMS); break;
@@ -316,12 +315,12 @@ public static class HutTradeManager
         await cmd.ExecuteNonQueryAsync();
     }
 
-    // A card up for trade to its new owner's unassigned items, free, one more owner. Throws (so the
+    // A card up for trade to its new owner's unassigned items, free, one more owner, without its letter. Throws (so the
     // whole settlement rolls back) when the old owner no longer has it up for trade.
     private static async Task MoveCard(long cardId, long fromUserId, long toUserId, NpgsqlConnection conn, NpgsqlTransaction tx)
     {
         await using var cmd = new NpgsqlCommand(
-            "UPDATE hut_cards SET user_id = @to, state_id = 1, owners = owners + 1, deck_type = @deck " +
+            "UPDATE hut_cards SET user_id = @to, state_id = 1, owners = owners + 1, deck_type = @deck, captaincy = 0 " +
             "WHERE card_id = @c AND user_id = @from AND state_id = 4", conn, tx);
         cmd.Parameters.AddWithValue("c", cardId);
         cmd.Parameters.AddWithValue("from", fromUserId);
@@ -355,8 +354,8 @@ public static class HutTradeManager
     public static int PriceCeiling(CardData card)
     {
         var player = (short)card.mCardSubTypeId <= (short)CardSubType.CARDHOUSE_CARD_TYPE_PLAYER_GK;
-        // A Change Team card is the rarest item, and a club wants one team's.
-        var high = card.mCardSubTypeId == CardHouseComponent.ChangeTeam ? 25_000 : !player ? 5_000 : card.mRating switch
+        // The rarest items, and a club wants one team's Change Team card.
+        var high = card.mCardSubTypeId == CardHouseComponent.ChangeTeam || CardHouseComponent.CaptaincyTypes.Contains(card.mCardSubTypeId) ? 25_000 : !player ? 5_000 : card.mRating switch
         {
             <= 69 => 1_500, <= 74 => 3_000, <= 79 => 7_500, <= 84 => 25_000, <= 89 => 60_000, _ => 150_000
         };

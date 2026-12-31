@@ -587,6 +587,8 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
             for i in 0..3 {
                 pg.sql(&format!("INSERT INTO hut_cards (user_id, state_id, deck_type, sub_type, db_id, rating, team_id) VALUES ({}, 100, 7, 13, 0, 60, {})", id(i), [27, 0, 9][i]))?;
             }
+            pg.sql(&format!("INSERT INTO hut_cards (user_id, state_id, deck_type, sub_type, db_id, rating, rare_flag) \
+                VALUES ({0}, 1, 7, 79, 5003097, 0, 1), ({0}, 1, 7, 80, 5003098, 0, 1)", id(0)))?;
             pg.sql(&format!("UPDATE hut_general_info SET pucks = 23450 WHERE user_id = {}", id(0)))?;
             std::thread::sleep(Duration::from_secs(10));
             for (w, g) in [(&seller, &games[1]), (&other, &games[2])] {

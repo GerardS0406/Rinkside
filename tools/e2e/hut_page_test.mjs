@@ -236,6 +236,10 @@ try {
   const spare = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => { const used = new Set(d.squad.players); return d.cards.findIndex((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0) >= 0 ? d.cards.find((c, i) => !used.has(i) && c[1] <= 5 && c[6] === 0)[7] : 0; })`);
   const scratched = await run(`fetch("api/hut/club/web_buyer").then((r) => r.json()).then((d) => d.cards[d.squad.scratches[0]]?.[7] || 0)`);
   check("my team: a scratched player is marked, and is the one put up for auction next", scratched > 0 && scratched === spare, `${scratched} ${spare}`);
+  // What a captain card and an assistant's say, and that both stay after a game.
+  await run(`document.querySelector('#view [data-kind="training"]')?.click()`);
+  check("my team: the captain cards say what they give", await until(`(() => { const t = document.querySelector("#view .part:last-child").innerText.replace(/\\s+/g, " "); return t.includes("+2 to all attributes, for good") && t.includes("+1 to all attributes, for good") && /Assistant captain/i.test(t); })()`));
+  await shot("captain-cards", "#view .part:last-child");
   await run(`document.querySelector('#view [data-kind="players"]')?.click()`);
   for (let i = 0; i < 5 && !(await run(`!!document.querySelector('#view .part:last-child [data-card="${spare}"]')`)); i++) { await click("#view [data-more]"); await sleep(200); }
   await click(`#view .part:last-child [data-card="${spare}"]`); await until(`!!document.querySelector("#sheet [data-sell]")`);

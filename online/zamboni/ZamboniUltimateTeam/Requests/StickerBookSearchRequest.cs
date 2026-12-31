@@ -19,6 +19,11 @@ public struct StickerBookSearchRequest
     [TdfMember("COUN")] 
     public int mCountryId;
     
+    // The cards with this letter (CardData CTCY), not more than 0 for any: the game asks for the assistants (2)
+    // when it needs one to replace.
+    [TdfMember("CTCY")]
+    public sbyte mCaptaincy;
+
     [TdfMember("CTYP")] 
     public CollectionSearchType mCollectionSearchCardType;
     

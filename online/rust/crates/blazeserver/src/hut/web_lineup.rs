@@ -45,7 +45,7 @@ async fn read(c: &impl Q, user: i64, lock: bool) -> R<Option<Club>> {
         ORDER BY squad_id LIMIT 1{}", if lock { " FOR UPDATE" } else { "" }), args![user]).await?;
     let Some(s) = squads.first() else { return Ok(None) };
     let rows = c.rows(&format!("SELECT h.card_id, h.db_id, h.sub_type, h.rating, h.rare_flag, h.team_id, h.salary_cap, h.uses_remaining, h.injury_games, \
-            h.attributes, h.list_training_cards, c.attribute AS mask, c.amount, CASE WHEN h.sub_type <= 5 THEN {NAME} \
+            h.attributes, h.list_training_cards, h.captaincy, c.attribute AS mask, c.amount, CASE WHEN h.sub_type <= 5 THEN {NAME} \
                 ELSE NULLIF(concat_ws(' ', c.firstname, c.lastname), '') END AS name \
         FROM hut_cards h LEFT JOIN fcc_playercards f ON f.carddbid = h.db_id AND h.sub_type <= 5 \
         LEFT JOIN fcc_headcoachcards c ON c.carddbid = h.db_id AND h.sub_type = $2::int \
@@ -56,7 +56,8 @@ async fn read(c: &impl Q, user: i64, lock: bool) -> R<Option<Club>> {
         let (id, db_id, kind) = (col::<i64>(r, "card_id"), col::<i32>(r, "db_id") as u32, col::<i16>(r, "sub_type"));
         let (hand, style) = PLAYERS.players.get(&(db_id & 0xFF_FFFF)).copied().unwrap_or_default();
         let training: Vec<i32> = col(r, "list_training_cards");
-        let training: [i32; 5] = std::array::from_fn(|i| training.get(i).copied().unwrap_or(0));
+        let training: [i32; 5] = std::array::from_fn(|i| training.get(i).copied().unwrap_or(0)
+            + if kind <= 5 { super::captain::boost(col::<i16>(r, "captaincy") as u8) } else { 0 });
         let player = kind <= 5;
         shown.push(json!({"id": id, "db": db_id, "sub": kind, "rating": col::<i16>(r, "rating"), "rare": (col::<i16>(r, "rare_flag") != 0) as u8,
             "team": col::<i32>(r, "team_id"), "name": r.get::<_, Option<String>>("name"), "uses": col::<i16>(r, "uses_remaining"),

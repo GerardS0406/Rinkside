@@ -154,6 +154,9 @@ index, then a table: 0x28-byte header (record length at `+8`, string data end at
 field count at `+0x1C`, CRC at `+0x24`), 16 bytes per field definition, one record per text
 `(key offset, text offset, key hash)` and the string data (a 1-byte length for keys, 2-byte for texts, then the
 Huffman bits), plus a trailing CRC. Keys are matched by hash.
+Layout: record count at 0x36, records at 0x78 (16 bytes: key offset, text offset, hash), then the string data, which
+starts with the tree: 4-byte nodes, a branch two of them, each (next node, value); next node 0 is a leaf. A key has a
+1-byte length, a text a 2-byte one, bits from the highest.
 
 ### 1.5 XPR2 and RX2 textures
 

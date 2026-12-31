@@ -97,8 +97,9 @@ fn pick(pool: &Randomized) -> R<usize> {
     Ok(pool.items.len() - 1)
 }
 
-/// No pack holds a contract (super::PLAYER_CONTRACTS), even one a server's own packs.yml still lists.
-const NO_CARD_TYPES: [&str; 1] = ["Contract"];
+/// No pack holds a contract (super::PLAYER_CONTRACTS) or, since 2026-12-31, a healing card, even one a server's own
+/// packs.yml still lists. The healing cards clubs already have still work.
+const NO_CARD_TYPES: [&str; 2] = ["Contract", "Healing"];
 
 fn left_out(card_type: &str) -> bool {
     NO_CARD_TYPES.contains(&card_type)

@@ -532,9 +532,9 @@ impl Hut {
     pub fn build_non_player_card(&self, s: &Statics, db_id: u32, t: CardSubType, formation: u8) -> R<CardData> {
         let attributes = s.consumable_attributes(db_id, t)?;
         // An attribute training card (51-62) and a health card show "+N" from STAT[3], not from
-        // their attributes; a Change Team card shows the team of that number.
-        let face = (matches!(t.0, 51..=62) || t == super::CHANGE_TEAM || super::HEALING_TYPES.contains(&t)) && !attributes.is_empty();
-        let rare = (t == super::CHANGE_TEAM) as u8;
+        // their attributes; a Change Team card shows the team of that number, a captain or assistant card "+N All".
+        let face = (matches!(t.0, 51..=62) || t == super::CHANGE_TEAM || super::CAPTAINCY_TYPES.contains(&t) || super::HEALING_TYPES.contains(&t)) && !attributes.is_empty();
+        let rare = (t == super::CHANGE_TEAM || super::CAPTAINCY_TYPES.contains(&t)) as u8;
         let mut card = CardData {
             list_stats: Some(if face { vec![0, 0, 0, attributes[0] as i32, 0, 0] } else { vec![] }),
             attributes: Some(attributes),
@@ -724,6 +724,9 @@ impl Hut {
         if q.team_id >= 0 {
             add(&mut sql, " AND l.teamid = #::int", q.team_id.to_string());
         }
+        if q.captaincy > 0 {
+            add(&mut sql, " AND h.captaincy = #::int", q.captaincy.to_string());
+        }
         sql += " ORDER BY rating DESC";
         if q.num_retrieve > 0 {
             add(&mut sql, " LIMIT #::bigint", q.num_retrieve.to_string());
@@ -759,7 +762,9 @@ impl Hut {
         let rows = self.db.rows("WITH updated AS (UPDATE hut_squad_info SET active = (squad_id = $2::int) \
                 WHERE user_id = $1::bigint AND $3::boolean = true AND active IS DISTINCT FROM (squad_id = $2::int) \
                 AND EXISTS (SELECT 1 FROM hut_squad_info o WHERE o.user_id = $1::bigint AND o.squad_id = $2::int)) \
-            SELECT s.*, g.team_abbreviation FROM hut_squad_info AS s INNER JOIN hut_gamer_info AS g ON s.user_id = g.user_id \
+            SELECT s.*, g.team_abbreviation, \
+                (SELECT count(*) FROM hut_cards c WHERE c.user_id = s.user_id AND c.captaincy = 2)::int AS assistants \
+            FROM hut_squad_info AS s INNER JOIN hut_gamer_info AS g ON s.user_id = g.user_id \
             WHERE s.user_id = $1::bigint AND s.squad_id = $2::int", args![user, squad_id, make_active]).await?;
         let Some(r) = rows.first() else { return Ok(None) };
         let players: Vec<i64> = col(r, "players");
@@ -787,6 +792,7 @@ impl Hut {
             lines: Some(col(r, "lines")),
             manager,
             squad_name: Some(col(r, "squad_name")),
+            assistant_captains: col::<i32>(r, "assistants") as u8,
             players: Some(players),
             star_rating: col::<i32>(r, "star_rating") as u32,
             squad_id: col(r, "squad_id"),

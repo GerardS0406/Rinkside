@@ -144,6 +144,9 @@ COPY public.fcc12_trainingcards (carddbid, cardsubtype, weightrare, cardassetid,
 5003094	81	5	3	CHANGE_TEAM	29	75	-1	29	5
 5003095	81	5	3	CHANGE_TEAM	30	75	-1	30	5
 5003096	81	5	3	CHANGE_TEAM	31	75	-1	31	5
+5003097	79	5	100	ALL	2	75	-1	0	6
+5003098	80	5	101	ALL	1	75	-1	0	6
+5003099	80	5	101	ALL	1	75	-1	0	6
 \.
 
 

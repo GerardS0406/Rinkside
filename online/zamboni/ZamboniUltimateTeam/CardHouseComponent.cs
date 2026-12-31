@@ -537,6 +537,13 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     // is the NHL team (0-31) its player card then plays for.
     public const CardSubType ChangeTeam = CardSubType.CARDHOUSE_CARD_TYPE_TRAINING_CHANGE_TEAM;
 
+    // The captain and assistant captain cards (HutCaptain): their amount goes on every category.
+    public static readonly CardSubType[] CaptaincyTypes =
+    {
+        CardSubType.CARDHOUSE_CARD_TYPE_TRAINING_CAPTAIN,
+        CardSubType.CARDHOUSE_CARD_TYPE_TRAINING_ASSISTANT,
+    };
+
     public static readonly CardSubType[] HealingTypes =
     {
         CardSubType.CARDHOUSE_CARD_TYPE_HEALING_HEALTH_TORSO,
@@ -562,6 +569,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     public static readonly CardSubType[] TrainingTypes = TrainingPlayerTypes
         .Concat(TrainingGoalieTypes)
         .Concat(TrainingPositionTypes)
+        .Concat(CaptaincyTypes)
         .Append(ChangeTeam)
         .ToArray();
 
@@ -1104,13 +1112,14 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         {
             case var subtype when TrainingPlayerTypes.Contains(subtype) || TrainingGoalieTypes.Contains(subtype):
             {
-                // The card's own training (as read it holds its coach's too: HutCoach), saved by
+                // The card's own training (as read it holds its coach's and letter's too), saved by
                 // itself below: CreateOrUpdateCard leaves list_training_cards alone.
                 var trainingCard = await UltimateDatabase.GetTrainingCardByDbIdAsync(consumable.Card.mCardDbId);
                 training = HutHelper.Train(await HutManager.GetTraining(updated.mCardId), trainingCard.AttributeSlot,
                     trainingCard.Amount);
                 updated.mListTrainingCards = training;
                 HutCoach.AddTo(ref updated, userId);
+                HutCaptain.AddTo(ref updated);
                 break;
             }
             case CardSubType.CARDHOUSE_CARD_TYPE_CONTRACT_PLAYER:
@@ -1128,6 +1137,20 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 updated.mFormationId = (byte)destinationPositionId;
                 updated.mCardSubTypeId = (CardSubType)destinationPositionId;
                 break;
+            case var subtype when CaptaincyTypes.Contains(subtype):
+            {
+                // The game leaves out a player who has the letter; whatever it lets through that does nothing keeps the card.
+                var letter = subtype == CardSubType.CARDHOUSE_CARD_TYPE_TRAINING_CAPTAIN ? HutCaptain.Captain : HutCaptain.Assistant;
+                var changed = await HutCaptain.Give(userId, updated.mCardId, consumable.Card.mCardId, letter);
+                if (changed.Count == 0) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
+                // The player first, then the old captain without his C. For an assistant only the player: the
+                // game counts one more assistant for each card in the answer (sub_82FBDD48).
+                return new ApplyCardResponse
+                {
+                    mCardId = request.mCardId, mUserId = 0,
+                    mCardDataList = await HutManager.GetCards(changed.OrderBy(id => id != updated.mCardId).ToList(), userId)
+                };
+            }
             case ChangeTeam:
                 // The game itself allows it on any card: one it does nothing for is kept.
                 var team = (await UltimateDatabase.GetTrainingCardByDbIdAsync(consumable.Card.mCardDbId)).Amount;
@@ -1156,6 +1179,19 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 updated
             },
             mUserId = 0
+        };
+    }
+
+    public override async Task<RemoveCardResponse> RemoveCardAsync(RemoveCardRequest request, BlazeRpcContext context)
+    {
+        var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
+        if (request.mRemoveCardType is not (RemoveCardType.REMOVE_CARD_CAPTAIN or RemoveCardType.REMOVE_CARD_ASSISTANT))
+            throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
+        await GetOwnedCard(request.mCardId, userId);
+        await HutCaptain.Take(userId, request.mCardId, (byte)request.mRemoveCardType);
+        return new RemoveCardResponse
+        {
+            mCardDataList = await HutManager.GetCards(new[] { request.mCardId }, userId), mUserId = 0
         };
     }
 
@@ -1512,6 +1548,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             mLogoCardDbId = UltimateTeam.LogoOf(squadPromise.Value.mLogoCardDbId),
             mManager = squadPromise.Value.mManager,
             mTeamName = gamerInfo?.mTeamName ?? squadPromise.Value.mSquadName,
+            mAssistantCaptains = squadPromise.Value.mAssistantCaptains,
             mPlayers = squadPromise.Value.mPlayers,
             mStarRating = (int)squadPromise.Value.mStarRating,
             mSquadId = squadPromise.Value.mSquadId,
