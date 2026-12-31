@@ -9,16 +9,16 @@ use crate::db::Q;
 
 pub const OFFLINE_ROW: i32 = 12;
 
-fn today() -> i64 {
+pub(super) fn today() -> i64 {
     super::now() as i64 / 86_400
 }
 
-/// The coins paid on day `today`; another day's row, or one that cannot be read, is 0.
-fn paid_on(row: Option<&str>, today: i64) -> i64 {
+/// The amount counted on day `today`; another day's row, or one that cannot be read, is 0.
+pub(super) fn amount_on(row: Option<&str>, today: i64) -> i64 {
     row.and_then(|s| s.split_once(':')).filter(|(d, _)| d.parse() == Ok(today)).and_then(|(_, c)| c.parse().ok()).unwrap_or(0)
 }
 
-const READ: &str = "SELECT convert_from(tournament_data, 'UTF8') FROM hut_tournaments WHERE user_id = $1::bigint AND tournament_type = $2::int";
+pub(super) const READ: &str = "SELECT convert_from(tournament_data, 'UTF8') FROM hut_tournaments WHERE user_id = $1::bigint AND tournament_type = $2::int";
 
 impl Hut {
     /// What offline games can still pay the club today; None without a limit.
@@ -28,7 +28,7 @@ impl Hut {
             return Ok(None);
         }
         let row = self.db.rows(READ, args![user, OFFLINE_ROW]).await?.first().and_then(|r| r.get::<_, Option<String>>(0));
-        Ok(Some((limit - paid_on(row.as_deref(), today())).max(0)))
+        Ok(Some((limit - amount_on(row.as_deref(), today())).max(0)))
     }
 
     /// Pays an offline game's coins, at most what the day has left: the coins paid.
@@ -44,7 +44,7 @@ impl Hut {
         tx.exec("INSERT INTO hut_tournaments (user_id, tournament_type, tournament_data) \
             VALUES ($1::bigint, $2::int, convert_to('0:0', 'UTF8')) ON CONFLICT (user_id, tournament_type) DO NOTHING", args![user, OFFLINE_ROW]).await?;
         let row = tx.rows(&format!("{READ} FOR UPDATE"), args![user, OFFLINE_ROW]).await?.first().and_then(|r| r.get::<_, Option<String>>(0));
-        let paid = paid_on(row.as_deref(), today);
+        let paid = amount_on(row.as_deref(), today);
         let coins = (coins as i64).min(limit - paid).max(0) as i32;
         if coins == 0 || !self.deposit_on(&tx, user, coins).await? {
             return Ok(0); // rolled back

@@ -10,6 +10,7 @@ use std::time::Duration;
 use blaze_proto::types::*;
 use blaze_proto::{Message, Struct};
 
+use crate::components::dodge;
 use crate::components::game_manager::{outdated_member, refuse_new_game, signed_in};
 use crate::log::{log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_SYSTEM};
@@ -56,6 +57,7 @@ pub fn start_matchmaking(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
     let mut gm = srv.gm.lock().unwrap();
     // Searching again after a failed match: leave that game first.
     if let Some(g) = gm.game_of(&p) {
+        dodge::leaving(srv, &mut gm, g, &p, false);
         remove(srv, &mut gm, g, &p, PlayerRemovedReason::PLAYER_LEFT, false);
     }
     if let Some(left) = gm.split.remove(&conn.id) {
@@ -63,6 +65,9 @@ pub fn start_matchmaking(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
             log_info!("GameManager", "{}: search refused, it followed a team select split by {:.1} s", p.name, left.elapsed().as_secs_f64());
             return Err(Fail::Code(GM_ERR_NO_JOINABLE_GAMES));
         }
+    }
+    if rule(&r, "OSDK_gameMode") == "1" && r.game_settings.0 & GameSettings::Ranked.0 != 0 && dodge::banned(&gm, &p) {
+        return Err(Fail::Code(GM_ERR_NO_JOINABLE_GAMES));
     }
     // A bigger party has no place in the game (the game shows its "no opponents" answer, as above).
     if club_three_on_three(&r) && 1 + with.len() > THREE_ON_THREE_PARTY {
