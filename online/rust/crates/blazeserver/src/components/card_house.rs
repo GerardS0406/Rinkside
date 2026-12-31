@@ -687,7 +687,7 @@ impl Ctx<'_> {
 
     /// A game's start and end. Its result counts once, at the end of a game whose start was seen;
     /// a season game once however often its end comes; coins only for a game of 4 minutes or
-    /// more (the client's award capped), a trophy only for a cup of tournaments.yml.
+    /// more or an online win (the client's award capped), a trophy only for a cup of tournaments.yml.
     async fn play_game(&self, q: PlayGameRequest) -> A {
         let h = self.hut;
         if q.match_result.0 > MatchResult::CARDHOUSE_MATCHRESULT_LOST_CUP.0 {
@@ -742,14 +742,15 @@ impl Ctx<'_> {
             if season && trn.is_none() {
                 hut::seasons::record_result(self.srv, h, self.user, q.match_result.0).await;
             }
-            let paid_game = !h.eco.sandbox() && hut::now() >= started + 240;
+            let online = std::mem::take(&mut h.clubs.lock().unwrap().entry(self.user).or_default().online);
+            // An online win pays however short: the opponent left.
+            let paid_game = !h.eco.sandbox() && (hut::now() >= started + 240 || (online && won));
             if paid_game {
                 // The Game Awards screen's Total Coins, which the client works out and sends; more
                 // than every award at its cap is not the client's own reckoning.
                 // An online game pays Values[1] % (ZamboniUltimateTeam's online multiplier): the
                 // client scales its award rates by it (getConfig CFGL slot 1, online/client/hut/
                 // hut_coins.cpp), so its CRED is already the online amount, capped at the most times it.
-                let online = std::mem::take(&mut h.clubs.lock().unwrap().entry(self.user).or_default().online);
                 let max = h.files.awards.max_game_credits() as i64;
                 let max = if online { max * hut::config::online_percent(&h.files.values) as i64 / 100 } else { max };
                 // A tournament game's awards are its round's multiplier more (TBNS: the client's
