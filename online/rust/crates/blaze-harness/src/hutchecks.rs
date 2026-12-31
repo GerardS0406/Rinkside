@@ -1482,7 +1482,11 @@ fn captains(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), S
     both.sort_unstable();
     report.check("HUT: captains: My Collection searched for assistants has the two, and every player when not asked for them",
         found == both && all.len() == any.len() && all.len() >= men.len(), format!("{found:?} want {both:?}; all {} {}", all.len(), any.len()));
-    let remove = |c: &mut Client, kind: i32, card: i64| ch(c, "removeCard", Struct::new().with("ATYP", kind).with("CID", card).with("UID", 0));
+    // As the game: RCT only when it is not its default, 1 (captain).
+    let remove = |c: &mut Client, kind: i32, card: i64| {
+        let q = Struct::new().with("CID", card);
+        ch(c, "removeCard", if kind == 1 { q } else { q.with("RCT", kind) }.with("UID", 0))
+    };
     let wrong = remove(&mut c, 1, r)?;
     let kept = letter(&mut c, r)?.0;
     let gone = remove(&mut c, 2, r)?;
