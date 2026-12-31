@@ -934,7 +934,13 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 #lbGames .lb-people li > span:not(.avatar) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #lbGames .lb-rosters .lb-people { display: grid; align-content: start; gap: 8px; margin: 0; }
 .lb-rosters .lb-people + .lb-people li { flex-direction: row-reverse; }
-/* No teams yet: everyone in the lobby and its open spots, in two columns. */
+/* No teams yet: a seat for everyone in one row, taken or open, and the names. */
+.lb-seats { display: flex; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.lb-seats li { box-sizing: border-box; flex: 0 1 28px; width: auto; min-width: 0; height: auto; aspect-ratio: 1; border-radius: 50%; font-size: 11px; }
+.lb-seats .free { border: 1.5px dashed var(--rule-2); }
+.lb-names { margin: 10px 0 0; font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.lb-names b { margin-right: 4px; font-weight: 800; }
+.lb-names + .lb-names { margin-top: 4px; }
 #lbGames .team .lb-card > .lb-people { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 16px; }
 .lb-people .free { color: var(--ink-3); font-weight: 500; }
 .lb-people .free .avatar { background: none; border: 1.5px dashed var(--rule-2); }

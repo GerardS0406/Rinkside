@@ -270,7 +270,15 @@
   #games .people a > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #games .rosters .people { display: grid; align-content: start; margin-top: 0; }
   .rosters .people + .people li, #games .rosters .people + .people a { flex-direction: row-reverse; }
-  /* No teams yet: everyone in the lobby and its open spots, in two columns. */
+  /* No teams yet: a seat for everyone in one row, taken or open, and the names. */
+  .seats { display: flex; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; }
+  .seats li { box-sizing: border-box; flex: 0 1 32px; min-width: 0; aspect-ratio: 1; border-radius: 50%; }
+  .seats .av { width: 100%; height: 100%; }
+  .seats .free { border: 1.5px dashed var(--rule-2); }
+  .names { margin-top: 12px; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+  .names a { text-decoration: none; } .names a:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .names b { margin-right: 4px; font-weight: 800; }
+  .names + .names { margin-top: 4px; }
   .team .game > .people { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   /* On a phone the names get the pictures' room, and cards one below the other keep their own height. */
   @media (max-width: 560px) {
@@ -1121,6 +1129,11 @@
     .map((s) => ({ free: true, position: s.slice(2) }))].sort((a, b) => rank(a) - rank(b));
   // One player against another; every other game has teams of players, and a wider card.
   const isDuel = (g) => (g.capacity || 0) <= 2 && g.players.length <= 2;
+  // A team game that hasn't started: nobody has a position yet, so its seats are one row and the names go below.
+  const isFilling = (g) => !g.playing && !isDuel(g);
+  const names = (list) => list.map((p) => `<a href="#player/${encodeURIComponent(p.username)}">${esc(p.username)}</a>`).join(", ");
+  const fillingUp = (g, open) => `<ul class="seats" aria-hidden="true">${g.players.map((p) => `<li title="${esc(p.username)}">${av(p.username, p.avatar)}</li>`).join("")}${'<li class="free"></li>'.repeat(open)}</ul>${
+    g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => `<p class="names"><b>${esc(c.name || "No club")}</b> ${names(c.players)}</p>`).join("") : `<p class="names">${names(g.players)}</p>`}`;
   function teamsOf(g) {
     if (!g.sides) return null;
     const [away, home] = ["away", "home"].map((s) => (g.sides[s] || []).slice().sort((a, b) => rank(a) - rank(b)));
@@ -1152,7 +1165,7 @@
     const awayTrails = sc ? trail(sc.away_score, sc.home_score) : "", homeTrails = sc ? trail(sc.home_score, sc.away_score) : "";
     const board = sc ? `<div class="scoreboard" role="group" aria-label="Score">${team("away", sc.away, awayTrails)}
         <p class="b-score"><b class="${awayTrails}">${num(sc.away_score)}</b>-<b class="${homeTrails}">${num(sc.home_score)}</b></p>${team("home", sc.home, homeTrails)}</div>`
-      : !g.playing && !isDuel(g) ? `<p class="in-lobby"><b>${num(g.players.length)}</b> of ${num(g.capacity)} players</p>` : "";
+      : isFilling(g) ? `<p class="in-lobby"><b>${num(g.players.length)}</b> of ${num(g.capacity)} players</p>` : "";
     // Optional live extras from newer servers; an older one sends neither and nothing shows.
     const abbrOf = (team) => esc(sc && sc[team] || (team === "away" ? "Away" : "Home"));
     const goals = sc && Array.isArray(g.events) ? g.events.filter((e) => e && e.type === "goal" && SIDES.includes(e.team)
@@ -1173,7 +1186,9 @@
     let who;
     const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
       : g.players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [g.players[0]]], [null, [g.players[1]]]] : null;
-    if (teams) {
+    if (isFilling(g)) {
+      who = fillingUp(g, open);
+    } else if (teams) {
       who = `<div class="rosters">${chips(withOpen(g, teams.away, "A"), posTag)}${chips(withOpen(g, teams.home, "H"), posTag)}</div>${
         teams.rest.length ? `<p class="rest">Team not known yet</p>${chips(teams.rest)}` : ""}`;
     } else if (sides) {
@@ -1198,7 +1213,7 @@
     </article>`;
   }
   function gameGroups(games) {
-    const groups = [["Team games", "team", games.filter((g) => !isDuel(g))], ["One on one", "duel", games.filter(isDuel)]].filter(([, , list]) => list.length);
+    const groups = [["Filling up", "filling", games.filter(isFilling)], ["Team games", "team", games.filter((g) => g.playing && !isDuel(g))], ["One on one", "duel", games.filter(isDuel)]].filter(([, , list]) => list.length);
     return groups.map(([name, kind, list]) => `${groups.length > 1 ? `<h4 class="game-group">${name}</h4>` : ""}<div class="rooms ${kind}">${list.map(gameCard).join("")}</div>`).join("");
   }
   function loadLobbies() {
