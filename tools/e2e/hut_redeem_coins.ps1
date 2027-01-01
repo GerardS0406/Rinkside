@@ -11,7 +11,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\hut_redeem_coins.ps1 -Out <empty dir> -GameRoot <game> -PgBin <dir>
 #   -Away     nobody at the controller: no coins, and the run ends there
 #   -Stock    the menus as the game shipped them, without the two patches: step 3 must FAIL (the bug)
-# <Out>\summary.txt: PASS/FAIL per check; screenshots and logs beside. About 15 minutes.
+# <Out>\summary.txt: PASS/FAIL per check; screenshots and logs beside. About 8 minutes.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [Parameter(Mandatory = $true)][string]$GameRoot,
@@ -125,8 +125,9 @@ try {
     for ($i = 0; $i -lt 60; $i++) { & (Join-Path $PgBin "pg_isready.exe") -h 127.0.0.1 -p $PgPort *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Milliseconds 500 }
     & (Join-Path $PgBin "createdb.exe") -h 127.0.0.1 -p $PgPort -U postgres rinkside
     $env:RINKSIDE_SERVERS = "rust"; $env:NHL_TEST_LIGHT = "1"; $env:NHL_MUTE = "1"; $env:NHL_APT_TRACE = "1"
-    # Goals enough to win whatever the CPU scores: nobody ends a shootout here.
-    $env:NHL_TEST_EVENTS = "60:goal:user;9000:goal:user;9030:goal:user;9060:goal:user;9090:goal:user;9120:goal:user;9150:goal:user;9180:goal:user;9210:goal:user;9240:end"
+    # Goals enough for him (home) to win whatever the CPU scores: nobody ends a shootout here. All in the first period:
+    # once the teams have changed ends the event can put them in his own net.
+    $env:NHL_TEST_EVENTS = "60:goal:home;4500:goal:home;4530:goal:home;4560:goal:home;4590:goal:home;4620:goal:home;4650:goal:home;4680:goal:home;4710:goal:home;4740:end"
     $env:RINKSIDE_RIG_ARGS = "--window_width 640 --window_height 360 --audio_mute"
     Remove-Item $log -ErrorAction SilentlyContinue
     & (Join-Path $PSScriptRoot "online_test.ps1") @start *> (Join-Path $Out "start1.log")
