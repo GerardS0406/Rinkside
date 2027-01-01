@@ -5,7 +5,8 @@
 //! who left when the opponent had, whose link was reported lost, whose game dropped (once a day), or after the match;
 //! a dodge while the match loads left free; a ban that does not hold, holds for unranked Versus or the opponent,
 //! never ends, or does not get longer; a search that does not say what a dodge will cost, says it for a mode where it
-//! costs nothing, or leaves its card up when cancelled. The last takes the first ban's two minutes: everything else runs beside it.
+//! costs nothing, or leaves its card up when cancelled; an opponent paid for a match dodged in the lobby, or not paid (or
+//! paid twice) the online win of one left after it started, or the dodger let off the coins by that result. The last takes the first ban's two minutes: everything else runs beside it.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -17,7 +18,7 @@ use crate::client::{self, Client};
 use crate::conformance::Report;
 use crate::dbchecks::{self, e, sign};
 use crate::fakematch::FakeMatch;
-use crate::hutchecks::club;
+use crate::hutchecks::{club, must, play};
 use crate::pg::Pg;
 use crate::proto::*;
 
@@ -193,6 +194,35 @@ impl Hut<'_> {
         Ok(())
     }
 
+    /// An online win pays however early the opponent left (card_house.rs play_game), and its start is sent before the
+    /// puck drops: the fine and that pay must both come out right.
+    fn paid_win(&self) -> Result<(), String> {
+        let (mut a, mut b) = self.clubs("dgw", 8160, 3000)?;
+        for (name, started, left) in [("dodged in the lobby: the dodger pays, the opponent's game pays nothing", false, (2000, 3000)),
+            ("dodged while the match loads: the dodger pays the day's second price, the opponent is paid the win, once", true, (0, 4165))] {
+            let g = pair(&mut a, &mut b, "6", "dgw", 2)?;
+            for c in [&mut a, &mut b] {
+                line(c, 3 * S);
+                seen(c)?;
+                must(c, "matchRegisterStart", Struct::new().with("GMID", g).with("ONL", 1))?;
+                if started {
+                    must(c, "playGame", play(1, 0, 0, &[]))?;
+                    c.call("GameManager.advanceGameState", &Struct::new().with("GID", g).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+                }
+            }
+            leave(&mut a, g)?;
+            must(&mut a, "playGame", play(2, 2, 0, &[]))?;
+            for _ in 0..2 {
+                must(&mut b, "playGame", play(2, 1, 1165, &[]))?;
+            }
+            leave(&mut b, g)?;
+            std::thread::sleep(S);
+            let coins = (pucks(self.pg, &a), pucks(self.pg, &b));
+            self.report.check(name, coins == left, format!("coins {coins:?}, want {left:?}"));
+        }
+        Ok(())
+    }
+
     fn drops(&self) -> Result<(), String> {
         let (mut a, mut b) = self.clubs("dgd", 8130, 3000)?;
         for (name, left) in [("a game that drops is let off once a day", 3000), ("the second time that day it is a dodge", 2000)] {
@@ -278,6 +308,7 @@ pub fn run(exe: &Path, out: &Path) -> serde_json::Value {
             s.spawn(|| r.section("HUT fines", || hut.fines()));
             s.spawn(|| r.section("HUT, leaving that is free", || hut.free()));
             s.spawn(|| r.section("HUT, a started match", || hut.in_match()));
+            s.spawn(|| r.section("HUT, a dodge and the win's pay", || hut.paid_win()));
             s.spawn(|| r.section("HUT, a dropped game", || hut.drops()));
             s.spawn(|| r.section("ranked Versus", || ranked(r, core)));
             s.spawn(|| r.section("unranked Versus", || unranked(r, core)));
