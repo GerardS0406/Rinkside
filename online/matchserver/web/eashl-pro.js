@@ -86,7 +86,7 @@ window.EashlPro = (() => {
     api.frame("pro", `<div data-body></div><div class="save-bar" data-bar role="status" hidden></div>`);
     const b = build(), d = now(b), p = R.position(slot), list = buildsAt(slot);
     chosen[slot] = b.id;
-    const plays = (at, x) => R.overall(at, R.played(now(x)));
+    const plays = (at, x) => R.overall(at, R.played(at, now(x)));
     const card = (x) => { const n = now(x), pack = R.pack(n.pack); return `<button type="button" class="build" data-build="${x.id}" data-key="build${x.id}" aria-pressed="${x === b}"><b>${plays(slot, x)}</b><span>${esc(x.name)}<small>${esc(pack ? `${pack.name} pack` : R.type(slot, n.type).name)}${drafts.has(x.id) ? ", not saved" : ""}</small></span>${x.active ? `<i class="on-ice">Active</i>` : ""}</button>`; };
     api.body(`<div class="positions" role="group" aria-label="Position">${R.catalog.positions.map((x) => { const a = activeAt(x.slot); return `<button type="button" data-at="${x.slot}" data-key="at${x.slot}" aria-pressed="${x.slot === slot}"><b>${x.code}</b><span>${esc(x.name)}</span><i>${plays(x.slot, a)}</i></button>`; }).join("")}</div>
       <div class="builds">${list.map(card).join("")}${list.length < data.most ? `<button type="button" class="build add" data-new data-key="new"><b>+</b><span>New build</span></button>` : ""}</div>

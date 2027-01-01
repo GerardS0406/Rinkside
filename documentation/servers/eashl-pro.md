@@ -31,6 +31,9 @@ Rust servers only. Hockey Ultimate Team's page works the same way: [zamboni-hut.
   count again once it is off. The pages show the overall the build is played at, so the pack's. A new build from zero has none, a copy has the same.
 - Be A Pro's shop has the packs too, but there each attribute is the higher of the pack's and the pro's own. Its pro is a player of its own,
   which isn't synced.
+- The overall shown is the one the game's screens show: each rating with its boosts, up to the player type's cap (`sub_8295D2E0`, goalies
+  `sub_8295D390`), then the formula. With a pack on it is the pack's ratings instead, with no boosts and no cap. The record's own
+  overall (byte 130) is without the boosts, as the game adds them itself.
 - Name, birthday, city, face and hair are one player's: changed once, for all builds (`shared`).
 - `eashl_pros` has a `rev` that goes up with each change; each build has the one it last changed at. A page saves with the `rev` it was
   made on, and an older one is refused with nothing changed, so two open pages never undo each other. The F1 menu and the website then

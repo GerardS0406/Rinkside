@@ -188,16 +188,29 @@ fn ratings(rec: &[u8], slot: usize) -> Vec<i32> {
     (0..=if goalie(slot) { 19 } else { 25 }).map(|a| shown(rec, a)).collect()
 }
 
-/// The ratings the build is played with, before its boosts.
+/// The ratings the build is played with, as the game's (`sub_8295D2E0`, goalies `sub_8295D390`): its boost pack's, or its own and
+/// its boosts, up to the player type's caps.
 fn played(b: &Build, slot: usize) -> Vec<i32> {
     let mut r = ratings(&b.rec, slot);
     if let Some(p) = CATALOG.packs.iter().find(|p| p.id == b.pack) {
         r.iter_mut().zip(&p.ratings).filter(|(_, v)| **v > 0).for_each(|(r, v)| *r = *v);
+        return r;
+    }
+    for item in b.boosts {
+        if let Some(x) = CATALOG.boosts.iter().find(|x| (x.id..x.id + 3).contains(&item)) {
+            // The game's own block is taken as it is: a skater's boost may be at a goalie's.
+            if let Some(r) = r.get_mut(x.attr) {
+                *r += CATALOG.boost_amounts[(item - x.id) as usize];
+            }
+        }
+    }
+    let group = CATALOG.position(slot).map_or("", |p| p.types.as_str());
+    if let Some(t) = CATALOG.types.iter().find(|t| t.group == group && t.v == b.rec[type_at(slot)]) {
+        r.iter_mut().zip(&t.cap).for_each(|(r, cap)| *r = (*r).min(*cap));
     }
     r
 }
 
-/// As the game's: without the boosts (its screens add those themselves).
 fn overall(ratings: &[i32], slot: usize) -> i32 {
     let types = CATALOG.position(slot).map_or("F", |p| p.types.as_str());
     let total: i32 = OVERALL[types].iter().enumerate().map(|(i, row)| {
@@ -235,6 +248,7 @@ pub fn train(rec: &mut [u8], slot: usize, kind: u8, want: &[i32]) -> Result<(), 
         rec[SPENT + 4 * c..][..4].copy_from_slice(&spent.to_be_bytes());
     }
     rec[type_at(slot)] = kind;
+    // Without the boosts: the game adds them itself.
     rec[RATINGS] = (overall(&ratings(rec, slot), slot) - SHOWN) as u8;
     Ok(())
 }

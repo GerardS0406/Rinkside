@@ -109,7 +109,11 @@ rules::Ratings RatingsOf(const Json& build) {
   r.resize(std::max<size_t>(r.size(), 34));
   return r;
 }
-int Overall(const Json& c, int slot, const Json& build) { return rules::Overall(c, slot, rules::Played(c, RatingsOf(build), Int(build, "pack", -1))); }
+rules::Ratings Boosted(const Json& c, int slot, const Json& build) { return rules::Boosted(c, slot, Int(build, "type"), RatingsOf(build), At(build, "boosts")); }
+int Overall(const Json& c, int slot, const Json& build) {
+  const int pack = Int(build, "pack", -1);
+  return rules::Overall(c, slot, rules::Pack(c, pack) ? rules::Packed(c, RatingsOf(build), pack) : Boosted(c, slot, build));
+}
 void Change(const Json& pro, int id, Json to) {
   Page& p = g_page;
   const auto it = p.drafts.find(id);
@@ -213,14 +217,14 @@ void Packs(rex::ui::ImGuiDrawer* drawer, const Site& site, int id, const Json& b
       Picture(drawer, Text(*p, "pic"), ImVec2(min.x + Px(8), min.y + Px(8)), ImVec2(x - Px(8), max.y - Px(8)));
       hut::DrawFitted(d, fonts.semibold, Px(16), ImVec2(x, min.y + Px(22)), w, 0, Ink(rinkside::P().ink), Text(*p, "name"));
       hut::DrawFitted(d, fonts.regular, Px(14), ImVec2(x, min.y + Px(44)), w, 0, Ink(rinkside::P().ink3), pack == now ? "Equipped" : "Boost pack");
-      hut::DrawFitted(d, fonts.bold, Px(26), ImVec2(max.x - Px(48), min.y + Px(27)), Px(38), 1, Ink(rinkside::P().ink), std::to_string(rules::Overall(c, g_page.slot, rules::Played(c, own, pack))));
+      hut::DrawFitted(d, fonts.bold, Px(26), ImVec2(max.x - Px(48), min.y + Px(27)), Px(38), 1, Ink(rinkside::P().ink), std::to_string(rules::Overall(c, g_page.slot, rules::Packed(c, own, pack))));
     }
   }
   if (press) return Change(site.pro, id, "pack", press == now ? -1 : press);
   const Json* on = rules::Pack(c, now);
   if (!on) return;
   rinkside::Section((Text(*on, "name") + " ratings").c_str());
-  const auto played = rules::Played(c, own, now);
+  const auto played = rules::Packed(c, own, now);
   for (const Json& cat : rules::Categories(c, g_page.slot)) {
     std::string line;
     for (const Json& a : List(cat, "attributes")) line += (line.empty() ? "" : ", ") + a[1].get<std::string>() + " " + std::to_string(played[a[0].get<size_t>()]);
@@ -260,12 +264,12 @@ void Boosts(rex::ui::ImGuiDrawer* drawer, const Site& site, int id, const Json& 
   }
   if (!any) return rinkside::Note("Pick a slot to equip an attribute boost. Everything is unlocked.");
   rinkside::Section("Your boosts");
-  const auto ratings = RatingsOf(build);
+  const auto boosted = Boosted(c, g_page.slot, build);
   std::string line;
   for (const auto& [attribute, n] : rules::Added(c, At(build, "boosts")))
     for (const Json& cat : rules::Categories(c, g_page.slot))
       for (const Json& a : List(cat, "attributes"))
-        if (a[0] == attribute) line += (line.empty() ? "" : ", ") + a[1].get<std::string>() + " " + std::to_string(std::min(99, ratings[size_t(attribute)] + n)) + " (+" + std::to_string(n) + ")";
+        if (a[0] == attribute) line += (line.empty() ? "" : ", ") + a[1].get<std::string>() + " " + std::to_string(boosted[size_t(attribute)]) + " (+" + std::to_string(n) + ")";
   ImGui::TextWrapped("%s", line.c_str());
   if (rinkside::Button("Take all off", Kind::Line)) Change(site.pro, id, "boosts", Json(std::vector<int>(At(build, "boosts").size(), -1)));
 }

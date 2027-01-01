@@ -365,6 +365,25 @@ fn pros(report: &Report, pg: &Pg, me: &Web, mate: &Web, nobody: &Web) -> Result<
         mate.post("build", json!({"do": "new", "id": b["id"], "name": format!("More {i}")}));
     }
     report.check("a position has twelve builds at most", builds(&mate.pro(), 0).len() == 12, format!("{}", builds(&mate.pro(), 0).len()));
+
+    // ---- the overall, with the boosts as the game's screens have it ----
+    let b = active(&mate.pro(), 0);
+    let all = boosts(&[(0, 2), (1, 5), (2, 8), (3, 14), (4, 17), (5, 65), (6, 29), (7, 26), (8, 50), (9, 20), (10, 68), (11, 56)]);
+    let r = save(mate, &b, json!({"boosts": all}));
+    let b = active(&r.1, 0);
+    report.check("twelve +7 boosts take a new Center from 48 to 57", r.0 == 200 && b["overall"] == 57, format!("{r:?}"));
+    let mut up = b["ratings"].clone();
+    for (a, v) in [(6, 86), (14, 94), (21, 90), (24, 95)] { up[a] = json!(v); }
+    let r = save(mate, &b, json!({"type": 7, "ratings": up}));
+    report.check("a boost doesn't take a rating over its type's cap: 71, not 76", r.0 == 200 && active(&r.1, 0)["overall"] == 71, format!("{r:?}"));
+    two.sync(false);
+    report.check("the game's own record has the overall without them: it adds them itself", two.at(0).1[130] == 67 - 36, format!("{}", two.at(0).1[130]));
+    let b = active(&r.1, 0);
+    let r = save(mate, &b, json!({"boosts": boosts(&[])}));
+    report.check("and 67 with the boosts off", active(&r.1, 0)["overall"] == 67, format!("{r:?}"));
+    let b = active(&mate.pro(), 5);
+    let r = save(mate, &b, json!({"boosts": boosts(&[(18, 74), (19, 77), (20, 80), (24, 83), (25, 86), (15, 113)])}));
+    report.check("a goalie's count too", r.0 == 200 && active(&r.1, 5)["overall"].as_i64() > b["overall"].as_i64(), format!("{b} {r:?}"));
     Ok(())
 }
 
