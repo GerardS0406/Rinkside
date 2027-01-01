@@ -71,7 +71,10 @@ try {
   await open("/eashl");
   check("the leaderboard is the first thing", await until(`/Leaderboard/.test(document.querySelector("[data-tab][aria-current]")?.innerText) && !!document.querySelector("[data-period]")`));
   check("signed out: the title, not a pro", await has("#title") && !(await has("#hero")));
-  await click('[data-tab="pro"]'); check("signed out: My Pro asks to sign in", await until(`/Sign in to build your pro/.test(document.querySelector("#view").innerText)`));
+  const tabs = () => run(`[...document.querySelectorAll("[data-tab]")].filter((a) => a.offsetHeight > 0).map((a) => a.dataset.tab).join()`);
+  check("signed out: only the leaderboard and the clubs", (await tabs()) === "players,clubs", await tabs());
+  for (const own of ["club", "tracker"]) { await open(`/eashl/${own}`); check(`signed out: the address of ${own} asks to sign in`, await until(`/Sign in to see your/.test(document.querySelector("#view").innerText)`)); }
+  await open("/eashl/pro"); check("signed out: My Pro's address asks to sign in", await until(`/Sign in to build your pro/.test(document.querySelector("#view").innerText)`));
 
   // ---- a player whose game never brought a pro ----
   await signIn("no_pro"); await open("/eashl/pro");
@@ -83,6 +86,7 @@ try {
   const active = (p, slot) => p.positions.find((x) => x.slot === slot).builds.find((b) => b.active);
   await open("/eashl/pro");
   check("my pro is at the top, with five positions", await until(`document.querySelectorAll("#hero .hero-five a").length === 5`), await text("#hero"));
+  check("signed in: every tab", (await tabs()) === "players,pro,club,tracker,clubs", await tabs());
   const before = active(await pro(), 2);
   await click('[data-at="2"]'); await until(`document.querySelector('[data-at="2"]').getAttribute("aria-pressed") === "true"`);
   check("the Hockey Shop: four pieces with three slots each, no boost packs", await run(`document.querySelectorAll(".gear-card").length === 4 && document.querySelectorAll("[data-slot]").length === 12 && !/pack/i.test(document.querySelector("#view").innerText)`), await text("#view"));

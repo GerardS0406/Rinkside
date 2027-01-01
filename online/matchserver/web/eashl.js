@@ -50,6 +50,7 @@
 
   function account() {
     const a = $("#account");
+    for (const t of OWN) $(`[data-tab="${t}"]`).hidden = !signedIn;
     a.textContent = signedIn ? signedIn.username : "Sign in";
     a.href = signedIn ? `player/${encodeURIComponent(signedIn.username)}` : "./#signin";
     hero();
