@@ -1143,7 +1143,8 @@ class GmConnected:
                     if p["bio"].get("contStatus") == UNSIGNED and signable(p["bio"])]
             pool.sort(key=overall, reverse=True)
             year = self.season_year(db, league)
-            self.put(db, league, "freeagent", [free_agent_record(p, league, n, year) for n, p in enumerate(pool)])
+            limits = self.entry_limits(db, league)
+            self.put(db, league, "freeagent", [free_agent_record(p, league, n, year, limits) for n, p in enumerate(pool)])
             log.info("gmc: league %d: %d free agents", league, len(pool))
         db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'freeagents')", (league,))
 
@@ -1175,7 +1176,9 @@ class GmConnected:
             return 0
         new.sort(key=overall, reverse=True)
         year = self.season_year(db, league)
-        self.put(db, league, "freeagent", [free_agent_record(p, league, len(have) + n, year) for n, p in enumerate(new)])
+        limits = self.entry_limits(db, league)
+        self.put(db, league, "freeagent", [free_agent_record(p, league, len(have) + n, year, limits)
+                                           for n, p in enumerate(new)])
         return len(new)
 
     def fix_released_free_agents(self, db, league):
@@ -1186,6 +1189,39 @@ class GmConnected:
         if n:
             log.info("gmc: league %d: %d released players added to the free agent pool", league, n)
         db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'releasedfreeagents')", (league,))
+
+    def entry_limits(self, db, league):
+        """NHL minimum and entry maximum in the game's contract units."""
+        states = dict(db.execute("SELECT type, value FROM gmc_states WHERE league = ? AND tier = 0 AND type IN (15, 17)",
+                                 (league,)))
+        low, high = (states.get(k, DEFAULT_STATES[k, 0]) for k in (15, 17))
+        if not (isinstance(low, int) and isinstance(high, int) and MONEY_UNIT <= low <= high):
+            low, high = DEFAULT_STATES[15, 0], DEFAULT_STATES[17, 0]
+        return low // MONEY_UNIT, high // MONEY_UNIT
+
+    def fix_released_contracts(self, db, league):
+        """Repair the pool once. A pending advance could restore the old pool over the repair."""
+        if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'releasedcontracts'", (league,)).fetchone():
+            return
+        if self.store.has_copy(db, league):
+            return
+        players = self.doc_map(db, league, "players")
+        limits = self.entry_limits(db, league)
+        fixed = []
+        for rec in self.docs(db, league, "freeagent"):
+            if (rec.get("availableStatus") != AVAILABLE or rec.get("signedTeamId") != -1
+                    or rec.get("restrictedStatus") != UNSIGNED or rec.get("entryLevelOnly")):
+                continue
+            p = players.get(str(rec.get("playerId")))
+            if not p or p["bio"].get("contStatus") != UNSIGNED or not signable(p["bio"]):
+                continue
+            terms = free_agent_terms(rec, p["bio"], limits)
+            if terms:
+                fixed.append(dict(rec, **terms))
+        self.put(db, league, "freeagent", fixed)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'releasedcontracts')", (league,))
+        if fixed:
+            log.info("gmc: league %d: %d released players' contract terms fixed", league, len(fixed))
 
     def fix_free_agent_kinds(self, db, league):
         """A pool made before its records said a player's position and status as the game reads them
@@ -1306,6 +1342,7 @@ class GmConnected:
         self.fix_free_agents(db, league)
         self.fix_free_agent_kinds(db, league)
         self.fix_released_free_agents(db, league)
+        self.fix_released_contracts(db, league)
         self.fix_draftable(db, league)
         self.fix_junior_teams(db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
@@ -2935,10 +2972,26 @@ def roster_junior_team(b):
     return jt + CHL_TO_ROSTER if b.get("juniorLeague") in CHL_LEAGUES and jt in CHL_LEAGUE_KEYS else jt
 
 
-def free_agent_record(p, league, rank, year):
-    """A freeagent record (the game's descriptor) for an unsigned player: available, signed by nobody,
-    asking his last contract's money for a year, equally interested in every team. His age is that of the season
-    beginning in `year`."""
+def free_agent_terms(rec, b, limits):
+    """Match the game's entry offer (sub_82B642A8, sub_82B6E120). A value of 4 ignores a factor.
+    The game skips twoWayInterest on read (sub_83195A08). Factor 7 controls two-way UFA offers."""
+    if b.get("contNeedsEntryLevel") == 1:
+        low, high = limits
+        cash = b.get("contCurrVal")
+        terms = {"entryLevelOnly": 1, "expectedYears": ENTRY_LEVEL_SEASONS,
+                 "expectedCash": min(high, max(low, cash)) if isinstance(cash, int) else low}
+        terms.update({f"importanceFactors{n}": 1 if n == 4 else 4 for n in range(8)})
+        return terms
+    years = b.get("contCurrLen")
+    if (b.get("contCurr2Way") == 1 and isinstance(years, int) and years > 0
+            and rec.get("originalTeamId") == -1 and not rec.get("importanceFactors7")):
+        # A released two-way player can take another two-way offer without being entry-only.
+        return {"importanceFactors7": 4}
+    return {}
+
+
+def free_agent_record(p, league, rank, year, limits):
+    """An available unsigned player, asking his last salary or the minimum for one year unless entry-only."""
     b = p["bio"]
     asking = max(b.get("contCurrVal", 0), MIN_CONTRACT_UNITS)
     rec = {"playerId": b["playerId"], "competitionId": league, "salary": asking, "adjTradEval": 0,
@@ -2951,6 +3004,7 @@ def free_agent_record(p, league, rank, year):
            "hasNonQualifyingOffer": 0, "playerRole": 0, "sortPosition": rank}
     rec.update(free_agent_kind(b))
     rec.update({f"importanceFactors{n}": 0 for n in range(8)})
+    rec.update(free_agent_terms(rec, b, limits))
     rec.update({f"playerInterestRank{n}": n for n in range(NHL_TEAM_COUNT)})
     rec.update({f"playerInterestInTeam{n}": 50 for n in range(NHL_TEAM_COUNT)})
     return rec

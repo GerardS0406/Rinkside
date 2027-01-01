@@ -670,7 +670,8 @@ sorted by id, only `signable(bio)` (an unsigned prospect with `proTeamID` >= 0 o
 50-contract limit lets AHL players go; or one a CPU team signed, whose record the game deletes, and let go) was missing
 from Free Agents (player report 2026-12-18: 27 such players in one league). `fix_released_free_agents` (name
 `releasedfreeagents`) does the same once for every player of a league released before this.
-`free_agent_record` builds one record (asking = last contract or the league minimum, `availableStatus` = `AVAILABLE` 1,
+
+`free_agent_record` builds one record (normally asking the last salary or league minimum for one year, `availableStatus` = `AVAILABLE` 1,
 `playerInterestRank/InTeam` for `NHL_TEAM_COUNT` = 30 teams, ...). `free_agent_kind`: `posType` 0 centre, 1 wing
 (`rightSideFlag` for RW), 2 defence, 3 goalie (`POS_TYPE`); `restrictedStatus` = the game's contract status (-1 UFA, 2-4
 RFA; `sub_82A8F938` labels -1 and 5 UFA). `fix_free_agent_kinds` corrects pools made before this (name
@@ -678,6 +679,27 @@ RFA; `sub_82A8F938` labels -1 and 5 UFA). `fix_free_agent_kinds` corrects pools 
 at 2015). `freeagent/topranked/list` (the hub's Top Free Agents, read into 10 KB) is `{"freeagents": [{firstname,
 lastname, overallRtg}]}`, the best 20 signable. A custom roster's players without a team had contract status 0, which no
 list shows: they get -1 now, and existing leagues once (repair `unsigned`). Constants: `UNSIGNED` -1, `RESTRICTED` (2,3,4). Known gap: the ROLE column (section 6).
+
+A release clears the team, rights and contract status but can leave the old deal in the bio. The game evaluates
+offers against the separate `freeagent` record. `free_agent_terms` in both servers handles two cases.
+
+- With `contNeedsEntryLevel = 1`, set `entryLevelOnly = 1`, three years and an asking price within the NHL
+  minimum and entry maximum (states 15 and 17, tier 0, divided by $5,000). The old salary can exceed the most
+  a GM may offer. The game's entry preferences are `[4, 4, 4, 4, 1, 4, 4, 4]` (`sub_82B642A8`, `sub_82B6E120`).
+- A two-way contract with years left does not by itself require an entry deal. For a released player with
+  `originalTeamId = -1` and the default zero `importanceFactors7`, set that factor to 4 so a two-way offer can
+  pass. Keep his normal salary and term rules.
+
+`sub_83195A08` copies the eight importance factors but skips `twoWayInterest`. Zero leaves a factor active.
+The two-way check (`sub_82B58828`, factor 7, or `sub_82B585A8`, factor 6) uses 100 for a factor set to 4.
+At zero interest, `sub_82B4FCF8` otherwise rejects a two-way deal regardless of cash or years. Other offer
+checks still apply.
+
+The one-time `releasedcontracts` repair waits for any advance snapshot to clear. It updates only available,
+unsigned UFA pool records for signable players and skips existing entry-only records. The player's bio,
+pool order, review dates and pending offers stay in place. `gmc.released_contracts` exercises releases,
+a restore with outstanding bids from two teams, signed and restricted records, and changed salary limits
+through both servers.
 
 ### 1.14 Trades and mail
 
