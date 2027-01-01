@@ -43,6 +43,7 @@ list(APPEND RINKSIDE_CORE_SOURCES
     shared/frontend/apt_trace.cpp
     shared/frontend/favorite_schedule.cpp
     shared/frontend/favorite_team_probe.cpp
+    shared/frontend/menu_text_color.cpp
     shared/frontend/service_guard.cpp
 
     shared/gameplay/anim_object_guard.cpp
@@ -94,6 +95,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     online/client/hut/auction_prices.cpp
     online/client/hut/hut_squad_reload.cpp
     online/client/hut/hut_boosts.cpp
+    online/client/hut/hut_career.cpp
     online/client/hut/hut_coins.cpp
     online/client/hut/hut_favorite.cpp
     online/client/hut/hut_goalie.cpp

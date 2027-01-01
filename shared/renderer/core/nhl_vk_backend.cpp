@@ -4,6 +4,7 @@
 #include "shared/renderer/core/nhl_direct_backend.h"
 #include "shared/diagnostics/menu_probe.h"
 #include "shared/input/menu_kbm.h"
+#include "shared/media/menu_players.h"
 #include "shared/frontend/branding.h"
 #include "shared/performance/frame_pacing.h"
 #include <rex/graphics/pipeline/shader/interpreter.h>
@@ -700,6 +701,21 @@ bool NhlVkCommandProcessor::IssueDraw(
   return rv;
 }
 
+// The Apt quad whose texture BuildArena marked (fetch constant 0 is Apt's bitmap): gives it the
+// frame that is due. Only a texture this draw samples and that still has the mark is written.
+void NhlVkCommandProcessor::AnimateMenuPlayer() {
+  using namespace nhl::menu_players;
+  const auto tf = register_file_->GetTextureFetch(0);
+  if (tf.type != rex::graphics::xenos::FetchConstantType::kTexture || tf.size_2d.width != kWidth - 1 ||
+      tf.size_2d.height != kHeight - 1 || tf.format != rex::graphics::xenos::TextureFormat::k_8_8_8_8 ||
+      !tf.tiled || !active_pixel_shader() || active_pixel_shader()->texture_bindings().empty())
+    return;
+  const uint32_t address = uint32_t(tf.base_address) << 12;
+  auto* texels = memory_->TranslatePhysical<uint8_t*>(address);
+  if (std::memcmp(texels, kMark, sizeof(kMark) - 1)) return;
+  if (Show(texels)) TracePlaybackWroteMemory(address, uint32_t(kBytes));
+}
+
 bool NhlVkCommandProcessor::IssueDrawImpl(
     rex::graphics::xenos::PrimitiveType primitive_type, uint32_t index_count,
     rex::graphics::CommandProcessor::IndexBufferInfo* index_buffer_info,
@@ -781,6 +797,7 @@ bool NhlVkCommandProcessor::IssueDrawImpl(
       return ok;
     }
   }
+  if (index_count == 6 && memory_ && !nhl::frame_pacing::InGameplay()) AnimateMenuPlayer();
   if (index_count == 6 && active_vertex_shader() &&
       active_vertex_shader()->ucode_data_hash() == nhl::puck_shadow::kVertex) {
     if (const int puck = nhl::arcade::ShadowPuck(); puck != 1)

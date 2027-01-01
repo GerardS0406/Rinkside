@@ -370,6 +370,10 @@ impl Hut {
             uses_remaining: col::<i16>(r, "uses_remaining") as u8,
             ..Default::default()
         };
+        if c.list_training_cards.as_ref().is_some_and(|t| !t.is_empty()) {
+            // At least one, also for training from before it was counted.
+            set_training_used(&mut c, col::<i16>(r, "training_used").max(1) as u8);
+        }
         c.grade = grade(c.rating, c.rare_flag);
         self.complete(&mut c);
         if c.discard_price <= 0 || is_free_card(&c) {
@@ -387,6 +391,13 @@ impl Hut {
     }
 }
 
+/// The training cards on a player card (TRUD) and how many games they last (TRDR), one: the card's Training view
+/// ("Training 1/2, Duration 1") and its training mark. The game allows max_training_cards_can_apply (MORL) of them.
+pub fn set_training_used(c: &mut CardData, used: u8) {
+    c.training_used = used;
+    c.training_duration = (used > 0) as u8;
+}
+
 /// The game's text keys (HGH, LOW, ...) of what an attribute training card raises, by its sub type from 51: a goalie's
 /// six, then a skater's. As the game's text files spell them, unlike some of fcc_trainingcards.description.
 const TRAINING_KEYS: [&str; 12] = [
@@ -396,7 +407,7 @@ const TRAINING_KEYS: [&str; 12] = [
 
 /// What the game draws a training card from beyond its amount (STAT[3], store.rs build_non_player_card): its
 /// picture STAT[4] (sub_82F98F10, ASSET_ID) and the text after "+N" STRD[0] (sub_82FE5670), a text key; one the
-/// game has not shows nothing. How long it lasts is the client's to add (online/client/hut/uniforms.cpp). The picture needs both
+/// game has not shows nothing. How long it lasts is on the trained player's card (set_training_used). The picture needs both
 /// development/development_N and development_backgrounds/*_N_*, or New Items hangs: a position card's own (3,
 /// fcc_trainingcards.cardassetid) has no background, so it gets the skater's. Worked out from the sub type,
 /// so older cards are right too.

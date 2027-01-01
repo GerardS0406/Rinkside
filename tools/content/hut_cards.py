@@ -9,7 +9,8 @@ Per player on a team the game has jersey art for (with --photos-only, only those
 country, the game overall from the player's ratings and the five card ratings, each the mean of
 the roster's ratings it stands for (skaters: skating, shooting, hands, checking, defence; goalies: glove, stick,
 five hole, rebounds, positioning). A Legacy card is his self in the game as it shipped: the overall and ratings of
-the game's own roster (_compiled/db/nhlng.db), the legends' too. The NHL 12 set's legends (Gretzky, Lemieux, Roy)
+the game's own roster (_compiled/db/nhlng.db), the legends' too. A card keeps the numbers and position it first had:
+a roster update changes no rating in HUT (frozen(), hut_ratings.inc). The NHL 12 set's legends (Gretzky, Lemieux, Roy)
 keep that set's card ids and teams when the roster has their player.
 
 The game draws a card's design from its id's bits 28-30: 0 the normal cards, 1 the Team of the Week's, 2 the
@@ -58,6 +59,8 @@ GOALIE_SLOTS = ("Aggressiveness", "Agility", "Angles", "Breakaway", "Durability"
                 "Glove Side High", "Glove Side Low", "Passing", "Poise", "Poke Check", "Puck Playing Frequency",
                 "Rebound Control", "Shot Recover", "Speed", "Stick Side High", "Stick Side Low", "Vision")
 LEGACY_RATINGS = ROOT.parents[1] / "online" / "client" / "hut" / "hut_legacy_ratings.inc"
+# Every other card's player, by id: the ratings he had when he was first carded. The same file sets them in a match.
+MATCH_RATINGS = ROOT.parents[1] / "online" / "client" / "hut" / "hut_ratings.inc"
 LEGACY = 24  # a Legacy card's id: this over the player's id: the Team of the Week's design (24 >> 4 is 1)
 LEGEND = 40  # the id of a legend (LEGENDS) without an NHL 12 card: the legends' design (40 >> 4 is 2)
 LEGENDS = {2096: 8}  # legends of the roster without an NHL 12 legend card: Sakic, Colorado
@@ -229,6 +232,22 @@ def pack_odds(rows):
         r["zrating"], r["rare"] = zrating, rare
 
 
+KEPT = ("rating", "attribute1", "attribute2", "attribute3", "attribute4", "attribute5", "rare", "zrating",
+        "fieldpos", "preferredposition")
+
+
+def frozen(rows, prev, nhl):
+    """A card the previous set has keeps its overall, ratings, grade and position, whatever the new roster says. Its
+    team and number are the roster's, but a player sent down (off the `nhl` teams) stays on his NHL team's card."""
+    for r in rows:
+        old = prev.get(r["carddbid"])
+        if not old:
+            continue
+        r.update({c: int(old[c]) for c in KEPT})
+        if int(old["teamid"]) in nhl and r["teamid"] not in nhl:
+            r.update(teamid=int(old["teamid"]), jerseynum=int(old["jerseynum"]))
+
+
 def kept_cards(prev, orig, db, have):
     """Cards of the previous set (`prev`, {carddbid: row}) that the new one drops (a player off
     his club's roster after an update) are kept when the roster still has him under that id
@@ -288,19 +307,29 @@ def legacy_cards(orig, db, old, teams):
     return out
 
 
-def write_legacy_ratings(orig, legacy, path):
-    """The ratings a Legacy card's player has in a match (online/client/hut/hut_legacy.cpp): the shipped game's, as its
-    roster stores them (less 36). The game itself would take the current roster's."""
+def match_ratings(path):
+    """{player id: his line} of a ratings file (write_ratings)."""
+    path = pathlib.Path(path)
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    return {int(t[1:t.index(",")]): t for t in lines if t.startswith("{")}
+
+
+def write_ratings(source, rows, path, what, known=None):
+    """The ratings the cards' players have in a match (online/client/hut/hut_legacy.cpp), `source`'s as its roster
+    stores them (less 36); one `known` (match_ratings) keeps his. The game itself would take the current roster's."""
     from legacy_roster.schema import LIST_SKATER, LIST_GOALIE
-    pids, lines = {r["carddbid"] & 0xFFFFFF for r in legacy}, []
-    for table, slots, fields, goalie in ((orig.tables["yvSd"], SKATER_SLOTS, LIST_SKATER, 0),
-                                         (orig.tables["yuHm"], GOALIE_SLOTS, LIST_GOALIE, 1)):
+    known = known or {}
+    pids = {r["carddbid"] & 0xFFFFFF for r in rows}
+    lines = [(pid, known[pid]) for pid in pids & known.keys()]
+    pids -= known.keys()
+    for table, slots, fields, goalie in ((source.tables["yvSd"], SKATER_SLOTS, LIST_SKATER, 0),
+                                         (source.tables["yuHm"], GOALIE_SLOTS, LIST_GOALIE, 1)):
         for i in range(table.cur_rec):
             pid = table.get(i, "game_id")
             if pid in pids:
                 values = [table.get(i, fields[n]) for n in slots]
                 lines.append((pid, "{%d, %d, {%s}}," % (pid, goalie, ", ".join(map(str, values)))))
-    head = "// Made by tools/content/hut_cards.py: {player id, goalie, {the shipped game's ratings less 36}}, by player id."
+    head = "// Made by tools/content/hut_cards.py: {player id, goalie, {%s ratings less 36}}, by player id." % what
     pathlib.Path(path).write_text("\n".join([head] + [t for _, t in sorted(lines)] + [""]), encoding="utf-8", newline="\n")
     return len(lines)
 
@@ -506,12 +535,14 @@ def main():
     orig = roster_default.parse_db(tdb, (game / "_compiled" / "db" / "nhlng.db").read_bytes())
     rows = cards(db, old, teams, args.photos_only)
     prev_path = pathlib.Path(args.keep_from or args.out)
-    kept = kept_cards(read_dump(prev_path), orig, db, {r["carddbid"] for r in rows}) if prev_path.exists() else []
+    prev = read_dump(prev_path) if prev_path.exists() else {}
+    kept = kept_cards(prev, orig, db, {r["carddbid"] for r in rows})
     rows += kept
     pack_odds(rows)
     print(f"{len(kept)} cards of players still in the roster kept from {prev_path} (off a club roster now)")
     legacy = legacy_cards(orig, db, old, teams)
     rows += legacy
+    frozen(rows, prev, {team for team, league in leagues(db).items() if league == 0})
     pwhl_teams = {team for team, league in db_leagues(db).items() if league == PWHL_LEAGUE}
     if any(r["carddbid"] & 0xFFFFFF >= FIRST_PWHL_PLAYER for r in rows) or pwhl_teams & set(teams):  # a Legacy card: variant << 24 | player
         raise SystemExit("a PWHL player would be in HUT: only the PWHL's logo and jersey cards are")
@@ -519,7 +550,9 @@ def main():
     gold = sum(r["rare"] for r in rows)
     print(f"{len(rows)} player cards ({gold} gold, {len(legacy)} Legacy) from {roster} -> {args.out}")
     if pathlib.Path(args.out).resolve() == DEFAULT_OUT:
-        print(f"{write_legacy_ratings(orig, legacy, LEGACY_RATINGS)} Legacy players' match ratings -> {LEGACY_RATINGS}")
+        print(f"{write_ratings(orig, legacy, LEGACY_RATINGS, 'the shipped game\'s')} Legacy players' match ratings -> {LEGACY_RATINGS}")
+        now = [r for r in rows if r["carddbid"] < 1 << 24]
+        print(f"{write_ratings(db, now, MATCH_RATINGS, 'his first card\'s', match_ratings(MATCH_RATINGS))} players' match ratings -> {MATCH_RATINGS}")
     uniforms = kit_uniforms(db)
     write_kit_uniforms(uniforms, pathlib.Path(args.out).parent / "fcc12_kituniforms.sql")
     print(f"{len(uniforms)} teams' home and away uniforms for the club's jersey")

@@ -218,15 +218,14 @@ extern "C" REX_FUNC(sub_8330BEA0) {
 }
 
 // The box clock (sub_8331A180) holds the local pro in the box after his time has run out. Each tick
-// it asks sub_834DCC90(&hold_any): 1 = the pro (sub_834DC8A8: game state +460, the local user's player
-// (inferred), so each copy has its own) has a penalty in the box, not stacked, with at most 1 tick left, and
+// it asks sub_834DCC90(&hold_any): 1 = the pro (sub_834DC8A8: game state +460, the first controller's
+// player, the same on every copy) has a penalty in the box, not stacked, with at most 1 tick left, and
 // sub_8335ED20(n) says "too soon". That check returns 0 ("go") only when the elapsed game time
 // (sub_83475E08) is at least a tick the presentation recorded (object *0x83B6DCC0, vf+80) plus a
 // tunable n (u32 at 0x83CB7BE8 + 40). While it answers 1 an expired penalty stays at time 0, unserved.
 // If that recorded tick is ahead of the game clock, the wait never ends: in EASHL 3 on 3 a human C
 // sat out the rest of the game, his team stayed 3 on 2 and nobody took its faceoffs (a public lobby
-// session, 2026-11-14). Because the hold depends on the local pro, copies also disagree about when
-// the penalty ends. In EASHL 3 on 3 there is no hold: a human's penalty ends when its time runs out,
+// session, 2026-11-14). In EASHL 3 on 3 there is no hold: a human's penalty ends when its time runs out,
 // as a CPU's does, on every copy alike.
 REX_EXTERN(__imp__sub_834DCC90);
 extern "C" REX_FUNC(sub_834DCC90) {
@@ -926,12 +925,12 @@ extern "C" REX_FUNC(sub_8331A180) {
   ++g_box_ticks;
   // Delayed test penalties (and test goals) also in Club Rules off Team Play (tools/e2e/three_humans.ps1
   // -ClubRulesOff): the whistle they bring is what makes the game pick new lines there.
-  // NHL_3V3_TEST_LIVE=1 (offline rigs, e.g. tools/e2e/pwhl_check.ps1): the live test events in any match too.
+  // NHL_3V3_TEST_LIVE=1 (rigs, e.g. tools/e2e/pwhl_check.ps1; online, every copy has it): the live test events in any match too.
   static const bool any_mode = [] {
     const char* v = std::getenv("NHL_3V3_TEST_LIVE");
     return v && *v == '1';
   }();
-  if ((WholeGame() || TeamPlayLines() || (any_mode && !nhl::online::InOnlineGame())) && ReadPlayState(base).live()) TestPenalty(ctx, base, true);
+  if ((WholeGame() || TeamPlayLines() || any_mode) && ReadPlayState(base).live()) TestPenalty(ctx, base, true);
   __imp__sub_8331A180(ctx, base);
   TraceIce(base, ctx);
 }

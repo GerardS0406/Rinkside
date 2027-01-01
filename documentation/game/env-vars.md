@@ -85,6 +85,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_TITLE_PRELOAD` | `0`: the title waits for the player's START instead of taking it for controller 1 and loading the main menu behind the RinkSide title | `shared/input/menu_kbm.cpp` |
 | `NHL_MENU_SPEED` | `0`: restore notices, interactive Press Start and stock menu waits | `shared/frontend/branding_assets.cpp`, `shared/frontend/menu_speed_assets.inc` |
 | `NHL_NATIVE_MENU_THEME` | Set to `0` to disable the arena scene, matchup styling, menu recoloring, 2× selection art, 4× prompts and ticker, and Vulkan menu FXAA adjustment on the next launch. Enabled by default. | `shared/frontend/native_menu_theme.inc` |
+| `NHL_MENU_PLAYERS` | `0`: the main menu shows a still player instead of the animated four | `shared/media/menu_players.cpp` |
 | `NHL_BRANDING_SKIP` | Comma list (e.g. `teamselect,autosave`): leave those archives unpatched | `shared/frontend/branding_assets.cpp` |
 | `NHL_BUTTON_ICONS` | `playstation` (or `ps`) / `xbox`: force the menus' button icons; unset, a connected Sony controller decides | `shared/input/ps_buttons.cpp` |
 | `NHL_PS_BUTTONS_DUMP` | `<dir>`: also write every button icon file served redrawn for a PlayStation controller there (`tools/e2e/ps_button_icons.ps1`) | `shared/input/ps_buttons.cpp` |
@@ -225,7 +226,7 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_OT_TEST_START` | Any: play with the overtime strength from the first time lines are chosen (test) | `shared/gameplay/overtime.cpp` |
 | `NHL_3V3_TRACE` | `1`: log each 3 on 3 line set and each change of who is on the ice and in the box (`[3v3] ice:`); in Club Rules off Team Play lobby sessions `[lines] ice:` from the team's on-ice slots, on a change and every 1200 A ticks | `shared/gameplay/overtime.cpp` |
 | `NHL_3V3_TEST_PENALTIES` | `<team><team>...` (0 home, 1 away): call a minor at each of the next stoppages (test). `<team>:<n>` calls it on roster skater `n` (a human's or a CPU's); `g<team>` is a power-play goal by that team in live play (`sub_8331AB60(team, 1)`: the other team's shortest penalty ends) | `shared/gameplay/overtime.cpp` |
-| `NHL_3V3_TEST_LIVE` | `1`: the live-play `NHL_3V3_TEST_PENALTIES` events (`g<team>` goals) in any offline match, not only 3v3 / Team Play lines (`tools/e2e/pwhl_check.ps1`). Ignored in an online game | `shared/gameplay/overtime.cpp` |
+| `NHL_3V3_TEST_LIVE` | `1`: the live-play `NHL_3V3_TEST_PENALTIES` events (`g<team>` goals) in any match, not only 3v3 / Team Play lines (`tools/e2e/pwhl_check.ps1`; `three_humans.ps1 -AfkBoxed`). Online, every copy needs it | `shared/gameplay/overtime.cpp` |
 | `NHL_PWHL_RULES` | `<mask>` (1 Jailbreak, 2 No Escape, 4 high-sticking the puck): plays those PWHL rules whatever Play Now sent (dev/rigs). Still offline only: no effect in an online game, netplay or spectating. Each rule action logs `[pwhl] rule ...` | `offline/pwhl/pwhl.cpp` |
 | `NHL_3V3_TEST_GAP` | Ticks of penalty clock between test penalties (default 1200) | `shared/gameplay/overtime.cpp` |
 | `NHL_3V3_TEST_ROSTER` | Roster skater index to call test penalties on | `shared/gameplay/overtime.cpp` |

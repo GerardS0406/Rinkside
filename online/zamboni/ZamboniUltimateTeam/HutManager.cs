@@ -1125,11 +1125,14 @@ public static class HutManager
         return await cmd.ExecuteScalarAsync() is int[] list ? list.ToList() : new List<int>();
     }
 
+    // Its training with one more training card on it.
     public static async Task SetTraining(long cardId, List<int> training)
     {
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
-        await using var cmd = new NpgsqlCommand("UPDATE hut_cards SET list_training_cards = @l WHERE card_id = @id", conn);
+        await using var cmd = new NpgsqlCommand("UPDATE hut_cards SET list_training_cards = @l, " +
+            "training_used = CASE WHEN cardinality(list_training_cards) = 0 THEN 1 ELSE GREATEST(training_used, 1) + 1 END " +
+            "WHERE card_id = @id", conn);
         cmd.Parameters.AddWithValue("l", training.ToArray());
         cmd.Parameters.AddWithValue("id", cardId);
         await cmd.ExecuteNonQueryAsync();

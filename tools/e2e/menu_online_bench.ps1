@@ -12,6 +12,7 @@
 #     -Commands <file>  dev-pad lines to send at the main menu instead of the route
 #     -AtWelcome        send -Commands while the sign-in welcome popup is still up (no
 #                       Continue press first): for shots of that popup
+#     -Database <conn>  PostgreSQL for the Blaze server (Hockey Ultimate Team and EASHL clubs need it)
 #     -Env <k=v,...>    extra environment variables
 #
 # The route, twice per launch: Leaderboards, back; Online Versus Play (matchmaking),
@@ -28,6 +29,7 @@ param(
     [int]$FpsCap = 144,
     [string]$Commands = "",
     [switch]$AtWelcome,
+    [string]$Database = "",
     [string]$Env = "",
     [int]$TimeoutSec = 400
 )
@@ -100,7 +102,7 @@ function RunOnce([string]$name) {
         Invoke-RestMethod "$api/api/register" -Method Post -ContentType "application/json" -TimeoutSec 5 -Body $account | Out-Null
         $token = (Invoke-RestMethod "$api/api/login" -Method Post -ContentType "application/json" -TimeoutSec 5 -Body $account).token
         # 2. Blaze server reporting to it.
-        "CoreServerIp: 127.0.0.1`nZamboniTopology: PeerHosted`nMatchServerUrl: $api`nMatchServerKey: $key`n" |
+        "CoreServerIp: 127.0.0.1`nZamboniTopology: PeerHosted`nMatchServerUrl: $api`nMatchServerKey: $key`n" + $(if ($Database) { "DatabaseConnectionString: $Database`n" } else { "" }) |
             Set-Content -Encoding ascii (Join-Path $srv "blaze\zamboni-config.yml")
         $started += Start-Process -FilePath $blazePath -WorkingDirectory (Join-Path $srv "blaze") -PassThru -WindowStyle Minimized `
             -RedirectStandardOutput $blazeLog -RedirectStandardError (Join-Path $srv "blaze\blaze.err.log")
@@ -145,9 +147,9 @@ function RunOnce([string]$name) {
             while ($clock.Elapsed.TotalSeconds -lt $end -and -not (SignedIn)) { Start-Sleep -Milliseconds 500 }
             if (-not (SignedIn)) { throw "not signed in" }
         }
-        # A background window gets throttled presents.
+        # A background window gets throttled presents, which only matters when measuring.
         $game.Refresh()
-        if ($game.MainWindowHandle -ne [IntPtr]::Zero) {
+        if (-not $Commands -and $game.MainWindowHandle -ne [IntPtr]::Zero) {
             [MenuOnlineFg]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [MenuOnlineFg]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
             [MenuOnlineFg]::SetForegroundWindow($game.MainWindowHandle) | Out-Null
         }

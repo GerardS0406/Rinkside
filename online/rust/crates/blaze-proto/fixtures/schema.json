@@ -17381,20 +17381,20 @@
       "tdf_id": 0,
       "fields": [
         {
-          "tag": "ATYP",
-          "name": "mRemoveCardType",
-          "ty": {
-            "k": "int",
-            "w": "i32",
-            "enum": "ZamboniUltimateTeam.Structs.RemoveCardType"
-          }
-        },
-        {
           "tag": "CID",
           "name": "mCardId",
           "ty": {
             "k": "int",
             "w": "i64"
+          }
+        },
+        {
+          "tag": "RCT",
+          "name": "mRemoveCardType",
+          "ty": {
+            "k": "int",
+            "w": "i32",
+            "enum": "ZamboniUltimateTeam.Structs.RemoveCardType"
           }
         },
         {
@@ -20080,6 +20080,14 @@
           }
         },
         {
+          "tag": "TRDR",
+          "name": "mTrainingDuration",
+          "ty": {
+            "k": "int",
+            "w": "u8"
+          }
+        },
+        {
           "tag": "TRNG",
           "name": "mListTrainingCards",
           "ty": {
@@ -20088,6 +20096,14 @@
               "k": "int",
               "w": "i32"
             }
+          }
+        },
+        {
+          "tag": "TRUD",
+          "name": "mTrainingUsed",
+          "ty": {
+            "k": "int",
+            "w": "u8"
           }
         },
         {

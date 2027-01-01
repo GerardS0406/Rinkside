@@ -3,7 +3,12 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <string_view>
+
+// Runs ffmpeg.exe with `args` and gives its process and the pipe on its output. GetLastError()
+// tells why it failed. The process ends with the game.
+bool SpawnFfmpeg(const std::wstring& args, void*& process, void*& pipe);
 
 // Movie setup (sub_8277ABB8): consume NHL_VP6_LAST_OPEN and spawn the decoder.
 void Vp6BridgeOnMovieSetup();

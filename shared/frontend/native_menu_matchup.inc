@@ -1,3 +1,4 @@
+// BuildArena hides the TV behind the rink; its scripts still run it.
 // Restyle the TV surround independently of the matchup. Videos and dynamic
 // messages share that surround, but only a matchup should get a dark plate.
 void BuildMatchup(std::vector<Entry> &entries) {
@@ -57,13 +58,13 @@ void BuildMatchup(std::vector<Entry> &entries) {
         stroke[3] = uint8_t(86 * std::max(0.f, 1 - d / 5));
         continue;
       }
-      // Brushed graphite in stadium light, a narrow edge and a red top keyline.
+      // Brushed graphite in stadium light, a narrow edge and a blue top keyline.
       if (d > -1) {
         stroke[0] = 205; stroke[1] = 212; stroke[2] = 224;
         stroke[3] = uint8_t(96 - 62 * y / 242);
       }
       if (y < 9 && std::abs(x - 214.5f + .5f * (y - 7)) < 41) {
-        stroke[0] = 227; stroke[1] = 32; stroke[2] = 61; stroke[3] = 255;
+        stroke[0] = 10; stroke[1] = 99; stroke[2] = 192; stroke[3] = 255;
       }
       auto p = face.at(i, j);
       const float wash = std::max(0.f, 1 - std::hypot((dx - 112) / 152, (y - 98) / 127));
@@ -78,7 +79,7 @@ void BuildMatchup(std::vector<Entry> &entries) {
         p[0] = 68; p[1] = 70; p[2] = 77;
       }
       if (std::abs(y - 199) < 1 && dx > 74 && dx < 91) {
-        p[0] = 227; p[1] = 32; p[2] = 61;
+        p[0] = 10; p[1] = 99; p[2] = 192;
       }
     }
   }

@@ -2,6 +2,7 @@
 # (tools\e2e\hut_afk_disconnect.ps1 has that one): online/client/match/afk_kick.cpp,
 # online/rust/crates/blazeserver/src/components/afk_kick.rs. On the Rust servers and a throwaway PostgreSQL cluster:
 #   mate      EASHL Drop-In, 2 against 1: Player2 is away, their teammate and the opponent play on (three_humans.ps1 -Afk 2)
+#   boxed     as mate, but Player2 first sits out a penalty: nothing happens to them until it is over (-Afk 2 -AfkBoxed)
 #   alone     the same with Player3, alone on their team: also a win by walkover for the other two (-Afk 3)
 #   versus    Ranked Versus: Player1 is away and forfeits (otp_match.ps1 -Versus -Afk)
 #   shootout  Online Shootout, the same (-Shootout -Afk)
@@ -14,7 +15,7 @@ param(
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$PgBin = $env:PG_BIN,
     [int]$PgPort = 55451,
-    [string]$Cases = "mate,alone,versus,shootout"
+    [string]$Cases = "mate,boxed,alone,versus,shootout"
 )
 $ErrorActionPreference = "Stop"
 $PgBin = & "$PSScriptRoot\..\tests\postgres_bin.ps1" -PgBin $PgBin
@@ -50,6 +51,7 @@ try {
         Say "== $case"
         $rig, $rest = switch ($case) {
             "mate" { "three_humans.ps1", "-Afk", "2" }
+            "boxed" { "three_humans.ps1", "-Afk", "2", "-AfkBoxed", "-AfkSeconds", "40" }
             "alone" { "three_humans.ps1", "-Afk", "3" }
             "versus" { "otp_match.ps1", "-Versus", "-Afk" }
             "shootout" { "otp_match.ps1", "-Shootout", "-Afk" }
@@ -62,10 +64,10 @@ try {
         $lines = @(Get-Content (Join-Path $dir "summary.txt") -ErrorAction SilentlyContinue)
         foreach ($l in $lines) { if ($l -match "^FAIL|FAILED|stopped:") { Say "  $l" } }
         Check "${case}: the rig's own checks" (($lines -match "^(PASS|FAIL) ") -and -not ($lines -match "^FAIL|FAILED|stopped:"))
-        if ($case -in "mate", "alone") {
-            $away = if ($case -eq "mate") { "Player2" } else { "Player3" }
+        if ($case -in "mate", "boxed", "alone") {
+            $away = if ($case -ne "alone") { "Player2" } else { "Player3" }
             # LW is post 3, C is 4 (three_humans.ps1's lineup).
-            $post = if ($case -eq "mate") { 3 } else { 4 }
+            $post = if ($case -ne "alone") { 3 } else { 4 }
             $rows = Sql $db "SELECT string_agg(k.name || ':' || a.post || ':' || (a.game_id IN (SELECT game_id FROM eashl_games)), ' ') FROM afk_losses a JOIN known_users k ON k.blaze_id = a.user_id"
             Check "${case}: one loss kept, $away's at post $post, in a game the EASHL stats count ($rows)" ($rows -eq "${away}:${post}:true")
             $won = Sql $db "SELECT string_agg(k.name, ' ' ORDER BY k.name) FROM eashl_walkovers w JOIN known_users k ON k.blaze_id = w.user_id"

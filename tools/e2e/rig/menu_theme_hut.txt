@@ -1,0 +1,38 @@
+wait 1000
+DOWN
+wait 1000
+A
+wait 14000
+shot 01_intro
+A
+wait 6000
+shot 02_create_club
+A
+wait 4000
+UP
+wait 500
+A
+wait 15000
+shot 03_pack
+A
+wait 8000
+Y
+wait 4000
+A
+wait 9000
+shot 04_daily_reward
+A
+wait 8000
+shot 05_hub
+DOWN
+wait 1500
+shot 06_hub_row
+DOWN
+wait 1500
+shot 07_hub_row2
+RIGHT
+wait 2000
+shot 08_hub_right
+A
+wait 9000
+shot 09_hub_open

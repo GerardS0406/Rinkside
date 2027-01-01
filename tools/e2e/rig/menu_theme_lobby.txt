@@ -1,0 +1,42 @@
+Y
+wait 7000
+shot 01_rooms
+DOWN
+wait 1500
+A
+wait 8000
+shot 02_room
+LT on
+wait 1500
+shot 03_sort_open
+DOWN
+wait 700
+shot 04_sort_row
+LT off
+wait 1500
+DOWN
+wait 1000
+shot 05_room_row
+A
+wait 2500
+shot 06_player
+B
+wait 3000
+X
+wait 6000
+shot 07_create
+A
+wait 50000
+shot 08_sides
+UP
+wait 1000
+shot 09_sides_moved
+LEFT
+wait 1500
+shot 10_sides_away
+UP
+wait 1000
+shot 11_sides_away_up
+A
+wait 2500
+shot 12_sides_ready

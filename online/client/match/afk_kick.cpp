@@ -41,15 +41,25 @@ seconds Limit() {
   return asked.count() ? asked : g_mode == kModeShootout ? kShootoutLimit : kLimit;
 }
 
-// The player this copy's user is held to (game state +460, while u32[0x83C1E89C] is set, as sub_834DC8A8
-// reads it; none in Versus) serves a penalty: there is nothing to do with the controller.
+// The player this copy's user is held to serves a penalty: there is nothing to do with the controller. Their
+// lineup entry has owner 0 on their own copy only (a remote human's is their slot << 8, a CPU's ~0). The game's own
+// "local pro" (sub_834DC8A8) is the first controller's, the same player on every copy. An entry that holds
+// nobody goes by its controller. Team games only: elsewhere a controller moves off a boxed player by itself.
 bool InBox(uint8_t* base) {
-  constexpr uint32_t kGameState = 0x83C87508, kHeld = 0x83C1E89C, kPlayers = 0x83C1D278;
-  const uint32_t player = REX_LOAD_U32(kHeld) ? REX_LOAD_U32(kGameState + 460) : 0;
-  if (!player) return false;
-  for (uint32_t i = 0; i < 40; ++i)  // team * 20 + roster index
-    if (REX_LOAD_U32(kPlayers + 4 * i) == player)
-      return REX_LOAD_U8(skaters::Penalty(int(i / 20), int8_t(REX_LOAD_U8(player + 57)) % 20) + 2) != 0;
+  constexpr uint32_t kGameData = 0x83BFE99C, kControllers = 0x83C86230;
+  const uint32_t gd = REX_LOAD_U32(kGameData);
+  for (uint32_t team = 0; gd && team < 2; ++team) {
+    const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team);
+    for (uint32_t entry = 0; lineup && entry < 6; ++entry) {
+      if (REX_LOAD_U32(lineup + 48 * entry) != 0) continue;
+      int held = int32_t(REX_LOAD_U32(lineup + 48 * entry + 0x28));
+      if (held < 0) {
+        const int player = int8_t(REX_LOAD_U8(kControllers + 160 * (team * 6 + entry) + 2));
+        held = player < 0 ? -1 : player % 20;
+      }
+      return held >= 0 && held < 20 && REX_LOAD_U8(skaters::Penalty(int(team), held) + 2) != 0;
+    }
+  }
   return false;
 }
 
@@ -76,10 +86,14 @@ void Tick(uint8_t* base, bool playing, int mode) {
   // A shootout shows no scoreboard: its attempts are live play. In a team game's only a shooter and a goalie have something to do.
   const bool team = mode == kModeTeamPlay || mode == kModeClub;
   if (!live_score::Shown() && (team || !ReadPlayState(base).live())) return;
-  const bool boxed = InBox(base);
+  const bool boxed = team && InBox(base);
   if (boxed != g_boxed) REXLOG_INFO("[afk] this player {} the penalty box", boxed ? "is in" : "left");
   g_boxed = boxed;
-  if (boxed) return;
+  if (boxed) {  // the full limit again once they are out
+    g_idle = milliseconds(0);
+    g_warned = false;
+    return;
+  }
   g_idle += step;
   const seconds limit = Limit(), warn = std::min(kWarnBefore, limit / 2);
   if (!g_warned && g_idle >= limit - warn) {

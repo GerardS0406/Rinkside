@@ -115,7 +115,7 @@ Bytes WithLobbyForm(const Bytes &original, bool create) {
           int kx = x, slot = 0;
           for (auto [stem, word] : keys) {
             LobbyIcon(a,3,id+"Icon"+std::to_string(slot),depth+2+slot*2,kx,218,stem);
-            LobbyField(a,3,id+"Key"+std::to_string(slot),depth+3+slot*2,kx+32,222,294,16,0xff5167,word);
+            LobbyField(a,3,id+"Key"+std::to_string(slot),depth+3+slot*2,kx+32,222,294,16,0x5aaef5,word);
             kx += 32 + 76 * (slot == 0 && keys.size() > 1 ? 1 : 0) + 30 * (slot == 0 ? 0 : 1);
             ++slot;
           }
@@ -348,15 +348,17 @@ Bytes WithSessionGrid(const Bytes &original) {
     stop();
     if (NativeMenuThemeEnabled()) {
       // Keep the right-hand player card and the chat area free for live data.
-      LobbyField(a,3,"rsMembers",15990,171,239,240,17,0xffffff,"ROOM MEMBERS");
+      // Timeline depths 281 and 282 (a script counts from -16384), just under the
+      // sort list, which opens over these labels.
+      LobbyField(a,3,"rsMembers",281-16384,171,239,240,17,0xffffff,"ROOM MEMBERS");
       a.S("RSgrid:?sony").Op({0x26});
       CoopAllowed(a);
       const auto sony = a.Label(), ready = a.Label();
       a.Branch(K::kIf,sony);
-      LobbyField(a,3,"rsSessionKeys",15991,653,239,471,16,0xffffff,"X   NEW SESSION       Y   FIND SESSION       RB   INVITE");
+      LobbyField(a,3,"rsSessionKeys",282-16384,653,239,471,16,0xffffff,"X   NEW SESSION       Y   FIND SESSION       RB   INVITE");
       a.Branch(K::kJump,ready);
       a.Bind(sony);
-      LobbyField(a,3,"rsSessionKeys",15991,653,239,471,16,0xffffff,"SQUARE   NEW SESSION     TRIANGLE   FIND     R1   INVITE");
+      LobbyField(a,3,"rsSessionKeys",282-16384,653,239,471,16,0xffffff,"SQUARE   NEW SESSION     TRIANGLE   FIND     R1   INVITE");
       a.Bind(ready);
     }
     a.S("RSgrid:open").Op({0x26});

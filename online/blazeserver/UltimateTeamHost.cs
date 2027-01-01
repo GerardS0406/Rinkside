@@ -395,6 +395,16 @@ public class UltimateTeamHost : IServerProvider
                 // One transaction: the other slot (blue/green) may be serving HUT from this
                 // table; it sees the old one until the new one is complete.
                 using var tx = conn.BeginTransaction();
+                // The cards a position card moved: not at the position the set loaded now gives them.
+                if (table == "public.fcc_playercards")
+                {
+                    using var moved = new NpgsqlCommand(
+                        "CREATE TEMP TABLE hut_moved (card_id BIGINT) ON COMMIT DROP; DO $$ BEGIN " +
+                        "IF to_regclass('public.fcc_playercards') IS NOT NULL AND to_regclass('public.hut_cards') IS NOT NULL THEN " +
+                        "INSERT INTO hut_moved SELECT h.card_id FROM hut_cards h JOIN fcc_playercards f ON f.carddbid = h.db_id " +
+                        "WHERE h.sub_type <= 5 AND h.sub_type <> f.fieldpos; END IF; END $$", conn);
+                    moved.ExecuteNonQuery();
+                }
                 using (var drop = new NpgsqlCommand($"DROP TABLE IF EXISTS {table}", conn)) drop.ExecuteNonQuery();
                 using (var cmd = new NpgsqlCommand(create.ToString(), conn)) cmd.ExecuteNonQuery();
                 var rows = 0;
@@ -412,7 +422,7 @@ public class UltimateTeamHost : IServerProvider
                 Logger.Info($"HUT: loaded {table} ({rows} rows) from {name}");
                 // A club's player card (sub types 0-5: the positions) whose player the new set
                 // lacks would stop HUT loading for that club. The others become as the new set
-                // has them (position, team, but a team a Change Team card gave it stays, rating, rare flag, attributes, salary). Legacy cards
+                // has them (position, team, but one a position or Change Team card gave it stays, rating, rare flag, attributes, salary). Legacy cards
                 // were numbered 40 << 24 | player, the game's legends design; they are 24 << 24.
                 if (table == "public.fcc_playercards")
                 {
@@ -435,8 +445,9 @@ public class UltimateTeamHost : IServerProvider
                         "  f.attribute3, f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[] " +
                         "FROM p JOIN fcc_playercards f ON f.carddbid = p.db_id WHERE h.card_id = p.card_id; " +
                         "DELETE FROM hut_cards WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards); " +
-                        "UPDATE hut_cards h SET team_id = COALESCE(h.changed_team, f.teamid), sub_type = f.fieldpos, " +
-                        "  preferred_position_id = f.preferredposition, rating = f.rating, rare_flag = f.rare, " +
+                        "UPDATE hut_cards h SET team_id = COALESCE(h.changed_team, f.teamid), " +
+                        "  sub_type = CASE WHEN h.card_id IN (SELECT card_id FROM hut_moved) THEN h.sub_type ELSE f.fieldpos END, " +
+                        "  preferred_position_id = CASE WHEN h.card_id IN (SELECT card_id FROM hut_moved) THEN h.preferred_position_id ELSE f.preferredposition END, rating = f.rating, rare_flag = f.rare, " +
                         "  attributes = ARRAY[f.attribute1, f.attribute2, f.attribute3, f.attribute4, " +
                         "  f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[], " +
                         "  salary_cap = round((f.attribute1 + f.attribute2 + f.attribute3 + f.attribute4 " +
