@@ -12,13 +12,27 @@ param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$PgBin = $env:PG_BIN,
-    [int]$PgPort = 55449
+    [int]$PgPort = 55449,
+    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1")
 )
 $ErrorActionPreference = "Stop"
 $PgBin = & "$PSScriptRoot\..\tests\postgres_bin.ps1" -PgBin $PgBin
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $ol = Join-Path $repo "out\online-local"
 $blazeLog = Join-Path $repo "out\online-test\blaze\blaze.log"
+# One rig has game windows up at a time (testing-and-rigs.md, "The game-run lock").
+if ($Lock) {
+    New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null
+    $lockEnd = (Get-Date).AddHours(2)
+    while ($true) {
+        try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
+        catch {
+            if ((Get-Date) -gt $lockEnd) { throw "lock $Lock held for 2 h (delete it if no rig runs)" }
+            Write-Host "waiting for $Lock"; Start-Sleep -Seconds 15
+        }
+    }
+}
+try {
 $other = @(Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -notlike "$repo\*" })
 if ($other) { throw "a game is open ($($other[0].Path)): close it first" }
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -158,5 +172,6 @@ try {
     & (Join-Path $PSScriptRoot "online_test.ps1") -Stop *> $null
     if ($pgStarted) { & (Join-Path $PgBin "pg_ctl.exe") stop -D $pg -m immediate *> $null }
 }
+} finally { if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue } }
 Say $(if ($failed) { "FAILED: $failed" } else { "ALL PASS" })
 exit [int]($failed -gt 0)
