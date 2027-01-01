@@ -5,14 +5,15 @@
 #   - the game writes a build while its own editor is open               -> its log while the shop is open
 #   - both changed one build and one of the two is lost                  -> both builds on the site
 #   - a change in the game never reaches the site                        -> the site after Apply
-#   - the Hockey Shop still has a Boost Packs tab                        -> 02 (looked at by hand)
+#   - a boost pack put on the site isn't on in the game, or the reverse   -> the site, 05_packs (the shop's Boost Packs tab, looked at by hand)
+#   - the sync takes a pack off                                          -> the site after the game has saved it
 #   - a build made active in the F1 menu isn't the one played            -> the game's log and what it sends next
 #   - a lost save empties the player's builds                            -> the site after a start without the save
 #   - a page of the F1 menu fails or crashes the game                    -> a picture of each, the log and the process
 # A throwaway PostgreSQL cluster, the local Rust servers and one light copy with a new profile (the copy's old one is deleted).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\eashl_pro_sync.ps1 -Out <empty dir> -GameRoot <game> -PgBin <dir>
-# <Out>\summary.txt: PASS/FAIL per check; a picture of every step and the logs beside. About 6 minutes. The game's window may be
+# <Out>\summary.txt: PASS/FAIL per check; a picture of every step and the logs beside. About 8 minutes. The game's window may be
 # behind others.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
@@ -188,7 +189,21 @@ try {
     Check "a boost taken off in the game is off on the site, the rest is as it was" ($b.boosts[$stick] -eq -1 -and $b.boosts[$skates] -eq 0 -and $b.boosts[$helmet] -eq 6 -and $b.settings.height -eq 75 -and $b.settings.number -eq 91)
     Check "no other build came of it" ((Centers).Count -eq 2)
 
-    # 5. The F1 menu: the kept build set active is the one the game has.
+    # 5. Boost packs: one from the site is on in the game, one picked there is on the site, the build's own boosts stay.
+    $had = Logged $taken; $saves = Logged "[save-guard] PROFILE"; $b = Active
+    Site "build" @{ do = "save"; id = $b.id; rev = $b.rev; pack = 156 } | Out-Null
+    Check "the game takes the site's boost pack and saves it" ((More $taken $had 40) -and (More "[save-guard] PROFILE" $saves 10))
+    Start-Sleep 35  # one more question to the server
+    Check "the pack stays on" ((Active).pack -eq 156)
+    Open-Shop "05_shop"
+    Step "05_packs" "RT;wait 2500"
+    Step "05_pack_picked" "UP;wait 500;LEFT;wait 500;LEFT;wait 500;A;wait 2500;UP;wait 500;A;wait 2500"
+    Step "05_pack_applied" "B;wait 2500;UP;wait 500;UP;wait 500;A;wait 9000"
+    for ($i = 0; $i -lt 40 -and (Active).pack -eq 156; $i++) { Start-Sleep 1 }
+    $b = Active
+    Check "a pack picked in the game is on the site, the boosts as they were ($($b.pack))" ($b.pack -eq 154 -and $b.boosts[$skates] -eq 0 -and $b.boosts[$helmet] -eq 6 -and (Centers).Count -eq 2)
+
+    # 6. The F1 menu: the kept build set active is the one the game has.
     Resize
     MenuTo "open"
     for ($i = 0; $i -lt 12; $i++) {
@@ -209,7 +224,7 @@ try {
     MenuTo "shut"  # a menu whose drawing failed no longer shuts
     Check "the game is running, no fatal error" (@(Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo\*" }).Count -eq 1 -and (Logged "[FATAL]") -eq 0)
 
-    # 6. The save is lost, and what the game knew of the server isn't.
+    # 7. The save is lost, and what the game knew of the server isn't.
     $was = (Site "pro").positions | ConvertTo-Json -Depth 8 -Compress
     Keep-Logs "first"
     & (Join-Path $PSScriptRoot "online_test.ps1") -Stop *> $null
