@@ -284,7 +284,7 @@ inline float SegmentedWidth(const char* const* items, int count, bool big = fals
   const float fs = ImGui::GetFontSize() * (big ? 1.0f : 0.86f);
   const float item_pad = Px(big ? 20.0f : 14.0f);
   float total = Px(4.0f) * 2;
-  for (int i = 0; i < std::min(count, 8); ++i)
+  for (int i = 0; i < std::min(count, 10); ++i)
     total += std::round(font->CalcTextSizeA(fs, FLT_MAX, 0, items[i]).x + item_pad * 2);
   return total;
 }
@@ -307,9 +307,9 @@ inline bool Segmented(const char* id, int* current, const char* const* items, in
   const float fs = ImGui::GetFontSize() * (big ? 1.0f : 0.86f);
   const float pad = Px(4.0f), item_pad = Px(big ? 20.0f : 14.0f);
   const float h = std::round(fs + Px(big ? 22.0f : 16.0f));
-  float widths[8] = {};
+  float widths[10] = {};
   float total = pad * 2;
-  count = std::min(count, 8);
+  count = std::min(count, 10);
   for (int i = 0; i < count; ++i) {
     widths[i] = std::round(font->CalcTextSizeA(fs, FLT_MAX, 0, items[i]).x + item_pad * 2);
     total += widths[i];

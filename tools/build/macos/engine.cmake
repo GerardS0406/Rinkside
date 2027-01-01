@@ -58,7 +58,9 @@ set(classified
     shared/runtime/guard_patched.gen.cpp
     shared/runtime/kernel_stubs.cpp
     online/client/diagnostics/score_probe.cpp
-    # Only the Vulkan HUT overlay consumes these two files.
+    # Only the Vulkan overlay's EASHL and HUT pages consume these four files.
+    online/client/eashl/eashl_rules.cpp
+    online/client/eashl/eashl_site.cpp
     online/client/hut/hut_pictures.cpp
     online/client/hut/hut_site.cpp
     online/client/match/attention.cpp

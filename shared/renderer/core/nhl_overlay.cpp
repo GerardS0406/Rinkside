@@ -68,6 +68,8 @@ namespace {
 // rate reports say whether the game had focus. (<windows.h> already comes in
 // through the SDK headers above.)
 bool GameHasFocus() {
+  static const bool rig = std::getenv("NHL_RIG_FOCUS") != nullptr;  // a rig posts its clicks to a window behind others
+  if (rig) return true;
   DWORD pid = 0;
   GetWindowThreadProcessId(GetForegroundWindow(), &pid);
   return pid == GetCurrentProcessId();
@@ -915,7 +917,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   const bool dev = dev_overlays && std::strcmp(dev_overlays, "1") == 0;
   // The pages shown: Match only while in an online match, Developer only with NHL_DEV_OVERLAYS.
   // tab_ is a page id (kPage*), so a page coming or going doesn't move the one shown.
-  std::vector<int> pages{kPageGraphics, kPageFriends, kPageLobbies, kPageHut, kPageProfile, kPageVoice};
+  std::vector<int> pages{kPageGraphics, kPageFriends, kPageLobbies, kPageEashl, kPageHut, kPageProfile, kPageVoice};
   if (full_settings_) pages.insert(pages.begin(), kPageGeneral);
   if (nhl::voice::GetStatus().in_match && !full_settings_) pages.push_back(kPageMatch);
   if (dev) pages.push_back(kPageDeveloper);
@@ -989,6 +991,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       case kPageGraphics: DrawGraphicsTab(); break;
       case kPageFriends: DrawFriendsTab(); break;
       case kPageLobbies: DrawLobbiesTab(); break;
+      case kPageEashl: DrawEashlTab(); break;
       case kPageHut: DrawHutTab(); break;
       case kPageProfile: DrawProfileTab(); break;
       case kPageVoice: DrawVoiceTab(); break;
@@ -1080,6 +1083,7 @@ void NhlEnhancementsDialog::DrawHeader(const std::vector<int>& pages, bool invit
       case kPageGraphics: tabs.push_back("Graphics"); break;
       case kPageFriends: tabs.push_back(invite ? "Friends (invite)" : "Friends"); break;
       case kPageLobbies: tabs.push_back("Lobbies"); break;
+      case kPageEashl: tabs.push_back("EASHL"); break;
       case kPageHut: tabs.push_back("HUT"); break;
       case kPageProfile: tabs.push_back("Profile"); break;
       case kPageVoice: tabs.push_back("Voice"); break;
@@ -1088,9 +1092,10 @@ void NhlEnhancementsDialog::DrawHeader(const std::vector<int>& pages, bool invit
     }
   }
   const int count = int(tabs.size());
-  const float row_h = rinkside::SegmentedHeight(true);  // the page tabs' height
   const float x0 = ImGui::GetCursorPosX(), top = ImGui::GetCursorPosY();
   const float avail = ImGui::GetContentRegionAvail().x;
+  const bool big = rinkside::SegmentedWidth(tabs.data(), count, true) < avail - U(56);  // beside the picture; smaller in a small window
+  const float row_h = rinkside::SegmentedHeight(big);  // the page tabs' height
 
   if (full_settings_) {
     // A fixed page heading and controller tabs leave the rest to the scrolling controls.
@@ -1123,7 +1128,7 @@ void NhlEnhancementsDialog::DrawHeader(const std::vector<int>& pages, bool invit
   ImGui::SetCursorPosY(top);
   const float tabs_x = ImGui::GetCursorPosX();
   int shown = int(std::find(pages.begin(), pages.end(), tab_) - pages.begin());
-  if (rinkside::Segmented("##pages", &shown, tabs.data(), count, true)) tab_ = pages[size_t(shown)];
+  if (rinkside::Segmented("##pages", &shown, tabs.data(), count, big)) tab_ = pages[size_t(shown)];
 
   // Light, dark or the system's, at the right when it fits (else on Graphics), and
   // right of it your picture (signed in), which opens Profile.
@@ -1131,7 +1136,7 @@ void NhlEnhancementsDialog::DrawHeader(const std::vector<int>& pages, bool invit
   const bool signed_in = nhl::account::Available();
   const float face = signed_in ? rinkside::SegmentedHeight() : 0.0f, face_gap = signed_in ? U(14) : 0.0f;
   const float right_w = theme_w + face_gap + face;
-  theme_in_header_ = tabs_x + rinkside::SegmentedWidth(tabs.data(), count, true) + U(16) < x0 + avail - right_w;
+  theme_in_header_ = tabs_x + rinkside::SegmentedWidth(tabs.data(), count, big) + U(16) < x0 + avail - right_w;
   if (theme_in_header_) {
     ImGui::SameLine(x0 + avail - right_w);
     const float theme_h = rinkside::SegmentedHeight();

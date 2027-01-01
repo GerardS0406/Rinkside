@@ -23,12 +23,12 @@ use crate::fakematch::FakeMatch;
 use crate::hutchecks::{bid, ch, club, deck_credits, list_card, players, search, squad_save, starter, to_sticker_book, trade};
 use crate::pg::Pg;
 
-const KEY: &str = "harness-observer-key";
-const PASSWORD: &str = "hut-site-check-1";
+pub const KEY: &str = "harness-observer-key";
+pub const PASSWORD: &str = "hut-site-check-1";
 const NAMES: [&str; 4] = ["web_buyer", "game_seller", "other_buyer", "no_club"];
 const PEEWEE: (i64, i64) = (60, 750);
 
-struct Stop(Child);
+pub struct Stop(Child);
 impl Drop for Stop {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -37,7 +37,7 @@ impl Drop for Stop {
 }
 
 /// The XUID an account's game signs in with (matchserver accounts.rs xuid_for).
-fn xuid(name: &str) -> u64 {
+pub fn xuid(name: &str) -> u64 {
     0x0009_0000_0000_0000 | name.to_lowercase().bytes().take(15).fold(2166136261u32, |h, c| (h ^ c as u32).wrapping_mul(16777619)) as u64
 }
 
@@ -60,7 +60,7 @@ impl Web {
     }
 }
 
-fn get(url: &str) -> Result<Json, String> {
+pub fn get(url: &str) -> Result<Json, String> {
     ureq::get(url).timeout(Duration::from_secs(20)).call().map_err(e)?.into_json().map_err(e)
 }
 
@@ -71,6 +71,31 @@ pub fn at_once<T: Send + 'static>(jobs: Vec<Box<dyn FnOnce() -> T + Send>>) -> V
     all.into_iter().map(|t| t.join().unwrap()).collect()
 }
 
+/// A match server on its own accounts, for the Blaze servers `apis`: its process and its address.
+pub fn serve(match_exe: &Path, out: &Path, apis: &str) -> Result<(Stop, String), String> {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
+    let udp = std::net::UdpSocket::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
+    let key = out.join("observer.key");
+    std::fs::write(&key, KEY).map_err(e)?;
+    // A run that was cut short left its accounts.
+    for f in ["match.db", "match.db-wal", "match.db-shm"] {
+        let _ = std::fs::remove_file(out.join(f));
+    }
+    let log = std::fs::File::create(out.join("match.log")).map_err(e)?;
+    let server = Stop(Command::new(match_exe).args(["--db", &out.join("match.db").to_string_lossy(), "--host", "127.0.0.1", "--http-port", &port.to_string(),
+        "--tunnel-port", &udp.to_string(), "--server-key", "harness-key", "--test-tuning", "--blaze-api", apis, "--observer-key-file", &key.to_string_lossy()])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(log).spawn().map_err(e)?);
+    let site = format!("http://127.0.0.1:{port}");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while get(&format!("{site}/api/status")).is_err() {
+        if Instant::now() > deadline {
+            return Err("the match server did not start (match.log)".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok((server, site))
+}
+
 pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) -> Json {
     let report = Report::default();
     let started = Instant::now();
@@ -79,15 +104,6 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
         let pg = Pg::start(if lineup { "hutlineup" } else { "hutsite" })?;
         pg.reset().and_then(|_| dbchecks::seed_hut(&pg))?;
         let blaze = dbchecks::start(exe, &out.join("blaze"), &pg, &fake, &["HutStartingCredits: 50000", "GameReportTrust: Off", &format!("ObserverKey: {KEY}")])?;
-        let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
-        let udp = std::net::UdpSocket::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(e)?.port();
-        let key = out.join("observer.key");
-        std::fs::write(&key, KEY).map_err(e)?;
-        // A run that was cut short left its accounts.
-        for f in ["match.db", "match.db-wal", "match.db-shm"] {
-            let _ = std::fs::remove_file(out.join(f));
-        }
-        let log = std::fs::File::create(out.join("match.log")).map_err(e)?;
         // The first slot answers 404, as a release without the HUT page does; with `older`, an empty shelf, as an older one could.
         let older = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let slot = std::net::TcpListener::bind("127.0.0.1:0").map_err(e)?;
@@ -107,17 +123,7 @@ pub fn run(exe: &Path, match_exe: &Path, out: &Path, hold: u64, lineup: bool) ->
                 let _ = write!(&s, "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
             }
         });
-        let _server = Stop(Command::new(match_exe).args(["--db", &out.join("match.db").to_string_lossy(), "--host", "127.0.0.1", "--http-port", &port.to_string(),
-            "--tunnel-port", &udp.to_string(), "--server-key", "harness-key", "--test-tuning", "--blaze-api", &apis, "--observer-key-file", &key.to_string_lossy()])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(log).spawn().map_err(e)?);
-        let site = format!("http://127.0.0.1:{port}");
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while get(&format!("{site}/api/status")).is_err() {
-            if Instant::now() > deadline {
-                return Err("the match server did not start (match.log)".into());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        let (_server, site) = serve(match_exe, out, &apis)?;
         let mut webs = Vec::new();
         for name in NAMES {
             let r: Json = ureq::post(&format!("{site}/api/register")).send_json(json!({"username": name, "password": PASSWORD})).map_err(e)?.into_json().map_err(e)?;

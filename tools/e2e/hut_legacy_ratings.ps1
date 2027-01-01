@@ -48,7 +48,7 @@ function Step([string]$name, [string]$one, [string]$two = $one) {
     }
     foreach ($n in 1, 2) {
         $png = Join-Path $ol "p$n\$name.png"
-        for ($i = 0; $i -lt 200 -and -not (Test-Path $png); $i++) { Start-Sleep -Milliseconds 500 }
+        for ($i = 0; $i -lt 200 + 2 * $PlaySeconds -and -not (Test-Path $png); $i++) { Start-Sleep -Milliseconds 500 }
         if (-not (Test-Path $png)) { throw "copy $n took no screenshot at $name" }
         Start-Sleep -Milliseconds 300
         Copy-Item $png (Join-Path $Out "${name}_p$n.png")
@@ -137,13 +137,10 @@ try {
         Third "w0_menu" "START;wait 9000"
         Press-Spectate
     }
-    # Watched: real play (draws, skating, checks, passes, shots), as a still match stays in step whatever differs.
-    $one = "A;wait $($PlaySeconds * 1000)"; $two = $one
-    if ($Watch) {
-        $rounds = 1..[int]($PlaySeconds / 5)
-        $one = "A;" + (($rounds | ForEach-Object { "RY -32000 150;LY 32000 2500;RY 32000 150;A;wait 2000" }) -join ";")
-        $two = "A;" + (($rounds | ForEach-Object { "RY -32000 150;LX -32000 1500;LY 32000 1500;RT 300;A;wait 1500" }) -join ";")
-    }
+    # Real play (draws, skating, checks, passes, shots), as a still match stays in step whatever differs.
+    $rounds = 1..[int]($PlaySeconds / 5)
+    $one = "A;" + (($rounds | ForEach-Object { "RY -32000 150;LY 32000 2500;RY 32000 150;A;wait 2000" }) -join ";")
+    $two = "A;" + (($rounds | ForEach-Object { "RY -32000 150;LX -32000 1500;LY 32000 1500;RT 300;A;wait 1500" }) -join ";")
     Step "9_play" $one $two
     if ($Watch) {
         Third "w1_match" "wait 500"

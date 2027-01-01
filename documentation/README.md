@@ -84,6 +84,7 @@ symbols with a quick grep before relying on them.
 | [servers/blaze-rust-port.md](servers/blaze-rust-port.md) | Blaze in Rust: inventory of what the server answers, TDF codec and framing, black-box harness, C# baseline, crate plan and phases |
 | [servers/zamboni.md](servers/zamboni.md) | Hub for the Zamboni projects: relay (ZamboniDedicated), provider, synth |
 | [servers/zamboni-hut.md](servers/zamboni-hut.md) | Hockey Ultimate Team backend (CardHouse, PostgreSQL) |
+| [servers/eashl-pro.md](servers/eashl-pro.md) | EASHL outside the game: My Pro's builds and presets, their sync with the game, clubs, tracker |
 | [servers/zamboni-node.md](servers/zamboni-node.md) | `rinkside-node`, the Rust game-host agent that supervises relays |
 | [servers/discord-webhook.md](servers/discord-webhook.md) | Discord webhook: every chat line and the Rust servers' events as embeds, setup, failure modes, E2E |
 | [servers/matchserver.md](servers/matchserver.md) | Python match server: accounts, results/Elo, friends, chat, website, admin, Discord, tunnel, Watch |
@@ -174,6 +175,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Roster version check / online roster | online/client-online.md | `online/client/match/roster_sync.cpp` `sub_831E74F8`, `UseOnlineRoster` |
 | HUT game-side tweaks (coins-only store, goalie) | online/client-online.md | `online/client/hut/hut_store.cpp`, `online/client/hut/hut_goalie.cpp` |
 | HUT server (cards, packs, auction) | servers/zamboni-hut.md | `online/zamboni/ZamboniUltimateTeam`, `online/blazeserver/UltimateTeamHost.cs` |
+| My Pro builds on the website, launcher and F1 menu; their sync with the game | servers/eashl-pro.md | `online/client/eashl/pro_sync.cpp`, `online/rust/crates/blazeserver/src/components/pro/`, `online/matchserver/web/eashl*.js` |
 | Blaze wire format (TDF, Fire frame) | servers/blaze-rust-port.md | `online/rust/crates/blaze-proto` (`tdf.rs`, `frame.rs`), golden fixtures in `fixtures/` |
 | Blaze black-box checks and benchmark | workflows/testing-and-rigs.md "Blaze harness" | `online/rust/crates/blaze-harness` |
 | Blaze sign-in (`xboxLogin`) | servers/blaze.md | `online/blazeserver/Components/Blaze/AuthenticationComponent.cs` |

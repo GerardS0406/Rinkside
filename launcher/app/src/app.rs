@@ -754,7 +754,7 @@ impl App {
             && self.install.try_lock().is_ok_and(|install| !install.running)
     }
 
-    /// Who looks at the HUT page (hut_page.rs).
+    /// Who looks at the HUT or EASHL page (hut_page.rs).
     pub fn hut_visitor(&self) -> crate::hut_page::Visitor {
         crate::hut_page::Visitor {
             server: self.cfg.server.clone(),

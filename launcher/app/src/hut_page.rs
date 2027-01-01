@@ -1,4 +1,4 @@
-//! The HUT page: the website's own (`/hut`), in a frame. The server lets no other page frame it, so the frame asks this process
+//! The HUT and EASHL pages: the website's own (`/hut`, `/eashl`), each in a frame. The server lets no other page frame it, so the frame asks this process
 //! (the `hut:` scheme) and this asks the server, with the player's session: the page itself never has the token.
 
 use std::collections::HashMap;
@@ -23,18 +23,25 @@ const KEPT_MOST: usize = 40;
 pub fn answer(who: &Visitor, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let path = req.uri().path_and_query().map_or("/hut", |p| p.as_str());
     let post = req.method() == "POST";
-    if post && !path.starts_with("/api/hut/") {
+    if post && !["/api/hut/", "/api/eashl/"].iter().any(|own| path.starts_with(own)) {
         return reply(404, "text/plain", Vec::new(), "");
     }
     let key = format!("{} {path}", who.server);
-    let had = if post { None } else { KEPT.lock().unwrap().get_or_insert_default().get(&key).cloned() };
+    // My Pro's pictures: hundreds, and drawn again with each change. The webview keeps them.
+    let picture = path.starts_with("/pro/");
+    let had = if post || picture { None } else { KEPT.lock().unwrap().get_or_insert_default().get(&key).cloned() };
     let sent = post.then(|| (req.body().as_slice(), who.token.as_str()));
     let page = match http::page(&who.server, path, sent, had.as_ref().map_or("", |p| &p.etag)) {
         Some(p) if p.status == 304 => http::Page { date: p.date, ..had.unwrap_or_default() },
         Some(p) => p,
-        None if path.starts_with("/hut") && !path.contains('.') => return reply(502, "text/html; charset=utf-8", unreachable_page(who), ""),
-        None => return reply(502, "text/plain", Vec::new(), ""),
+        None if path.contains('.') || path.starts_with("/api/") => return reply(502, "text/plain", Vec::new(), ""),
+        None => return reply(502, "text/html; charset=utf-8", unreachable_page(who, if path.starts_with("/eashl") { "/eashl" } else { "/hut" }), ""),
     };
+    if picture && page.status == 200 {
+        let mut r = reply(200, &page.content_type, page.body, &page.date);
+        r.headers_mut().insert("Cache-Control", tauri::http::HeaderValue::from_static("max-age=86400"));
+        return r;
+    }
     if !post && page.status == 200 && !page.etag.is_empty() {
         let mut kept = KEPT.lock().unwrap();
         let kept = kept.get_or_insert_default();
@@ -57,15 +64,15 @@ fn reply(status: u16, content_type: &str, body: Vec<u8>, date: &str) -> Response
     r.body(body).unwrap_or_default()
 }
 
-/// Tells the page that it is in the launcher, and who looks at it (hut.js, `RS_LAUNCHER`).
+/// Tells the page that it is in the launcher, and who looks at it (hut.js, eashl.js: `RS_LAUNCHER`).
 fn introduce(who: &Visitor, html: &[u8]) -> Vec<u8> {
     let user = if who.token.is_empty() { json!(null) } else { json!(who.username) };
     let about = json!({ "username": user, "theme": who.theme }).to_string().replace('<', "\\u003c");
     String::from_utf8_lossy(html).replacen("<head>", &format!("<head><script>window.RS_LAUNCHER={about}</script>"), 1).into_bytes()
 }
 
-fn unreachable_page(who: &Visitor) -> Vec<u8> {
+fn unreachable_page(who: &Visitor, again: &str) -> Vec<u8> {
     let (ground, ink) = if who.theme == "dark" { ("#111", "#eee") } else { ("#f6f6f2", "#111") };
     format!("<!doctype html><meta charset=utf-8><body style=\"margin:0;padding:48px;font:600 18px Archivo,Arial,sans-serif;background:{ground};color:{ink}\">\
-        <p>Can't reach the server.</p><p><a style=\"color:inherit\" href=\"/hut\">Try again</a></p>").into_bytes()
+        <p>Can't reach the server.</p><p><a style=\"color:inherit\" href=\"{again}\">Try again</a></p>").into_bytes()
 }

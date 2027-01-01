@@ -274,6 +274,23 @@ pub async fn career(srv: &Server, user: i64) -> Result<[i64; 5], String> {
     Ok([v[0], v[7], v[8], v[7] + v[8], v[12]])
 }
 
+/// The Performance Tracker for the website, the launcher and the F1 menu: by position (9 every skater
+/// position), the tracker's stats over every EASHL game, and the last 10 games' grades.
+pub async fn tracker_json(srv: &Server, user: i64) -> Result<serde_json::Value, String> {
+    let all = Group { name: "StatPerformanceTracker", pos_order: POSITIONS, stats: tracker(), width: WIDTH, unscoped: false, ranked: None, team_play: false };
+    let grades = Group { name: "StatClubRulesPlayer", pos_order: &[ALL_SKATERS], stats: ratings(), width: WIDTH, unscoped: false, ranked: None, team_play: false };
+    let named = |g: &Group, v: &[i64], skip: &str| -> serde_json::Map<String, serde_json::Value> {
+        g.stats.iter().filter(|s| !s.1.starts_with(skip)).map(|s| (s.1.to_string(), v[s.0].into())).collect()
+    };
+    let mut positions = serde_json::Map::new();
+    for &pos in POSITIONS {
+        let v = count(srv, user, pos, &all).await?;
+        positions.insert(pos.to_string(), named(&all, &v, if pos == 0 { "Skater" } else { "Goalie" }).into());
+    }
+    let v = count(srv, user, ALL_SKATERS, &grades).await?;
+    Ok(serde_json::json!({"positions": positions, "grades": named(&grades, &v, "-")}))
+}
+
 /// The lobby player card's line (online/client/profile/otp_card.cpp; C# `EashlStats.TeamPlayLine`): the
 /// player's team games (Online Team Play with Club Rules on or off, Drop-In, club games), every
 /// finished one, at every position.

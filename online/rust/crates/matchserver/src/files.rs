@@ -70,6 +70,7 @@ fn content_type(ext: &str) -> &'static str {
         ".js" => "text/javascript; charset=utf-8",
         ".svg" => "image/svg+xml",
         ".png" => "image/png",
+        ".webp" => "image/webp",
         ".ico" => "image/x-icon",
         _ => "application/octet-stream",
     }

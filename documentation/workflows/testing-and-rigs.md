@@ -86,6 +86,7 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | The lineup editor on the HUT page, in headless Chrome: mouse, touch, keyboard, changes made elsewhere, Equip Best Team, a phone's width | the same with `--hold 600`, then `node tools/e2e/hut_lineup_test.mjs <run dir> <site>` |
 | The launcher's HUT tab: signed in, a drag, and that the page can't reach the launcher's own commands | the same site, alone, then `node tools/e2e/launcher_hut_test.mjs <rinkside.exe> <run dir> <site>` |
 | A lineup changed on the website or in the F1 menu reaches the running game, and the game's old one never overwrites it | `tools/e2e/hut_lineup_sync.ps1 -Out <empty dir> -GameRoot <game> -PgBin <dir>` (about 5 minutes; no other game may be open): `summary.txt`, a picture of every step |
+| EASHL on the website, in the launcher, and builds in sync with the running game | servers/eashl-pro.md "Tests": `rinkside-blaze-harness eashlsite`, `tools/e2e/eashl_page_test.mjs`, `launcher_eashl_test.mjs`, `eashl_pro_sync.ps1 -Out <empty dir> -GameRoot <game> -PgBin <dir>` (about 6 minutes, may run behind other windows; no other game may be open): `summary.txt`, a picture of every step |
 | Admin dashboard page (/admin) in real headless Chrome | `node tools/e2e/admin_page_test.mjs <run dir> [chrome exe]`: throwaway match server with one admin; checks no script error, dashboard and every tab for the admin, the gate for a non-admin and signed out; writes `shot-*.png`, `result.txt` |
 | Controller plugged in after start is player 1 | `powershell -File tools\e2e\late_controller.ps1 -GameRoot <game> -Dir <run dir>`: plugs a ViGEmBus virtual Xbox 360 pad once the language picker is up and drives the boot menus with it alone; checks it is player 1, reaches the main menu, a second pad pressed later does not take player 1, and the game never asks about user 1; writes `late.log`, `result.txt`. Needs ViGEmBus and a `Nefarius.ViGEm.Client.dll` (`-ViGEmClient`; default DualSenseX's copy) and a build with `tools/sdk/rexglue-sdl-player-one-slot.patch` |
 | Blaze / relay isolated C# tests | `tools/test_*.ps1` + `tools/test_*.cs` (compiled with `csc.exe`, no test framework) |
@@ -314,7 +315,7 @@ Only one rig may have game windows up at a time (windows, GPU, focus, shared fix
 retrying every 15 s while it exists and throwing after a deadline (2 h; `language_test.ps1` and `ps_button_icons.ps1`
 30 min), and deletes it in `finally` after the games and servers are
 stopped (`otp_match.ps1` frees it before post-processing). `-Lock ""` disables it. Rigs that take it:
-`otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `room_format_label.ps1`, `otp_card.ps1`, `club_3v3.ps1`, `language_test.ps1`, `save_guard_test.ps1`, `dodge_penalty.ps1`.
+`otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `room_format_label.ps1`, `otp_card.ps1`, `club_3v3.ps1`, `language_test.ps1`, `save_guard_test.ps1`, `dodge_penalty.ps1`, `eashl_pro_sync.ps1`.
 Rigs that do NOT take it (so do not run them while another rig is up): `bench_playnow.ps1`, `launch_time.ps1`,
 `menu_bench.ps1`, `menu_online_bench.ps1`, `music_check.ps1`, `verified_badge_test.ps1`, `rink_shots.ps1`,
 `winter_rink_test.ps1`, `present_probe.ps1`. A stale lock after a crashed rig must be deleted by hand

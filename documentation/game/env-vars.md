@@ -368,6 +368,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_VP6_LAST_OPEN` | Set internally: guest path of the last opened movie; consumed by the movie-setup hook (`sub_8277ABB8`) | `shared/media/vp6_bridge.cpp`, `shared/media/vp6_bridge.h` |
 | `NHL_VP6_IDCT`, `NHL_VP6_RECON`, `NHL_VP6_PUB`, `NHL_VP6_PUB2`, `NHL_VP6_TESTPAT`, `NHL_VP6_CHUNK`, `NHL_VP6_RGBA`, `NHL_VP6_TRAP` | VP6 codec RE taps (hex address values for `RGBA` and `TRAP`); see the diag_hooks section of [probes-and-diagnostics.md](probes-and-diagnostics.md). `NHL_VP6_TAP` is only mentioned in a comment as an SDK-side log, not read in `offline/`, `online/client/` and `shared/` | `shared/media/vp6_hooks.cpp` |
 | `NHL_LOG_ASSET_OPENS` | Any: log every loose asset the guest opens (`[asset-open] path (bytes)`) | `shared/filesystem/loose_tree_device.cpp` |
+| `NHL_RIG_FOCUS` | Any: the F1 menu takes the mouse with another window in front, for rigs that post clicks to a window behind others | `shared/renderer/core/nhl_overlay.cpp` |
 | `NHL_TRACE_STICK_OPEN` | Any: capture host stack at `stickN.big` opens to `stick_caller_trace.txt` | `shared/filesystem/loose_tree_device.cpp`, `shared/diagnostics/stick_caller_trace.h` |
 | `NHL_TRACE_TEXLIB_OPEN` | Any: capture host stack at `texlib_N.rx2` opens to `texlib_caller_trace.txt` | `shared/filesystem/loose_tree_device.cpp` |
 | `NHL_INJECT_CAPTURE` | Any: hash served `.rx2` payloads into the injection registry for texture-base correlation | `shared/filesystem/loose_tree_device.cpp` |

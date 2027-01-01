@@ -15,6 +15,7 @@ rinkside-blaze-proto = { path = "../blaze-proto" }
 rinkside-node = { path = "../node" }
 hmac = "0.12"
 sha2.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }

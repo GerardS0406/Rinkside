@@ -2,7 +2,7 @@
 # (tools\e2e\hut_afk_disconnect.ps1 has that one): online/client/match/afk_kick.cpp,
 # online/rust/crates/blazeserver/src/components/afk_kick.rs. On the Rust servers and a throwaway PostgreSQL cluster:
 #   mate      EASHL Drop-In, 2 against 1: Player2 is away, their teammate and the opponent play on (three_humans.ps1 -Afk 2)
-#   boxed     as mate, but Player2 first sits out a penalty: nothing happens to them until it is over (-Afk 2 -AfkBoxed)
+#   boxed     as mate, but Player2 plays until a penalty and lets go of the controller in the box: nothing happens to them until it is over (-Afk 2 -AfkBoxed)
 #   alone     the same with Player3, alone on their team: also a win by walkover for the other two (-Afk 3)
 #   versus    Ranked Versus: Player1 is away and forfeits (otp_match.ps1 -Versus -Afk)
 #   shootout  Online Shootout, the same (-Shootout -Afk)
@@ -51,7 +51,7 @@ try {
         Say "== $case"
         $rig, $rest = switch ($case) {
             "mate" { "three_humans.ps1", "-Afk", "2" }
-            "boxed" { "three_humans.ps1", "-Afk", "2", "-AfkBoxed", "-AfkSeconds", "40" }
+            "boxed" { "three_humans.ps1", "-Afk", "2", "-AfkBoxed", "-AfkSeconds", "20" }
             "alone" { "three_humans.ps1", "-Afk", "3" }
             "versus" { "otp_match.ps1", "-Versus", "-Afk" }
             "shootout" { "otp_match.ps1", "-Shootout", "-Afk" }

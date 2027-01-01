@@ -49,76 +49,79 @@ try {
   };
   const names = (body) => run(`[...document.querySelectorAll("${body} a.name")].map((a) => a.textContent)`);
   const lead = (body, name) => run(`(() => { const a = [...document.querySelectorAll("${body} a.name")].find((x) => x.textContent === "${name}"); return a ? a.className + "|" + getComputedStyle(a).textShadow : ""; })()`);
-  const press = (box, value) => run(`document.querySelector('${box} button[data-v="${value}"]').click()`);
+  const press = (box, value, key = "v") => run(`document.querySelector('${box} button[data-${key}="${value}"]').click()`);
   await cdp("Runtime.enable"); await cdp("Page.enable");
-  await cdp("Page.navigate", { url: site + "/#eashl" });
+  await cdp("Page.navigate", { url: site + "/eashl" });
 
-  const sort = (key) => run(`document.querySelector('#prosHead [data-sort="${key}"]').click()`);
-  const find = (text) => run(`(() => { const i = document.querySelector("#prosFind"); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
-  const column = (n) => run(`[...document.querySelectorAll("#pros tr")].map((r) => r.cells[${n}].textContent)`);
-  check("EASHL players: skaters or goalies, and seven columns to sort by", await until(`document.querySelectorAll("#prosHead [data-sort]").length === 7`)
-    && await run(`document.querySelectorAll("#prosGroup button").length === 2`));
-  check("EASHL points, all time: by points a game, few games counting less", await until(`document.querySelector("#pros a.name")?.textContent === "Old_Star"`)
-    && (await names("#pros")).slice(1, 3).join() === "Fewer_Games,Many_Games" && await run(`document.querySelector("#pros tr:nth-child(2) .strong").textContent === "2.00" && document.querySelector("#prosNote").textContent.includes("points per game")`), (await names("#pros")).join(", "));
-  await shot("points-light", "#prosPeriod");
+  const sort = (key) => run(`document.querySelector('#view [data-by="${key}"]').click()`);
+  const find = (text) => run(`(() => { const i = document.querySelector("[data-find]"); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  const column = (n) => run(`[...document.querySelectorAll("#view tbody tr")].map((r) => r.cells[${n}].textContent)`);
+  check("EASHL players: skaters or goalies, and seven columns to sort by", await until(`document.querySelectorAll("#view [data-by]").length === 7`)
+    && await run(`document.querySelectorAll("[data-groups] button").length === 2`));
+  check("EASHL points, all time: by points a game, few games counting less", await until(`document.querySelector("#view tbody a.name")?.textContent === "Old_Star"`)
+    && (await names("#view")).slice(1, 3).join() === "Fewer_Games,Many_Games" && await run(`document.querySelector("#view tbody tr:nth-child(2) .strong").textContent === "2.00" && document.querySelector("#view .count").textContent.includes("points per game")`), (await names("#view")).join(", "));
+  await shot("points-light", "[data-periods]");
   await sort("goals");
-  check("EASHL goals, all time: the career leader first", await until(`document.querySelector("#pros tr:nth-child(2) a.name")?.textContent === "Many_Games"`) && (await names("#pros"))[0] === "Old_Star", (await names("#pros")).join(", "));
-  await until(`document.querySelector("#pros a.name.lead")`);
-  const gold = await lead("#pros", "Old_Star");
+  check("EASHL goals, all time: the career leader first", await until(`document.querySelector("#view tbody tr:nth-child(2) a.name")?.textContent === "Many_Games"`) && (await names("#view"))[0] === "Old_Star", (await names("#view")).join(", "));
+  await until(`document.querySelector("#view tbody a.name.lead")`);
+  const gold = await lead("#view", "Old_Star");
   check("the leader's name glows in gold", /lead-1/.test(gold) && !/none/.test(gold), gold);
-  const best = await names("#pros"), places = await column(0);
+  const best = await names("#view"), places = await column(0);
   await sort("goals");
-  check("the same column again: turned round, everyone keeps their place", (await names("#pros")).join() === best.toReversed().join() && (await column(0)).join() === places.toReversed().join()
-    && await run(`document.querySelector("#prosHead [aria-sort]").getAttribute("aria-sort") === "ascending"`), (await names("#pros")).join(", "));
+  check("the same column again: turned round, everyone keeps their place", (await names("#view")).join() === best.toReversed().join() && (await column(0)).join() === places.toReversed().join()
+    && await run(`document.querySelector("#view [aria-sort]").getAttribute("aria-sort") === "ascending"`), (await names("#view")).join(", "));
   await sort("goals");
   await find("many_g");
-  check("a name looked for, whatever its case, with its place in the whole list", (await names("#pros")).join() === "Many_Games" && (await column(0)).join() === "2", (await column(0)).join());
+  check("a name looked for, whatever its case, with its place in the whole list", (await names("#view")).join() === "Many_Games" && (await column(0)).join() === "2", (await column(0)).join());
   await find("nobody at all");
-  check("nobody by that name: it says so", await run(`document.querySelector("#pros").textContent === "No player matches."`));
+  check("nobody by that name: it says so", await run(`document.querySelector("[data-body]").textContent === "No player matches."`));
   await find("");
-  check("an emptied search has everyone again", (await names("#pros")).join() === best.join());
-  await press("#prosPeriod", "week");
-  check("EASHL goals, this week: only this week's players", await until(`document.querySelector("#pros a.name")?.textContent === "This_Monday"`)
-    && !(await names("#pros")).includes("Old_Star"), (await names("#pros")).join(", "));
-  check("the pressed buttons follow", await run(`document.querySelectorAll("#prosPeriod [aria-pressed=true]").length === 1 && document.querySelector("#prosPeriod [aria-pressed=true]").dataset.v === "week"`));
-  await press("#prosGroup", "goalies");
-  check("EASHL save %, this week: goalie columns, few games last", await until(`document.querySelector("#pros a.name")?.textContent === "Three_Better"`)
-    && (await names("#pros")).at(-1) === "One_Perfect" && await run(`document.querySelector("#prosNote").textContent.includes("3 games")`), (await names("#pros")).join(", "));
+  check("an emptied search has everyone again", (await names("#view")).join() === best.join());
+  await press("[data-periods]", "week", "period");
+  check("EASHL goals, this week: only this week's players", await until(`document.querySelector("#view tbody a.name")?.textContent === "This_Monday"`)
+    && !(await names("#view")).includes("Old_Star"), (await names("#view")).join(", "));
+  check("the pressed buttons follow", await run(`document.querySelectorAll("[data-periods] [aria-pressed=true]").length === 1 && document.querySelector("[data-periods] [aria-pressed=true]").dataset.period === "week"`));
+  await press("[data-groups]", "goalies", "group");
+  check("EASHL save %, this week: goalie columns, few games last", await until(`document.querySelector("#view tbody a.name")?.textContent === "Three_Better"`)
+    && (await names("#view")).at(-1) === "One_Perfect" && await run(`document.querySelector("#view .count").textContent.includes("3 games")`), (await names("#view")).join(", "));
   await sort("gaa");
-  check("EASHL goals against, this week: the lowest first, few games last", (await names("#pros")).join() === "Three_Better,Three_Good,One_Perfect", (await names("#pros")).join(", "));
+  check("EASHL goals against, this week: the lowest first, few games last", (await names("#view")).join() === "Three_Better,Three_Good,One_Perfect", (await names("#view")).join(", "));
   await sort("gaa");
-  check("turned round, few games stay last", (await names("#pros")).join() === "Three_Good,Three_Better,One_Perfect", (await names("#pros")).join(", "));
-  await press("#boardPeriod", "week");
-  check("Ranked, this week: the rating gained", await until(`document.querySelector("#boardValue").textContent === "Gained" && document.querySelector("#board .strong")?.textContent === "+16"`),
-    await run(`document.querySelector("#board").innerText`));
-  const to = async (hash) => { await run(`location.hash = "${hash}"`); await until(`document.querySelector("#${hash}").offsetHeight > 0`); };
-  await to("versus"); await shot("standings-light", "#versus"); await to("eashl");
-  await shot("eashl-light", "#prosPeriod");
+  check("turned round, few games stay last", (await names("#view")).join() === "Three_Good,Three_Better,One_Perfect", (await names("#view")).join(", "));
+  await shot("eashl-light", "[data-periods]");
   await run(`document.documentElement.dataset.theme = "dark"`);
-  await to("versus"); await shot("standings-dark", "#versus"); await to("eashl");
-  await press("#prosGroup", "skaters"); await press("#prosPeriod", "all");
-  await until(`document.querySelector("#pros a.name")?.textContent === "Old_Star"`);
-  await shot("eashl-dark", "#prosPeriod");
+  await press("[data-groups]", "skaters", "group"); await press("[data-periods]", "all", "period");
+  await until(`document.querySelector("#view tbody a.name")?.textContent === "Old_Star"`);
+  await shot("eashl-dark", "[data-periods]");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  await shot("phone-dark", "#prosPeriod");
+  await shot("phone-dark", "[data-periods]");
   check("a phone's page does not scroll sideways", await run(`document.documentElement.scrollWidth <= innerWidth`), await run(`document.documentElement.scrollWidth + " of " + innerWidth`));
-  check("a phone sorts from a list", await run(`(() => { const s = document.querySelector("#prosSort"); if (!s.offsetHeight) return false; s.value = "wins"; s.dispatchEvent(new Event("change", { bubbles: true }));
-    return document.querySelector("#prosHead [aria-sort] button").dataset.sort === "wins" && document.querySelector("#prosHead [aria-sort]").offsetWidth > 0; })()`));
+  check("a phone sorts from a list", await run(`(() => { const s = document.querySelector("[data-sort]"); if (!s.offsetHeight) return false; s.value = "wins"; for (const e of ["input", "change"]) s.dispatchEvent(new Event(e, { bubbles: true }));
+    return document.querySelector("#view [aria-sort] button").dataset.by === "wins" && document.querySelector("#view [aria-sort]").offsetWidth > 0; })()`));
   await cdp("Emulation.clearDeviceMetricsOverride");
   // More players than the servers here have.
   await run(`(() => { const real = window.fetch, players = Array.from({ length: 120 }, (_, i) => ({ name: "Player_" + i, club: i % 2 ? "Night Owls" : "", games: 10, goals: 120 - i, assists: 0, points: 120 - i, plus_minus: 0, wins: i, losses: 0, otl: 0 }));
-    window.fetch = (u, o) => String(u).includes("/api/eashl/players") ? Promise.resolve(new Response(JSON.stringify({ goalies: false, min_games: 1, players }), { headers: { "Content-Type": "application/json" } })) : real(u, o); })()`);
-  await press("#prosPeriod", "month");
-  check("a long list: 50 first", await until(`document.querySelectorAll("#pros tr").length === 50 && !document.querySelector("#prosMore").hidden`), await run(`document.querySelector("#prosNote").textContent`));
+    window.fetch = (u, o) => String(u).includes("api/eashl/players") ? Promise.resolve(new Response(JSON.stringify({ goalies: false, min_games: 1, players }), { headers: { "Content-Type": "application/json" } })) : real(u, o); })()`);
+  await press("[data-periods]", "month", "period");
+  check("a long list: 50 first", await until(`document.querySelectorAll("#view tbody tr").length === 50 && !!document.querySelector("[data-more]")`), await run(`document.querySelector("#view .count").textContent`));
   await sort("ppg");
-  await shot("long-list", "#eashl");
+  await shot("long-list", "#view");
   await find("player_119");
   check("a long list: someone past the 50 is found", (await column(0)).join() === "120", (await column(0)).join());
   await find("night owls");
-  check("a long list: a club's players", (await names("#pros")).length === 50 && await run(`/of 60/.test(document.querySelector("#prosNote").textContent)`));
+  check("a long list: a club's players", (await names("#view")).length === 50 && await run(`/of 60/.test(document.querySelector("#view .count").textContent)`));
   await find("");
-  for (let i = 0; i < 2; i++) await run(`document.querySelector("#prosMore").click()`);
-  check("a long list: Show more, to the end", await run(`document.querySelectorAll("#pros tr").length === 120 && document.querySelector("#prosMore").hidden`));
+  for (let i = 0; i < 2; i++) await run(`document.querySelector("[data-more]").click()`);
+  check("a long list: Show more, to the end", await run(`document.querySelectorAll("#view tbody tr").length === 120 && !document.querySelector("[data-more]")`));
+  // The ranked standings are still on the home page.
+  await cdp("Page.navigate", { url: site + "/#versus" });
+  await until(`document.querySelector("#boardPeriod button")`);
+  await press("#boardPeriod", "week");
+  check("Ranked, this week: the rating gained", await until(`document.querySelector("#boardValue").textContent === "Gained" && document.querySelector("#board .strong")?.textContent === "+16"`),
+    await run(`document.querySelector("#board").innerText`));
+  await shot("standings-light", "#versus");
+  await run(`document.documentElement.dataset.theme = "dark"`);
+  await shot("standings-dark", "#versus");
   await cdp("Page.navigate", { url: site + "/player/Old_Star" });
   check("the profile names the boards led", await until(`document.querySelectorAll(".chip.lead-1").length === 2`), await run(`[...document.querySelectorAll(".chip.lead")].map((c) => c.textContent).join(" | ")`));
   await shot("profile", ".p-head");
