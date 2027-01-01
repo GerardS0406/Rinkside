@@ -9,6 +9,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 - `offline/pwhl/save_migration.cpp` (2): 82BB6E18, 82BB6EE0
 - `offline/rosters/save_migration.cpp` (2): 82BB6E18, 82BB6EE0
 - `online/client/gm-connected/league_transport.cpp` (3): 825782B0, 825860E0, 82587210
+- `offline/moments/rewards.cpp` (4): 829425C0, 829425D0, 83176450, 831D92A0
 - `online/client/hut/online_lineup.cpp` (7): 82F76A38, 82F7A7E8, 82F7B0E0, 82F82470, 82FC9240, 82FDCB58, 83502318
 - `online/client/hut/uniforms.cpp` (11): 82478EB8, 8247AE78, 826EB708, 826EBA18, 826EF3E0, 826F0128, 826F2770, 82F720E0, 82F999C8, 82F999D0, 82FE5670
 - `online/client/match/live_score.cpp` (1): 829B3D70
@@ -92,6 +93,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 ## Simulation (game rules)
 
 - `shared/gameplay/arcade_threes.cpp` (player boards): 83217D68
+- `offline/moments/shifts.cpp` (4): 8297C958, 829F2F60, 82A3EF68, 83369108
 - `online/fight_rules.cpp` (9): 8330EAB0, 833C7BA0, 833D8DF0, 83477BA8, 83478358, 834784D8, 83522198, 83589CF0, 83596948
 - `online/story_barrier.cpp` (10): 82E268C0, 8330C9B0, 8330D000, 8330D278, 8330D460, 83315EB8, 83328930, 834D52F8, 8360D7B8, 8360DAD8
 - `online/input_queue_room.cpp` (2): 8313AA50, 8360CBC8

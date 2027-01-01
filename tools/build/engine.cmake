@@ -8,6 +8,8 @@ list(APPEND RINKSIDE_CORE_SOURCES
     offline/franchise/list_guard.cpp
 
     offline/mods/mods.cpp
+    offline/moments/rewards.cpp
+    offline/moments/shifts.cpp
 
     offline/rosters/player_type_guard.cpp
     offline/rosters/roster_upgrade.cpp

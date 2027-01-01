@@ -1,6 +1,6 @@
 # Guest data and other 0x8xxxxxxx addresses
 
-All raw `0x8xxxxxxx` literals (not `sub_` function names) in `offline/`, `online/client/` and `shared/`, `shared/renderer/`, `shared/gpu/`: 251 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `online/client/diagnostics/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
+All raw `0x8xxxxxxx` literals (not `sub_` function names) in `offline/`, `online/client/` and `shared/`, `shared/renderer/`, `shared/gpu/`: 255 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `online/client/diagnostics/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
 The Kind column is inferred from the address range (the host code names guest functions from `0x82460570` to `0x83739050`; `sub_82450000` in `crash_report.cpp` is only an example string): below it read-only data, inside it code, above it `.data`/heap globals. Hex values outside `0x82000000-0x84000000` are error codes, masks or hashes, not guest addresses.
 
 ## Where is ...
@@ -96,9 +96,12 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `82700C90` |  | instruction inside a lwarx/stwcx. section handled by freelist_lock.cpp (branch target) | code address inside a function (inferred from address) | freelist_lock.cpp |
 | `82792FD4` |  | Sentence builder return from the sample lookup | code address inside a function | womens_commentary.cpp |
 | `828A3478` |  | Guard on the engine's free (sub_82714390, reached from 0x828A3478 and every delete). | code address inside a function (inferred from address) | heap_guard.cpp |
+| `82983804` |  | Sim roster player lookup return | guest code | offline/moments/shifts.cpp |
 | `82996840` |  | One step of the ION script runtime: the FE pump (sub_82996650) calls vfn +8 of the object at 0x83D945B4 once per 33,333 us due (0x82996840); that slot is this function. | code address inside a function (inferred from address) | menu_probe.cpp |
 | `829A7480` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
 | `829AE330` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
+| `829B40FC` |  | Bench menu permission check return | guest code | offline/moments/shifts.cpp |
+| `829BE140` |  | Player HUD constructor mode check return | guest code | offline/moments/shifts.cpp |
 | `829CD73C` |  | The game sets the roster up once at boot (the call returning to 0x829CD73C) and after every roster load (sub_82A150B8, sub_82A15228, ...); the boot one leaves the built-in roster before the player can change it. | code address inside a function (inferred from address) | online/client/match/roster_sync.cpp |
 | `829EDBFC` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
 | `829EDC7C` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
@@ -209,6 +212,7 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `83BC7294` |  | global pointer scanned by score_probe.cpp (NHL_SCORE_PROBE) | guest data / global (inferred from address) | score_probe.cpp |
 | `83BC7410` | kMagnum | u32: MagnumManager (+0, +4: the two blobs) | guest data / global (inferred from address) | online/observer.cpp |
 | `83BC8564` | kOwnerPointer | The pros (positions 0..5) are the owner's (0x83BC8564 -> owner) records above; each pool is the category's total and the XP spent is kept apart (+580...), so setting the totals to kPoolXp first gives every position ... | guest data / global (inferred from address) | pro_unlocks.cpp |
+| `83BCE468` | kModeManager | The first word of the pointed-to object is the active mode | guest data / global | offline/moments/shifts.cpp |
 | `83BCE5B0` |  | Still on wall time (open A5 items 3 and 11): the FE's own stopwatches 0x83BCE5B0 (the FE pump the scripts' render handshake runs) and 0x83BCE740 (Apt), and the handshake's Sleep(1) wait on the render thread. | guest data / global (inferred from address) | det_clock.cpp |
 | `83BCE740` |  | Still on wall time (open A5 items 3 and 11): the FE's own stopwatches 0x83BCE5B0 (the FE pump the scripts' render handshake runs) and 0x83BCE740 (Apt), and the handshake's Sleep(1) wait on the render thread. | guest data / global (inferred from address) | det_clock.cpp |
 | `83BD7188` | kRosterSetup | what sub_82A14F40 sets up (sub_82BB6F98) | guest data / global (inferred from address) | shared/rosters/guest_roster.cpp |
