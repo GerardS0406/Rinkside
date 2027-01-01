@@ -571,7 +571,7 @@ fn outside(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), St
     report.check("HUT: other modes: a balance of 900 is paid: COIN 900 (the game empties its balance by it), and getDeckInfo shows it",
         paid == 900 && of(900) && deck == STARTING_CREDITS + 900, format!("COIN {paid}, hut_general_info {}, getDeckInfo {deck}", pucks(pg, id)));
     let (second, third) = (redeem(&mut c, play, 2500)?, redeem(&mut c, play, 700)?);
-    report.check("HUT: other modes: no daily limit: more balances the same day are paid whole", second == 2500 && third == 700 && of(4100),
+    report.check("HUT: other modes: more balances the same day are paid whole, under the day's offline limit", second == 2500 && third == 700 && of(4100),
         format!("COIN {second}, {third}, coins {}", pucks(pg, id)));
     let mut bad = Vec::new();
     for v in [0, -1, i32::MIN] {
@@ -579,7 +579,18 @@ fn outside(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), St
     }
     report.check("HUT: other modes: nothing and negative amounts pay nothing", bad == [0; 3] && of(4100), format!("{bad:?}"));
     let forged = redeem(&mut c, play, i32::MAX)?;
-    report.check("HUT: other modes: a forged amount pays the most a game can hold, 2,500", forged == 2500 && of(6600), format!("COIN {forged}"));
+    report.check("HUT: other modes: a forged amount pays the most a game can hold, 10,000", forged == 10_000 && of(14_100), format!("COIN {forged}"));
+    // 14,100 of the day's 15,000 offline coins are gone. What the server saw earned online (tournament_type 14) does not count.
+    pg.sql(&format!("UPDATE hut_tournaments SET tournament_data = convert_to('3000', 'UTF8') WHERE user_id = {id} AND tournament_type = 14"))?;
+    let mixed = redeem(&mut c, play, 5000)?;
+    report.check("HUT: other modes: 5,000 with 3,000 earned online pays those and the 900 the day's offline limit has left", mixed == 3900 && of(18_000),
+        format!("COIN {mixed}, coins {}", pucks(pg, id)));
+    let after = redeem(&mut c, play, 1100)?;
+    report.check("HUT: other modes: nothing more today without coins earned online", after == 0 && of(18_000), format!("COIN {after}"));
+    pg.sql(&format!("UPDATE hut_tournaments SET tournament_data = convert_to('1100', 'UTF8') WHERE user_id = {id} AND tournament_type = 14"))?;
+    let online = redeem(&mut c, play, 1100)?;
+    report.check("HUT: other modes: coins earned online are paid over the day's offline limit, once", online == 1100 && redeem(&mut c, play, 1100)? == 0 && of(19_100),
+        format!("COIN {online}, coins {}", pucks(pg, id)));
     Ok(())
 }
 

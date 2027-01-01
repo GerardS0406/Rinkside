@@ -269,19 +269,35 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   player's login comes before the club: it announces day 1 (`DLRW` and `COND` 1) for the hub the game opens after the
   starter pack, and the club's first getDeckInfo pays it. A login that finds a club without its coin row makes the row
   (`GetOrCreateGeneralInfo`); before, it used day 1 up and paid 0. The popup's label says "EA PUCKS" (the game's own text); the amounts are coins.
-- **Coins earned in other modes** (`HutOutsideCoins`, Rust `hut/outside.rs`): after a full game in another mode the game
-  adds its End Of Game Bonus (time, difficulty, box score; `sub_829F7368`) to a balance in the player's own save, 2,500
-  at most. Extras > Redeem Coin Reward sends that balance (410, `RWRD` 512, `PARM`; `sub_82FE4E88`); the game takes the
-  answer's `COIN` off it and, if some is left, says the daily limit is reached. Until 2026-12-22 the answer had no
-  `COIN`: nothing paid. Most of these games are offline, so the server cannot check the amount. There is no daily
-  limit (the owner's choice, 2026-12-22): a claim pays the whole balance, at most the 2,500 a game can hold
-  (`MaxBalance`, against forged amounts). A lost answer leaves the balance in the game, which can then be sent again.
-  The main menu's X (Redeem Coins, shown with coins to redeem) opens a screen whose Redeem Coins button only entered
-  HUT; since 2026-12-26 HUT's menu then redeems by itself (`tools/content/ui_patch.py` `PUCK_REDEMPTION`,
-  `redeem_on_menu`; roster pack). The game saves the balance on leaving the match for the menu and after a claim.
-  The game's own rates are low: a whole game pays 10 for completing it and a few per stat (13 to 15 measured, about 100
-  at most) against about 1,000 for a HUT game. The rates are `EOGB_*` client config keys (`sub_829FE888`), which the
-  servers do not send. Test: `tools/e2e/hut_redeem_coins.ps1`.
+- **Coins earned in other modes** (Rust `hut/outside.rs`, `components/mode_coins.rs`; game `online/client/hut/mode_coins.cpp`):
+  the game adds its End Of Game Bonus (`sub_829F7368`) to a balance in the player's own save. Extras > Redeem Coin Reward
+  sends that balance (410, `RWRD` 512, `PARM`; `sub_82FE4E88`); the game takes the answer's `COIN` off it and, if some is
+  left, says the daily limit is reached. A lost answer leaves the balance in the game, which can then be sent again. The
+  main menu's X (Redeem Coins, shown with coins to redeem) enters HUT, whose menu redeems by itself
+  (`tools/content/ui_patch.py` `PUCK_REDEMPTION`, `redeem_on_menu`; roster pack). The game saves the balance on leaving
+  the match for the menu and after a claim.
+
+  The game's own rates are low: 10 for a whole game and a few per stat, 13 to 15 measured. Since 2027-01 a whole match pays:
+
+  | | Win | Loss |
+  |---|---|---|
+  | Online Versus, Team Play, EASHL, GM Connected head-to-head | 1,500 | 1,350 |
+  | The same with 3 minute periods (3 on 3) | 900 | 800 |
+  | Online Arcade Threes | 750 | 650 |
+  | Offline, or online with no human opponent | 600 | 500 |
+  | Offline Threes | 300 | 250 |
+
+  An online HUT game pays about 2,840 and an offline one about 1,250, so HUT stays the best way to earn. The pay follows the
+  period length (over 5 minutes pays no more) and, for an online match cut short, the time played: a short game earns no more
+  an hour (December 2026: 5 on 5 took 21 minutes, 3 on 3 14, Arcade Threes 11). A player who left, quit or was away from the
+  controller gets nothing, nor do practices, shootouts, simulated games and offline matches not played to the end.
+
+  The balance holds 10,000 (`kMaxBalance`, `MAX_BALANCE`; the game's own limit is 2,500, the `EOGB_MATCH_BONUS_MAX_BONUS` client config
+  key, `sub_829FE888`). The balance is the game's word, so online matches are worked out by the server, from the player's own
+  report and its own clock: it keeps them in the club's `hut_tournaments` row `tournament_type` 14 and tells the game
+  (message type `mcoi`, `paid`). A claim pays those coins whole; the rest counts against the day's limit on offline coins
+  (`OfflineCoinsPerDay`, below), together with offline HUT games. The C# server still pays any claim up to 2,500.
+  Tests: `tools/e2e/hut_redeem_coins.ps1` (`-Away`), `rinkside-blaze-harness conformance --db`.
 - **Auction coin transfers**: a player could move coins to a second account by listing a junk card at a huge buy-out
   and buying it from the other account. `HutTradeManager.PriceCeiling` is the most a card may cost, by rating (under
   70: 1,500; 70-74: 3,000; 75-79: 7,500; 80-84: 25,000; 85-89: 60,000; 90+: 150,000; non-players 5,000; rares half
@@ -602,7 +618,7 @@ Test: `rinkside-blaze-harness hutsite` and `hutlineup`, `tools/e2e/hut_page_test
   **Daily limit on offline coins** (2026-12-25, `OfflineCoinsPerDay` in `hut-config.yml`, 15,000; 0: none): offline games
   pay a club at most this a UTC day, whatever the client says, so a macro the client misses, or an older client, stops
   there. That is about 12 games, 3.5 hours, two Jumbo Packs; the players of 2026-12-22/23 averaged 3 games a day. The game that
-  crosses it is paid the rest. Online games, tournament prizes, the daily reward and other-mode coins do not count.
+  crosses it is paid the rest. Online games, tournament prizes and the daily reward do not count; other modes' offline games do.
   The coins paid are the club's `hut_tournaments` row `tournament_type` 12 (`"<day>:<coins>"`), locked and written in the
   transaction that pays (`HutOfflineCoins`, Rust `hut/offline.rs`). getConfig sends what is left, plus 1, as `CFGL` slot 2
   (0: no limit); the Game Awards screen still shows the game's own total, and the client shows a notice with the coins paid

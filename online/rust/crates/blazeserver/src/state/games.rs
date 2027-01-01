@@ -143,6 +143,8 @@ pub struct Game {
     pub flow: super::midmatch_flow::Flow,
     /// What leaving before the puck drop costs (components/dodge.rs).
     pub dodge: dodge::Pairing,
+    /// Coins for a match outside HUT (components/mode_coins.rs).
+    pub coins: crate::components::mode_coins::Coins,
     /// An RSWCH push is waiting (at most one a second).
     pub watch_push_pending: bool,
     topology_reported: bool,
@@ -637,6 +639,7 @@ pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: To
         mid: Default::default(),
         flow: Default::default(),
         dodge: Default::default(),
+        coins: Default::default(),
     });
     Some(id)
 }
