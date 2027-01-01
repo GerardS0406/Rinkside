@@ -11,7 +11,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\hut_redeem_coins.ps1 -Out <empty dir> -GameRoot <game> -PgBin <dir>
 #   -Away     nobody at the controller: no coins, and the run ends there
 #   -Stock    the menus as the game shipped them, without the two patches: step 3 must FAIL (the bug)
-# <Out>\summary.txt: PASS/FAIL per check; screenshots and logs beside. About 5 minutes.
+# <Out>\summary.txt: PASS/FAIL per check; screenshots and logs beside. About 15 minutes.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [Parameter(Mandatory = $true)][string]$GameRoot,
@@ -67,6 +67,7 @@ function WaitFor([string]$what, [string]$file, [string]$pattern, [int]$seconds, 
         if (-not (Get-Process nhllegacy -ErrorAction SilentlyContinue)) { throw "the game is gone while waiting for $what" }
         $text = ReadShared $file
         if ($text.Length -gt $from -and $text.Substring($from) -match $pattern) { return $true }
+        if ($Advance -and $text -match "Shootout Round") { Say "the match went to a shootout, which nobody here ends"; return $false }
         if ($Advance -and -not (Test-Path (Join-Path $p1 "pad.txt"))) { Send @("A", "wait 2500") }
         Start-Sleep -Milliseconds 700
     }
@@ -125,7 +126,7 @@ try {
     & (Join-Path $PgBin "createdb.exe") -h 127.0.0.1 -p $PgPort -U postgres rinkside
     $env:RINKSIDE_SERVERS = "rust"; $env:NHL_TEST_LIGHT = "1"; $env:NHL_MUTE = "1"; $env:NHL_APT_TRACE = "1"
     # Goals enough to win whatever the CPU scores: nobody ends a shootout here.
-    $env:NHL_TEST_EVENTS = "60:goal:home;2400:goal:home;2900:goal:home;3400:goal:home;3600:end"
+    $env:NHL_TEST_EVENTS = "60:goal:user;9000:goal:user;9030:goal:user;9060:goal:user;9090:goal:user;9120:goal:user;9150:goal:user;9180:goal:user;9210:goal:user;9240:end"
     $env:RINKSIDE_RIG_ARGS = "--window_width 640 --window_height 360 --audio_mute"
     Remove-Item $log -ErrorAction SilentlyContinue
     & (Join-Path $PSScriptRoot "online_test.ps1") @start *> (Join-Path $Out "start1.log")
@@ -137,7 +138,7 @@ try {
     Step "3_jerseys" "LEFT;wait 600;LEFT;wait 600;RIGHT;wait 600;RIGHT;wait 1000;A;wait 10000"
     Step "4_match" "A;wait 15000;A;wait 20000;START;wait 9000"
     if (-not $Away) { Send @("stick chase") }
-    if (-not (WaitFor "Game Awards" $log "awarded: initTable" 420 -Advance)) { throw "the game never reached Game Awards" }
+    if (-not (WaitFor "Game Awards" $log "awarded: initTable" 900 -Advance)) { throw "the game never reached Game Awards" }
     Step "5_awards" "wait 2500"
     $match = [regex]::Match((ReadShared $log), "match over: mode -1, (\d+) - (\d+), clock (\d+) of (\d+), (\d+) min periods.*?: (\d+) coins")
     Say "the game's log: $($match.Value)"

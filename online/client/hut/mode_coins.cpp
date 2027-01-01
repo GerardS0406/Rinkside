@@ -18,7 +18,6 @@
 REX_EXTERN(__imp__sub_829FE888);
 REX_EXTERN(__imp__sub_82A05B58);
 REX_EXTERN(__imp__sub_829F7368);
-REX_EXTERN(sub_83475E08);
 REX_EXTERN(__imp__sub_82C360A0);
 
 namespace nhl::mode_coins {
@@ -32,10 +31,11 @@ constexpr int kModeHut = 6, kModeShootout = 2;  // OSDK_gameMode
 
 constexpr uint32_t kProfile = 0x83BC8564, kBalance = 0x10000 - 9680;  // u32 balance, u32 the most it holds
 constexpr uint32_t kTeamStats = 0x83C1D120, kTeamStatsSize = 1876;    // both teams' stats, home then away
+constexpr uint32_t kClock = 0x83C87508;
 constexpr uint32_t kRules = 0x83C1D218, kTicksPerSecond = 72;         // ticks (30 a real second) for a second of the clock
 
 std::mutex g_mutex;
-int g_last_clock = 1 << 30;
+int g_last_clock = 1 << 30, g_last_period = 0;
 bool g_counted = false;   // this match's Game Awards were worked out
 uint32_t g_actions = 0;   // pad_activity::Count() at its start
 int g_added = 0;          // what it has put in the balance
@@ -49,10 +49,11 @@ void NewMatch() {
   g_actions = pad_activity::Count();
 }
 
-int Elapsed(PPCContext& ctx, uint8_t* base) {
-  PPCContext c = ctx;
-  sub_83475E08(c, base);
-  return c.r3.s32;
+// Periods played to their end, and the seconds of the clock so far. Not the game's own sum (sub_83475E08): that is 0
+// in a shootout.
+int Period(uint8_t* base) { return int(REX_LOAD_U32(kClock + 436)); }
+int Elapsed(uint8_t* base, int length) {
+  return (Period(base) + 1) * length - int16_t(REX_LOAD_U16(kClock + 426));
 }
 
 int Goals(PPCContext& ctx, uint8_t* base, uint32_t side) {
@@ -63,12 +64,14 @@ int Goals(PPCContext& ctx, uint8_t* base, uint32_t side) {
   return c.r3.s32;
 }
 
-// Minutes of a period, from the clock's speed: 5 ticks is a 3 minute period, 7 or 8 a 5 minute one.
-int Minutes(uint8_t* base) {
+int Speed(uint8_t* base) {
   const uint32_t rules = REX_LOAD_U32(kRules);
-  const int ticks = rules ? int(REX_LOAD_U32(rules + kTicksPerSecond)) : 0;
-  return (ticks * 2 + 1) / 3;
+  return rules ? int(REX_LOAD_U32(rules + kTicksPerSecond)) : 0;
 }
+
+// Minutes of a period, 5 for any longer one (they pay the same). Speed 5 is the 5 minute period: its last minute runs
+// slower, in real time.
+int Minutes(uint8_t* base) { return std::min(Speed(base), 5); }
 
 // The balance and the most it holds.
 uint32_t Balance(uint8_t* base) {
@@ -90,7 +93,7 @@ int Worth(PPCContext& ctx, uint8_t* base, uint32_t side) {
   const int mode = online::OnlineGameMode();
   if (mode == kModeShootout || online::ClubPractice() || (observer::On() && !midjoin::Playing())) return 0;
   const bool arcade = online::ArcadeThrees(), online = mode > 0;
-  const int whole = 3 * (arcade ? 180 : kPeriod), clock = Elapsed(ctx, base);
+  const int length_s = arcade ? 180 : kPeriod, whole = 3 * length_s, clock = Elapsed(base, length_s);
   const int goals = Goals(ctx, base, side), against = Goals(ctx, base, 1 - side);
   const auto played = hut_coins::MatchActivity(base, side == 0, g_actions);
   const int minutes = arcade ? 3 : Minutes(base);
@@ -100,8 +103,8 @@ int Worth(PPCContext& ctx, uint8_t* base, uint32_t side) {
   const double length = arcade ? 0.5 : std::min(minutes, 5) / 5.0;
   const double rate = (online ? kOnline : kOffline)[goals > against ? 0 : 1];
   const int coins = played.afk ? 0 : int(rate * length * part / kStep + 1e-6) * kStep;
-  REXLOG_INFO("[mode-coins] match over: mode {}, {} - {}, clock {} of {}, {} min periods, {} passes, {} shots, {} actions, "
-              "{:.0f}% repeated{}: {} coins", mode, goals, against, clock, whole, minutes, played.passes, played.shots,
+  REXLOG_INFO("[mode-coins] match over: mode {}, {} - {}, clock {} of {}, {} min periods (speed {}), {} passes, {} shots, {} actions, "
+              "{:.0f}% repeated{}: {} coins", mode, goals, against, clock, whole, minutes, Speed(base), played.passes, played.shots,
               played.actions, 100 * played.repeated, played.afk ? " (away)" : "", coins);
   return coins;
 }
@@ -109,11 +112,12 @@ int Worth(PPCContext& ctx, uint8_t* base, uint32_t side) {
 }  // namespace
 
 void Tick(PPCContext& ctx, uint8_t* base) {
-  const int clock = Elapsed(ctx, base);
+  const int clock = Elapsed(base, online::ArcadeThrees() ? 180 : kPeriod), period = Period(base);
   std::lock_guard lock(g_mutex);
-  // The clock goes back by a little in a match too (a replay, a review).
-  if (clock < g_last_clock && (g_counted || clock + 60 < g_last_clock)) NewMatch();
+  // The clock goes back by a little in a match too (a replay, a review), and between periods.
+  if (period < g_last_period || (period == 0 && clock + 60 < g_last_clock)) NewMatch();
   g_last_clock = clock;
+  g_last_period = period;
   if (!g_connected || g_told || pad_activity::Count() - g_actions < hut_coins::kMinActions ||
       pad_activity::Repeated(g_actions) > hut_coins::kMaxRepeated)
     return;
