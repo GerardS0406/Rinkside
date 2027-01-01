@@ -24,27 +24,27 @@ const NOTIFY_GET_MEMBERS_ASYNC: u16 = 2;
 pub const JOIN_OR_PETITION_CLUB: u16 = 3310;
 
 // Blaze3RpcError values (BlazeSDK Blaze3RpcError.cs).
-const CLUBS_ERR_INVALID_ARGUMENT: u32 = 65667083;
-const CLUBS_ERR_MAX_CLUBS: u32 = 65732619;
-const CLUBS_ERR_CLUB_NAME_IN_USE: u32 = 65798155;
-const CLUBS_ERR_NO_PRIVILEGE: u32 = 65994763;
-const CLUBS_ERR_INVALID_CLUB_ID: u32 = 66125835;
-const CLUBS_ERR_INVALID_CLUBNAME_SIZE: u32 = 66256907;
-const CLUBS_ERR_INVALID_CLUBNAME_EMPTY: u32 = 78708747;
-const CLUBS_ERR_USER_NOT_MEMBER: u32 = 85262347;
-const CLUBS_ERR_CANNOT_KICK_OWNER: u32 = 85393419;
-const CLUBS_ERR_ALREADY_GM: u32 = 85458955;
-const CLUBS_ERR_CLUB_FULL: u32 = 85917707;
-const CLUBS_ERR_TOO_MANY_GMS: u32 = 85983243;
-const CLUBS_ERR_INVITATION_ALREADY_SENT: u32 = 86048779;
-const CLUBS_ERR_DEMOTE_MEMBER: u32 = 88473611;
-const CLUBS_ERR_DEMOTE_OWNER: u32 = 88539147;
-const CLUBS_ERR_TRANSFER_OWNERSHIP_TO_OWNER: u32 = 89194507;
-const CLUBS_ERR_ALREADY_MEMBER: u32 = 91815947;
-const CLUBS_ERR_PETITION_DISABLED: u32 = 91881483;
-const CLUBS_ERR_PETITION_ALREADY_SENT: u32 = 91947019;
-const CLUBS_ERR_JOIN_DISABLED: u32 = 92012555;
-const CLUBS_ERR_WRONG_PASSWORD: u32 = 124583947;
+pub const CLUBS_ERR_INVALID_ARGUMENT: u32 = 65667083;
+pub const CLUBS_ERR_MAX_CLUBS: u32 = 65732619;
+pub const CLUBS_ERR_CLUB_NAME_IN_USE: u32 = 65798155;
+pub const CLUBS_ERR_NO_PRIVILEGE: u32 = 65994763;
+pub const CLUBS_ERR_INVALID_CLUB_ID: u32 = 66125835;
+pub const CLUBS_ERR_INVALID_CLUBNAME_SIZE: u32 = 66256907;
+pub const CLUBS_ERR_INVALID_CLUBNAME_EMPTY: u32 = 78708747;
+pub const CLUBS_ERR_USER_NOT_MEMBER: u32 = 85262347;
+pub const CLUBS_ERR_CANNOT_KICK_OWNER: u32 = 85393419;
+pub const CLUBS_ERR_ALREADY_GM: u32 = 85458955;
+pub const CLUBS_ERR_CLUB_FULL: u32 = 85917707;
+pub const CLUBS_ERR_TOO_MANY_GMS: u32 = 85983243;
+pub const CLUBS_ERR_INVITATION_ALREADY_SENT: u32 = 86048779;
+pub const CLUBS_ERR_DEMOTE_MEMBER: u32 = 88473611;
+pub const CLUBS_ERR_DEMOTE_OWNER: u32 = 88539147;
+pub const CLUBS_ERR_TRANSFER_OWNERSHIP_TO_OWNER: u32 = 89194507;
+pub const CLUBS_ERR_ALREADY_MEMBER: u32 = 91815947;
+pub const CLUBS_ERR_PETITION_DISABLED: u32 = 91881483;
+pub const CLUBS_ERR_PETITION_ALREADY_SENT: u32 = 91947019;
+pub const CLUBS_ERR_JOIN_DISABLED: u32 = 92012555;
+pub const CLUBS_ERR_WRONG_PASSWORD: u32 = 124583947;
 
 const OWNER: MembershipStatus = MembershipStatus::CLUBS_OWNER;
 const GM: MembershipStatus = MembershipStatus::CLUBS_GM;
@@ -106,8 +106,8 @@ fn me(srv: &Server, conn: &Conn) -> Result<Arc<Player>, Fail> {
 }
 
 /// The player's membership in this club, at least `at` rank.
-async fn membership(db: &Db, me: &Player, club: u32, at: MembershipStatus) -> Result<Member, Fail> {
-    let m = db.member_of(me.id()).await.map_err(sys)?;
+async fn membership(db: &Db, me: i64, club: u32, at: MembershipStatus) -> Result<Member, Fail> {
+    let m = db.member_of(me).await.map_err(sys)?;
     match m {
         Some(m) if m.club_id == club => {
             if m.status.0 < at.0 {
@@ -286,25 +286,31 @@ pub async fn get_clubs_component_info(srv: &Server) -> Answer {
 
 pub async fn create_club(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = CreateClubRequest::from_struct(req)?;
-    let db = db(srv)?;
+    db(srv)?;
     let me = me(srv, conn)?;
-    let name = req.name.as_deref().unwrap_or("").trim().to_string();
+    let id = create(srv, me.id(), &me.name, req.name.as_deref().unwrap_or(""), &req.club_settings, req.tag_list.as_deref().unwrap_or(&[])).await?;
+    Ok(CreateClubResponse { club_id: id }.to_struct())
+}
+
+pub async fn create(srv: &Server, me: i64, my_name: &str, name: &str, settings: &ClubSettings, tags: &[String]) -> Result<u32, Fail> {
+    let db = db(srv)?;
+    let name = name.trim();
     if name.is_empty() {
         return Err(code(CLUBS_ERR_INVALID_CLUBNAME_EMPTY));
     }
     if name.chars().count() > 30 {
         return Err(code(CLUBS_ERR_INVALID_CLUBNAME_SIZE));
     }
-    if db.member_of(me.id()).await.map_err(sys)?.is_some() {
+    if db.member_of(me).await.map_err(sys)?.is_some() {
         return Err(code(CLUBS_ERR_MAX_CLUBS));
     }
-    if db.name_taken(&name, 0).await.map_err(sys)? {
+    if db.name_taken(name, 0).await.map_err(sys)? {
         return Err(code(CLUBS_ERR_CLUB_NAME_IN_USE));
     }
-    let id = db.create_club(&name, &req.club_settings, req.tag_list.as_deref().unwrap_or(&[]), me.id(), &me.name).await.map_err(sys)?;
-    log_info!("Clubs", "Clubs: {} made club {id} \"{name}\"", me.name);
-    set_session_club(srv, &me, id);
-    Ok(CreateClubResponse { club_id: id }.to_struct())
+    let id = db.create_club(name, settings, tags, me, my_name).await.map_err(sys)?;
+    log_info!("Clubs", "Clubs: {my_name} made club {id} \"{name}\"");
+    session_club_changed(srv, me, id).await;
+    Ok(id)
 }
 
 pub async fn get_clubs(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
@@ -456,7 +462,7 @@ pub async fn get_club_membership_for_users(srv: &Server, conn: &Conn, req: &Stru
 pub async fn update_club_settings(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = UpdateClubSettingsRequest::from_struct(req)?;
     let db = db(srv)?;
-    membership(db, &*me(srv, conn)?, req.club_id, GM).await?;
+    membership(db, me(srv, conn)?.id(), req.club_id, GM).await?;
     db.update_club_settings(req.club_id, &req.club_settings, req.tag_list.as_deref()).await.map_err(sys)?;
     Ok(Struct::new())
 }
@@ -468,7 +474,7 @@ async fn club_or_invalid(db: &Db, id: u32) -> Result<ClubRow, Fail> {
 pub async fn change_club_strings(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = ChangeClubStringsRequest::from_struct(req)?;
     let db = db(srv)?;
-    membership(db, &*me(srv, conn)?, req.club_id, GM).await?;
+    membership(db, me(srv, conn)?.id(), req.club_id, GM).await?;
     let club = club_or_invalid(db, req.club_id).await?;
     let name = req.name.as_deref().unwrap_or("").trim();
     if !name.is_empty() && name != club.name {
@@ -494,7 +500,7 @@ pub async fn change_club_strings(srv: &Server, conn: &Conn, req: &Struct) -> Ans
 pub async fn set_metadata(srv: &Server, conn: &Conn, req: &Struct, second: bool) -> Answer {
     let req = SetMetadataRequest::from_struct(req)?;
     let db = db(srv)?;
-    membership(db, &*me(srv, conn)?, req.club_id, GM).await?;
+    membership(db, me(srv, conn)?.id(), req.club_id, GM).await?;
     let mut settings = club_or_invalid(db, req.club_id).await?.settings;
     if second {
         settings.meta_data2 = req.meta_data;
@@ -511,7 +517,7 @@ pub async fn update_member_metadata(srv: &Server, conn: &Conn, req: &Struct) -> 
     let req = UpdateMemberMetadataRequest::from_struct(req)?;
     let db = db(srv)?;
     let me = me(srv, conn)?;
-    membership(db, &me, req.club_id, MEMBER).await?;
+    membership(db, me.id(), req.club_id, MEMBER).await?;
     db.set_member_metadata(me.id(), req.meta_data.as_deref().unwrap_or(&[])).await.map_err(sys)?;
     Ok(Struct::new())
 }
@@ -541,18 +547,18 @@ async fn not_member(db: &Db, user: i64, club: u32) -> Result<(), Fail> {
     }
 }
 
-async fn join(srv: &Server, me: &Player, club_id: u32, password: Option<&str>) -> Result<(), Fail> {
+pub async fn join(srv: &Server, me: i64, my_name: &str, club_id: u32, password: Option<&str>) -> Result<(), Fail> {
     let db = db(srv)?;
     let club = club_or_invalid(db, club_id).await?;
-    not_member(db, me.id(), club_id).await?;
+    not_member(db, me, club_id).await?;
     if club.settings.join_acceptance == RequestorAcceptance::CLUB_ACCEPT_NONE {
         return Err(code(CLUBS_ERR_JOIN_DISABLED));
     }
     check_password(&club.settings, password)?;
     check_room(db, club_id).await?;
-    db.add_member(club_id, me.id(), &me.name).await.map_err(sys)?;
-    log_info!("Clubs", "Clubs: {} joined club {club_id}", me.name);
-    set_session_club(srv, me, club_id);
+    db.add_member(club_id, me, my_name).await.map_err(sys)?;
+    log_info!("Clubs", "Clubs: {my_name} joined club {club_id}");
+    session_club_changed(srv, me, club_id).await;
     Ok(())
 }
 
@@ -560,22 +566,22 @@ pub async fn join_club(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = JoinClubRequest::from_struct(req)?;
     db(srv)?;
     let me = me(srv, conn)?;
-    join(srv, &me, req.club_id, req.password.as_deref()).await?;
+    join(srv, me.id(), &me.name, req.club_id, req.password.as_deref()).await?;
     Ok(Struct::new())
 }
 
-async fn petition(srv: &Server, me: &Player, club_id: u32, password: Option<&str>) -> Result<(), Fail> {
+pub async fn petition(srv: &Server, me: i64, my_name: &str, club_id: u32, password: Option<&str>) -> Result<(), Fail> {
     let db = db(srv)?;
     let club = club_or_invalid(db, club_id).await?;
-    not_member(db, me.id(), club_id).await?;
+    not_member(db, me, club_id).await?;
     if club.settings.petition_acceptance == RequestorAcceptance::CLUB_ACCEPT_NONE {
         return Err(code(CLUBS_ERR_PETITION_DISABLED));
     }
-    if !db.club_messages(Messages::Sent(PETITION, club_id, me.id())).await.map_err(sys)?.is_empty() {
+    if !db.club_messages(Messages::Sent(PETITION, club_id, me)).await.map_err(sys)?.is_empty() {
         return Err(code(CLUBS_ERR_PETITION_ALREADY_SENT));
     }
     check_password(&club.settings, password)?;
-    db.send_club_message(PETITION, club_id, me.id(), &me.name, 0, &club.name).await.map_err(sys)?;
+    db.send_club_message(PETITION, club_id, me, my_name, 0, &club.name).await.map_err(sys)?;
     Ok(())
 }
 
@@ -583,7 +589,7 @@ pub async fn send_petition(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = SendPetitionRequest::from_struct(req)?;
     db(srv)?;
     let me = me(srv, conn)?;
-    petition(srv, &me, req.club_id, req.password.as_deref()).await?;
+    petition(srv, me.id(), &me.name, req.club_id, req.password.as_deref()).await?;
     Ok(Struct::new())
 }
 
@@ -595,12 +601,12 @@ pub async fn join_or_petition_club(srv: &Server, conn: &Conn, req: &Struct) -> A
     let club = club_or_invalid(db, req.club_id).await?;
     let me = me(srv, conn)?;
     let result = if club.settings.join_acceptance == RequestorAcceptance::CLUB_ACCEPT_ALL {
-        join(srv, &me, req.club_id, None).await?;
+        join(srv, me.id(), &me.name, req.club_id, None).await?;
         JoinOrPetitionClubResult::CLUB_JOIN_SUCCESS
     } else if club.settings.petition_acceptance == RequestorAcceptance::CLUB_ACCEPT_NONE {
         return Err(code(CLUBS_ERR_PETITION_DISABLED));
     } else {
-        petition(srv, &me, req.club_id, None).await?;
+        petition(srv, me.id(), &me.name, req.club_id, None).await?;
         JoinOrPetitionClubResult::CLUB_PETITION_SUCCESS
     };
     Ok(JoinOrPetitionClubResponse { result }.to_struct())
@@ -645,10 +651,27 @@ async fn message_of(db: &Db, id: u32, kind: MessageType) -> Result<ClubMessageRo
 
 pub async fn accept_petition(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = ProcessPetitionRequest::from_struct(req)?;
+    db(srv)?;
+    answer_petition(srv, me(srv, conn)?.id(), req.petition_id, true).await?;
+    Ok(Struct::new())
+}
+
+pub async fn decline_petition(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
+    let req = ProcessPetitionRequest::from_struct(req)?;
+    db(srv)?;
+    answer_petition(srv, me(srv, conn)?.id(), req.petition_id, false).await?;
+    Ok(Struct::new())
+}
+
+/// A GM lets in or turns away a player who asked to join.
+pub async fn answer_petition(srv: &Server, me: i64, petition: u32, accept: bool) -> Result<(), Fail> {
     let db = db(srv)?;
-    let p = message_of(db, req.petition_id, PETITION).await?;
-    membership(db, &*me(srv, conn)?, p.club_id, GM).await?;
+    let p = message_of(db, petition, PETITION).await?;
+    membership(db, me, p.club_id, GM).await?;
     db.delete_club_message(p.id).await.map_err(sys)?;
+    if !accept {
+        return Ok(());
+    }
     if db.member_of(p.sender_id).await.map_err(sys)?.is_some() {
         return Err(code(CLUBS_ERR_MAX_CLUBS));
     }
@@ -656,41 +679,43 @@ pub async fn accept_petition(srv: &Server, conn: &Conn, req: &Struct) -> Answer 
     db.add_member(p.club_id, p.sender_id, &p.sender_name).await.map_err(sys)?;
     log_info!("Clubs", "Clubs: {} joined club {}", p.sender_name, p.club_id);
     session_club_changed(srv, p.sender_id, p.club_id).await;
-    Ok(Struct::new())
-}
-
-pub async fn decline_petition(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
-    let req = ProcessPetitionRequest::from_struct(req)?;
-    let db = db(srv)?;
-    let p = message_of(db, req.petition_id, PETITION).await?;
-    membership(db, &*me(srv, conn)?, p.club_id, GM).await?;
-    db.delete_club_message(p.id).await.map_err(sys)?;
-    Ok(Struct::new())
+    Ok(())
 }
 
 pub async fn revoke_petition(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = ProcessPetitionRequest::from_struct(req)?;
+    db(srv)?;
+    withdraw_petition(srv, me(srv, conn)?.id(), req.petition_id).await?;
+    Ok(Struct::new())
+}
+
+pub async fn withdraw_petition(srv: &Server, me: i64, petition: u32) -> Result<(), Fail> {
     let db = db(srv)?;
-    let p = message_of(db, req.petition_id, PETITION).await?;
-    if p.sender_id != me(srv, conn)?.id() {
+    let p = message_of(db, petition, PETITION).await?;
+    if p.sender_id != me {
         return Err(code(CLUBS_ERR_NO_PRIVILEGE));
     }
-    db.delete_club_message(p.id).await.map_err(sys)?;
-    Ok(Struct::new())
+    db.delete_club_message(p.id).await.map_err(sys)
 }
 
 pub async fn send_invitation(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = SendInvitationRequest::from_struct(req)?;
-    let db = db(srv)?;
+    db(srv)?;
     let me = me(srv, conn)?;
-    membership(db, &me, req.club_id, GM).await?;
-    not_member(db, req.user_id, req.club_id).await?;
-    if !db.club_messages(Messages::ToUserFromClub(INVITATION, req.club_id, req.user_id)).await.map_err(sys)?.is_empty() {
+    let name = srv.player_by_id(req.user_id).map(|p| p.name.clone()).unwrap_or_default();
+    invite(srv, me.id(), &me.name, req.club_id, req.user_id, &name).await?;
+    Ok(Struct::new())
+}
+
+pub async fn invite(srv: &Server, me: i64, my_name: &str, club: u32, user: i64, name: &str) -> Result<(), Fail> {
+    let db = db(srv)?;
+    membership(db, me, club, GM).await?;
+    not_member(db, user, club).await?;
+    if !db.club_messages(Messages::ToUserFromClub(INVITATION, club, user)).await.map_err(sys)?.is_empty() {
         return Err(code(CLUBS_ERR_INVITATION_ALREADY_SENT));
     }
-    let name = srv.player_by_id(req.user_id).map(|p| p.name.clone()).unwrap_or_default();
-    db.send_club_message(INVITATION, req.club_id, me.id(), &me.name, req.user_id, &name).await.map_err(sys)?;
-    Ok(Struct::new())
+    db.send_club_message(INVITATION, club, me, my_name, user, name).await.map_err(sys)?;
+    Ok(())
 }
 
 pub async fn get_invitations(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
@@ -710,13 +735,30 @@ pub async fn get_invitations(srv: &Server, conn: &Conn, req: &Struct) -> Answer 
 
 pub async fn accept_invitation(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = ProcessInvitationRequest::from_struct(req)?;
-    let db = db(srv)?;
+    db(srv)?;
     let me = me(srv, conn)?;
-    let inv = message_of(db, req.invitation_id, INVITATION).await?;
-    if inv.receiver_id != me.id() {
+    answer_invitation(srv, me.id(), &me.name, req.invitation_id, true).await?;
+    Ok(Struct::new())
+}
+
+pub async fn decline_invitation(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
+    let req = ProcessInvitationRequest::from_struct(req)?;
+    db(srv)?;
+    let me = me(srv, conn)?;
+    answer_invitation(srv, me.id(), &me.name, req.invitation_id, false).await?;
+    Ok(Struct::new())
+}
+
+pub async fn answer_invitation(srv: &Server, me: i64, my_name: &str, invitation: u32, accept: bool) -> Result<(), Fail> {
+    let db = db(srv)?;
+    let inv = message_of(db, invitation, INVITATION).await?;
+    if inv.receiver_id != me {
         return Err(code(CLUBS_ERR_NO_PRIVILEGE));
     }
-    if db.member_of(me.id()).await.map_err(sys)?.is_some() {
+    if !accept {
+        return db.delete_club_message(inv.id).await.map_err(sys);
+    }
+    if db.member_of(me).await.map_err(sys)?.is_some() {
         return Err(code(CLUBS_ERR_MAX_CLUBS));
     }
     if db.club(inv.club_id).await.map_err(club_err)?.is_none() {
@@ -725,30 +767,24 @@ pub async fn accept_invitation(srv: &Server, conn: &Conn, req: &Struct) -> Answe
     }
     check_room(db, inv.club_id).await?;
     db.delete_club_message(inv.id).await.map_err(sys)?;
-    db.add_member(inv.club_id, me.id(), &me.name).await.map_err(sys)?;
-    log_info!("Clubs", "Clubs: {} joined club {}", me.name, inv.club_id);
-    set_session_club(srv, &me, inv.club_id);
-    Ok(Struct::new())
-}
-
-pub async fn decline_invitation(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
-    let req = ProcessInvitationRequest::from_struct(req)?;
-    let db = db(srv)?;
-    let inv = message_of(db, req.invitation_id, INVITATION).await?;
-    if inv.receiver_id != me(srv, conn)?.id() {
-        return Err(code(CLUBS_ERR_NO_PRIVILEGE));
-    }
-    db.delete_club_message(inv.id).await.map_err(sys)?;
-    Ok(Struct::new())
+    db.add_member(inv.club_id, me, my_name).await.map_err(sys)?;
+    log_info!("Clubs", "Clubs: {my_name} joined club {}", inv.club_id);
+    session_club_changed(srv, me, inv.club_id).await;
+    Ok(())
 }
 
 pub async fn revoke_invitation(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = ProcessInvitationRequest::from_struct(req)?;
-    let db = db(srv)?;
-    let inv = message_of(db, req.invitation_id, INVITATION).await?;
-    membership(db, &*me(srv, conn)?, inv.club_id, GM).await?;
-    db.delete_club_message(inv.id).await.map_err(sys)?;
+    db(srv)?;
+    withdraw_invitation(srv, me(srv, conn)?.id(), req.invitation_id).await?;
     Ok(Struct::new())
+}
+
+pub async fn withdraw_invitation(srv: &Server, me: i64, invitation: u32) -> Result<(), Fail> {
+    let db = db(srv)?;
+    let inv = message_of(db, invitation, INVITATION).await?;
+    membership(db, me, inv.club_id, GM).await?;
+    db.delete_club_message(inv.id).await.map_err(sys)
 }
 
 pub async fn count_messages(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
@@ -766,22 +802,22 @@ async fn target_member(db: &Db, user: i64, club: u32) -> Result<Member, Fail> {
     db.member_of(user).await.map_err(sys)?.filter(|m| m.club_id == club).ok_or(code(CLUBS_ERR_USER_NOT_MEMBER))
 }
 
-async fn remove(srv: &Server, conn: &Conn, club_id: u32, user: i64) -> Answer {
+/// Leaves the club (`user` is `me`), or puts another member out of it.
+pub async fn remove(srv: &Server, me: i64, club_id: u32, user: i64) -> Result<(), Fail> {
     let db = db(srv)?;
-    let me = me(srv, conn)?;
-    let mine = membership(db, &me, club_id, MEMBER).await?;
+    let mine = membership(db, me, club_id, MEMBER).await?;
     let target = target_member(db, user, club_id).await?;
     let members = db.members(club_id).await.map_err(sys)?;
-    if user == me.id() {
+    if user == me {
         // Leaving: the owner hands the club to a GM (or the longest member); the last one out disbands it.
         if members.len() == 1 {
             db.disband_club(club_id).await.map_err(sys)?;
             log_info!("Clubs", "Clubs: club {club_id} disbanded");
-            set_session_club(srv, &me, 0);
-            return Ok(Struct::new());
+            session_club_changed(srv, me, 0).await;
+            return Ok(());
         }
         if mine.status == OWNER {
-            let mut rest: Vec<&Member> = members.iter().filter(|m| m.user_id != me.id()).collect();
+            let mut rest: Vec<&Member> = members.iter().filter(|m| m.user_id != me).collect();
             rest.sort_by(|a, b| b.status.0.cmp(&a.status.0).then(a.since.cmp(&b.since)));
             if let Some(heir) = rest.first() {
                 db.set_member_status(club_id, heir.user_id, OWNER).await.map_err(sys)?;
@@ -800,42 +836,55 @@ async fn remove(srv: &Server, conn: &Conn, club_id: u32, user: i64) -> Answer {
     }
     db.remove_member(club_id, user).await.map_err(sys)?;
     session_club_changed(srv, user, 0).await;
-    Ok(Struct::new())
+    Ok(())
 }
 
 pub async fn remove_member(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = RemoveMemberRequest::from_struct(req)?;
     db(srv)?;
-    remove(srv, conn, req.club_id, req.user_id).await
+    remove(srv, me(srv, conn)?.id(), req.club_id, req.user_id).await?;
+    Ok(Struct::new())
 }
 
 /// Bans are kept empty: banning removes the member.
 pub async fn ban_member(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = BanUnbanMemberRequest::from_struct(req)?;
     db(srv)?;
-    remove(srv, conn, req.club_id, req.user_id).await
+    remove(srv, me(srv, conn)?.id(), req.club_id, req.user_id).await?;
+    Ok(Struct::new())
 }
 
 pub async fn promote_to_gm(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = PromoteToGMRequest::from_struct(req)?;
+    db(srv)?;
+    promote(srv, me(srv, conn)?.id(), req.club_id, req.user_id).await?;
+    Ok(Struct::new())
+}
+
+pub async fn promote(srv: &Server, me: i64, club: u32, user: i64) -> Result<(), Fail> {
     let db = db(srv)?;
-    membership(db, &*me(srv, conn)?, req.club_id, GM).await?;
-    let target = target_member(db, req.user_id, req.club_id).await?;
+    membership(db, me, club, GM).await?;
+    let target = target_member(db, user, club).await?;
     if target.status != MEMBER {
         return Err(code(CLUBS_ERR_ALREADY_GM));
     }
-    if db.members(req.club_id).await.map_err(sys)?.iter().filter(|m| m.status.0 > MEMBER.0).count() >= MAX_GMS {
+    if db.members(club).await.map_err(sys)?.iter().filter(|m| m.status.0 > MEMBER.0).count() >= MAX_GMS {
         return Err(code(CLUBS_ERR_TOO_MANY_GMS));
     }
-    db.set_member_status(req.club_id, req.user_id, GM).await.map_err(sys)?;
-    Ok(Struct::new())
+    db.set_member_status(club, user, GM).await.map_err(sys)
 }
 
 pub async fn demote_to_member(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = DemoteToMemberRequest::from_struct(req)?;
+    db(srv)?;
+    demote(srv, me(srv, conn)?.id(), req.club_id, req.user_id).await?;
+    Ok(Struct::new())
+}
+
+pub async fn demote(srv: &Server, me: i64, club: u32, user: i64) -> Result<(), Fail> {
     let db = db(srv)?;
-    let mine = membership(db, &*me(srv, conn)?, req.club_id, GM).await?;
-    let target = target_member(db, req.user_id, req.club_id).await?;
+    let mine = membership(db, me, club, GM).await?;
+    let target = target_member(db, user, club).await?;
     if target.status == MEMBER {
         return Err(code(CLUBS_ERR_DEMOTE_MEMBER));
     }
@@ -845,36 +894,45 @@ pub async fn demote_to_member(srv: &Server, conn: &Conn, req: &Struct) -> Answer
     if mine.status != OWNER && target.user_id != mine.user_id {
         return Err(code(CLUBS_ERR_NO_PRIVILEGE));
     }
-    db.set_member_status(req.club_id, req.user_id, MEMBER).await.map_err(sys)?;
-    Ok(Struct::new())
+    db.set_member_status(club, user, MEMBER).await.map_err(sys)
 }
 
 pub async fn transfer_ownership(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = TransferOwnershipRequest::from_struct(req)?;
+    db(srv)?;
+    transfer(srv, me(srv, conn)?.id(), req.club_id, req.user_id, req.ex_owners_new_status).await?;
+    Ok(Struct::new())
+}
+
+pub async fn transfer(srv: &Server, me: i64, club: u32, user: i64, my_new_status: MembershipStatus) -> Result<(), Fail> {
     let db = db(srv)?;
-    let me = me(srv, conn)?;
-    membership(db, &me, req.club_id, OWNER).await?;
-    if req.user_id == me.id() {
+    membership(db, me, club, OWNER).await?;
+    if user == me {
         return Err(code(CLUBS_ERR_TRANSFER_OWNERSHIP_TO_OWNER));
     }
-    target_member(db, req.user_id, req.club_id).await?;
-    db.set_member_status(req.club_id, req.user_id, OWNER).await.map_err(sys)?;
-    let ex = if req.ex_owners_new_status == OWNER { GM } else { req.ex_owners_new_status };
-    db.set_member_status(req.club_id, me.id(), ex).await.map_err(sys)?;
-    Ok(Struct::new())
+    target_member(db, user, club).await?;
+    db.set_member_status(club, user, OWNER).await.map_err(sys)?;
+    let mine = if my_new_status == OWNER { GM } else { my_new_status };
+    db.set_member_status(club, me, mine).await.map_err(sys)
 }
 
 pub async fn disband_club(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = DisbandClubRequest::from_struct(req)?;
+    db(srv)?;
+    disband(srv, me(srv, conn)?.id(), req.club_id).await?;
+    Ok(Struct::new())
+}
+
+pub async fn disband(srv: &Server, me: i64, club: u32) -> Result<(), Fail> {
     let db = db(srv)?;
-    membership(db, &*me(srv, conn)?, req.club_id, OWNER).await?;
-    let members = db.members(req.club_id).await.map_err(sys)?;
-    db.disband_club(req.club_id).await.map_err(sys)?;
-    log_info!("Clubs", "Clubs: club {} disbanded", req.club_id);
+    membership(db, me, club, OWNER).await?;
+    let members = db.members(club).await.map_err(sys)?;
+    db.disband_club(club).await.map_err(sys)?;
+    log_info!("Clubs", "Clubs: club {club} disbanded");
     for m in members {
         session_club_changed(srv, m.user_id, 0).await;
     }
-    Ok(Struct::new())
+    Ok(())
 }
 
 /// What clubs have but RinkSide keeps empty: news, records, awards, rivals, bans, ticker.

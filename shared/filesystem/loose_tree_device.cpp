@@ -44,6 +44,7 @@
 #include "shared/diagnostics/stick_caller_trace.h"
 #include "shared/input/menu_kbm.h"
 #include "shared/diagnostics/menu_probe.h"
+#include "online/client/eashl/pro_sync.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/social/chat.h"
 #include "online/client/social/discord_presence.h"
@@ -378,6 +379,7 @@ class LooseTreeEntry final : public fs::Entry {
     // Env-gated (checked once); the default path logs nothing.
     nhl::fast_boot::OnAssetOpen(path());
     nhl::menu_kbm::OnAssetOpen(path().data(), path().size());  // PRESS START takes any button
+    nhl::pro_sync::OnAssetOpen(path());  // the created player's editor
     nhl::online::OnAssetOpen(path());  // the main menu: the player's own roster again
     nhl::discord_presence::OnAssetOpen(path());  // the mode menus, for Discord
     nhl::chat::OnAssetOpen(path());  // matches starting and ending: the global chat room closes in a match

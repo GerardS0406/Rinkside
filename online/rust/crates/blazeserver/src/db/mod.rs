@@ -229,6 +229,7 @@ const SCHEMA: &[&str] = &[
                     name TEXT NOT NULL,
                     seen BIGINT NOT NULL
                 );",
+    crate::components::pro::store::SCHEMA,
 ];
 
 /// Npgsql's `Key=Value;...` to tokio-postgres' config. Keys are Npgsql's (case and spaces

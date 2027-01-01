@@ -59,7 +59,7 @@ const REGION_BOARD: &str = "ClubRank_region_";
 /// The regions' board names by ClubSettings region, 1 first (guest sub_8313CD30).
 const REGIONS: [&str; 15] = ["canada_west", "canada_prairies", "canada_central", "canada_east", "usa_west", "usa_southwest", "usa_midwest",
     "usa_southeast", "usa_northeast", "europe_west", "europe_east", "europe_south", "europe_north", "europe_central", "australia"];
-const REGION_NAMES: [&str; 15] = ["Canada West", "Canada Prairies", "Canada Central", "Canada East", "USA West", "USA Southwest", "USA Midwest",
+pub const REGION_NAMES: [&str; 15] = ["Canada West", "Canada Prairies", "Canada Central", "Canada East", "USA West", "USA Southwest", "USA Midwest",
     "USA Southeast", "USA Northeast", "Europe West", "Europe East", "Europe South", "Europe North", "Europe Central", "Australia"];
 const CLUB_BOARDS: [&str; 2] = ["ClubRankLB", "ClubRankSeasonalLB"];
 /// Hockey Ultimate Team's Online Seasons > Leaderboards: every HUT club by division, then points.
@@ -301,7 +301,7 @@ fn per_mille(saves: i64, shots: i64) -> i64 {
 
 /// Everyone on the skaters' or the goalies' boards. Counting them all reads every report, so one
 /// count is kept a minute; one at a time, and a failed one keeps the last list.
-async fn board_players(srv: &Server, goalies: bool, period: Period) -> Arc<Vec<BoardPlayer>> {
+pub async fn board_players(srv: &Server, goalies: bool, period: Period) -> Arc<Vec<BoardPlayer>> {
     type Kept = tokio::sync::Mutex<Option<(Instant, Arc<Vec<BoardPlayer>>)>>;
     static CACHE: OnceLock<[Kept; 6]> = OnceLock::new();
     let mut c = CACHE.get_or_init(Default::default)[period as usize * 2 + goalies as usize].lock().await;

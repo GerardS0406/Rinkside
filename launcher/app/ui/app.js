@@ -2224,30 +2224,33 @@
     renderNameColors();
     renderBanners();
     renderSettings();
-    renderHut();
+    renderSite();
     renderRail();
   }
 
-  // --- HUT (the website's page, in a frame; the Rust side fetches it and signs it in) ---
+  // --- EASHL and HUT (the website's pages, each in a frame; the Rust side fetches them and signs them in) ---
 
-  const HUT = /Windows/.test(navigator.userAgent) ? "http://hut.localhost" : "hut://localhost";
-  let hutFor = null;
-  const tellHut = () => $(".page.hut iframe")?.contentWindow.postMessage({ theme: S.theme, shown: page === "HUT" }, "*");
-  function renderHut() {
+  const SITE = /Windows/.test(navigator.userAgent) ? "http://hut.localhost" : "hut://localhost";
+  const SITE_PAGES = { EASHL: "eashl", HUT: "hut" }, siteFor = {};
+  const siteFrame = (name) => $(`.page.site[data-page="${name}"] iframe`);
+  const tellSite = (name) => siteFrame(name)?.contentWindow.postMessage({ theme: S.theme, shown: page === name }, "*");
+  function renderSite() {
     const who = `${S.signed_in}|${S.username}|${S.server}`;
-    if (page === "HUT" && hutFor !== who) {
-      hutFor = who;
-      const frame = document.createElement("iframe");
-      frame.title = "HUT";
-      frame.sandbox = "allow-scripts allow-same-origin allow-forms"; // no way to the window or to new ones
-      frame.src = `${HUT}/hut`;
-      frame.onload = tellHut;
-      $(".page.hut").replaceChildren(frame);
+    for (const [name, path] of Object.entries(SITE_PAGES)) {
+      if (page === name && siteFor[name] !== who) {
+        siteFor[name] = who;
+        const frame = document.createElement("iframe");
+        frame.title = name;
+        frame.sandbox = "allow-scripts allow-same-origin allow-forms"; // no way to the window or to new ones
+        frame.src = `${SITE}/${path}`;
+        frame.onload = () => tellSite(name);
+        $(`.page.site[data-page="${name}"]`).replaceChildren(frame);
+      }
+      tellSite(name);
     }
-    tellHut();
   }
   addEventListener("message", (e) => {
-    if (e.origin !== HUT || e.source !== $(".page.hut iframe")?.contentWindow) return;
+    if (e.origin !== SITE || !Object.keys(SITE_PAGES).some((name) => e.source === siteFrame(name)?.contentWindow)) return;
     if (e.data?.signIn) navigate("Account");
     else if (typeof e.data?.link === "string") call("open_link", { link: e.data.link });
   });

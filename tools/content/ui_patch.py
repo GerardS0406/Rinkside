@@ -345,6 +345,15 @@ HUT_HUB = "fe/ion/game/screens/cards/gamehub.big"
 # `pop; jump hide the panel`.
 HUT_TUTORIAL_OFF = (bytes.fromhex("5a4912" "9d00000000" "10"), bytes.fromhex("5a4917" "9900000000" "10"))
 
+PRO_HELPERS = "fe/ion/game/pods/helpers/creationzonehelpers.big"
+# My Pro's Hockey Shop (gEntermodeHS): only the attribute boosts, no Boost Packs tab. Its three lists of tabs (arrIconIDs, arrPaths,
+# arrScreenIds) are made of the packs' item, the boosts' item, their count: the first is left out and the count is 1. The shop draws no
+# tabs when there is one.
+PRO_SHOP_TABS = tuple(bytes.fromhex(b.replace(" ", "")) for b in (
+    "b504", "b502 b502 424f",
+    "71 afc1 a30132 4e a30133 4e", "71 afc1 afc2 a30134 4e b502 424f",
+    "71 afc9 afca a30133 4e", "71 afc9 afca a30134 4e b502 424f"))
+
 HUT_COLLECTION = "fe/ion/game/screens/cards/cardshop/sa1_stickeralbum.big"
 # Hockey Ultimate Team's My Collection with a PWHL tab (its teams' jersey and logo cards, tools/content/hut_cards.py):
 # initData lists the leagues of ION_League.GetIDs(FILTER_SHIPPED), which leaves out league 16 (Play Now's
@@ -991,6 +1000,16 @@ def patch_hut_hub(raw):
     if script.count(old) != 1:
         raise ValueError("Hockey Ultimate Team's hub tutorial code was not found (unexpected game version?)")
     out, how = replace_entry(raw, "0", script.replace(old, new))
+    return out, 1, how
+
+
+def patch_pro_helpers(raw):
+    script = entry_data(raw, "0")
+    for packs, boosts in zip(PRO_SHOP_TABS[::2], PRO_SHOP_TABS[1::2]):
+        if script.count(packs + boosts) != 1:
+            raise ValueError("the Hockey Shop's list of tabs was not found (unexpected game version?)")
+        script = script.replace(packs + boosts, no_op(len(packs)) + boosts.replace(bytes.fromhex("b502424f"), bytes.fromhex("b501424f")))
+    out, how = replace_entry(raw, "0", script)
     return out, 1, how
 
 
@@ -1677,6 +1696,7 @@ PATCHES = (
     (PUCK_REDEMPTION, patch_puck_redemption, "the main menu's Redeem Coins redeems on entering Hockey Ultimate Team"),
     (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
     (HUT_HUB, patch_hut_hub, "Hockey Ultimate Team's hub without the Getting Started overlay"),
+    (PRO_HELPERS, patch_pro_helpers, "My Pro's Hockey Shop without the Boost Packs tab"),
     (HUT_COLLECTION, patch_hut_collection, "Hockey Ultimate Team's My Collection with a PWHL tab"),
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without League History and Club Info's Recent Games; "
                                               "Lobby for Drop-In Game"),

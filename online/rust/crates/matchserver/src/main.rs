@@ -253,7 +253,8 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     let observers = spectate::Observers::new(blaze_api.as_deref(), observer_key.as_deref(), presence.clone());
     let otp_lines = spectate::OtpLines::new(blaze_api.as_deref(), observer_key.as_deref());
     let leaders = leaders::Leaders::new(blaze_api.as_deref(), observer_key.as_deref());
-    let hut_site = hut_site::HutSite::new(blaze_api.as_deref(), observer_key.as_deref(), presence.clone());
+    let eashl_site = hut_site::HutSite::new(hut_site::Area::Eashl, blaze_api.as_deref(), observer_key.as_deref(), presence.clone());
+    let hut_site = hut_site::HutSite::new(hut_site::Area::Hut, blaze_api.as_deref(), observer_key.as_deref(), presence.clone());
     // The bot here unless it runs as a service of its own (rinkside-bot, --no-discord-bot).
     let bot_token_here = if args.flag("--no-discord-bot") { None } else { bot_token };
     let bot = discordbot::DiscordBot::new(client_id, bot_token_here, public_url, args.get("--discord-public-key"), &discord_api)
@@ -363,6 +364,7 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         otp_lines,
         leaders,
         hut_site,
+        eashl_site,
         hut_pictures: Default::default(),
         rink,
         remote: spectate::RemoteSpectate::default(),

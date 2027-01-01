@@ -95,7 +95,7 @@ try {
 
   // A drag with the mouse, in the window's own coordinates.
   await inside(`document.querySelector(".ice-sheet").scrollIntoView({ block: "center", behavior: "instant" })`); await sleep(200);
-  const box = await run(`(() => { const r = document.querySelector(".page.hut iframe").getBoundingClientRect(); return [r.x, r.y]; })()`);
+  const box = await run(`(() => { const r = document.querySelector('.page.site[data-page="HUT"] iframe').getBoundingClientRect(); return [r.x, r.y]; })()`);
   const at = async (slot) => { const p = await inside(`(() => { const r = document.querySelector('.ice-sheet [data-slot="${slot}"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); return [p[0] + box[0], p[1] + box[1]]; };
   const mouse = (type, [x, y]) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   const before = await call("lineup"), a = await at(0), b = await at(1);

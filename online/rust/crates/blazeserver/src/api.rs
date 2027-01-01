@@ -17,7 +17,8 @@ use tokio::net::TcpStream;
 use crate::log::{log_error, log_info, log_warn};
 use crate::state::{self, Server};
 
-const MAX_REQUEST: usize = 8192;
+/// The largest is the game's five builds (components/pro/sync.rs): 7 KB.
+const MAX_REQUEST: usize = 32768;
 
 pub async fn listen(srv: Arc<Server>, addr: SocketAddr) -> std::io::Result<()> {
     let listener = crate::net::bind(addr).inspect_err(|e| log_error!("Api", "API not started on {addr}: {e}"))?;
@@ -122,6 +123,58 @@ async fn hut_page(srv: &Server, what: &str) -> (u16, String) {
         Ok(None) => (404, String::new()),
         Err(e) => {
             log_warn!("Api", "hut/{what}: {e:?}");
+            (503, String::new())
+        }
+    }
+}
+
+/// `GET /<id>/eashl/clubs/<search>` (its last part may be empty: every club) and `/eashl/club/<id>`: components/clubs_web.rs.
+async fn eashl_page(srv: &Server, what: &str) -> (u16, String) {
+    use crate::components::clubs_web;
+    let got = match what.split_once('/') {
+        Some(("clubs", q)) => match unquote(q).filter(|q| q.chars().count() <= 40) {
+            Some(q) => clubs_web::find(srv, &q).await.map(Some),
+            None => return (400, String::new()),
+        },
+        Some(("club", id)) => match id.parse::<u32>() {
+            Ok(id) => clubs_web::club(srv, id).await,
+            Err(_) => return (404, String::new()),
+        },
+        None if what == "catalog" => return (200, crate::components::pro::catalog::PAGE.to_string()),
+        _ => return (404, String::new()),
+    };
+    match got {
+        Ok(Some(v)) => (200, v.to_string()),
+        Ok(None) => (404, String::new()),
+        Err(e) => {
+            log_warn!("Api", "eashl/{what}: {e}");
+            (503, String::new())
+        }
+    }
+}
+
+/// `POST /<id>/eashl/mine`, `/act` and `/tracker`: the clubs and the stats of the player `user`, whose name is `who`; `/pro`, `/build`
+/// and `/sync`: their builds (components/pro). As hut_own.
+async fn eashl_own(srv: &Server, what: &str, j: &Json) -> (u16, String) {
+    use crate::components::{clubs_web, eashl_stats, pro};
+    let Some(user) = j["user"].as_i64().filter(|u| *u > 0) else { return (400, String::new()) };
+    let got = match what {
+        "mine" => clubs_web::mine(srv, user).await.map(Ok),
+        "act" => match j["who"].as_str().filter(|n| !n.is_empty()) {
+            Some(name) => clubs_web::act(srv, user, name, j).await,
+            None => return (400, String::new()),
+        },
+        "pro" => pro::web::mine(srv, user).await.map(Ok),
+        "build" => pro::web::act(srv, user, j["who"].as_str().unwrap_or(""), j).await,
+        "sync" => pro::sync::sync(srv, user, j["who"].as_str().unwrap_or(""), j).await.map(Ok),
+        "tracker" => eashl_stats::tracker_json(srv, user).await.map(Ok),
+        _ => return (404, String::new()),
+    };
+    match got {
+        Ok(Ok(v)) => (200, v.to_string()),
+        Ok(Err(refused)) => (409, serde_json::json!({"error": refused}).to_string()),
+        Err(e) => {
+            log_warn!("Api", "eashl/{what}: {e}");
             (503, String::new())
         }
     }
@@ -315,6 +368,14 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
             // The Player Stats boards, all-time, this month and this week (the match server's
             // website boards and the leaders' name colours).
             if !key_ok() { (403, String::new()) } else { (200, crate::components::stats::boards_json(&srv, 50).await.to_string()) }
+        }
+        ("GET" | "POST", p) if observers && p.starts_with(&format!("/{id}/eashl/")) => {
+            let what = &p[format!("/{id}/eashl/").len()..];
+            match method {
+                _ if !key_ok() => (403, String::new()),
+                "GET" => eashl_page(&srv, what).await,
+                _ => eashl_own(&srv, what, &serde_json::from_slice(body).unwrap_or_default()).await,
+            }
         }
         ("GET" | "POST", p) if observers && p.starts_with(&format!("/{id}/hut/")) => {
             let what = &p[format!("/{id}/hut/").len()..];
