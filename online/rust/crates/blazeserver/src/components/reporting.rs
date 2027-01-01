@@ -139,6 +139,7 @@ pub async fn submit_game_report(srv: &Arc<Server>, conn: &Conn, req: &Struct) ->
         });
         log_info!("GameReportingComponent", "game {game}: report of {} ({:?}) with {}", p.name, req.finished_status, line_list(lines));
         reported(srv, game, reporter, req.finished_status, lines);
+        crate::components::mode_coins::reported(srv, game, reporter, lines);
         let finished = req.finished_status == GameReportPlayerFinishedStatus::GAMEREPORT_FINISHED_STATUS_FINISHED;
         results::add(srv, game, &game_type, finished, lines, reporter);
         crate::hut::seasons::note_report(srv, game, &game_type, lines, reporter);

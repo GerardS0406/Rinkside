@@ -93,6 +93,8 @@ struct Part {
     in_play: bool,
     seat: Option<SeatId>,
     left_at: Option<Instant>,
+    /// When a player who came in during the match entered it.
+    entered_at: Option<Instant>,
 }
 
 fn is_wing(s: Seat) -> bool {
@@ -162,7 +164,7 @@ impl MidMatch {
         }
         self.in_play = true;
         for p in players {
-            self.parts.insert(p, Part { started: true, entered: true, in_play: true, seat: None, left_at: None });
+            self.parts.insert(p, Part { started: true, entered: true, in_play: true, ..Default::default() });
         }
     }
 
@@ -291,6 +293,7 @@ impl MidMatch {
         let part = self.parts.entry(player).or_default();
         part.entered = true;
         part.in_play = true;
+        part.entered_at = Some(Instant::now());
         part.seat = Some(seat);
         Some(seat)
     }
@@ -364,6 +367,16 @@ impl MidMatch {
         }
         self.settled = true;
         Some(self.outcomes())
+    }
+
+    /// Seconds since a player who came in during the match entered it; None for a starter.
+    pub fn joined_for(&self, player: i64) -> Option<f64> {
+        self.parts.get(&player).filter(|p| !p.started).and_then(|p| p.entered_at).map(|t| t.elapsed().as_secs_f64())
+    }
+
+    /// The positions of this match were known, over or not.
+    pub fn lineup_was_known(&self) -> bool {
+        self.lineup_known
     }
 
     /// Where the player played last.
