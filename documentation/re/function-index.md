@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 844 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 845 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -663,6 +663,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83216E30` | CreatedPlayer build (club state 4): no record, no id-3 post. | hooked | online/observer.cpp | spectator copy only |
 | `832170E0` | CreatedPlayer apply (EASHL club setup): reads gd+0xA4 once, at 0x83217174; holds each human of a Club Rules on lineup to the player sub_83147D20 gives their position (lineup +0x28, player object +108). | hooked | online/observer_alias.cpp | spectator copy only (the hook also logs lineup changes on every copy) |
 | `83217878` | ... local index, 1-based). setup = the GameInterfaceOnline setup object (r3 of sub_83216400 / sub_832169B8 / sub_83217878: +0x48 local side, +0xA8 setup state, +0xAC inner state, +0xB0 inner-state-0 start time).... | hooked | online/observer.cpp | spectator copy only |
+| `83217D68` | Select player collision geometry at the arena construction call, before body 47 is registered. | hooked | shared/gameplay/arcade_threes.cpp | Arcade Threes |
 | `83235158` | Command visitor. Reads a word at 832351E8 before dispatch to 83230540. An unreadable page entry or split command exits at 8323521C. | generated override on Mac | tools/codegen/macos_replay_gen.py | command reader |
 | `8323E188` | Command visitor. Reads a word at 8323E1E0 before dispatch to 8323ABD8. An unreadable page entry or split command exits at 8323E214. | generated override on Mac | tools/codegen/macos_replay_gen.py | command reader |
 | `8326AAB0` | NHL_SESSION_TRACE: the matchmaking adaptor's CreateSession (sub_8326AAB0). | hooked | online/session_settings.cpp | session setup |

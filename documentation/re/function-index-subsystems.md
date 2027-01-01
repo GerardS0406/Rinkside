@@ -91,6 +91,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 
 ## Simulation (game rules)
 
+- `shared/gameplay/arcade_threes.cpp` (player boards): 83217D68
 - `online/fight_rules.cpp` (9): 8330EAB0, 833C7BA0, 833D8DF0, 83477BA8, 83478358, 834784D8, 83522198, 83589CF0, 83596948
 - `online/story_barrier.cpp` (10): 82E268C0, 8330C9B0, 8330D000, 8330D278, 8330D460, 83315EB8, 83328930, 834D52F8, 8360D7B8, 8360DAD8
 - `online/input_queue_room.cpp` (2): 8313AA50, 8360CBC8

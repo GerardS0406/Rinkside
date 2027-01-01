@@ -19,8 +19,6 @@ struct RestartCheckpoint {
 RestartCheckpoint SaveRestart(uint32_t takeTick);
 void RestoreRestart(uint32_t takeTick, const RestartCheckpoint& saved);
 void BeginMatch(uint8_t* base);
-bool UsePlayerBoards();
-bool ResizePlayerBoards(std::vector<uint8_t>& bytes);
 bool ResizeVenue(std::vector<uint8_t>& bytes, bool ice);
 void LimitRestartMotion(PPCContext& ctx, uint8_t* base);
 bool HoldingFormation(uint8_t* base);

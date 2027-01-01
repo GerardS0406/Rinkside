@@ -14,7 +14,7 @@ void AddOfflineThrees(Script& a) {
   const auto normal = a.Label();
   a.Reg(6).Op({K::kNot});
   a.Branch(K::kIf, normal);
-  a.S("RS3:select").Op({0x26});  // Play Now preloads anim.cba before team select.
+  a.S("RS3:select").Op({0x26});  // Reserve loading space before team select.
   a.S("PlayNow").Set(3);
   a.Bind(normal);
   a.Reg(5).Reg(4).Reg(3).Int(3).Reg(1).CallAny("rsOriginalMenuCallback").Op({K::kReturn});

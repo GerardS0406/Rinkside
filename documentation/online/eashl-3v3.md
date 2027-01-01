@@ -140,28 +140,39 @@ The native contact pass calls `8337B608` from `8342B438`. Its zone test
 (`83401C30` → `83401808`) reads the active half-width and halves the
 length at `83AC8AA4`. Set these inputs before rink construction.
 
-The animated player bodies have a separate wall. The guest assigns it
-body ID 47 at `83351478`. Its shapes come from `gamedata/anim/anim.cba`.
-The regulation side face is at 13 m even if the puck plane already reads
-11.43 m. In offline play the game opens the bank as Play Now starts,
-before the team picker. Send `RS3:select` from the Quick Modes callback
-before entering Play Now. Only the bank uses this early selection.
-Gameplay requires `RS3:commit`. Menu reset clears both states. Online
-uses the joined Drop-In game's Arcade flag.
+Player collisions use a separate wall, registered as body 47 at
+`83351478`. Play Now can preload `gamedata/anim/anim.cba` before team
+selection. Backing out clears the Threes menu flag, but the animation bank
+can remain loaded. Keep that file unchanged on every platform.
 
-`ResizePlayerBoards` transforms a private copy for the open file handle.
-Use `tools/re/cba_parse.py` to inspect the little-endian GD records. Each
-of three sets contains 47 board boxes. Half extents start at byte 48
-and translation at 208, in centimetres, X across the rink and Z along it.
-Move each side in 152.4 cm and each end in 457.2 cm. Shorten the straight
-sections, keep the bench openings at their original longitudinal positions
-and translate each corner as a unit. Move the inverse bind transform of
-each matching `part_board_` record with its boxes. This requires projecting
-the displacement onto the rotated axes. Leave the floor, nets and player
-shapes alone. Fall back to the original file on an unrecognized layout.
+In [arcade_threes.cpp](../../shared/gameplay/arcade_threes.cpp),
+`83217D68` with return address `833513F8` constructs the selected arena.
+Use the same decision made by the rink builder at `83405FD0`. Only a
+confirmed offline Threes lineup or an Arcade online session selects the
+smaller wall. The early `RS3:select` signal still reserves loading space.
 
-For a regression check, play CPU vs CPU in Play Now and Quick Modes →
-NHL Threes. Check for the resize log only in Threes. Compare body 47
+The arena's component list is at +24. Find the physics component by
+vtable because the order varies by arena. Its +8 points to a descriptor
+whose +12 selects the rigid body. Of its eleven parts, skip AITrajectory
+and visit the ten board parts. Each part has a box or compound at +76.
+Compound children run from +112 to +116 (end exclusive). Skip the
+non-box bench shape. In each live box, translations start at +64 and
+half extents at +112, in centimetres. Move the side walls in 152.4 cm
+and the ends in 457.2 cm. Keep the bench doors aligned and move the
+inverse bind translations at part +144 along the rotated axes.
+
+Validate all 47 boxes and ten parts before writing. Retain the original
+and resized field values for the standard, curved and international
+templates. Each load resolves the current addresses again. A cached
+Arcade wall gets its exact original values back for a regulation game.
+An already resized wall stays unchanged on a rematch.
+
+For regression checks use one process per route. Open NHL Threes team
+selection and back out to a skater Moment, quit a live Threes game to
+Play Now, and enter Threes after Play Now. Verify the first two against
+a fresh regulation game. The long side box opposite the bench has a
+2,500 cm half-length in regulation and 2,042.8 cm in Arcade. Verify the
+same Arcade dimensions on rematch. Compare body 47
 contact count (+88) and pressure (+84) at `8342B4C4` with the separate
 board contact passed to `82DBF450` at event +20. Trace board sound requests
 to `82DBEE88` from `82DBF194` and check its return value. Measure each
@@ -171,7 +182,7 @@ should sound at the smaller glass even if neither skater reaches the
 regulation wall.
 
 Run `tools/e2e/otp_match.ps1 -ArcadeThrees` and compare with `-ThreeOnThree`.
-Only Arcade should report 141 volumes on 30 parts. Inspect both client logs
+Only Arcade should report resizing 47 volumes on 10 parts for the selected arena. Inspect both client logs
 for the joined format before rink construction.
 
 Offline and EASHL Arcade Threes use the native High Impact preset for

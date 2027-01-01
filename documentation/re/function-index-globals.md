@@ -1,6 +1,6 @@
 # Guest data and other 0x8xxxxxxx addresses
 
-All raw `0x8xxxxxxx` literals (not `sub_` function names) in `offline/`, `online/client/` and `shared/`, `shared/renderer/`, `shared/gpu/`: 244 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `online/client/diagnostics/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
+All raw `0x8xxxxxxx` literals (not `sub_` function names) in `offline/`, `online/client/` and `shared/`, `shared/renderer/`, `shared/gpu/`: 251 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `online/client/diagnostics/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
 The Kind column is inferred from the address range (the host code names guest functions from `0x82460570` to `0x83739050`; `sub_82450000` in `crash_report.cpp` is only an example string): below it read-only data, inside it code, above it `.data`/heap globals. Hex values outside `0x82000000-0x84000000` are error codes, masks or hashes, not guest addresses.
 
 ## Where is ...
@@ -41,6 +41,12 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `82057188` | kRosterTableIds | +108 export, +112 size | read-only data / vtables / strings (inferred from address) | shared/rosters/guest_roster.cpp |
 | `82087658` |  | 21 groups of up to 5 roster indices at +4, the group sizes at 0x82087658; an index of 40 or more is an empty slot and the lines are invalid). | read-only data / vtables / strings (inferred from address) | online/gmc_trace.cpp |
 | `820D73B4` | kPresentationModule | (unknown) | read-only data / vtables / strings (inferred from address) | online/probe.cpp |
+| `8215E6E4` | kPhysicsComponent | Arena physics component | vtable | shared/gameplay/arcade_threes.cpp |
+| `8215E74C` | kPartProperty | Rigid body part | vtable | shared/gameplay/arcade_threes.cpp |
+| `8215E76C` | kBodyProperty | Rigid body definition | vtable | shared/gameplay/arcade_threes.cpp |
+| `8215EF0C` | kBoxProperty | Collision box | vtable | shared/gameplay/arcade_threes.cpp |
+| `8215EF28` |  | Non-box bench shape | vtable | shared/gameplay/arcade_threes.cpp |
+| `8215FF10` | kCompoundProperty | Compound collision shape | vtable | shared/gameplay/arcade_threes.cpp |
 | `8217593C` |  | The two reply handlers' failure callbacks that say "not available (error: connection)" on their own (vtable slots at 0x8217593C and 0x8217ACE4, not through sub_8316D6B8). | read-only data / vtables / strings (inferred from address) | online/gmc_fixes.cpp |
 | `82179F50` | kDefaults | ... names the setting from the one at 0x83A97868) 0x82179FC0 the row's text key, 0x8217A030 its help text key, 0x82179F50 its default Every view gets a row for each setting the game registers (47 with the generic ... | read-only data / vtables / strings (inferred from address) | online/session_settings.cpp |
 | `82179FC0` | kLabels | ...e that includes the table, kAttributeTables, and sub_831ECC80 names the setting from the one at 0x83A97868) 0x82179FC0 the row's text key, 0x8217A030 its help text key, 0x82179F50 its default Every view gets a ... | read-only data / vtables / strings (inferred from address) | online/session_settings.cpp |
@@ -141,6 +147,7 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `83211020` |  | 2-player comm link-down (Versus/HUT): stock posts type-6 drops for slots 0 and 1 (0x83210FF4-0x83211020), which would end the observer's match when only its own DirtySDK link to the relay died. | code address inside a function (inferred from address) | online/observer.cpp |
 | `83217174` |  | CreatedPlayer apply (EASHL club setup): reads gd+0xA4 once, at 0x83217174. | code address inside a function (inferred from address) | online/observer_alias.cpp |
 | `8330CA20` |  | 0x8330CA20 is the presentation skip check sub_8330C9B0 (a1 finding 9); | code address inside a function (inferred from address) | online/observer_alias.cpp |
+| `833513F8` |  | Return from arena instance construction | guest code | shared/gameplay/arcade_threes.cpp |
 | `833D8F8C` |  | sub_833D8DF0 (big hits, shooter vs goalie) | code address inside a function (inferred from address) | online/fight_rules.cpp |
 | `8340A878` |  | AI0 sets jm's FE-job flag through jm vfn 0x2C(1) (sub_82E54AC0, call at 0x8340A878). | code address inside a function (inferred from address) | sim_sync_jobs.cpp |
 | `8340A8B0` |  | The milestone driver (AI0, 0x8340A8B0); on R it runs the restore. | code address inside a function (inferred from address) | online/observer_join.cpp |
