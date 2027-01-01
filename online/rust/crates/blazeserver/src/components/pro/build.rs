@@ -1,4 +1,4 @@
-//! One build: the game's 604-byte record of a position and its 27 boost places, read and changed by the game's rules.
+//! One build: the game's 604-byte record of a position and its 27 boost places and its boost pack, read and changed by the game's rules.
 //!
 //! What could be got wrong here, each checked by `rinkside-blaze-harness eashlsite`: a rating above its cap or bought with more
 //! XP than the category has, a boost on equipment it isn't made for or used twice, bytes changed that the page
@@ -10,6 +10,8 @@ use super::catalog::{Setting, CATALOG, OVERALL};
 
 pub const RECORD: usize = 604;
 pub const BOOSTS: usize = 27;
+/// No boost pack equipped.
+pub const NO_PACK: i32 = -1;
 /// Items from here on are a goalie's; the last is 122.
 const GOALIE_ITEMS: i32 = 72;
 const RATINGS: usize = 130;
@@ -24,6 +26,8 @@ const GENERIC_HEAD: [u8; 2] = [234, 96];
 pub struct Build {
     pub rec: Vec<u8>,
     pub boosts: [i32; BOOSTS],
+    /// While one is equipped the game plays with its ratings; the build's own and its boosts wait.
+    pub pack: i32,
 }
 
 fn goalie(slot: usize) -> bool {
@@ -184,12 +188,21 @@ fn ratings(rec: &[u8], slot: usize) -> Vec<i32> {
     (0..=if goalie(slot) { 19 } else { 25 }).map(|a| shown(rec, a)).collect()
 }
 
+/// The ratings the build is played with, before its boosts.
+fn played(b: &Build, slot: usize) -> Vec<i32> {
+    let mut r = ratings(&b.rec, slot);
+    if let Some(p) = CATALOG.packs.iter().find(|p| p.id == b.pack) {
+        r.iter_mut().zip(&p.ratings).filter(|(_, v)| **v > 0).for_each(|(r, v)| *r = *v);
+    }
+    r
+}
+
 /// As the game's: without the boosts (its screens add those themselves).
-fn overall(rec: &[u8], slot: usize) -> i32 {
+fn overall(ratings: &[i32], slot: usize) -> i32 {
     let types = CATALOG.position(slot).map_or("F", |p| p.types.as_str());
     let total: i32 = OVERALL[types].iter().enumerate().map(|(i, row)| {
         let (low, high, share) = (row[0], row[1], row[2]);
-        let sum: i32 = row[3..].chunks_exact(2).map(|p| shown(rec, p[0] as usize) * p[1]).sum();
+        let sum: i32 = row[3..].chunks_exact(2).map(|p| ratings[p[0] as usize] * p[1]).sum();
         let score = ((sum - low * 100) * 10 / (high - low)).max(0);
         share * if types != "G" && matches!(i, 1 | 3) && sum > high * 100 { score } else { score.min(999) }
     }).sum();
@@ -222,7 +235,7 @@ pub fn train(rec: &mut [u8], slot: usize, kind: u8, want: &[i32]) -> Result<(), 
         rec[SPENT + 4 * c..][..4].copy_from_slice(&spent.to_be_bytes());
     }
     rec[type_at(slot)] = kind;
-    rec[RATINGS] = (overall(rec, slot) - SHOWN) as u8;
+    rec[RATINGS] = (overall(&ratings(rec, slot), slot) - SHOWN) as u8;
     Ok(())
 }
 
@@ -248,6 +261,16 @@ pub fn fill(slot: usize, want: &[i64]) -> Result<[i32; BOOSTS], String> {
     Ok(out)
 }
 
+/// The boost pack as the page has it: one of the position's, or -1.
+pub fn equip(slot: usize, want: &Json) -> Result<i32, String> {
+    let group = CATALOG.position(slot).map_or("", |p| p.types.as_str());
+    let id = want.as_i64().unwrap_or(0);
+    if id == NO_PACK as i64 {
+        return Ok(NO_PACK);
+    }
+    CATALOG.packs.iter().find(|p| p.id as i64 == id && p.group == group).map(|p| p.id).ok_or_else(|| "That boost pack isn't for this position.".into())
+}
+
 /// What an attribute of a new profile's build is.
 fn fresh(slot: usize, attribute: usize) -> i32 {
     match (goalie(slot), attribute) {
@@ -259,9 +282,9 @@ fn fresh(slot: usize, attribute: usize) -> i32 {
 
 /// Nothing bought and nothing equipped: a new profile's.
 pub fn untouched(b: &Build, slot: usize) -> bool {
-    b.boosts.iter().all(|i| *i < 0) && ratings(&b.rec, slot).iter().enumerate().skip(1).all(|(a, r)| *r <= fresh(slot, a) || *r > TOP)
+    b.pack == NO_PACK && b.boosts.iter().all(|i| *i < 0) && ratings(&b.rec, slot).iter().enumerate().skip(1).all(|(a, r)| *r <= fresh(slot, a) || *r > TOP)
 }
 
 pub fn json(b: &Build, slot: usize) -> Json {
-    json!({"type": b.rec[type_at(slot)], "ratings": ratings(&b.rec, slot), "overall": overall(&b.rec, slot), "boosts": b.boosts, "settings": settings(&b.rec, slot, false)})
+    json!({"type": b.rec[type_at(slot)], "ratings": ratings(&b.rec, slot), "overall": overall(&played(b, slot), slot), "boosts": b.boosts, "pack": b.pack, "settings": settings(&b.rec, slot, false)})
 }

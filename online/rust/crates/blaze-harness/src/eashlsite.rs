@@ -60,6 +60,10 @@ fn builds(pro: &Json, slot: i64) -> Vec<Json> {
 #[derive(Clone)]
 struct Game {
     recs: Vec<(usize, Vec<u8>, Vec<i64>)>,
+    /// The boost pack of each position.
+    packs: [i64; 6],
+    /// It says what its packs are: a game from before 0.43.0 doesn't.
+    tells: bool,
     seen: i64,
     /// Not synced since it was started.
     start: bool,
@@ -87,7 +91,7 @@ impl Game {
             }
             (slot, r, vec![-1; 27])
         });
-        Game { recs: recs.to_vec(), seen: 0, start: false, web: web.clone() }
+        Game { recs: recs.to_vec(), packs: [-1; 6], tells: true, seen: 0, start: false, web: web.clone() }
     }
 
     fn at(&mut self, slot: usize) -> &mut (usize, Vec<u8>, Vec<i64>) {
@@ -97,7 +101,10 @@ impl Game {
     fn call(&self, bring: bool) -> (u16, Json) {
         let mut j = json!({"seen": self.seen});
         if bring {
-            let b: Map<String, Json> = self.recs.iter().map(|(s, r, b)| (s.to_string(), json!({"rec": r.iter().map(|b| format!("{b:02x}")).collect::<String>(), "boosts": b}))).collect();
+            let mut b: Map<String, Json> = self.recs.iter().map(|(s, r, b)| (s.to_string(), json!({"rec": r.iter().map(|b| format!("{b:02x}")).collect::<String>(), "boosts": b}))).collect();
+            if self.tells {
+                b.iter_mut().for_each(|(s, b)| b["pack"] = json!(self.packs[s.parse::<usize>().unwrap()]));
+            }
             j["builds"] = b.into();
             j["start"] = self.start.into();
         }
@@ -108,6 +115,9 @@ impl Game {
     fn take(&mut self, answer: &Json) {
         self.seen = answer["rev"].as_i64().unwrap_or(self.seen);
         for (slot, b) in answer["set"].as_object().cloned().unwrap_or_default() {
+            if let Some(pack) = b["pack"].as_i64() {
+                self.packs[slot.parse::<usize>().unwrap()] = pack;
+            }
             let r = self.at(slot.parse().unwrap());
             for piece in b["rec"].as_array().unwrap() {
                 let (at, hex) = (piece[0].as_u64().unwrap() as usize, piece[1].as_str().unwrap());
@@ -205,7 +215,8 @@ fn pros(report: &Report, pg: &Pg, me: &Web, mate: &Web, nobody: &Web) -> Result<
         ("more XP than a category has", json!({"type": 6, "ratings": dear})), ("over the type's cap", json!({"type": 6, "ratings": high})), ("under the start", json!({"type": 6, "ratings": low})),
         ("a defenseman's type", json!({"type": 1, "ratings": c["ratings"]})), ("too few ratings", json!({"type": 6, "ratings": [48]})),
         ("a skate boost on a stick", json!({"boosts": boosts(&[(3, 0)])})), ("a boost used twice", json!({"boosts": boosts(&[(0, 0), (9, 0)])})), ("a goalie's boost", json!({"boosts": boosts(&[(9, 105)])})),
-        ("a boost pack", json!({"boosts": boosts(&[(9, 150)])})), ("a boost on a goalie's mask", json!({"boosts": boosts(&[(12, 105)])})), ("too few slots", json!({"boosts": [1]})),
+        ("a boost pack in a boost's place", json!({"boosts": boosts(&[(9, 150)])})), ("a boost on a goalie's mask", json!({"boosts": boosts(&[(12, 105)])})), ("too few slots", json!({"boosts": [1]})),
+        ("a defenseman's pack", json!({"pack": 150})), ("a goalie's pack", json!({"pack": 160})), ("a pack that isn't there", json!({"pack": 163})), ("no pack at all", json!({"pack": null})),
         ("a stick that isn't there", json!({"set": {"stick": 27}})), ("a number over 99", json!({"set": {"number": 100}})), ("a goalie's pads", json!({"set": {"pads": 0}})),
         ("a setting that isn't there", json!({"set": {"rating": 1}})), ("a shared setting", json!({"set": {"first": "Other"}})),
     ] {
@@ -220,6 +231,39 @@ fn pros(report: &Report, pg: &Pg, me: &Web, mate: &Web, nobody: &Web) -> Result<
     let c = active(&me.pro(), 0);
     let r = save(mate, &c, json!({"set": {"number": 5}}));
     report.check("another player's build is out of reach", r.0 == 409 && active(&me.pro(), 0) == c, format!("{r:?}"));
+
+    // ---- boost packs ----
+    let c = active(&me.pro(), 0);
+    let r = save(me, &c, json!({"pack": 156}));
+    let on = active(&r.1, 0);
+    pc.sync(false);
+    report.check("the Sniper pack: its overall, with the build's own ratings and boosts kept", r.0 == 200 && on["pack"] == 156 && on["overall"] != c["overall"] && on["ratings"] == c["ratings"] && on["boosts"] == c["boosts"], format!("{c} {on}"));
+    report.check("the game has the pack, and its record is as it was", pc.packs == [156, -1, -1, -1, -1, -1] && pc.at(0).1[137] == 51 && pc.at(0).2[3] == 14, format!("{:?}", pc.packs));
+    let mut old = pc.clone();
+    (old.tells, old.packs) = (false, [-1; 6]);
+    old.at(1).1[418] = 21;
+    old.sync(true);
+    report.check("a game that says nothing of packs leaves them on, and its changes count", active(&me.pro(), 0)["pack"] == 156 && active(&me.pro(), 1)["settings"]["number"] == 21 && builds(&me.pro(), 0).len() == 1, "");
+    report.check("the same game after its update is given the pack", old.packs[0] == 156, format!("{:?}", old.packs));
+    pc.sync(false);
+    (pc.packs[0], pc.packs[5]) = (-1, 161);
+    pc.sync(true);
+    let p = me.pro();
+    report.check("a pack taken off and one put on in the game are so on the page", active(&p, 0) == json!({"pack": -1, "rev": active(&p, 0)["rev"], "overall": c["overall"]}).as_object().unwrap().iter().fold(on.clone(), |mut b, (k, v)| { b[k] = v.clone(); b })
+        && active(&p, 5)["pack"] == 161 && builds(&p, 0).len() == 1, format!("{} {}", active(&p, 0), active(&p, 5)));
+    let b = active(&p, 5);
+    save(me, &b, json!({"pack": 160}));
+    pc.packs[5] = 162;
+    pc.sync(true);
+    let p = me.pro();
+    report.check("both changed the pack: the website's is played, the game's is kept beside it", pc.packs[5] == 160 && active(&p, 5)["pack"] == 160 && builds(&p, 5).iter().any(|b| b["pack"] == 162 && b["active"] == false), format!("{:?}", builds(&p, 5)));
+    let g = builds(&p, 5).into_iter().find(|b| b["pack"] == 162).unwrap_or_default();
+    me.post("build", json!({"do": "use", "id": g["id"]}));
+    pc.sync(false);
+    report.check("another build set active brings its own pack", pc.packs[5] == 162 && one_each(), format!("{:?}", pc.packs));
+    let r = me.post("build", json!({"do": "new", "id": g["id"], "name": "Copy"}));
+    let copy = builds(&r.1, 5).into_iter().find(|b| b["id"] == r.1["made"]).unwrap_or_default();
+    report.check("a copy of a build has its pack", copy["pack"] == 162, copy.to_string());
 
     // ---- what all builds share ----
     let shared = |set: Json| me.post("build", json!({"do": "shared", "rev": me.pro()["shared_rev"], "set": set}));
