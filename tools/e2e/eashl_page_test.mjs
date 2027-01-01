@@ -94,6 +94,9 @@ try {
   await click('[data-slot="0"]'); await until(`document.querySelector("#sheet").open`);
   check("a skate slot takes speed, not shot power", /Speed/.test(await text("#sheet")) && !/Shot/.test(await text("#sheet")), await text("#sheet"));
   await shot("boost-picker"); await click('#sheet [data-item="2"]'); await closed();
+  await click('[data-slot="1"]'); await until(`document.querySelector("#sheet").open`); await click('#sheet [data-item="5"]'); await closed();
+  await click('[data-slot="2"]'); await until(`document.querySelector("#sheet").open`); await click('#sheet [data-item="8"]'); await closed();
+  check("boosts raise the overall, as in the game", +(await text('.build[aria-pressed="true"] b')) > before.overall, `${before.overall} ${await text('.build[aria-pressed="true"] b')}`);
   check("the +7 is in the slot, and not saved yet", /Speed/.test(await text('[data-slot="0"]')) && /\+7/.test(await text(".side")) && /Not saved/.test(await text("[data-bar]")), await text("[data-bar]"));
   await click('[data-slot="9"]'); await until(`document.querySelector("#sheet").open`);
   check("the same boost can't go in a second place", await run(`document.querySelector('#sheet [data-item="2"]').disabled && !document.querySelector('#sheet [data-item="1"]').disabled`)); await click("#sheet [data-close]");

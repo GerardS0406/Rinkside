@@ -184,12 +184,30 @@ fn ratings(rec: &[u8], slot: usize) -> Vec<i32> {
     (0..=if goalie(slot) { 19 } else { 25 }).map(|a| shown(rec, a)).collect()
 }
 
-/// As the game's: without the boosts (its screens add those themselves).
-fn overall(rec: &[u8], slot: usize) -> i32 {
+/// The ratings the build is played with, as the game's (`sub_8295D2E0`, goalies `sub_8295D390`): its own and its boosts, up to the
+/// player type's caps.
+fn played(b: &Build, slot: usize) -> Vec<i32> {
+    let mut r = ratings(&b.rec, slot);
+    for item in b.boosts {
+        if let Some(x) = CATALOG.boosts.iter().find(|x| (x.id..x.id + 3).contains(&item)) {
+            // The game's own block is taken as it is: a skater's boost may be at a goalie's.
+            if let Some(r) = r.get_mut(x.attr) {
+                *r += CATALOG.boost_amounts[(item - x.id) as usize];
+            }
+        }
+    }
+    let group = CATALOG.position(slot).map_or("", |p| p.types.as_str());
+    if let Some(t) = CATALOG.types.iter().find(|t| t.group == group && t.v == b.rec[type_at(slot)]) {
+        r.iter_mut().zip(&t.cap).for_each(|(r, cap)| *r = (*r).min(*cap));
+    }
+    r
+}
+
+fn overall(ratings: &[i32], slot: usize) -> i32 {
     let types = CATALOG.position(slot).map_or("F", |p| p.types.as_str());
     let total: i32 = OVERALL[types].iter().enumerate().map(|(i, row)| {
         let (low, high, share) = (row[0], row[1], row[2]);
-        let sum: i32 = row[3..].chunks_exact(2).map(|p| shown(rec, p[0] as usize) * p[1]).sum();
+        let sum: i32 = row[3..].chunks_exact(2).map(|p| ratings[p[0] as usize] * p[1]).sum();
         let score = ((sum - low * 100) * 10 / (high - low)).max(0);
         share * if types != "G" && matches!(i, 1 | 3) && sum > high * 100 { score } else { score.min(999) }
     }).sum();
@@ -222,7 +240,8 @@ pub fn train(rec: &mut [u8], slot: usize, kind: u8, want: &[i32]) -> Result<(), 
         rec[SPENT + 4 * c..][..4].copy_from_slice(&spent.to_be_bytes());
     }
     rec[type_at(slot)] = kind;
-    rec[RATINGS] = (overall(rec, slot) - SHOWN) as u8;
+    // Without the boosts: the game adds them itself.
+    rec[RATINGS] = (overall(&ratings(rec, slot), slot) - SHOWN) as u8;
     Ok(())
 }
 
@@ -263,5 +282,5 @@ pub fn untouched(b: &Build, slot: usize) -> bool {
 }
 
 pub fn json(b: &Build, slot: usize) -> Json {
-    json!({"type": b.rec[type_at(slot)], "ratings": ratings(&b.rec, slot), "overall": overall(&b.rec, slot), "boosts": b.boosts, "settings": settings(&b.rec, slot, false)})
+    json!({"type": b.rec[type_at(slot)], "ratings": ratings(&b.rec, slot), "overall": overall(&played(b, slot), slot), "boosts": b.boosts, "settings": settings(&b.rec, slot, false)})
 }

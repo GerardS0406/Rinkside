@@ -108,6 +108,8 @@ rules::Ratings RatingsOf(const Json& build) {
   r.resize(std::max<size_t>(r.size(), 34));
   return r;
 }
+rules::Ratings Played(const Json& c, int slot, const Json& build) { return rules::Played(c, slot, Int(build, "type"), RatingsOf(build), At(build, "boosts")); }
+int Overall(const Json& c, int slot, const Json& build) { return rules::Overall(c, slot, Played(c, slot, build)); }
 void Change(const Json& pro, int id, Json to) {
   Page& p = g_page;
   const auto it = p.drafts.find(id);
@@ -213,12 +215,12 @@ void Shop(rex::ui::ImGuiDrawer* drawer, const Site& site, int id, const Json& bu
   }
   if (!any) return rinkside::Note("Pick a slot to equip an attribute boost. Everything is unlocked.");
   rinkside::Section("Your boosts");
-  const auto ratings = RatingsOf(build);
+  const auto played = Played(c, g_page.slot, build);
   std::string line;
   for (const auto& [attribute, n] : rules::Added(c, At(build, "boosts")))
     for (const Json& cat : rules::Categories(c, g_page.slot))
       for (const Json& a : List(cat, "attributes"))
-        if (a[0] == attribute) line += (line.empty() ? "" : ", ") + a[1].get<std::string>() + " " + std::to_string(std::min(99, ratings[size_t(attribute)] + n)) + " (+" + std::to_string(n) + ")";
+        if (a[0] == attribute) line += (line.empty() ? "" : ", ") + a[1].get<std::string>() + " " + std::to_string(played[size_t(attribute)]) + " (+" + std::to_string(n) + ")";
   ImGui::TextWrapped("%s", line.c_str());
   if (rinkside::Button("Take all off", Kind::Line)) Change(site.pro, id, "boosts", Json(std::vector<int>(At(build, "boosts").size(), -1)));
 }
@@ -565,7 +567,7 @@ void Choices(const Site& site) {
       ImGui::PopID();
       const float w = max.x - min.x - Px(24);
       hut::DrawFitted(d, fonts.bold, Px(20), ImVec2(min.x + Px(12), min.y + Px(14)), w, 0, Ink(rinkside::P().ink), Text(x, "code"));
-      hut::DrawFitted(d, fonts.bold, Px(20), ImVec2(min.x + Px(12), min.y + Px(14)), w, 1, Ink(rinkside::P().ink), std::to_string(rules::Overall(c, slot, RatingsOf(Now(pro, Int(Active(pro, slot), "id"))))));
+      hut::DrawFitted(d, fonts.bold, Px(20), ImVec2(min.x + Px(12), min.y + Px(14)), w, 1, Ink(rinkside::P().ink), std::to_string(Overall(c, slot, Now(pro, Int(Active(pro, slot), "id")))));
     }
   }
   const Json &there = Chosen(pro, p.slot), &all = Builds(pro, p.slot);
@@ -579,7 +581,7 @@ void Choices(const Site& site) {
       if (row.Cell("##build", &b == &there, &min, &max)) p.chosen[p.slot] = id, p.naming = Page::kNone, Forget();
       ImGui::PopID();
       const float x = min.x + Px(54), w = max.x - x - Px(10);
-      hut::DrawFitted(d, fonts.bold, Px(26), ImVec2(min.x + Px(12), min.y + Px(15)), Px(40), 0, Ink(rinkside::P().ink), std::to_string(rules::Overall(c, p.slot, RatingsOf(now))));
+      hut::DrawFitted(d, fonts.bold, Px(26), ImVec2(min.x + Px(12), min.y + Px(15)), Px(40), 0, Ink(rinkside::P().ink), std::to_string(Overall(c, p.slot, now)));
       hut::DrawFitted(d, fonts.semibold, text * 1.08f, ImVec2(x, min.y + Px(11)), w, 0, Ink(rinkside::P().ink), Text(b, "name"));
       const std::string about = Text(rules::Type(c, p.slot, Int(now, "type")), "name") + (p.drafts.contains(id) ? ", not saved" : Int(b, "active") ? ", active" : "");
       hut::DrawFitted(d, fonts.regular, text, ImVec2(x, min.y + Px(32)), w, 0, Ink(Int(b, "active") ? rinkside::P().good : rinkside::P().ink3), about);

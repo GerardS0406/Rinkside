@@ -20,7 +20,6 @@ window.EashlRules = (() => {
     while (to < t.cap[attribute] && t.cost[attribute][to - C.start] <= left) left -= t.cost[attribute][to++ - C.start];
     return to;
   }
-  /** As the game's: without the boosts. */
   function overall(slot, ratings) {
     const group = position(slot).types;
     const total = C.overall[group].reduce((all, [low, high, share, ...pairs], i) => {
@@ -41,6 +40,11 @@ window.EashlRules = (() => {
     const sum = {};
     for (const i of boosts) if (i >= 0) sum[boost(i).attr] = (sum[boost(i).attr] || 0) + amount(i);
     return sum;
+  }
+  /** The ratings `d` is played with, as the game's: its own and its boosts, up to the player type's caps. */
+  function played(slot, d) {
+    const sum = added(d.boosts), { cap } = type(slot, d.type);
+    return d.ratings.map((r, a) => Math.min(cap[a], r + (sum[a] || 0)));
   }
 
   const GENERIC = "234,96";
@@ -74,6 +78,6 @@ window.EashlRules = (() => {
   /** The game's letter for a grade of 0 to 100. */
   const letter = (grade) => LETTERS[Math.min(12, Math.floor((1 - grade / 100) * 13))];
 
-  return { setup, position, goalie, types, type, categories, settings, setting, cost, spent, reach, overall, places, boost, amount, fitting, added, put, shut, absent, options, letter,
+  return { setup, position, goalie, types, type, categories, settings, setting, cost, spent, reach, overall, places, boost, amount, fitting, added, played, put, shut, absent, options, letter,
     get catalog() { return C; } };
 })();

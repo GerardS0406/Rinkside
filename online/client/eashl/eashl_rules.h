@@ -31,6 +31,7 @@ const Json* Boost(const Json& c, int item);                // null for an empty 
 int Amount(const Json& c, int item);
 std::vector<const Json*> Fitting(const Json& c, int slot, const Json& place);
 std::map<int, int> Added(const Json& c, const Json& boosts);  // attribute -> what the boosts add
+Ratings Played(const Json& c, int slot, int type, Ratings r, const Json& boosts);  // with the boosts, up to the type's caps, as the game's
 
 // `view` with setting `id` at `v`, and what the game changes with it; `base` is how it was.
 Json Put(const Json& c, const Json& view, const Json& base, const std::string& id, const Json& v);

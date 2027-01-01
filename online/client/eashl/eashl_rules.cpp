@@ -113,6 +113,12 @@ std::map<int, int> Added(const Json& c, const Json& boosts) {
     if (const Json* b = i.is_number() ? Boost(c, i.get<int>()) : nullptr) out[Int(*b, "attr")] += Amount(c, i.get<int>());
   return out;
 }
+Ratings Played(const Json& c, int slot, int type, Ratings r, const Json& boosts) {
+  for (const auto& [attribute, n] : Added(c, boosts)) r[size_t(attribute)] += n;
+  const Json& cap = List(Type(c, slot, type), "cap");
+  for (size_t a = 0; a < std::min(r.size(), cap.size()); ++a) r[a] = std::min(r[a], Num(cap, a));
+  return r;
+}
 
 Json Put(const Json& c, const Json& view, const Json& base, const std::string& id, const Json& v) {
   Json next = view;

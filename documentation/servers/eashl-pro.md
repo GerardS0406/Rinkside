@@ -26,6 +26,8 @@ Rust servers only. Hockey Ultimate Team's page works the same way: [zamboni-hut.
 - The game's rules hold on the server, whoever asks: 2,500 XP for each category, 65 to begin with, each player type's caps and prices, 3
   boosts on each piece of equipment that fit it, each boost once. Everything is unlocked, as in the game. A refusal is a 409 with the
   sentence to show.
+- The overall shown is the one the game's screens show: each rating with its boosts, up to the player type's cap (`sub_8295D2E0`, goalies
+  `sub_8295D390`), then the formula. The record's own overall (byte 130) is without the boosts, as the game adds them itself.
 - Name, birthday, city, face and hair are one player's: changed once, for all builds (`shared`).
 - `eashl_pros` has a `rev` that goes up with each change; each build has the one it last changed at. A page saves with the `rev` it was
   made on, and an older one is refused with nothing changed, so two open pages never undo each other. The F1 menu and the website then

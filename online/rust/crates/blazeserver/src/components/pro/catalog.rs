@@ -43,6 +43,7 @@ pub struct Attributes {
 #[derive(Deserialize)]
 pub struct Boost {
     pub id: i32,
+    pub attr: usize,
     pub fits: usize,
 }
 
@@ -123,6 +124,8 @@ pub struct Catalog {
     pub goalie_overall: Vec<Vec<i32>>,
     pub boost_slots: Vec<Slot>,
     pub boosts: Vec<Boost>,
+    /// What a boost's three items add: `id`, `id + 1`, `id + 2`.
+    pub boost_amounts: Vec<i32>,
     pub settings: Vec<Setting>,
 }
 

@@ -9,12 +9,12 @@ window.EashlParts = (() => {
 
   // --- Hockey Shop ---
   function shop(slot, d) {
-    const added = R.added(d.boosts), cats = R.categories(slot);
+    const added = R.added(d.boosts), played = R.played(slot, d), cats = R.categories(slot);
     const names = Object.fromEntries(cats.flatMap((c) => c.attributes));
     const list = Object.entries(added).sort((a, b) => b[1] - a[1] || names[a[0]].localeCompare(names[b[0]]));
     return `<div class="shop"><div class="gear">${R.places(slot).map((p) => `<section class="gear-card"><span class="gear-pic">${pic(`shop/${p.pic}`)}</span><h4>${esc(p.name)}</h4>
       <div class="slots">${[0, 1, 2].map((n) => { const at = 3 * p.type + n, item = d.boosts[at], b = R.boost(item); return `<button type="button" class="boost-slot${b ? " full" : ""}" data-slot="${at}" data-key="slot${at}" aria-label="${esc(b ? `${b.name} +${R.amount(item)}, slot ${n + 1} of ${p.name}` : `Empty slot ${n + 1} of ${p.name}`)}">${pic(`boost/${b ? BADGE[R.amount(item)] : EMPTY[p.pic]}`)}<span>${b ? esc(b.name) : "Empty"}</span></button>`; }).join("")}</div></section>`).join("")}</div>
-      <aside class="side"><h4>Your boosts</h4>${list.length ? `<dl class="sums">${list.map(([a, n]) => `<div><dt>${esc(names[a])}</dt><dd><small>${d.ratings[a]}</small> ${Math.min(99, d.ratings[a] + n)} <b>+${n}</b></dd></div>`).join("")}</dl>
+      <aside class="side"><h4>Your boosts</h4>${list.length ? `<dl class="sums">${list.map(([a, n]) => `<div><dt>${esc(names[a])}</dt><dd><small>${d.ratings[a]}</small> ${played[a]} <b>+${n}</b></dd></div>`).join("")}</dl>
         <button type="button" class="pill line" data-no-boosts data-key="noboosts">Take all off</button>` : `<p class="fine">Pick a slot to equip an attribute boost. Everything is unlocked.</p>`}</aside></div>`;
   }
   /** The boosts that fit slot `at`; one that is in use elsewhere can't be picked twice. */
