@@ -4,6 +4,24 @@ The expansion uses league 17, group 50, team IDs 736–765 and art IDs 700–729
 PWHL-capable runtime handles these IDs. This change uses the upstream overall calculation
 and adds no engine hooks. Team and league labels are supplied in English.
 
+## December 31 roster hotfix
+
+The hotfix keeps the December 30 assignments and cutoff. It updates 662 NHL
+and AHL skaters in the community save and its review CSV. Potential rises
+only where necessary to match current ability. Goalie ratings are unchanged.
+
+* AHL performance alone can earn up to 78 overall. From 300 to 600 weighted
+  NHL minutes, strong results backed by expected offense or defense bring
+  the NHL grade in faster. Ratings above 78 require at least 350 weighted
+  NHL minutes. At 600 the full NHL grade applies.
+* NCAA men's skaters already met the 77 starting ceiling. No college cards changed.
+* Best Lines uses final ratings for all 32 NHL and 32 AHL clubs. Each dresses
+  12 eligible forwards, six defenders and two goalies. The save also includes
+  special teams, overtime and shootout assignments.
+
+Use the same preflight and staging inputs below. The roster hotfix requires
+no changes to menus, portraits or uniforms.
+
 ## December 30 release
 
 [Release data](../../tools/content/data/expansion) ships in this checkout. The
