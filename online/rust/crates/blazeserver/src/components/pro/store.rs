@@ -28,6 +28,7 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS eashl_pros (
                     boosts INTEGER[] NOT NULL,
                     changed BIGINT NOT NULL
                 );
+            ALTER TABLE eashl_builds ADD COLUMN IF NOT EXISTS pack INTEGER NOT NULL DEFAULT -1;
             CREATE UNIQUE INDEX IF NOT EXISTS eashl_builds_active ON eashl_builds (user_id, slot) WHERE active;
             CREATE INDEX IF NOT EXISTS eashl_builds_user ON eashl_builds (user_id);";
 
@@ -67,12 +68,12 @@ pub async fn lock(tx: &impl Q, user: i64) -> R<()> {
 pub async fn read(q: &impl Q, user: i64) -> R<Option<Pro>> {
     let rows = q.rows("SELECT rev, shared_rev, shared FROM eashl_pros WHERE user_id = $1::bigint", args![user]).await.map_err(err)?;
     let Some(p) = rows.first() else { return Ok(None) };
-    let rows = q.rows("SELECT build_id, slot, name, active, rev, record, boosts FROM eashl_builds WHERE user_id = $1::bigint ORDER BY slot, build_id",
+    let rows = q.rows("SELECT build_id, slot, name, active, rev, record, boosts, pack FROM eashl_builds WHERE user_id = $1::bigint ORDER BY slot, build_id",
         args![user]).await.map_err(err)?;
     let presets = rows.iter().map(|r| {
         let mut boosts = [-1; BOOSTS];
         boosts.iter_mut().zip(r.get::<_, Vec<i32>>(6)).for_each(|(b, v)| *b = v);
-        Preset { id: r.get(0), slot: r.get::<_, i16>(1) as usize, name: r.get(2), active: r.get(3), rev: r.get(4), build: Build { rec: r.get(5), boosts } }
+        Preset { id: r.get(0), slot: r.get::<_, i16>(1) as usize, name: r.get(2), active: r.get(3), rev: r.get(4), build: Build { rec: r.get(5), boosts, pack: r.get(7) } }
     }).filter(|p| p.build.rec.len() == RECORD).collect();
     Ok(Some(Pro { rev: p.get(0), shared_rev: p.get(1), shared: p.get(2), presets }))
 }
@@ -117,14 +118,14 @@ pub async fn save_shared(tx: &impl Q, user: i64, rec: &[u8], rev: i64) -> R<()> 
 }
 
 pub async fn save_build(tx: &impl Q, id: i64, b: &Build, rev: i64) -> R<()> {
-    tx.exec("UPDATE eashl_builds SET record = decode($2, 'hex'), boosts = $3::int[], rev = $4::bigint, changed = $5::bigint WHERE build_id = $1::bigint",
-        args![id, hex(&b.rec), arr(b.boosts), rev, now()]).await.map_err(err)
+    tx.exec("UPDATE eashl_builds SET record = decode($2, 'hex'), boosts = $3::int[], rev = $4::bigint, changed = $5::bigint, pack = $6::int WHERE build_id = $1::bigint",
+        args![id, hex(&b.rec), arr(b.boosts), rev, now(), b.pack]).await.map_err(err)
 }
 
 pub async fn add(tx: &impl Q, user: i64, slot: usize, name: &str, active: bool, b: &Build, rev: i64) -> R<i64> {
-    let r = tx.rows("INSERT INTO eashl_builds (user_id, slot, name, active, rev, record, boosts, changed) \
-        VALUES ($1::bigint, $2::smallint, $3, $4::boolean, $5::bigint, decode($6, 'hex'), $7::int[], $8::bigint) RETURNING build_id",
-        args![user, slot, name, active, rev, hex(&b.rec), arr(b.boosts), now()]).await.map_err(err)?;
+    let r = tx.rows("INSERT INTO eashl_builds (user_id, slot, name, active, rev, record, boosts, changed, pack) \
+        VALUES ($1::bigint, $2::smallint, $3, $4::boolean, $5::bigint, decode($6, 'hex'), $7::int[], $8::bigint, $9::int) RETURNING build_id",
+        args![user, slot, name, active, rev, hex(&b.rec), arr(b.boosts), now(), b.pack]).await.map_err(err)?;
     Ok(r[0].get(0))
 }
 

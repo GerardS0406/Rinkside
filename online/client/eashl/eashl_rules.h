@@ -32,6 +32,11 @@ int Amount(const Json& c, int item);
 std::vector<const Json*> Fitting(const Json& c, int slot, const Json& place);
 std::map<int, int> Added(const Json& c, const Json& boosts);  // attribute -> what the boosts add
 
+// A boost pack is a whole set of ratings: while one is equipped the game plays with it, and with none of the build's own or its boosts.
+std::vector<const Json*> Packs(const Json& c, int slot);
+const Json* Pack(const Json& c, int id);  // null for none
+Ratings Played(const Json& c, Ratings r, int pack);  // what a build of these ratings is played with, before its boosts
+
 // `view` with setting `id` at `v`, and what the game changes with it; `base` is how it was.
 Json Put(const Json& c, const Json& view, const Json& base, const std::string& id, const Json& v);
 const char* Shut(const Json& c, const Json& view, const Json& setting);  // why it can't be changed now, or null
