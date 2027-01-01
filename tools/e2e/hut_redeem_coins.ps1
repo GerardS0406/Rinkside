@@ -2,12 +2,14 @@
 # (tools/content/ui_patch.py PUCK_REDEMPTION and redeem_on_menu). End to end on this PC:
 #   1. a light game folder of its own (out\redeem-game: links for what the game only reads, a real _mods with the
 #      menus as this checkout patches them), a throwaway PostgreSQL cluster, the local servers, one light copy
-#   2. a whole Play Now game (forced goal, short periods): Game Awards pays coins into the save
+#   2. a whole Play Now game (forced goal, short periods) with a clumsy player on the pad: Game Awards pays a played
+#      offline win into the save (online/client/hut/mode_coins.cpp); -Away leaves the pad alone, which must pay nothing
 #   3. main menu, X (Redeem Coins), Redeem Coins: the club is made, and with no further menu choice the server pays
 #      exactly what the game had, once, the popup says so and the hub's balance is right in the database
 #   4. the copy restarts: X opens nothing any more (the emptied balance was saved)
 #
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\hut_redeem_coins.ps1 -Out <empty dir> -GameRoot <game> -PgBin <dir>
+#   -Away     nobody at the controller: no coins, and the run ends there
 #   -Stock    the menus as the game shipped them, without the two patches: step 3 must FAIL (the bug)
 # <Out>\summary.txt: PASS/FAIL per check; screenshots and logs beside. About 5 minutes.
 param(
@@ -16,7 +18,8 @@ param(
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$PgBin = $env:PG_BIN,
     [int]$PgPort = 55453,
-    [switch]$Stock
+    [switch]$Stock,
+    [switch]$Away
 )
 $ErrorActionPreference = "Stop"
 $PgBin = & "$PSScriptRoot\..\tests\postgres_bin.ps1" -PgBin $PgBin
@@ -121,7 +124,7 @@ try {
     for ($i = 0; $i -lt 60; $i++) { & (Join-Path $PgBin "pg_isready.exe") -h 127.0.0.1 -p $PgPort *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Milliseconds 500 }
     & (Join-Path $PgBin "createdb.exe") -h 127.0.0.1 -p $PgPort -U postgres rinkside
     $env:RINKSIDE_SERVERS = "rust"; $env:NHL_TEST_LIGHT = "1"; $env:NHL_MUTE = "1"; $env:NHL_APT_TRACE = "1"
-    $env:NHL_TEST_EVENTS = "60:goal:home;200:end"
+    $env:NHL_TEST_EVENTS = "60:goal:home;3600:end"
     $env:RINKSIDE_RIG_ARGS = "--window_width 640 --window_height 360 --audio_mute"
     Remove-Item $log -ErrorAction SilentlyContinue
     & (Join-Path $PSScriptRoot "online_test.ps1") @start *> (Join-Path $Out "start1.log")
@@ -132,8 +135,19 @@ try {
     Step "2_play_now" "A;wait 5000;A;wait 9000"
     Step "3_jerseys" "LEFT;wait 600;LEFT;wait 600;RIGHT;wait 600;RIGHT;wait 1000;A;wait 10000"
     Step "4_match" "A;wait 15000;A;wait 20000;START;wait 9000"
-    if (-not (WaitFor "Game Awards" $log "awarded: initTable" 240 -Advance)) { throw "the game never reached Game Awards" }
+    if (-not $Away) { Send @("stick chase") }
+    if (-not (WaitFor "Game Awards" $log "awarded: initTable" 420 -Advance)) { throw "the game never reached Game Awards" }
     Step "5_awards" "wait 2500"
+    $match = [regex]::Match((ReadShared $log), "match over: mode -1, (\d+) - (\d+), clock (\d+) of (\d+), (\d+) min periods.*?: (\d+) coins")
+    Say "the game's log: $($match.Value)"
+    $v = @($match.Groups | Select-Object -Skip 1 | ForEach-Object { [int]$_.Value })
+    $whole = $match.Success -and $v[2] -ge $v[3]
+    if ($Away) {
+        Check "a match without anybody at the controller pays nothing" ($whole -and $v[5] -eq 0)
+        Say "result: $(if ($failed) { 'FAIL' } else { 'PASS' })"; exit $failed
+    }
+    $rate = if ($v[0] -gt $v[1]) { 600 } else { 500 }
+    Check "a played offline match pays its result and period length: $($v[5])" ($whole -and $v[5] -eq [math]::Floor($rate * [math]::Min($v[4], 5) / 5 / 50) * 50)
     Step "6_main_menu" "A;wait 4000;UP;wait 700;A;wait 2500;UP;wait 500;A;wait 16000"
     $from = (ReadShared $log).Length
     Check "with the Play Now game's coins X opens the Redeem Coins screen" (RedeemOpens "7_redeem_screen")
@@ -145,7 +159,7 @@ try {
     $claims = @([regex]::Matches((ReadShared $blazeLog), "earned (\d+) outside HUT: (\d+) coins paid"))
     Check "entering HUT from Redeem Coins pays the coins by itself$(if ($claims.Count) { ": $($claims[0].Value)" })" $paid
     if ($paid) {
-        Check "all of them, once" ($claims.Count -eq 1 -and [int]$claims[0].Groups[1].Value -gt 0 -and $claims[0].Groups[1].Value -eq $claims[0].Groups[2].Value)
+        Check "all of them, once" ($claims.Count -eq 1 -and [int]$claims[0].Groups[1].Value -eq $v[5] -and $claims[0].Groups[1].Value -eq $claims[0].Groups[2].Value)
         Check "the game says they were granted" ((ReadShared $log).Substring($from) -match "HUT_PERSISTENCE_DATA_POPUP[\s\S]*?Coins have been granted")
         Step "12_hub_after" "A;wait 9000"
         $coins = & (Join-Path $PgBin "psql.exe") -h 127.0.0.1 -p $PgPort -U postgres -d rinkside -tA -c "SELECT pucks FROM hut_general_info"
