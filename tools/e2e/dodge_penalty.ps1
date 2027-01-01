@@ -147,7 +147,10 @@ try {
     # Back out: B, then Yes.
     $told = if ($Mode -eq "hut") { "\[dodge\] server: fined\t1000\t2000" } else { "\[dodge\] server: banned\t120" }
     for ($try = 1; $try -le 3 -and (LogText 1) -notmatch $told; $try++) {
-        Send 1 "B", "wait 2500", "shot 7_leave_prompt", "UP", "wait 600", "A"
+        Send 1 "B"
+        Start-Sleep 3
+        WindowShot 1 "7_leave_prompt"
+        Send 1 "UP", "wait 600", "A"
         $null = WaitLog { LogText 1 } $told 10
     }
     Check "Player1 is told what it cost" ((LogText 1) -match $told)
@@ -168,7 +171,6 @@ try {
     foreach ($n in 1, 2) { Check "copy $n still runs" (@(Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*online-local\p$n\user*" }).Count -eq 1) }
 } catch { $failed++; Say "FAIL $($_.Exception.Message)" } finally {
     foreach ($n in 1, 2) { Copy-Item (Join-Path $ol "p$n\nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue }
-    Copy-Item (Join-Path $ol "p1\7_leave_prompt.png") $Out -ErrorAction SilentlyContinue
     Copy-Item $blazeLog $Out -ErrorAction SilentlyContinue
     & (Join-Path $PSScriptRoot "online_test.ps1") -Stop *> $null
     if ($pgStarted) { & (Join-Path $PgBin "pg_ctl.exe") stop -D $pg -m immediate *> $null }
