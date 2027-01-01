@@ -21,6 +21,10 @@ if [[ -n "${RINKSIDE_LOCAL_GAME:-}" ]]; then
     }
     plutil -insert RinkSideLocalGame -string "$game" "$contents/Info.plist"
 fi
+bash tools/build/macos/menu-decoder.sh
+cp "$build/menu-decoder" "$bin/"
+cp "$REXSDK_DIR/thirdparty/FFmpeg/COPYING.LGPLv2.1" "$contents/Resources/menu-decoder-COPYING"
+codesign --force --sign - "$bin/menu-decoder"
 cp offline/presentation/referee.wav "$contents/Resources/"
 # Optional local test build with a warm referee animation cache.
 if [[ -n "${NHL_OFFICIALS_STRIDES:-}" ]]; then
@@ -32,7 +36,7 @@ art=shared/assets/branding
 mkdir -p "$contents/Resources/branding"
 while read -r id path; do
     cp "$art/$path" "$contents/Resources/branding/$id"
-done < <(awk '/RCDATA .*\.(png|bc3|ttf)"/ {gsub(/"@RINKSIDE_BRANDING@\/|"/, "", $3); print $1, $3}' "$art/branding.rc.in")
+done < <(awk '/RCDATA .*\.(png|bc3|ttf|webm)"/ {gsub(/"@RINKSIDE_BRANDING@\/|"/, "", $3); print $1, $3}' "$art/branding.rc.in")
 while read -r id path; do
     cp "shared/assets/modern-teams/$path" "$contents/Resources/branding/$id"
 done < <(awk '/RCDATA .*\.png"/ {gsub(/"@RINKSIDE_MODERN_LOGOS@\/|"/, "", $3); print $1, $3}' shared/assets/modern-teams/logos.rc.in)

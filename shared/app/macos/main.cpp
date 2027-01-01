@@ -47,6 +47,7 @@
 #include "shared/app/language.h"
 #include "shared/frontend/branding.h"
 #include "shared/gameplay/arcade_threes.h"
+#include "shared/media/menu_players.h"
 #include "shared/media/womens_commentary.h"
 #include "shared/frontend/ice_partners.h"
 #include <fstream>
@@ -244,7 +245,8 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
         [] { return nhl::perf::ShowFourOfficials(); },
         [] { return nhl::scorer_banner::GoalSequence(); },
         nhl::arcade::ShadowPuck,
-        nhl::referee::OnCamera};
+        nhl::referee::OnCamera,
+        nhl::menu_players::Show};
     RinkSideInstallOfficials(&officials_);
     nhl::profile::BindContentUser();
     nhl::netplay::input = &GetInput();

@@ -3,6 +3,7 @@
 # services and SDK-specific generated translations belong in platform files.
 # The two groups retain the existing minimal Windows target's source selection.
 list(APPEND RINKSIDE_CORE_SOURCES
+    offline/franchise/be_a_pro.cpp
     offline/franchise/career_init_guard.cpp
     offline/franchise/list_guard.cpp
 
@@ -50,6 +51,7 @@ list(APPEND RINKSIDE_CORE_SOURCES
     shared/gameplay/animation_blend.cpp
     shared/gameplay/skater_overall.cpp
 
+    shared/media/menu_players.cpp
     shared/media/womens_commentary.cpp
 
     shared/performance/perf_mode.cpp

@@ -46,7 +46,6 @@ set(NHLLEGACY_SOURCES
     shared/media/vp6_hooks.cpp
     shared/runtime/guard_patched.gen.cpp
     shared/media/vp6_bridge.cpp
-    shared/media/menu_players.cpp
     # Game-side present_grade_* cvar definitions: the SDK-side color-grade pass
     # was never captured in the title patch, so a from-public-source runtime
     # doesn't define them. Remove when the pass is reimplemented SDK-side.

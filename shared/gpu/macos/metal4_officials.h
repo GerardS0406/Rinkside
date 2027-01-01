@@ -67,6 +67,8 @@ inline Metal4Officials::Metal4Officials(Live& renderer, rex::xenos::RegisterFile
     : live_(renderer), register_file_(registers) {}
 
 inline void Metal4Officials::Draw(const Reader& reader, const DrawCommand& draw) {
+  if (auto address = AnimateMenuPlayer(register_file_->GetTextureFetch(0)))
+    live_.MemoryWritten(address, nhl::menu_players::kBytes);
   if (swap_count_ != live_.counts.frames) {
     swap_count_ = live_.counts.frames;
     const auto* host = officials_host.load(std::memory_order_acquire);

@@ -295,6 +295,42 @@ profiles that had distinct starting skills. Investigate these groups before attr
 them to the importer. Career development can change individual skills and team assignments.
 The post-simulation check allows trades.
 
+## Live the Life created pro on load
+
+A Be a Pro save has three useful records. The first section builds the league's
+player cache. Section 8 supplies the active pro used by Career Statistics.
+Section 20 identifies the controlled player by league index. This index is
+local to the save. Looking it up in the latest exhibition roster is unsafe.
+
+After section 20 loads, `offline/franchise/be_a_pro.cpp` checks for an index
+mismatch or zero head ID. Recovery requires a single custom player in the
+league with no roster ID (table 1, game ID -1) at the tracker's exact key.
+A different name prevents recovery unless the appearance and both names
+are empty. A missing head and empty equipment IDs allow the game to use the
+league's 556-byte player record. It may lack profile-only customizations.
+Otherwise the repair touches only the index and any missing head ID.
+The normal save flow persists the result. No files are rewritten at startup.
+
+### Reproduce with a throwaway profile
+
+1. Save a created CHL pro. Record the team, name, appearance and statistics.
+   Keep an untouched source outside the test profile. Check the source with
+   `python3 tools/e2e/be_a_pro_load.py "$source"`.
+2. Copy the profile into a separate test directory. Move its duplicate BEAPRO
+   payload aside, leaving the directory and header intact. Set `copy` to the
+   now vacant payload path. Run
+   `python3 tools/e2e/be_a_pro_load.py "$source" --output "$copy" --wrong-key 1186`.
+   Substitute another occupied league index if needed. Repeat in a fresh
+   copy with `--blank` to also clear the profile player.
+3. Launch the client with the test profile, load the career, open My Pro →
+   Career Statistics and Edit Pro, then save into a new slot. Capture both
+   screens and the `[beapro]` line. Check the new payload using
+   `python3 tools/e2e/be_a_pro_load.py "$new_save" --original "$source"`. Expect matching
+   indices, the original head, team and stats. An intact control should log no repair.
+
+This injects a known mismatch. It does not establish how an older save
+acquired one or reproduce every cause of missing equipment.
+
 ## Roster Management and calendar speed
 
 The last-element guard in `offline/franchise/list_guard.cpp` runs in Roster Management as

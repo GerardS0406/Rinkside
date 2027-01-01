@@ -12,6 +12,18 @@ hides the EA intro. The game uses a local cache under `cache/generated` in
 its profile. Source files in the installation stay unchanged. The shared
 arena code redraws board, ice and other arena textures as the game opens them.
 
+### Animated main menu
+
+The default theme plays the same four-player loop on Native Metal and Metal 4
+Direct. Both update the marked player texture before the game draws it.
+The game still handles the camera, text and popups. Set `NHL_MENU_PLAYERS=0`
+to use the still image.
+
+Packaging builds a video-only `menu-decoder` from the pinned SDK's FFmpeg
+sources in a temporary directory. It ships alongside `nhllegacy` and reads
+`Contents/Resources/branding/10252` directly. No system FFmpeg is needed.
+Rebuild the Metal driver and title together after changing the host callbacks.
+
 The Mac target uses the same hybrid icing decision and goalie interference
 rule as the PC build. CMake runs the shared goalie interference generator on
 the Metal SDK output, which uses different register and SIMD helpers. The
@@ -826,6 +838,13 @@ Run `python3 tools/e2e/macos_smoke.py` from the checkout. It checks code signing
 and ARM64 slices, launches the packaged client, presses A through an SDL virtual
 controller, checks the saved language and distinct 720p Metal frames, then exits.
 It also checks the generated splash, title and intro files for stock artwork.
+Add `--menu animated` to finish the first-run setup and check for both paint
+movement and a player change. Repeat with `--menu still` to test the opt-out.
+Each run saves `menu-motion.txt` alongside the log and captures in its
+`out/metal-smoke-*` folder. For Metal 4 use the Metal 4 app with
+`--app "out/metal4/RinkSide Metal 4.app"` and set `RINKSIDE_MAC_DIRECT=Metal4`.
+Check the log for `Live Metal4 Direct ready` to confirm which renderer ran.
+
 The smoke and performance scripts set `NHL_TEST_SPECTATE_UI=1` for offline
 runs. Before the game starts, the client simulates one watcher and then zero.
 It opens `cache:\fe\ion\game\rinkside\rsstate.big` for each and compares the

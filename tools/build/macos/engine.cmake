@@ -72,8 +72,6 @@ set(classified
     shared/input/menu_kbm.cpp
     shared/media/anim_decode.cpp
     shared/media/composite_readback.cpp
-    # Animates a Vulkan backend draw; the native menu keeps the still picture.
-    shared/media/menu_players.cpp
     shared/media/present_grade_compat.cpp
     shared/media/shader_seed.cpp
     shared/media/vp6_bridge.cpp

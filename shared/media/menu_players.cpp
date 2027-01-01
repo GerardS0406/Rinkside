@@ -1,5 +1,4 @@
 #include "shared/media/menu_players.h"
-#include "shared/media/vp6_bridge.h"
 #include "shared/performance/frame_pacing.h"
 
 #include <algorithm>
@@ -18,6 +17,16 @@
 #include <utility>
 #include <vector>
 
+#ifdef __APPLE__
+#include <cerrno>
+#include <csignal>
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#else
+#include "shared/media/vp6_bridge.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -25,6 +34,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#endif
 
 #include <rex/logging.h>
 
@@ -75,7 +85,18 @@ void TileFrame(const uint8_t* src, uint8_t* dst) {
   }
 }
 
-bool Unpack(const std::filesystem::path& file) {
+// The clip stores colour above the alpha mask. Both are full range.
+std::string Filter() {
+  const std::string half = std::to_string(kWidth) + ":" + std::to_string(kHeight);
+  return "[0:v]format=yuv420p,split[a][b];[a]crop=" + half + ":0:0[c];[b]crop=" + half + ":0:" +
+         std::to_string(kHeight) + ",format=yuv420p,extractplanes=y[m];[c][m]alphamerge,format=abgr";
+}
+
+#ifdef __APPLE__
+#include "shared/app/macos/menu_decoder.inc"
+#else
+bool PrepareClip(std::filesystem::path& file) {
+  file += ".players.webm";
   const auto module = GetModuleHandleW(nullptr);
   const auto found = FindResourceW(module, MAKEINTRESOURCEW(kClip), MAKEINTRESOURCEW(10));
   if (!found) return false;
@@ -104,14 +125,9 @@ struct Decoder {
   HANDLE process = nullptr, pipe = nullptr;
 
   bool Open(const std::filesystem::path& file, unsigned frame) {
-    // Each frame holds the colour above the alpha; both are full range.
-    const std::string half = std::to_string(kWidth) + ":" + std::to_string(kHeight);
     const std::string args =
         "-v error -threads 2 -ss " + std::to_string(double(frame) / kFps) + " -i \"";
-    const std::string graph =
-        "\" -filter_complex \"[0:v]format=yuv420p,split[a][b];[a]crop=" + half + ":0:0[c];[b]crop=" + half + ":0:" +
-        std::to_string(kHeight) +
-        ",format=yuv420p,extractplanes=y[m];[c][m]alphamerge,format=abgr\" -f rawvideo pipe:1";
+    const std::string graph = "\" -filter_complex \"" + Filter() + "\" -f rawvideo pipe:1";
     return SpawnFfmpeg(std::wstring(args.begin(), args.end()) + file.wstring() +
                            std::wstring(graph.begin(), graph.end()),
                        process, pipe);
@@ -134,11 +150,13 @@ struct Decoder {
   }
 };
 
+#endif
+
 // Decodes ahead while the menu is shown. A full queue blocks ffmpeg on its pipe, and it is
 // closed once the menu has been away for a while; the queued frames carry the picture on
 // when the menu returns.
-void Work(std::filesystem::path file) {
-  if (!Unpack(file)) {
+void Work(std::filesystem::path file, std::stop_token stop) {
+  if (!PrepareClip(file)) {
     REXLOG_WARN("[menu-players] clip not available: the still picture stays");
     return;
   }
@@ -147,7 +165,7 @@ void Work(std::filesystem::path file) {
   unsigned frame = std::random_device{}() % kPlayers * kSeconds * kFps;
   bool delivered = false;
   REXLOG_INFO("[menu-players] starting with player {}", frame / (kSeconds * kFps));
-  for (;;) {
+  while (!stop.stop_requested()) {
     Frame out;
     {
       std::unique_lock lock(g_mutex);
@@ -172,7 +190,7 @@ void Work(std::filesystem::path file) {
     if (!decoder.process) {
       delivered = false;
       if (!decoder.Open(file, frame)) {
-        REXLOG_WARN("[menu-players] ffmpeg.exe did not start: the still picture stays");
+        REXLOG_WARN("[menu-players] decoder did not start: the still picture stays");
         return;
       }
     }
@@ -198,17 +216,13 @@ void Work(std::filesystem::path file) {
 void Start(const std::filesystem::path& cache) {
   const char* off = std::getenv("NHL_MENU_PLAYERS");
   if ((off && *off == '0') || g_on.exchange(true)) return;
-  auto file = cache;
-  file += ".players.webm";
-  std::thread(
-      [file] {
-        try {
-          Work(file);
-        } catch (const std::exception& e) {
-          REXLOG_WARN("[menu-players] stopped: {}", e.what());
-        }
-      })
-      .detach();
+  static std::jthread worker([cache](std::stop_token stop) {
+    try {
+      Work(cache, stop);
+    } catch (const std::exception& e) {
+      REXLOG_WARN("[menu-players] stopped: {}", e.what());
+    }
+  });
 }
 
 void OnMenuTrace(std::string_view text) {
