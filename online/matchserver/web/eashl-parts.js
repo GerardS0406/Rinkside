@@ -8,7 +8,22 @@ window.EashlParts = (() => {
   const BADGE = { 3: 2, 5: 3, 7: 4 };
 
   // --- Hockey Shop ---
-  function shop(slot, d) {
+  const SHELVES = [["boosts", "Attribute Boosts", "icon/2"], ["packs", "Boost Packs", "icon/4"]];
+  const shop = (slot, d, shelf) => `<div class="picks edit-tabs" role="group" aria-label="Hockey Shop">${SHELVES.map(([k, n, i]) => `<button type="button" data-shelf="${k}" data-key="shelf-${k}" aria-pressed="${k === shelf}">${pic(i)}${n}</button>`).join("")}</div>
+    ${shelf === "packs" ? packs(slot, d) : waiting(d, "these boosts") + boosts(slot, d)}`;
+  /** Said where the build's own ratings and boosts are changed while a pack is played instead. */
+  function waiting(d, what) {
+    const p = R.pack(d.pack);
+    return p ? `<div class="pack-on" role="status"><p>You play with the <b>${esc(p.name)}</b> pack now, not with ${what}. They count again once the pack is off.</p><button type="button" class="pill line" data-pack="${p.id}" data-key="packoff">Take the pack off</button></div>` : "";
+  }
+  function packs(slot, d) {
+    const on = R.pack(d.pack), names = R.categories(slot);
+    return `<p class="fine">A pack is a ready-made set of ratings. It replaces this build's own attributes and boosts, which are kept for when you take it off.</p>
+      <div class="shop"><div class="boost-packs">${R.packs(slot).map((p) => `<button type="button" class="boost-pack" data-pack="${p.id}" data-key="pack${p.id}" aria-pressed="${p === on}">${pic(p.pic)}<span>${esc(p.name)}<small>${p === on ? "Equipped" : "Boost pack"}</small></span><b>${R.overall(slot, R.played({ ...d, pack: p.id }))}</b></button>`).join("")}</div>
+      <aside class="side"><h4>${on ? `${esc(on.name)} ratings` : "No pack equipped"}</h4>${on ? `${names.map((c) => `<h5>${esc(c.name)}</h5><dl class="sums">${c.attributes.map(([a, n]) => `<div><dt>${esc(n)}</dt><dd><small>yours ${d.ratings[a]}</small> ${on.ratings[a]}</dd></div>`).join("")}</dl>`).join("")}
+        <button type="button" class="pill line" data-pack="${on.id}" data-key="packoff">Take the pack off</button>` : `<p class="fine">You play with this build's own attributes and boosts. Pick a pack to see its ratings; nothing changes until you save.</p>`}</aside></div>`;
+  }
+  function boosts(slot, d) {
     const added = R.added(d.boosts), cats = R.categories(slot);
     const names = Object.fromEntries(cats.flatMap((c) => c.attributes));
     const list = Object.entries(added).sort((a, b) => b[1] - a[1] || names[a[0]].localeCompare(names[b[0]]));
@@ -70,7 +85,7 @@ window.EashlParts = (() => {
   // --- Edit Attributes ---
   function attributes(slot, d) {
     const t = R.type(slot, d.type);
-    return `<div class="types" role="group" aria-label="Player type">${R.types(slot).map((x) => `<button type="button" data-type="${x.v}" data-key="type${x.v}" aria-pressed="${x.v === d.type}">${esc(x.name)}</button>`).join("")}</div>
+    return `${waiting(d, "these attributes")}<div class="types" role="group" aria-label="Player type">${R.types(slot).map((x) => `<button type="button" data-type="${x.v}" data-key="type${x.v}" aria-pressed="${x.v === d.type}">${esc(x.name)}</button>`).join("")}</div>
       <p class="fine">Another player type starts the attributes over, as in the game. Each category has its own ${R.catalog.xp.toLocaleString("en-US")} XP.</p>
       <div class="cats-row">${R.categories(slot).map((c, n) => `<section class="cat"><div class="cat-head"><h4>${esc(c.name)}</h4><p><b data-left="${n}"></b> XP left</p></div><div class="xp" aria-hidden="true"><i data-bar="${n}"></i></div>
         ${c.attributes.map(([a, name]) => `<div class="attr" data-attr="${a}" data-cat="${n}"><span class="attr-name" id="a-${a}">${esc(name)}</span><output data-value></output>

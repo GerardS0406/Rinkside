@@ -43,6 +43,12 @@ window.EashlRules = (() => {
     return sum;
   }
 
+  // A boost pack is a whole set of ratings: while one is equipped the game plays with it, and with none of the build's own or its boosts.
+  const packs = (slot) => C.packs.filter((p) => p.for === position(slot).types);
+  const pack = (id) => C.packs.find((p) => p.id === id);
+  /** The ratings `d` is played with, before its boosts. */
+  const played = (d) => { const p = pack(d.pack); return p ? d.ratings.map((r, a) => p.ratings[a] || r) : d.ratings; };
+
   const GENERIC = "234,96";
   const named = (id, v) => setting(id).options.findIndex((o) => String(o.v) === String(v));
   /** `view` with `id` set to `v`, and what the game changes with it; `base` is how it was. */
@@ -74,6 +80,6 @@ window.EashlRules = (() => {
   /** The game's letter for a grade of 0 to 100. */
   const letter = (grade) => LETTERS[Math.min(12, Math.floor((1 - grade / 100) * 13))];
 
-  return { setup, position, goalie, types, type, categories, settings, setting, cost, spent, reach, overall, places, boost, amount, fitting, added, put, shut, absent, options, letter,
+  return { setup, position, goalie, types, type, categories, settings, setting, cost, spent, reach, overall, places, boost, amount, fitting, added, packs, pack, played, put, shut, absent, options, letter,
     get catalog() { return C; } };
 })();
