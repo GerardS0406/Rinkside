@@ -5,6 +5,7 @@
 #   - the captain card is refused, gives nobody the C, or the server and the game disagree on the boost -> the database, the pictures
 #   - a captain replaced or a third assistant is refused: the game's removeCard is not read as it sends it (its RCT was once
 #     taken for ATYP, which a check written with the same wrong tag could not see) -> who has the letters in the database
+#   - a player with more games than his career refuses every card (hut_career.cpp) -> every player of the club has: no letter is given
 #   - training is applied but the player's card does not count it or say one game   -> the database, the picture 18_training_view
 #   - the game cannot use a reply, or the server refuses a request              -> the game's log and process, Blaze's error log
 # A throwaway PostgreSQL cluster, the local Rust servers and one light copy, whose new club is given one card of each kind.
@@ -101,6 +102,7 @@ try {
     if ("$(Sql 'SELECT count(*) FROM hut_squad_info')" -ne "1") { throw "the club was not made (03_club.png)" }
     Step "04_hub" "A;wait 7000;Y;wait 4000;A;wait 6000"
     Sql $give | Out-Null
+    Sql "UPDATE hut_cards SET career_remaining = 45, list_stats = '{200,0,0,0,0,0}' WHERE sub_type <= 5" | Out-Null
     # Out of HUT and in again (Play, Hockey Ultimate Team): New Items opens by itself, the arena first, then the cards by kind.
     Step "05_new_items" "B;wait 4000;UP;wait 500;A;wait 9000;A;wait 3000;DOWN;wait 800;A;wait 16000"
     # The first card pressed opens a tutorial: shut for good, then back to the row.

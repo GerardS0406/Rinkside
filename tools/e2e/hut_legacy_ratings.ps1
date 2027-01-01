@@ -1,22 +1,23 @@
-# Legacy cards play with the shipped game's ratings, on both consoles of an online HUT game
+# HUT cards play with their own ratings, Legacy cards with the shipped game's, on both consoles of an online HUT game
 # (online/client/hut/hut_legacy.cpp). End to end on this PC:
 #   1. a throwaway PostgreSQL cluster, the local servers and two light copies; each makes its HUT club
 #   2. two skaters and the starting goalie of each club become Legacy cards (in the database); the copies restart
 #   3. both go to HUT Online Seasons, are matched and play
-# Fails unless BOTH copies give all six players their original ratings, the same numbers, and the game is still
+# Fails unless BOTH copies give all six players their original ratings and all 20 of each lineup their cards' (hut_ratings.inc),
+# the same numbers, and the game is still
 # in step after -PlaySeconds.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\hut_legacy_ratings.ps1 -Out <dir> -GameRoot <game> -PgBin <dir>
 # -Watch: a third copy, whose player has no HUT club, presses Spectate once the match plays; it must have the same two
 # teams as the players' copies and stay in step with them.
-# <Out>\summary.txt: PASS/FAIL per check; screenshots and both games' logs beside. About 5 minutes.
+# <Out>\summary.txt: PASS/FAIL per check; screenshots and both games' logs beside. About 7 minutes.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$PgBin = $env:PG_BIN,
     [int]$PgPort = 55441,
-    [int]$PlaySeconds = 60,
+    [int]$PlaySeconds = 150,
     [switch]$Watch
 )
 $ErrorActionPreference = "Stop"
@@ -172,6 +173,15 @@ try {
         Check "copy $n gives all six Legacy players their original ratings" (-not (Compare-Object $want $ids))
     }
     Check "both copies use the same numbers" ($got[1].Count -and ($got[1] -join "|") -eq ($got[2] -join "|"))
+    # Every card, not only the Legacy ones: both clubs' lineups, built from the cards on both copies.
+    $lineups = @{}
+    foreach ($n in 1, 2) {
+        $lineups[$n] = @([regex]::Matches((LogText $n), "\[hut\] (\d+) of 20 players play with their cards' ratings \(total \d+, the roster's \d+\)") | ForEach-Object { $_.Value } | Sort-Object -Unique)
+        $lineups[$n] | ForEach-Object { Say "  copy ${n}: $_" }
+        Check "copy $n gives both lineups all 20 cards' ratings" ($lineups[$n].Count -ge 2 -and -not ($lineups[$n] -notmatch "\] 20 of 20 "))
+    }
+    # Each copy also builds its own club alone, earlier; the match's two lineups are on both.
+    Check "both copies build the same two lineups for the match" (@($lineups[1] | Where-Object { $_ -in $lineups[2] }).Count -ge 2)
     # One of the two copies compares its state with the other's (sync_vote.cpp).
     $compared = 0; $bad = 0
     foreach ($n in 1, 2) {

@@ -19,7 +19,7 @@ function(mac_include header)
     set_property(SOURCE ${ARGN} APPEND PROPERTY COMPILE_OPTIONS "-include;${header}")
 endfunction()
 mac_include(shared/app/macos/guest_access.h online/client/netplay/sim_rng.cpp
-    online/client/hut/hut_boosts.cpp online/client/hut/hut_coins.cpp
+    online/client/hut/hut_boosts.cpp online/client/hut/hut_career.cpp online/client/hut/hut_coins.cpp
     online/client/hut/hut_favorite.cpp online/client/hut/hut_goalie.cpp
     online/client/hut/hut_legacy.cpp)
 mac_include(rex/system/kernel_state.h offline/rosters/save_migration.cpp offline/pwhl/save_migration.cpp

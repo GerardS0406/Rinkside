@@ -1,4 +1,4 @@
-// Skater overalls for all modes. Keep the guest's attribute selection and per-attribute
+// Skater overalls for all modes but an online HUT match. Keep the guest's attribute selection and per-attribute
 // weights, including changes made in Edit Player. Only the two six-part skater
 // tables use this composition. Game files and roster saves stay untouched.
 #include <algorithm>
@@ -12,6 +12,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/match/match_rules.h"
 #include "shared/gameplay/skater_overall.h"
 #include "shared/rosters/tdb.h"
 
@@ -20,6 +21,7 @@ REX_EXTERN(__imp__sub_82A5D530);
 
 namespace {
 constexpr int kForward = 9, kDefense = 6;
+constexpr int kHutMode = 6;  // nhl::online::OnlineGameMode
 // Each category has a low, high, percent and up to five (one-based slot, weight) pairs.
 constexpr int kCategories[][13] = {
 #include "skater_categories.inc"
@@ -94,7 +96,8 @@ REX_HOOK_RAW(sub_82A61210) {
   const uint32_t breakdown = ctx.r8.u32;
   // r9 selects stored (offset by 36) or absolute attributes. The guest
   // converts either representation before the six scorer calls.
-  const bool skater = (table == kForward || table == kDefense) && Enabled();
+  // HUT cards have the overalls of the game's own formula, so their match shows those too.
+  const bool skater = (table == kForward || table == kDefense) && Enabled() && nhl::online::OnlineGameMode() != kHutMode;
   Calculation calc{table};
   auto* outer = current;
   current = skater ? &calc : nullptr;

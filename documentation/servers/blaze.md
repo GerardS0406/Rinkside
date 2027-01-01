@@ -781,7 +781,8 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   stick or the same press again and again is nothing; only while the scoreboard shows, so not in loading, intermissions,
   replays or pauses, or during a shootout's attempts (live play without a scoreboard; not a team
   game's; in Online Shootout the limit is 40 s, two rounds of 10 s attempts), and
-  not while their player sits in the penalty box. A notice warns them 30 s before. Then it sends
+  not while their player sits in the penalty box (their own lineup entry's player; out of the box they have the whole
+  limit again). A notice warns them 30 s before. Then it sends
   type `'afkk'` "afk"; the server answers "out" to them and `gone	<name>` to the others, and has the relay drop them
   (peer hosted: Blaze removes them). Not in a GM Connected league's game, a club practice, or Versus against or with a
   friend; not to a spectator. An older client is not checked, an older server does nothing. What they lose, by mode:

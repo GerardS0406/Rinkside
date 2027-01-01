@@ -2211,9 +2211,23 @@ fn change_team(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg, exe: &Path, 
     report.check("HUT: Change Team: My Collection keeps him in his own team's folder", mine && !new, format!("team {own}: {mine}, team {to}: {new}"));
 
     // Signed in again, on another server, which also loads the player cards again (a new card set).
-    drop(c);
     pg.sql("UPDATE hut_static_files SET sha = 'an older card set' WHERE file = 'fcc12_playercards.sql'")?;
     pg.sql(&format!("UPDATE hut_cards SET team_id = 9 WHERE card_id = {q} AND user_id = {id}"))?;
+    // Positions over a new set. Ways this fails: a player a position card moved is back at his own; one never moved
+    // does not follow the set's change of his position; the numbers of a moved one are not the new set's.
+    let spot = |card: i64| pg.sql(&format!("SELECT sub_type || ' ' || preferred_position_id || ' ' || formation_id || ' ' || rating FROM hut_cards WHERE card_id = {card}")).map(|s| s.trim().to_string());
+    let set = |card: i64| pg.sql(&format!("SELECT f.fieldpos || ' ' || f.rating FROM fcc_playercards f JOIN hut_cards h ON h.db_id = f.carddbid WHERE h.card_id = {card}")).map(|s| s.trim().to_string());
+    let (set_p, set_q) = (set(p)?, set(q)?);
+    let own_pos: i64 = set_p.split(' ').next().and_then(|x| x.parse().ok()).unwrap_or(-1);
+    let moved_to = if own_pos == 1 { 2 } else { 1 };
+    let mover = bare_card(pg, id, n(pg, &format!("SELECT carddbid FROM fcc_trainingcards WHERE cardsubtype BETWEEN 71 AND 78 \
+        AND indexedconsumableid = {moved_to} LIMIT 1")), 71, "{}", "{}")?;
+    let applied = apply(&mut c, mover, p)?;
+    let before_p = spot(p)?;
+    pg.sql(&format!("UPDATE hut_cards SET rating = 1 WHERE card_id = {p}; \
+        UPDATE hut_cards SET sub_type = (sub_type + 1) % 3, preferred_position_id = 0 WHERE card_id = {q}; \
+        UPDATE fcc_playercards f SET fieldpos = h.sub_type FROM hut_cards h WHERE h.card_id = {q} AND h.db_id = f.carddbid"))?;
+    drop(c);
     {
         let other = dbchecks::start(exe, dir, pg, fake, &[])?;
         let (mut c, _) = sign(other.core, ("hut_ct", 4326))?;
@@ -2221,6 +2235,12 @@ fn change_team(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg, exe: &Path, 
         let real = n(pg, &format!("SELECT f.teamid FROM fcc_playercards f JOIN hut_cards h ON h.db_id = f.carddbid WHERE h.card_id = {q}")) as i128;
         report.check("HUT: Change Team: after signing in again and a new card set he is still on it; a card never changed takes the set's team",
             now == to as i128 && untouched == real, format!("team {now} want {to}; the other {untouched} want {real}"));
+        let (now_p, now_q) = (spot(p)?, spot(q)?);
+        let rating = |s: &str| s.split(' ').next_back().unwrap_or("").to_string();
+        report.check("HUT: positions: after a new card set a player a position card moved stays there with the set's rating; one never moved is at the set's position",
+            applied.error == 0 && before_p.starts_with(&format!("{moved_to} {moved_to} {moved_to} ")) && now_p == format!("{moved_to} {moved_to} {moved_to} {}", rating(&set_p))
+                && now_q.starts_with(&format!("{} ", set_q.split(' ').next().unwrap_or(""))) && rating(&now_q) == rating(&set_q),
+            format!("{} moved {before_p:?} -> {now_p:?} (set {set_p:?}), the other {now_q:?} (set {set_q:?})", err(applied.error)));
     }
 
     // Sold: the auction finds him by his new team, and the buyer's card is on it.
@@ -2332,6 +2352,20 @@ fn awards(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Str
     let r = must(&mut c, "playGame", play(2, 1, 466, &[]))?;
     report.check("HUT: awards: a game that ends within 4 minutes of its start pays nothing", pucks(pg, id) == before
         && r.body.int("CRED") == Some(before as i128), format!("coins {before} -> {}", pucks(pg, id)));
+    // The opponent left within 4 minutes. Ways this fails: the win pays nothing; it pays twice when its end comes
+    // again; a loss that short (the one who left) pays too; an offline win right after an online game counts as online.
+    let mut short = |online: i32, result: i32, ends: usize| -> Result<i64, String> {
+        let before = pucks(pg, id);
+        must(&mut c, "matchRegisterStart", Struct::new().with("GMID", if online == 1 { 987_655 } else { 0 }).with("ONL", online))?;
+        must(&mut c, "playGame", play(1, 0, 0, &[]))?;
+        for _ in 0..ends {
+            must(&mut c, "playGame", play(2, result, 1165, &[]))?;
+        }
+        Ok(pucks(pg, id) - before)
+    };
+    let got = [short(1, 1, 2)?, short(1, 2, 1)?, short(1, 1, 1)?, short(0, 1, 1)?];
+    report.check("HUT: awards: an online win pays however soon the opponent left, once; a loss that short and an offline win pay nothing",
+        got == [1165, 0, 1165, 0], format!("win sent twice, loss, win, offline win: {got:?}"));
     let r = must(&mut c, "getGameRewards", Struct::new().with("GMID", 123_456_789u64).with("UID", id))?;
     report.check("HUT: getGameRewards echoes the game, with no consumable or pack (the post-game screen loads)",
         r.body.int("GMID") == Some(123_456_789) && r.body.int("CONS").unwrap_or(0) == 0 && r.body.int("PKID").unwrap_or(0) == 0,

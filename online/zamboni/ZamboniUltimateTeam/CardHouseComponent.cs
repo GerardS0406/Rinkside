@@ -1393,8 +1393,12 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 await UltimateTeam.SeasonGameFinished(userId, request.mMatchResult);
             }
 
-            // A game of 4 minutes at least (short periods count; quitting at once does not).
-            if (!UltimateTeam.Sandbox && UltimateTeam.TimeNowSeconds() >= startedTimeStamp + 240)
+            // A game of 4 minutes at least (short periods count; quitting at once does not), or an online win
+            // however short: the opponent left.
+            var online = _onlineGames.TryRemove(userId, out var isOnline) && isOnline;
+            var paidGame = !UltimateTeam.Sandbox && (UltimateTeam.TimeNowSeconds() >= startedTimeStamp + 240 ||
+                online && request.mMatchResult is MatchResult.CARDHOUSE_MATCHRESULT_WON or MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP);
+            if (paidGame)
             {
                 // The Game Awards screen's Total Coins: the client adds up its awards (Completion,
                 // Skill Bonus, Fan Appreciation; HutConfig.Awards) and sends the total, so the club
@@ -1402,7 +1406,6 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 // An online game pays Values[1] % (ZamboniUltimateTeam's online multiplier): the
                 // client scales its award rates by it (getConfig CFGL slot 1, online/client/hut/
                 // hut_coins.cpp), so its CRED is already the online amount, capped at the most times it.
-                var online = _onlineGames.TryRemove(userId, out var isOnline) && isOnline;
                 var max = (long)UltimateTeam.HutConfig.MaxGameCredits();
                 if (online) max = max * UltimateTeam.HutConfig.OnlinePercent() / 100;
                 // A tournament game's awards are its round's multiplier more (TBNS: the client's
@@ -1421,7 +1424,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             // tournament's Coin Bonus (Prize) besides its trophy, for a game long enough to pay.
             var tournament = UltimateTeam.TournamentConfig.Tournaments.FirstOrDefault(t => t.TournamentId == trnTid);
             var cup = request.mMatchResult == MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP || trn is { Cup: true };
-            if (tournament != null && cup && !UltimateTeam.Sandbox && UltimateTeam.TimeNowSeconds() >= startedTimeStamp + 240)
+            if (tournament != null && cup && paidGame)
             {
                 Logger.Info($"HUT: {userId} won tournament {trnTid}: {tournament.Prize} coins");
                 await HutHelper.Deposit(userId, tournament.Prize);

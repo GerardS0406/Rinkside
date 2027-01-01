@@ -1,10 +1,12 @@
-// HUT: a Legacy card's player plays with the ratings he had in the game as it shipped.
+// HUT: a card's player plays with the card's ratings, not the current roster's.
 //
 // A HUT game's team builder sub_82F82668 looks each player of a lineup up by his id in the current
-// roster, so a Legacy card (the 2014 player, or a legend) played with today's ratings: a card showing
-// 89 could play as a 73. Here his ratings are replaced as the builder loads them, before it adds the
-// card's boosts (hut_boosts.cpp), from hut_legacy_ratings.inc (tools/content/hut_cards.py, the same
-// source as the card's own numbers).
+// roster, so a Legacy card (the 2014 player, or a legend) played with today's ratings (a card showing
+// 89 could play as a 73), and every roster update changed the players of cards that do not change.
+// Here his ratings are replaced as the builder loads them, before it adds the card's boosts
+// (hut_boosts.cpp): a Legacy card's from hut_legacy_ratings.inc (the shipped game's), any other's from
+// hut_ratings.inc (those of the day he was first carded). Both are made by tools/content/hut_cards.py, the
+// same source as the card's own numbers.
 //
 // The builder's 20 entries (120 bytes, the player's id at +0) name no card, only its player: both
 // makers of entries take sub_82F98DC8(card), the low 24 bits of the card's DBID. The whole DBID is the card's
@@ -34,16 +36,19 @@ constexpr uint32_t kEntrySize = 120, kPacketEntries = 364, kMark = 72 + 35;
 constexpr uint8_t kLegacyMark = 0x4C;
 constexpr int kLineup = 20, kSkaterRatings = 25, kGoalieRatings = 19;
 
-struct Original {
+struct Ratings {
   uint32_t player;
   bool goalie;
   uint8_t ratings[kSkaterRatings];  // slots 1 on
 };
-constexpr Original kOriginals[] = {
+constexpr Ratings kLegacy[] = {
 #include "online/client/hut/hut_legacy_ratings.inc"
 };
+constexpr Ratings kCurrent[] = {
+#include "online/client/hut/hut_ratings.inc"
+};
 
-// A lineup's Legacy players, and the one whose record the builder loads next.
+// A lineup's Legacy players, the player whose record the builder loads next, and how many had the cards' ratings (their sum and the roster's, for the log).
 struct Players {
   uint32_t id[kLineup];
   int count = 0;
@@ -55,13 +60,15 @@ struct Players {
 thread_local bool t_reading_cards = false, t_building = false;
 thread_local Players t_legacy;
 thread_local uint32_t t_next = 0;
+thread_local int t_replaced = 0, t_sum = 0, t_roster_sum = 0;
 
 bool IsLegacy(uint32_t variant) { return variant == 24 || (variant >= 33 && variant <= 35) || variant == 40; }
 
-const Original* Find(uint32_t player) {
-  const auto* it = std::lower_bound(std::begin(kOriginals), std::end(kOriginals), player,
-                                    [](const Original& o, uint32_t p) { return o.player < p; });
-  return it != std::end(kOriginals) && it->player == player ? it : nullptr;
+template <size_t N>
+const Ratings* Find(const Ratings (&all)[N], uint32_t player) {
+  const auto* it = std::lower_bound(std::begin(all), std::end(all), player,
+                                    [](const Ratings& r, uint32_t p) { return r.player < p; });
+  return it != std::end(all) && it->player == player ? it : nullptr;
 }
 }  // namespace
 
@@ -72,11 +79,14 @@ nhl::hut::LegacyBuild::LegacyBuild(uint8_t* base, uint32_t entries) {
     REX_STORE_U8(e + kMark, 0);
     t_legacy.Add(REX_LOAD_U32(e));
   }
-  t_building = t_legacy.count > 0;
+  t_building = entries != 0;
 }
 
 nhl::hut::LegacyBuild::~LegacyBuild() {
+  if (t_replaced)
+    REXLOG_INFO("[hut] {} of {} players play with their cards' ratings (total {}, the roster's {})", t_replaced, kLineup, t_sum, t_roster_sum);
   t_building = false;
+  t_replaced = t_sum = t_roster_sum = 0;
   t_next = 0;
   t_legacy.count = 0;
 }
@@ -119,7 +129,7 @@ extern "C" REX_FUNC(sub_82F98DC8) {
 }
 
 extern "C" REX_FUNC(sub_82F7EA00) {
-  if (t_building) t_next = t_legacy.Has(ctx.r4.u32) ? ctx.r4.u32 : 0;
+  if (t_building) t_next = ctx.r4.u32;
   __imp__sub_82F7EA00(ctx, base);
 }
 
@@ -128,7 +138,8 @@ extern "C" REX_FUNC(sub_82B387A8) {
   __imp__sub_82B387A8(ctx, base);
   if (!player) return;
   t_next = 0;
-  const Original* o = Find(player);
+  const bool legacy = t_legacy.Has(player);
+  const Ratings* o = legacy ? Find(kLegacy, player) : Find(kCurrent, player);
   if (!o) return;
   const int n = o->goalie ? kGoalieRatings : kSkaterRatings;
   int before = 0, after = 0;
@@ -138,6 +149,9 @@ extern "C" REX_FUNC(sub_82B387A8) {
     after += o->ratings[i] + 36;
     REX_STORE_U8(at, o->ratings[i]);
   }
-  REXLOG_INFO("[hut] Legacy player {} plays with his original ratings (mean {:.1f}, the roster's {:.1f})", player,
+  ++t_replaced;
+  t_sum += after;
+  t_roster_sum += before;
+  if (legacy) REXLOG_INFO("[hut] Legacy player {} plays with his original ratings (mean {:.1f}, the roster's {:.1f})", player,
               double(after) / n, double(before) / n);
 }
