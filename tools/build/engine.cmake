@@ -50,6 +50,7 @@ list(APPEND RINKSIDE_CORE_SOURCES
     shared/gameplay/animation_blend.cpp
     shared/gameplay/skater_overall.cpp
 
+    shared/media/menu_players.cpp
     shared/media/womens_commentary.cpp
 
     shared/performance/perf_mode.cpp

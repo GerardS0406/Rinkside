@@ -43,14 +43,16 @@ movie's scripts with their drawing alpha zeroed, so the TV's scheduled matchup, 
 ad videos are not shown in this theme. The game fonts stay unchanged. To check a replacement, inspect
 the stage edges, logo and footer at Play and in its submenu, then enter team selection and return.
 
-The four players are animated by [menu_players.cpp](../../shared/media/menu_players.cpp): 12 s each,
-30 fps, 0.5 s dissolves, starting at a random one. `main-player.png` (10251) is the still picture in
-the quad; its first texels mark the texture, and the Vulkan backend copies the decoded frames into
-that texture, so the game draws them below its own text and popups. `menu-players.webm` (10252) is
-unpacked to `<cache>/generated.players.webm` and decoded by the packaged `ffmpeg.exe` through
-[vp6_bridge](../../shared/media/vp6_bridge.cpp); the decoder closes 20 s after leaving the menu and
-resumes at the same frame. The player
-is hidden while a full screen (Controller Settings) covers the menu. Without ffmpeg, on macOS or with `NHL_MENU_PLAYERS=0` the still stays.
+[menu_players.cpp](../../shared/media/menu_players.cpp) plays the four players at 30 fps,
+12 seconds each with half-second dissolves, starting at a random player. The first texels of
+`main-player.png` (10251) mark the menu quad. Vulkan and both Metal renderers replace the
+marked texture only when a frame is due, so text and popups stay above the player.
+On Windows [vp6_bridge](../../shared/media/vp6_bridge.cpp) launches the packaged `ffmpeg.exe`
+on `menu-players.webm` (10252) unpacked to `<cache>/generated.players.webm`. On macOS
+[menu_decoder.inc](../../shared/app/macos/menu_decoder.inc) runs the bundled video decoder
+on the same resource inside the app. A full screen such as Controller Settings hides the
+player. After 20 seconds away the decoder closes and resumes from the saved frame on return.
+If decoding is unavailable or `NHL_MENU_PLAYERS=0`, the still picture remains.
 `tools/content/menu_players.py` rebuilds the clip and the still from the source clips.
 
 [BuildMatchup](../../shared/frontend/native_menu_matchup.inc) changes the native
