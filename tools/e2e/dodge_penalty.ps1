@@ -13,9 +13,10 @@ param(
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$PgBin = $env:PG_BIN,
     [int]$PgPort = 55449,
-    [string]$Lock = (& "$PSScriptRoot\rig\default_lock.ps1")
+    [string]$Lock = "default"
 )
 $ErrorActionPreference = "Stop"
+if ($Lock -eq "default") { $Lock = & "$PSScriptRoot\rig\default_lock.ps1" }   # not in param(): empty $PSScriptRoot there under -File
 $PgBin = & "$PSScriptRoot\..\tests\postgres_bin.ps1" -PgBin $PgBin
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $ol = Join-Path $repo "out\online-local"
