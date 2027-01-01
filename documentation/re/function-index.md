@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 782 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 844 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -350,6 +350,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82B229C0` | Reads a league bio and sets default face values before overrides. | named in comments only | offline/franchise/be_a_pro.cpp | offline career |
 | `82B27270` | Initializes the league player writer. | called / referenced in code | offline/franchise/be_a_pro.cpp | offline career |
 | `82B272D0` | Releases the league player writer. | called / referenced in code | offline/franchise/be_a_pro.cpp | offline career |
+| `82B28010` | Team has a GM (r3 calendar, r4 team, r5 zero). | called / referenced in code | online/client/gm-connected/gmc_roster.h | league UI/service |
 | `82B28FB0` | ...end opens another mode, and when an offline league is set up (its NHL and farm lists are written in code, sub_82B28FB0 / sub_82B3DFC8, which GM Connected never runs).... | named in comments only | online/gmc32.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B2C268` | One GM Connected players page into the loader (r3 = loader, r4 = reply, r5 = &count, r6 = &organisation); sets the organisation only from a player of the page. | hooked (empty page: the asked organisation) | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B2E6E8` | sub_82B2E6E8: the player list loader's reply handler (r3 = loader + 4). | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
@@ -375,10 +376,14 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82B7D9E8` | lines state | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B80898` | Fantasy draft constructor (object from sub_82B80C10, *0x83BDC6A0, vtable 0x82087B2C): fills per-team tables for the league's team count *(F+48). Stage FD moves the tables (once sized for 30 teams at +324..+14848) to the object's new end with room for 32 (31,392 bytes; documentation/game/bagm-32-teams.md). | patched (gmc32 stage FD) | online/gmc32_patched.gen.cpp | front end / league |
 | `82B80BC0` | Fantasy draft destructor (the class's only virtual). | hooked (rig canary check) | online/fantasy_draft_check.cpp | front end / league |
+| `82B8C780` | Release the roster object. | called / referenced in code | online/client/gm-connected/gmc_roster.h | league UI/service |
+| `82B93C58` | Open a team roster. | called / referenced in code | online/client/gm-connected/gmc_roster.h | league UI/service |
 | `82B93E88` | skaters | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B93EE8` | goalies | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B94050` | skaters out | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B940B0` | goalies out | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
+| `82B94200` | Healthy NHL skaters on the roster. | called / referenced in code | online/client/gm-connected/gmc_roster.h | league UI/service |
+| `82B94260` | Healthy NHL goalies on the roster. | called / referenced in code | online/client/gm-connected/gmc_roster.h | league UI/service |
 | `82BAC198` | Legacy schedule lookup: r3=favourite ID, r4=44-byte output record. | hooked | favorite_team_probe.cpp | UI only (frontend) |
 | `82BB6E18` | (source, size, out, out size) -> bytes deflated: the roster save's deflate (zlib level -1, memLevel 9) | called | offline/pwhl/save_migration.cpp, offline/rosters/save_migration.cpp | roster saves (boot upgrade of old roster saves) |
 | `82BB6EE0` | (source, size, out, out size) -> bytes inflated: Load Roster's inflate | called | offline/pwhl/save_migration.cpp, offline/rosters/save_migration.cpp | roster saves (boot upgrade of old roster saves) |
@@ -594,7 +599,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83171778` | advance step 83171778 (RFA offers) | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `83172068` | cleanup 83172068 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `831723B8` | the computer clubs' trades and signings after an advance, r4 = rounds (days of the setting) | hooked | online/client/gm-connected/gmc_period.cpp | league UI/service (offline sim of league games, not the live match) |
-| `831726F8` | gmc32_sub_831726F8: the game's, with the 32-team change (tools/codegen/gmc32_gen.py). | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
+| `831726F8` | Roster cleanup. The advance at 8317532C passes the mask of GMs eligible to resolve new overages in r5. | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `831739E0` | advance step B | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `83174250` | advance step 83174250 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `83174458` | advance step 83174458 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
@@ -605,7 +610,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83185758` | Hockey Ultimate Team's (sub_83185758) Play Game (0), Playoffs (1), My Team (2), Leaderboards (3) and Trophies (4). | hooked | online/client/ui/seasons_menu.cpp | net + session setup (UI thread and net pump |
 | `8318D810` | The World Table's bars: one group per cup of the season config (`CUPL`), its divisions by `CID` (servers/blaze.md). | named in comments only | online/rust/crates/blazeserver/src | front end, Online Seasons |
 | `83193BA0` | The league service request itself: sub_83193BA0 sends one and waits for it (r3 -> 0 when a reply came, else the transport failed: no connection, the 15 s timeout, an HTTP error). | hooked | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
-| `831A3360` | The roster check before a GM's game (sub_831A3360(r3, r4 = team) -> valid): | named in comments only | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
+| `831A3360` | Pregame roster check (r4 = team). Also rejects excess healthy players or goalies on a human club with roster rules enabled. | hooked | tools/codegen/gmc32_sites.py (roster) | league UI/service (offline sim of league games, not the live match) |
 | `831A7560` | the league's page: its settings as text (r3 +536 the period's length) | hooked | online/client/gm-connected/gmc_period.cpp | league UI/service (offline sim of league games, not the live match) |
 | `831A9920` | (unknown; no comment in code) | hooked | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `831AAEA8` | GM Connected Team Select's actions (r3 = view, r4 = action): 39 / 40 LT/RT, 7 A, 13 the join request. When joining, a scroll starts the timer whose callback sub_831A4FF0 loads the team. | hooked | online/client/gm-connected/gmc_team_select.cpp | league UI/service (offline sim of league games, not the live match) |

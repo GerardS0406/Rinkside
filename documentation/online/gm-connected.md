@@ -441,6 +441,30 @@ off an AHL team leaves that team's list: he was put there when the list came wit
 released. And one left off a list as sent down meanwhile comes back onto it when the same member's next record puts him
 on that club: a call-up, by a GM who had not read the list again.
 
+#### Roster decisions after an advance
+
+With roster rules on, a GM whose club starts within the limits gets until the next advance to resolve a new
+overage. For example, if an approved trade brings the club to 24 healthy NHL players, the trade stands and the
+GM chooses whom to send down in Roster Moves. The usual roster warning blocks play until the club has at most
+23 healthy players, exactly two healthy goalies and a valid cap and lineup. A manual send-down follows normal
+waiver rules. Leaving an excess until the next advance lets the game clean up the team, including waivers.
+
+The commissioner's client makes this decision. After loading members and rosters, `sub_831746E0` calls
+`RosterGrace` at `0x83174ACC`. It records which human clubs start without excess players, excess goalies or
+a cap overage. The game still processes trades, signings and claims in its usual order. During cleanup
+(`sub_831726F8`), those clubs skip automatic cuts and new over-cap corrections. Changed or deferred rosters
+use the normal save path because the automatic line builder can also send players down. Minimum call-ups
+still run. CPU clubs and teams already over a limit get normal cleanup. The league service has no new
+waiver filter. Older commissioner clients still run the old cleanup, and the pregame size check runs on
+each updated client.
+
+To check in a local league, start with 23 healthy players including two goalies, accept a two-for-one
+trade that adds a skater and advance. Compare `tools/e2e/gmc_league.py check` dumps before and after.
+Confirm the incoming players are on the NHL list, the outgoing player moved once, and no new
+`waiver_request` names an automatic cut. Try to play, make a manual waiver-eligible cut, and check the
+other GM's mailbox. Repeat from the backup with the receiving team CPU-controlled, then with a human
+GM who leaves the extra player until the next advance. Both should get automatic cleanup.
+
 ### 1.8 Advance (tick) handling (`tick_route`)
 
 An "advance" = the commissioner's game simulating the next schedule period (Rust `advance.rs`, Python `gmc_advance.py`).
@@ -1021,6 +1045,7 @@ stage of the same letter; comments in the file give object sizes and detail:
 | team cache | `*0x83BC7188` made at `sub_82A142D0`: "players loaded" flag per organisation |
 | load | `sub_82B4A540` a league's load: other teams' rosters up to key 63 |
 | ADV | an advance's roster clean-up `sub_831726F8`, its changed flags, RFA offers and saved roster states: 32 teams |
+| roster | the commissioner's pre-transaction check, deferred send-downs and pregame limits (1.7) |
 | LINES | the clean-up keeps a human GM's valid lines (#448) |
 | GMREC | a team's GM record `sub_82BED038` / `sub_82BED0A0`: limited by the table's own count |
 | FLAGS | per-team flags cleared for 32 teams (`sub_82B77488`, `sub_82B58AC0`, `sub_82B600C8`) |

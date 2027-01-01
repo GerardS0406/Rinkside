@@ -54,6 +54,8 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 ## GM Connected (league service)
 
 - `online/client/gm-connected/gmc32_patched.gen.cpp` performance stage (4): 8265D440, 82A5CBB0, 8312D960, 83193BA0
+- `online/client/gm-connected/gmc32_patched.gen.cpp` roster stage (3) includes 831726F8, 831746E0, 831A3360
+- `online/client/gm-connected/gmc_roster.h` (9) calls 82975100, 82AF8BF0, 82B28010, 82B5F560, 82B5F9B0, 82B8C780, 82B93C58, 82B94200, 82B94260
 - `online/gmc32.cpp` (4): 82A1E910, 82A731E0, 82B28FB0, 82B3DFC8
 - `online/gmc32.h` (1): 82A731E0
 - `online/gmc_fixes.cpp` (33): 82EA3680, 82EA3A90, 82989A78, 8298A438, 82A0DB08, 82A1AC98, 82A2ED68, 82A30F58, 82A57670, 82A57778, 82A5C4D0, 82A66610, 82A66948, 82AF8BF0, 82B08600, 82B0DBA8, 82B0DC20, 82B1FAC8, 82B347B0, 82B5F560, 82B741E8, 82BECC58, 82E27EC0, 83113030, 831141F8, 8316D6B8, 8316F630, 831746E0, 83179A68, 83193BA0, 831A9920, 831D0FF8, 831F6388
