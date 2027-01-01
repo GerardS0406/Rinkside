@@ -13,6 +13,7 @@ use std::sync::Arc;
 use blaze_proto::types::*;
 use blaze_proto::{Message, Struct};
 
+use crate::components::dodge;
 use crate::log::{log_debug, log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_AUTHENTICATION_REQUIRED, ERR_SYSTEM};
 use crate::net::Conn;
@@ -153,6 +154,7 @@ fn log_create(rpc: &str, host: &Player, r: &CreateGameRequest) {
 
 fn leave_current_game(srv: &Arc<Server>, gm: &mut Gm, p: &Arc<Player>) {
     if let Some(g) = gm.game_of(p) {
+        dodge::leaving(srv, gm, g, p, false);
         remove(srv, gm, g, p, PlayerRemovedReason::PLAYER_LEFT, false);
     }
 }
@@ -350,6 +352,9 @@ pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
             return Err(code(GM_ERR_GAME_IN_PROGRESS));
         }
         refuse_new_game(srv, &p.name, "joinGame")?;
+        if game.is_ranked() && dodge::banned(&gm, &p) {
+            return Err(code(GM_ERR_GAME_ENTRY_CRITERIA_FAILED));
+        }
         if region_refuses(srv, game, &p) {
             log_info!("GameManager", "{}: joinGame {id} refused (region {}, the game is peer hosted: only outside North America)",
                 p.name, srv.regions.of(p.conn.peer.ip()));
@@ -691,6 +696,9 @@ pub fn remove_player(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     }
     // Only a member can be removed (C# removed any signed-in player, or threw for one offline).
     if let Some(target) = game.member_by_id(r.player_id).map(|m| m.player.clone()) {
+        if r.player_id == sender_id && r.player_removed_reason == PlayerRemovedReason::PLAYER_LEFT {
+            dodge::leaving(srv, &mut gm, gid, &target, false);
+        }
         // A player removed by someone else is not charged with leaving.
         remove(srv, &mut gm, gid, &target, r.player_removed_reason, r.player_id != sender_id);
     }

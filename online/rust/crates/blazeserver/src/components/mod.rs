@@ -6,6 +6,7 @@ pub mod card_house;
 pub mod card_house_trnmnt;
 pub mod clubs;
 pub mod clubs_web;
+pub mod dodge;
 pub mod eashl_stats;
 pub mod forfeit_vote;
 pub mod game_lists;

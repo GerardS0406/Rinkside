@@ -1289,7 +1289,7 @@ fn cid(card: &Struct) -> i64 {
 
 /// playGame as the game sends it: STAT 1 starting, 2 ending; PGMR 1 won, 2 lost; CRED the Game
 /// Awards total; ACID the club's cards in the game.
-fn play(state: i32, result: i32, credits: i32, cards: &[i64]) -> Struct {
+pub fn play(state: i32, result: i32, credits: i32, cards: &[i64]) -> Struct {
     Struct::new().with("STAT", state).with("PGMR", result).with("CRED", credits).with("ACID", ids_value(cards))
         .with("TID", 0).with("TTYP", 0).with("GTIC", 0).with("PRES", 0)
 }

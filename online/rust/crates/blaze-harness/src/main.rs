@@ -9,6 +9,7 @@
 //!   hutmarket   [--blaze <exe>] [--out <dir>]   only the HUT auction house and the opponents of Single Player, under a minute (hutchecks.rs)
 //!   hutreset    [--blaze <exe>] [--out <dir>]   only the reset of every HUT club at a server start, under a minute (hutchecks.rs)
 //!   hutawards   [--blaze <exe>] [--out <dir>]   only the coins of finished HUT games, offline and online (hutchecks.rs)
+//!   dodge       [--blaze <exe>] [--out <dir>]   leaving a HUT or ranked Versus game before its puck drop, two and a half minutes (dodge.rs)
 //!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--hut] [--db]
 //!               --dedicated: the same on rinkside-relay, as production runs its games
 //!               --relayed: --games with every game on a relay (the provider in Blaze's process, ZamboniTopology Relayed)
@@ -45,6 +46,7 @@ mod client;
 mod conformance;
 mod dbchecks;
 mod dbpool;
+mod dodge;
 mod eashl;
 mod eashlsite;
 mod fakematch;
@@ -128,12 +130,13 @@ fn main() {
     let exe_dir = exe.parent().unwrap_or(Path::new("."));
     println!("Blaze under test: {}", exe.file_name().unwrap().to_string_lossy());
     match cmd.as_str() {
-        "conformance" | "gameservers" | "results" | "midmatch" | "hutpacks" | "hutawards" | "hutcards" | "hutmarket" | "hutreset" => {
+        "conformance" | "gameservers" | "results" | "midmatch" | "hutpacks" | "hutawards" | "hutcards" | "hutmarket" | "hutreset" | "dodge" => {
             let r = match cmd.as_str() {
                 "conformance" => conformance::run(&exe, &out, args.iter().any(|a| a == "--db")),
                 "results" => resultchecks::only(&exe, &out),
                 "midmatch" => midmatch::only(&exe, &out),
                 "hutpacks" => hutchecks::packs_only(&exe, &out),
+                "dodge" => dodge::run(&exe, &out),
                 "hutawards" => hutchecks::awards_only(&exe, &out),
                 "hutcards" => hutchecks::cards_only(&exe, &out),
                 "hutmarket" => hutchecks::market_only(&exe, &out),
@@ -234,7 +237,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rinkside-blaze-harness conformance|results|hutpacks|hutawards|hutcards|hutmarket|hutreset|bench|baseline|dbcompat|queuecompat|eashlstats|dbpool|leaders|peer|hutsite|hutlineup|eashlsite [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--hut] [--hut-packs 3] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
+            eprintln!("usage: rinkside-blaze-harness conformance|results|hutpacks|hutawards|hutcards|hutmarket|hutreset|dodge|bench|baseline|dbcompat|queuecompat|eashlstats|dbpool|leaders|peer|hutsite|hutlineup|eashlsite [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--hut] [--hut-packs 3] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
             std::process::exit(2);
         }
     }

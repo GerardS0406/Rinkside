@@ -19,6 +19,7 @@ use std::time::Instant;
 use blaze_proto::tdf::{ObjectId, ObjectType};
 use blaze_proto::types::*;
 
+use crate::components::dodge;
 use crate::links::gameserver;
 use crate::log::{log_info, log_warn};
 use crate::state::{Player, Server, NOTIFY_EXTENDED_DATA_UPDATE, USER_SESSIONS};
@@ -140,6 +141,8 @@ pub struct Game {
     /// the copies and the relay (midmatch_flow.rs). Afresh each time the game enters IN_GAME.
     pub mid: super::midmatch::MidMatch,
     pub flow: super::midmatch_flow::Flow,
+    /// What leaving before the puck drop costs (components/dodge.rs).
+    pub dodge: dodge::Pairing,
     /// An RSWCH push is waiting (at most one a second).
     pub watch_push_pending: bool,
     topology_reported: bool,
@@ -318,6 +321,8 @@ pub struct Gm {
     pub votes: crate::components::vote_kick::Votes,
     /// Forfeit votes going on, and the games that forfeited.
     pub forfeits: crate::components::forfeit_vote::Forfeits,
+    /// Ranked search bans for dodging.
+    pub dodges: dodge::Dodges,
 }
 
 impl Gm {
@@ -631,6 +636,7 @@ pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: To
         topology_reported: false,
         mid: Default::default(),
         flow: Default::default(),
+        dodge: Default::default(),
     });
     Some(id)
 }
@@ -684,6 +690,7 @@ fn begin(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, reason: 
     }
     // One game per player.
     if let Some(other) = gm.game_of(p).filter(|&g| g != game_id) {
+        dodge::leaving(srv, gm, other, p, false);
         remove(srv, gm, other, p, PlayerRemovedReason::PLAYER_LEFT, false);
     }
     let game = gm.games.get_mut(&game_id).ok_or(GM_ERR_INVALID_GAME_ID)?;
@@ -761,6 +768,7 @@ fn finish(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, reason:
     for w in game.watchers().filter(|w| w.id() != p.id()) {
         notify(w, N_PLAYER_JOINING, &joining, true);
     }
+    dodge::paired(srv, gm, game_id);
     srv.lobby_changed();
     Ok(())
 }
@@ -794,6 +802,7 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
     let member = game.has(leaver);
     note_team_select_split(&mut gm.split, game, leaver, reason);
     let game = gm.games.get_mut(&game_id).unwrap();
+    dodge::split(game, leaver);
     let was_in_match = game.in_game_since.is_some() && member;
     let played_for = game.played_seconds(srv);
     // Two starters with others who came in since are not a head-to-head: the match goes on.
@@ -979,6 +988,7 @@ pub fn forget(srv: &Arc<Server>, p: &Arc<Player>, reason: PlayerRemovedReason) {
     let mut gm = srv.gm.lock().unwrap();
     gm.queue.retain(|q| !Arc::ptr_eq(&q.player, p));
     if let Some(g) = gm.game_of(p) {
+        dodge::leaving(srv, &mut gm, g, p, true);
         remove(srv, &mut gm, g, p, reason, false);
     }
     super::observers::leave(srv, &mut gm, p);

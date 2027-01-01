@@ -11,6 +11,7 @@ pub mod best;
 pub mod captain;
 pub mod coach;
 pub mod daily;
+pub mod dodge;
 pub mod lineup;
 pub mod lineup_math;
 pub mod offline;

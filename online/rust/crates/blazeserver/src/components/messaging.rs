@@ -196,6 +196,14 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         }
         return Ok(response);
     }
+    // A dodge warning seen (dodge.rs): for the server only too.
+    if r.r#type == crate::components::dodge::DODGE_TYPE {
+        if !observer {
+            let text = attrs.iter().find(|(k, _)| *k == TEXT).map(|(_, v)| v.as_str());
+            crate::components::dodge::received(srv, &sender, text);
+        }
+        return Ok(response);
+    }
     let me = sender.id();
     if r.r#type == CHAT && srv.is_chat_muted(&sender.name) {
         let now = Instant::now();

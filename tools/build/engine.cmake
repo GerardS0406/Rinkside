@@ -18,6 +18,7 @@ list(APPEND RINKSIDE_CORE_SOURCES
     online/client/match/afk_kick.cpp
     online/client/match/camera_side.cpp
     online/client/match/component_guards.cpp
+    online/client/match/dodge.cpp
     online/client/match/forfeit.cpp
     online/client/match/goal_camera.cpp
     online/client/match/live_score.cpp
