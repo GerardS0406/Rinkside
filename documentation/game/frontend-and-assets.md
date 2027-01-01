@@ -45,7 +45,8 @@ the stage edges, logo and footer at Play and in its submenu, then enter team sel
 
 [menu_players.cpp](../../shared/media/menu_players.cpp) plays the four players at 30 fps,
 12 seconds each with half-second dissolves, starting at a random player. The first texels of
-`main-player.png` (10251) mark the menu quad. Vulkan and both Metal renderers replace the
+`main-player.png` (10251) mark the menu quad. Both Windows engines (`AnimateMenuPlayer` in
+`nhl_vk_backend.cpp` and `nhl_direct_backend.cpp`) and both Metal renderers replace the
 marked texture only when a frame is due, so text and popups stay above the player.
 On Windows [vp6_bridge](../../shared/media/vp6_bridge.cpp) launches the packaged `ffmpeg.exe`
 on `menu-players.webm` (10252) unpacked to `<cache>/generated.players.webm`. On macOS
@@ -67,7 +68,10 @@ gradient in texture 107, fading into the arena near the logo and darkening behin
 lower labels. Shape 108 maps the gradient across the original rail. The other two
 overlapping strips are transparent so their boundaries stay invisible.
 `StyleTicker` replaces the eight tiled pieces of `nhltickerbackground` with one quad holding
-`bottom-fade.png` (stage y 579 to 720), the torn dark edge and blue bar under every menu.
+`bottom-fade.png` (140 units high from stage y 615), the torn dark edge and blue bar under every menu.
+`FooterDrop` moves the footer (`tickerLoaded` in `fe/ion/main.big`), the message box (`nhl_proshopnotification`) and the whole
+main menu (the `Menu` constructor in `menu`) down 36 units: the game left the lowest 55 units empty for old TVs. A mod that
+brings one of those three archives keeps the original heights for all of them.
 `BuildBackdrop` draws `inner-background.png` in `nhlbluebackgroundcomponents`, the backdrop of
 every inner screen, and hides its vignette and dimmer. Both images repeat their edges for 32 units
 outside the stage.

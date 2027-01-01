@@ -41,6 +41,8 @@ struct RendererHost {
   std::function<void(uint32_t address, uint32_t size, bool copy)> watch;
   // Whether the CPU reads a picture the GPU just copied to this address.
   std::function<bool(uint32_t address, uint32_t size)> cpu_reads;
+  // Before a pixel shader of a six-vertex draw samples fetch constant 0: may change that texture and call MemoryWritten.
+  std::function<void(const uint32_t (&fetch)[6])> quad_texture;
 };
 
 // GLSL to SPIR-V. Empty on failure. Called from several threads.
