@@ -394,6 +394,13 @@ void FinishScreens(const std::filesystem::path &root, const std::filesystem::pat
   auto patch = [&](const char *path, auto edit, bool generated_only = false) {
     PatchScreen(root, cache, complete, path, edit, generated_only);
   };
+  // tickerLoaded: the footer's height on a wide screen.
+  patch("fe/ion/main.big", [](auto &entries) {
+    auto &movie = Find(entries, "0");
+    auto data = Unpack(movie.bytes);
+    Lower(data, 0x13e1d, 604);
+    movie.bytes = std::move(data);
+  });
   patch("fe/ion/game/screens/playnow/01_selectteams08.big", [](auto &entries) {
     for (unsigned id : {36, 40}) SmoothLight(entries, id);
     for (unsigned id : {83, 85}) SmoothLight(entries, id, 0xBED2FF, 18); // over the logos

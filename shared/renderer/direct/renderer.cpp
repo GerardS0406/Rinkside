@@ -1749,6 +1749,8 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
     TextureParameters textures[32];
     for (size_t i = 0; i < std::min<size_t>(shader.textures.size(), 32); ++i) {
       const TextureUse& use = shader.textures[i];
+      if (stage == 1 && draw.index_count == 6 && !use.slot && host_.quad_texture)
+        host_.quad_texture(reinterpret_cast<const uint32_t (&)[6]>(r[reg::kFetchConstants]));
       Binding& binding = GetBinding(r + reg::kFetchConstants + use.slot * 6, use);
       if (binding.checked != stamp) Refresh(binding);
       textures[i] = binding.parameters;

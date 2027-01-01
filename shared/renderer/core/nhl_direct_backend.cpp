@@ -6,6 +6,7 @@
 #include <bit>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -24,6 +25,8 @@
 #include <rex/ui/vulkan/presenter.h>
 #include <rex/ui/vulkan/provider.h>
 
+#include "shared/media/menu_players.h"
+#include "shared/performance/frame_pacing.h"
 #include "shared/renderer/core/frame_log.h"
 #include "shared/renderer/core/nhl_present_pacing.h"
 #include "shared/renderer/core/nhl_settings.h"
@@ -32,6 +35,7 @@
 #include "shared/renderer/direct/known_pipelines.h"
 #include "shared/renderer/direct/renderer.h"
 #include "shared/renderer/direct/shader_store.h"
+#include "shared/renderer/direct/texture.h"
 
 REXCVAR_DECLARE(bool, async_shader_compilation);
 REXCVAR_DECLARE(bool, vsync);
@@ -217,6 +221,7 @@ class DirectCommandProcessor final : public rex::graphics::CommandProcessor, pub
   void PreparePipelines();
   void SavePipelines();
   bool CpuReads(uint32_t address, uint32_t size);
+  void AnimateMenuPlayer(const uint32_t (&fetch)[6]);
 
   // From the command reader.
   void Interrupt(uint32_t processors) override {
@@ -282,6 +287,7 @@ bool DirectCommandProcessor::Start() {
   nhl::direct::RendererHost host;
   host.watch = [this](uint32_t address, uint32_t size, bool copy) { watch_->Watch(address, size, copy); };
   host.cpu_reads = [this](uint32_t address, uint32_t size) { return CpuReads(address, size); };
+  host.quad_texture = [this](const uint32_t (&fetch)[6]) { AnimateMenuPlayer(fetch); };
   renderer_ = std::make_unique<nhl::direct::Renderer>(
       device, [this](const std::string& glsl, bool pixel, std::string& error) { return shaders_->Get(glsl, pixel, error); }, host, pipelines);
   // Same settings as the shipping renderer, which stops at 2; NHL_VK_SS=3 (4K) works here.
@@ -389,6 +395,19 @@ bool DirectCommandProcessor::CpuReads(uint32_t address, uint32_t size) {
   if (mode == "full") return true;
   // In normal play, read back only the first two copies of each size at an address.
   return mode != "none" && ++read_backs_[uint64_t(address) << 32 | size] <= 2;
+}
+
+// The main menu's player: as NhlVkCommandProcessor::AnimateMenuPlayer.
+void DirectCommandProcessor::AnimateMenuPlayer(const uint32_t (&fetch)[6]) {
+  using namespace nhl::menu_players;
+  nhl::direct::TextureDescription texture;
+  if (nhl::frame_pacing::InGameplay() || !texture.Decode(fetch) || texture.width != kWidth || texture.height != kHeight ||
+      texture.format != uint8_t(rex::graphics::xenos::TextureFormat::k_8_8_8_8) || !texture.tiled ||
+      texture.base_address > nhl::direct::kMemorySize - kBytes)
+    return;
+  uint8_t* texels = memory_->physical_membase() + texture.base_address;
+  if (std::memcmp(texels, kMark, sizeof(kMark) - 1)) return;
+  if (Show(texels)) renderer_->MemoryWritten(texture.base_address, uint32_t(kBytes));
 }
 
 // The frame is complete but not sent to the GPU yet.

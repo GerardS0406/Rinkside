@@ -1,3 +1,23 @@
+// The game kept everything out of the lowest 55 units of the stage, which old TVs cut off.
+// The footer, the message box above it and the main menu all move down by this much, which
+// centers the footer's last line in the blue bar. They are three movies: a mod that brings
+// one of them keeps the game's heights for all.
+unsigned FooterDrop() {
+  for (auto path : {"fe/ion/main.big",
+                    "fe/ion/game/components/nhl_proshopnotification.big", "fe/ion/game/components/menu.big"})
+    if (nhl::mods::Provides(path)) return 0;
+  return 36;
+}
+
+// Moves a height that a movie's script sets with a 16-bit number.
+void Lower(Bytes &data, size_t at, unsigned height) {
+  if (data.at(at) != 0xb6 || ((data.at(at + 1) << 8) | data.at(at + 2)) != height)
+    throw std::runtime_error("unexpected menu height");
+  height += FooterDrop();
+  data[at + 1] = uint8_t(height >> 8);
+  data[at + 2] = uint8_t(height);
+}
+
 // Main menu labels and backing. Keep the game's own typefaces, line metrics,
 // scrolling and item callbacks (including the launcher-provided Lobby).
 void StyleNavigation(std::vector<Entry> &entries) {
@@ -28,6 +48,14 @@ void StyleNavigation(std::vector<Entry> &entries) {
     expect(0x79a9, {0xb9, 2}, {0xb5, 28});
     expect(0x79b2, {0xb9, 2}, {0xb5, 72});
   }
+  // The whole menu: logo, titles, rows and their backing. Its constructor sets this._x = -7
+  // and this._y = 0 on a wide screen; pushing `this` once leaves room for a height.
+  constexpr uint8_t place[] = {0xb9, 1, 0xa2, 0x2a, 0xb5, 0xf9, 0x4f, 0xb9, 1, 0xa2, 0x2b, 0x59, 0x4f};
+  if (!std::equal(std::begin(place), std::end(place), data.begin() + 0x5130))
+    throw std::runtime_error("unexpected menu position");
+  const uint8_t lower[] = {0xb9, 1, 0x4c, place[2], place[3], 0xb5, 0xf9, 0x4f,
+                           place[9], place[10], 0xb5, uint8_t(FooterDrop()), 0x4f};
+  std::copy(std::begin(lower), std::end(lower), data.begin() + 0x5130);
   option(0xa52c, 26, 19);  // section headings
   option(0xa533, 40, 100);
   if (Word(data, 0xa523) != 0x1a9aef || Word(data, 0xa508) != 0x25292f)
@@ -64,7 +92,7 @@ void StyleNavigation(std::vector<Entry> &entries) {
   l.w = 512;
   Store(tex, 0x50, (Word(tex, 0x50) & ~0x1fffu) | (l.w - 1));
   Store(fill, 0x40, std::bit_cast<uint32_t>(l.w / 2.f));
-  // The strip covers stage x 0..425 and y -262..732. The backing starts above
+  // The strip covers stage x 0..425 and y -262..732 before FooterDrop. The backing starts above
   // the first row and fades out over the last quarter of its width.
   Image panel{l.w, l.h, Bytes(size_t(l.w) * l.h * 4)};
   for (unsigned y = 0; y < l.h; ++y) {
@@ -133,8 +161,9 @@ void Resize(Bytes &texture, Layout &layout, unsigned w, unsigned h) {
 }
 
 // The original tiles eight pieces of honeycomb and gloss. Replace them with one
-// quad holding the design's torn dark edge and blue bar, stage y 579 to 720.
-// The shape's x 170 is the left edge of the stage, and its y 0 is at 603.
+// quad holding the design's torn dark edge and blue bar, 140 units high from stage y 579
+// plus FooterDrop. The shape's x 170 is the left edge of the stage, and its y 0 is at 603
+// plus FooterDrop.
 void StyleTicker(std::vector<Entry> &entries) {
   auto &bitmap = Find(entries, "3");
   auto &shape = Find(entries, "4");
@@ -223,6 +252,7 @@ Bytes StyleNotification(const Bytes &original) {
     throw std::runtime_error("unexpected message width");
   data[0x3ea4] = 0;
   data[0x3ea5] = 252;
+  Lower(data, 0xf50, 607);  // the movie itself, on a wide screen
   number(data, 2476 + 32, 262);
   number(data, 2476 + 16, .92f);
   number(data, 1272 + 20, -152);
@@ -241,7 +271,7 @@ Bytes StyleNotification(const Bytes &original) {
   layout.h = 256;
   Store(texture, 0x50, (Word(texture, 0x50) & ~0x3ffffffu) | (255u << 13) | 2047u);
   Image image{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
-  // Texel x 0 is stage x 735, y 0 is 531, two texels per unit. The plate starts
+  // Texel x 0 is stage x 735, y 0 is 531 plus FooterDrop, two texels per unit. The plate starts
   // at stage x 951. Its lower part lies behind the footer's fade, which this
   // opaque copy repeats: the gamertag under the page prompts must not show.
   const Image fade = Art(kBottomFade).Draw(1280, 140, false);
