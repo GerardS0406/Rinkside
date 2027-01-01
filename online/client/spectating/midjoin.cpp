@@ -25,6 +25,7 @@
 //   NHL_PROFILE_NAME is the gamertag is the joiner
 #include "online/client/match/live_score.h"
 #include "online/client/match/match_rules.h"
+#include "online/client/match/team_play_lines.h"
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/social/chat.h"
 #include "online/client/spectating/midjoin.h"
@@ -313,14 +314,11 @@ uint32_t SkaterNow(uint8_t* base, uint32_t team, uint32_t entry) {
   return roster;
 }
 
-// The roster place his own player goes into. A skater's in 5 on 5 is his position's first-line player, whom he gets
-// back at the next whistle at the latest (HoldFirstLine). Nobody moves a goalie or a 3 on 3 joiner to another
-// player: theirs is the one they control, `now`. A goalie whose team had started its second one played the
-// match as that one, his own build on the bench (a player's report, 2026-12-26).
-uint32_t ProPlace(uint32_t entry, uint32_t now) {
-  static constexpr uint32_t kFirstLine[5] = {1, 2, 0, 13, 12};
-  return entry < 5 && !nhl::online::ThreeOnThree() ? kFirstLine[entry] : now;
-}
+// The roster place his own player goes into. A skater's is the player he gets back at the next whistle at the latest
+// (HoldFirstLine). Nobody moves a goalie to another player: his is the one he controls, `now`. A goalie whose
+// team had started its second one played the match as that one, his own build on the bench (a player's report,
+// 2026-12-26).
+uint32_t ProPlace(uint32_t entry, uint32_t now) { return nhl::team_play::PositionPlayer(entry, now); }
 
 // The position's lineup entry becomes the slot's, on the record every copy does it on.
 void Give(PPCContext& ctx, uint8_t* base) {
