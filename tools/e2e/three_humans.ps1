@@ -334,7 +334,7 @@ try {
     }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot -Tunnel:$Private -Database $Database | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
-        foreach ($n in 1..3) { if ($p.CommandLine -like "*online-local\p$n\user*") { $pids[$n] = $p.ProcessId } }
+        foreach ($n in 1..3) { if ($p.CommandLine -like "*$repo\out\online-local\p$n\user*") { $pids[$n] = $p.ProcessId } }
     }
     Say "started"
     if ($Private) {   # Player1 befriends Players 2 and 3 (a request each way makes them friends)
