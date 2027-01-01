@@ -173,12 +173,14 @@ fn online_listing(app: &App) -> Result<Value> {
     py::sort_lower(&mut names);
     let pics = app.accounts.avatars(&names)?;
     let verified = app.accounts.verified_names(&names)?;
+    let devs = app.accounts.dev_names(&names)?;
     let players: Vec<Value> = names
         .iter()
         .map(|n| {
             let lower = py::lower(n);
             json!({"username": n, "in_game": playing.contains(n), "avatar": pics.get(&lower).cloned().unwrap_or_default(),
-                   "verified": verified.contains(&lower), "status": status_of(app, n, playing.contains(n), true)})
+                   "verified": verified.contains(&lower), "dev": devs.contains(&lower),
+                   "status": status_of(app, n, playing.contains(n), true)})
         })
         .collect();
     // The leaderboards' leaders, online or not, with the colour their names have on the game's menus.

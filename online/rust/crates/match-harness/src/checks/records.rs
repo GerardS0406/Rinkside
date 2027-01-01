@@ -696,9 +696,16 @@ fn online_players(c: &Ctx) -> R {
     let ta = s.register("Alice")?;
     s.register("Bob")?;
     s.get_t("/api/online", &ta)?; // RinkSide's poll
-    eq!(s.get("/api/online")?.1, json!({"players": [{"username": "Alice", "in_game": false, "avatar": "", "verified": false,
+    eq!(s.get("/api/online")?.1, json!({"players": [{"username": "Alice", "in_game": false, "avatar": "", "verified": false, "dev": false,
                                                       "status": "In launcher"}], "in_game": 0}));
     eq!(s.get("/api/summary")?.1["players_online"], json!(1));
+    // The dev role's badge: with the role, not with another one, gone with it; apart from verified.
+    for (role, dev) in [("dev", true), ("donator", false), ("dev", true), ("none", false)] {
+        s.oneshot(&["--set-role", "Alice", role])?;
+        ensure!(wait_for(Duration::from_secs(5), || s.get("/api/online")
+            .is_ok_and(|r| r.1["players"][0]["dev"] == json!(dev) && r.1["players"][0]["verified"] == json!(false))),
+            "/api/online dev with the role {role}");
+    }
     // The Blaze server's statuses: only with its key, and they win over "In launcher".
     let report = json!({"players": {"alice": "Queue: Ranked", "Bob": "Playing Versus"}});
     eq!(s.call("POST", "/api/server/presence", Some(&report), None, &[("X-Server-Key", "no")])?.0, 403);

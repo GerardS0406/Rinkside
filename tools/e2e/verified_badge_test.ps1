@@ -1,15 +1,16 @@
-# Verified badge end to end (online/client/lobby/lobby_pictures.h).
+# Verified and dev badges end to end (online/client/lobby/lobby_pictures.h).
 #
 # 1. Server: a fresh match server; two accounts sign up (both online); the host CLI
 #    gives one the badge (--set-verified <name> on). /api/online and /api/players must
-#    say verified for that one only; after --set-verified off, for nobody.
+#    say verified for that one only; after --set-verified off, for nobody. The other gets the
+#    dev role (--set-role <name> dev): /api/online must say dev for that one only, until "none".
 # 2. Game: boots a fresh profile to its first menu with NHL_LOBBY_PICTURES_TEST naming a menu label as a
-#    verified player and another as a plain one, and screenshots the menu: the first has
-#    picture + badge before its text, the second picture only.
+#    verified dev and another as a plain one, and screenshots the menu: the first has
+#    picture + badge + RinkSide logo before its text (mirrored when right-aligned), the second picture only.
 #
 #   powershell -File tools\e2e\verified_badge_test.ps1 -GameRoot <game> -Dir <run dir>
 #     -Exe <path>        build to test (default: the dev build)
-#     -Verified <label>  menu label drawn as a verified player (default User: the
+#     -Verified <label>  menu label drawn as a verified dev (default User: the
 #                        footer's right-aligned gamertag on the fresh profile's first screen)
 #     -Plain <label>     menu label drawn as a plain player (default Select)
 #     -SkipGame          the server half only
@@ -63,10 +64,15 @@ function SetVerified([string]$name, [string]$state) {
     $script:out.Add("--set-verified $name $state -> $text")
     return "$text"
 }
-function OnlineFlag($online, [string]$name) {
+function SetRole([string]$name, [string]$role) {
+    $ErrorActionPreference = "Continue"
+    $text = (& py $server --db $db --set-role $name $role 2>&1 | ForEach-Object { "$_" }) -join " "
+    $script:out.Add("--set-role $name $role -> $text")
+}
+function OnlineFlag($online, [string]$name, [string]$flag = "verified") {
     $p = @($online.players | Where-Object { $_.username -eq $name })
     if ($p.Count -ne 1) { return $null }
-    return [bool]$p[0].verified
+    return [bool]$p[0].$flag
 }
 try {
     $up = $false
@@ -79,6 +85,7 @@ try {
     $nora = Api POST "/api/register" @{ username = "Nora_N"; password = "badge-test-pw-2" }
     Check "CLI --set-verified on names the account" ((SetVerified "vera_v" "on") -match "Vera_V: verified on")
     Check "CLI refuses an unknown player" ((SetVerified "Nobody_X" "on") -match "no such player")
+    SetRole "Nora_N" "dev"
     # Both poll once (a signed-in poll marks its player online), then a read past the
     # listing's 2 s cache.
     Api GET "/api/online" $null $vera.token | Out-Null
@@ -87,12 +94,16 @@ try {
     $online = Api GET "/api/online" $null $vera.token
     Check "/api/online: Vera_V verified" ((OnlineFlag $online "Vera_V") -eq $true)
     Check "/api/online: Nora_N not verified" ((OnlineFlag $online "Nora_N") -eq $false)
+    Check "/api/online: Nora_N dev" ((OnlineFlag $online "Nora_N" "dev") -eq $true)
+    Check "/api/online: Vera_V not dev" ((OnlineFlag $online "Vera_V" "dev") -eq $false)
     Check "/api/players/Vera_V verified" ((Api GET "/api/players/Vera_V").verified -eq $true)
     Check "/api/players/Nora_N not verified" ((Api GET "/api/players/Nora_N").verified -eq $false)
     Check "CLI --set-verified off" ((SetVerified "Vera_V" "off") -match "Vera_V: verified off")
+    SetRole "Nora_N" "none"
     Start-Sleep -Milliseconds 2200
     $online = Api GET "/api/online" $null $vera.token
     Check "/api/online: badge taken back" ((OnlineFlag $online "Vera_V") -eq $false)
+    Check "/api/online: dev role taken back" ((OnlineFlag $online "Nora_N" "dev") -eq $false)
 } finally {
     if (-not $srv.HasExited) { Stop-Process -Id $srv.Id -Force }
     $out | Set-Content (Join-Path $Dir "server.txt")
@@ -140,7 +151,7 @@ if (-not $SkipGame) {
         }
     }
     $env:NHL_VK_BACKEND = "1"; $env:NHL_DEV_PAD = $pad; $env:NHL_LOG_ASSET_OPENS = "1"
-    $env:NHL_LOBBY_PICTURES_TEST = "*$Verified,$Plain"; $env:NHL_LOBBY_PICTURES_LOG = "1"
+    $env:NHL_LOBBY_PICTURES_TEST = "*!$Verified,$Plain"; $env:NHL_LOBBY_PICTURES_LOG = "1"
     $p = Start-Process -FilePath $exePath -WorkingDirectory $Dir -PassThru -ArgumentList @(
         "--game_data_root", "`"$GameRoot`"", "--user_data_root", "`"$user`"",
         "--cache_root", "`"$cache`"", "--log_file", "`"$log`"")
@@ -173,6 +184,8 @@ if (-not $SkipGame) {
                                       (Test-Path (Join-Path $Dir "verified-window.png")))
     $drawn = Select-String -Path $log -Pattern "\[lobby-pictures\] verified badge: $Verified " -Quiet
     Check "menu drew the verified label ($Verified)" ([bool]$drawn)
+    $logo = Select-String -Path $log -Pattern "\[lobby-pictures\] dev badge: $Verified " -Quiet
+    Check "menu drew the dev label ($Verified)" ([bool]$logo)
 }
 
 $summary | Set-Content (Join-Path $Dir "summary.txt")

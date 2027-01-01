@@ -775,14 +775,21 @@ class Accounts:
 
     def verified_names(self, names) -> set[str]:
         """The lower-cased usernames among `names` that have the verified badge."""
+        return self._names_where("verified != 0", names)
+
+    def dev_names(self, names) -> set[str]:
+        """The lower-cased usernames among `names` with the dev role (the RinkSide logo badge)."""
+        return self._names_where("role = 'dev'", names)
+
+    def _names_where(self, condition: str, names) -> set[str]:
         names = sorted({n.lower() for n in names if n})
         out: set[str] = set()
         with self._lock:
             for i in range(0, len(names), 500):
                 chunk = names[i:i + 500]
                 rows = self._db.execute(
-                    "SELECT username FROM users WHERE verified != 0 "
-                    "AND username IN (%s)" % ",".join("?" * len(chunk)), chunk).fetchall()  # NOCASE: its index
+                    "SELECT username FROM users WHERE %s "
+                    "AND username IN (%s)" % (condition, ",".join("?" * len(chunk))), chunk).fetchall()  # NOCASE: its index
                 out.update(r[0].lower() for r in rows)
         return out
 
@@ -4668,8 +4675,9 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
         playing, names = online_names()
         names = sorted(names, key=str.lower)
         pics, verified = accounts.avatars(names), accounts.verified_names(names)
+        devs = accounts.dev_names(names)
         return {"players": [{"username": n, "in_game": n in playing, "avatar": pics.get(n.lower(), ""),
-                             "verified": n.lower() in verified,
+                             "verified": n.lower() in verified, "dev": n.lower() in devs,
                              "status": status_of(n, n in playing, True)} for n in names],
                 "in_game": tunnel.online_count() if tunnel else 0}
 

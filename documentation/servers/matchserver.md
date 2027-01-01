@@ -214,7 +214,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/spectate/status` | token | `{"id","gameId","state","client"}` (`RemoteSpectate.status`) |
 | POST | `/api/rink/<gameId>` | rink key | observer copy's 2D rink batch (<= 64 KB); only when rink enabled; -> `{"samples"}` |
 | GET | `/api/rink/<gameId>/stream` | none | server-sent events (`RinkFeed.stream`), delayed by the game's spectator delay; 404 no rink, 503 over 200 streams |
-| GET | `/api/online` | optional token | who is online (cached 2 s); a valid token marks the caller online (RinkSide/launcher poll) |
+| GET | `/api/online` | optional token | who is online, with `verified` and `dev` (the `dev` role) for the game's badges (cached 2 s); a valid token marks the caller online (RinkSide/launcher poll) |
 | GET | `/api/players/<name>` | none | profile (`Records.player`): rank, placement, role, `tag`, avatar, verified, `card_bg` (the equipped player card background), last 20 ranked games |
 | GET | `/api/players/<name>/history` | none | rating after each counted ranked game |
 | GET | `/api/players/<name>/last-ranked` | none | latest ranked game summary (rank before/after, `promoted`, `to_next`); 404 when none |

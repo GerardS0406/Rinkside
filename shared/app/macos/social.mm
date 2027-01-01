@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <mutex>
 #include <map>
 #include <vector>
@@ -121,6 +122,25 @@ void Label(NSString* text, NSRect r, CGFloat size, unsigned color = white,
   [text drawInRect:r withAttributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:Color(color),
                                        NSParagraphStyleAttributeName:style}];
 }
+// The dev badge: the RinkSide mark in blue, from shared/assets/branding/rinkside-white.svg's numbers
+// (a 336-unit box), as DrawDevBadge in online/client/ui/nhl_lobby_pictures.cpp.
+void DrawDevMark(NSRect r) {
+  const CGFloat u = r.size.width / 336;
+  const NSPoint c = NSMakePoint(NSMidX(r), NSMidY(r));
+  [Color(0x5482ff) set];
+  struct Ring { CGFloat radius, width, gap; };
+  for (const Ring ring : {Ring{138, 28, 20}, Ring{103, 26, 24}}) {
+    const CGFloat cut = std::asin(ring.gap / ring.radius) * 180 / M_PI;
+    for (const CGFloat side : {-90., 90.}) {
+      NSBezierPath* arc = [NSBezierPath bezierPath];
+      [arc appendBezierPathWithArcWithCenter:c radius:ring.radius * u startAngle:side + cut endAngle:side + 180 - cut];
+      arc.lineWidth = ring.width * u;
+      [arc stroke];
+    }
+  }
+  [NSBezierPath fillRect:NSMakeRect(c.x - 11 * u, c.y - 166 * u, 22 * u, 332 * u)];
+  [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x - 26 * u, c.y - 26 * u, 52 * u, 52 * u)] fill];
+}
 // The guest has already moved each name to leave a gap for its picture.
 // Map the title's 720p coordinates into Metal's aspect-fit viewport.
 void DrawLobbyPictures(const std::vector<lobby_pictures::Label>& labels, CGFloat w, CGFloat h) {
@@ -139,6 +159,10 @@ void DrawLobbyPictures(const std::vector<lobby_pictures::Label>& labels, CGFloat
       const NSRect mark = NSMakeRect(left + item.badge_x * scale, cy - badge / 2, badge, badge);
       Fill(mark, ice, 1, badge / 2);
       Label(@"✓", mark, badge * .76, dark, NSFontWeightHeavy, NSTextAlignmentCenter);
+    }
+    if (item.dev) {
+      const CGFloat badge = item.dev_size * scale;
+      DrawDevMark(NSMakeRect(left + item.dev_x * scale, cy - badge / 2, badge, badge));
     }
     [[NSBezierPath bezierPathWithOvalInRect:box] addClip];
     Fill(box, dark, 1, 0);
