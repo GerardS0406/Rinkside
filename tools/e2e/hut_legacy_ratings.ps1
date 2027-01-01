@@ -10,14 +10,14 @@
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\hut_legacy_ratings.ps1 -Out <dir> -GameRoot <game> -PgBin <dir>
 # -Watch: a third copy, whose player has no HUT club, presses Spectate once the match plays; it must have the same two
 # teams as the players' copies and stay in step with them.
-# <Out>\summary.txt: PASS/FAIL per check; screenshots and both games' logs beside. About 5 minutes.
+# <Out>\summary.txt: PASS/FAIL per check; screenshots and both games' logs beside. About 7 minutes.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$PgBin = $env:PG_BIN,
     [int]$PgPort = 55441,
-    [int]$PlaySeconds = 60,
+    [int]$PlaySeconds = 150,
     [switch]$Watch
 )
 $ErrorActionPreference = "Stop"
@@ -180,7 +180,8 @@ try {
         $lineups[$n] | ForEach-Object { Say "  copy ${n}: $_" }
         Check "copy $n gives both lineups all 20 cards' ratings" ($lineups[$n].Count -ge 2 -and -not ($lineups[$n] -notmatch "\] 20 of 20 "))
     }
-    Check "both copies build the same lineups" ($lineups[1].Count -and ($lineups[1] -join "|") -eq ($lineups[2] -join "|"))
+    # Each copy also builds its own club alone, earlier; the match's two lineups are on both.
+    Check "both copies build the same two lineups for the match" (@($lineups[1] | Where-Object { $_ -in $lineups[2] }).Count -ge 2)
     # One of the two copies compares its state with the other's (sync_vote.cpp).
     $compared = 0; $bad = 0
     foreach ($n in 1, 2) {

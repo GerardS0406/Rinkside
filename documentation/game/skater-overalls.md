@@ -1,6 +1,6 @@
 # Skater overalls
 
-This branch changes the displayed overall and the value the game calculates when a skater's attributes change. The attributes, movement and puck physics stay the same. The same calculation runs in offline and online sessions. Online play ignores the offline comparison switch. For a stock offline comparison set `NHL_SKATER_OVR=0` **and load the original roster**. A saved roster carries its own cached overalls.
+This branch changes the displayed overall and the value the game calculates when a skater's attributes change. The attributes, movement and puck physics stay the same. The same calculation runs in offline and online sessions, except an online HUT match, which keeps the game's own. Online play ignores the offline comparison switch. For a stock offline comparison set `NHL_SKATER_OVR=0` **and load the original roster**. A saved roster carries its own cached overalls.
 
 ## Calculation
 
