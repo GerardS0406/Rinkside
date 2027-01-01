@@ -3,6 +3,7 @@
 # services and SDK-specific generated translations belong in platform files.
 # The two groups retain the existing minimal Windows target's source selection.
 list(APPEND RINKSIDE_CORE_SOURCES
+    offline/franchise/be_a_pro.cpp
     offline/franchise/career_init_guard.cpp
     offline/franchise/list_guard.cpp
 
