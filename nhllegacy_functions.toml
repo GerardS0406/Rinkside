@@ -346,3 +346,24 @@
 0x829816C0 = { name = "sub_829816C0" }
 0x82D042D8 = { name = "sub_82D042D8" }
 0x82E9EF08 = { name = "sub_82E9EF08" }
+
+# Skater Moments have a player lock but no career schedule or career player.
+# Keep the game's live match snapshot and next-shift simulation in sub_83369108.
+[[midasm_hook]]
+address = 0x833691D4
+name = "UseMomentShiftSimulation"
+registers = ["r3"]
+jump_address_on_true = 0x833691E4
+
+[[midasm_hook]]
+address = 0x8336991C
+name = "UseMomentShiftStop"
+registers = ["r3", "r29", "r30"]
+jump_address_on_true = 0x83369930
+
+# Feed the bench panel the locked skater's team and roster slot.
+[[midasm_hook]]
+address = 0x829F3028
+name = "UseMomentBenchPlayer"
+registers = ["r11", "r29"]
+jump_address_on_true = 0x829F302C

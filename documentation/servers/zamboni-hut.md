@@ -115,7 +115,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 407 | stickerBookCard | `StickerBookCardAsync` | move a card into the collection (sticker book) deck |
 | 408 | getStaffBonus | `GetStaffBonusAsync` | all zero |
 | 409 | applySalaryCap | `ApplySalaryCapAsync` | set a player's salary cap value |
-| 410 | setSpecialReward | `SetSpecialRewardAsync` | `COIN` = the coins paid. Extras > Redeem Coin Reward sends it with `RWRD` 4096 (NHL Moments Live, gone: 0), then 512 and `PARM` = the coins the game's other modes earned (`HutOutsideCoins.Pay`, see Key flows). Extras > Returning User Reward sends 1024 after `getPersistenceInfo` (no earlier HUT here: 0) |
+| 410 | setSpecialReward | `SetSpecialRewardAsync` | `COIN` = the coins paid. Extras > Redeem Coin Reward sends it with `RWRD` 4096 (legacy scenario claim, pays zero), then 512 and `PARM` = the coins the game's other modes earned (`HutOutsideCoins.Pay`, see Key flows). Extras > Returning User Reward sends 1024 after `getPersistenceInfo` (no earlier HUT here: 0) |
 | 411 | removeCard | `RemoveCardAsync` | take the C or an A off a player (`CID`, `RCT`, `UID`); answers with the player's card |
 | 701 | ISStart | `ISStartAsync` | list a card: `HutTradeManager.InsertTrade`; a start or buy-out (0 = none) over the card's `PriceCeiling` is listed at the ceiling (see Key flows: auction coin transfers) |
 | 702 | ISSearch | `ISSearchAsync` | `SearchTradesAsync` |
@@ -298,6 +298,7 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   (message type `mcoi`, `paid`). A claim pays those coins whole; the rest counts against the day's limit on offline coins
   (`OfflineCoinsPerDay`, below), together with offline HUT games. The C# server still pays any claim up to 2,500.
   Tests: `tools/e2e/hut_redeem_coins.ps1` (`-Away`), `rinkside-blaze-harness conformance --db`.
+  [NHL Moments Live](../game/nhl-moments.md) credits difficulty upgrades and first wins to this balance. Its separate scenario claim (`RWRD` 4096) still pays zero.
 - **Auction coin transfers**: a player could move coins to a second account by listing a junk card at a huge buy-out
   and buying it from the other account. `HutTradeManager.PriceCeiling` is the most a card may cost, by rating (under
   70: 1,500; 70-74: 3,000; 75-79: 7,500; 80-84: 25,000; 85-89: 60,000; 90+: 150,000; non-players 5,000; rares half

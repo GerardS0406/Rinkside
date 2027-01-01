@@ -548,14 +548,6 @@ class LooseTreeEntry final : public fs::Entry {
       return X_STATUS_SUCCESS;
     }
     if (disk_size_) size_ = allocation_size_ = *disk_size_;
-    if (EndsWithCi(path(), "gamedata\\anim\\anim.cba") && nhl::arcade::UsePlayerBoards()) {
-      auto raw = ReadFile(host_);
-      if (nhl::arcade::ResizePlayerBoards(raw)) {
-        *out_file = new MemFile(desired_access, this,
-                                std::make_shared<const std::vector<uint8_t>>(std::move(raw)));
-        return X_STATUS_SUCCESS;
-      }
-    }
     // The ordinary branding cache is shared across matches. Keep the
     // narrowed arena local to the arcade file handle.
     if (nhl::online::ArcadeThrees() && StartsWithCi(path(), "rendering\\stadium\\") &&

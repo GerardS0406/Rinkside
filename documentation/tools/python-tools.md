@@ -16,6 +16,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Check the spectating movies the game generated | `tools/re/check_spectate_assets.py` |
 | BIGF/RefPack reader (`unpack`), symbol probe | `tools/re/frontend_asset_probe.py` |
 | Spectating UI texts written into text DBs | `tools/content/spectate_texts.py` (`TEXTS`, `spectate_texts`) |
+| Build the 2026–27 NHL Moments Live season | [`tools/content/moments.py`](../game/nhl-moments.md) |
 | Make the updated roster the built-in one | `tools/content/roster_default.py` |
 | Roster save PS3 <-> Xbox, install saves | `tools/content/roster_xbox.py` |
 | Community players/gear merged into a roster | `tools/content/roster_sysdata.py`, `tools/content/roster_gear.py`, data `tools/content/data/player_gear.SYS-DATA` |
@@ -81,6 +82,7 @@ The pipeline order for a release content build (inferred from `roster_default.py
 
 1. `roster_default.py --game <game> --puckpeak <repo> [--photos]` writes `_mods/db/nhlng.db`, `_mods/fe/loc/nhl_*.db`, (with `--photos`) menu art and 3D looks, and runs every `ui_patch.PATCHES` patch into `_mods`.
 2. `tools/content/jerseys_x360.py` and `tools/content/music_pack.py` add more files under `_mods` (optional). `tools/content/hometown_remix.py` adds the Hometown Remix jerseys (files, roster rows, texts); run it after any step that rewrites `_mods/db/nhlng.db` or `_mods/fe/loc` (`roster_default.py`, `roster_update.py`). `tools/content/jersey_pack.py` comes after it (it moves 6 remix jerseys off the pack's versions; never run `hometown_remix.py` on its result).
+   Run `tools/content/moments.py --game <game> --puckpeak <repo>` after the roster and language databases are final to include the [2026–27 Moments](../game/nhl-moments.md).
 3. `roster_pack.py` builds the roster pack (non-media files). `art_pack.py` generates the English commentary bank and builds the picture/audio chunks plus `index.json`.
 4. `tools/deploy/publish_rosters.ps1` uploads packs; the launcher downloads and applies them (documentation/launcher-and-release.md).
 

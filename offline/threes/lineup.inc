@@ -207,8 +207,8 @@ bool MoneyPuck() { return moneyPuck.load(); }
 bool WinByTwo() { return Target() && winByTwo.load(); }
 int Difficulty() { return difficulty.load(); }
 
-// The animation bank opens before team select. Only the collision geometry
-// needs this early signal. Gameplay still requires a confirmed lineup.
+// Reserve front-end loading space during selection. Gameplay and the
+// player collision wall require a confirmed lineup.
 bool Selecting() { return phase.load() == Phase::Selecting && !nhl::online::InOnlineGame(); }
 bool Active() { return phase.load() == Phase::Confirmed && !nhl::online::InOnlineGame(); }
 

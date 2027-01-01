@@ -926,89 +926,179 @@ extern "C" REX_FUNC(sub_83582C90) {
   REX_STORE_U32(pos, std::bit_cast<uint32_t>(x - kSideInset));
 }
 
-bool nhl::arcade::UsePlayerBoards() {
-  return nhl::online::ArcadeThrees() || nhl::threes::Selecting();
+namespace {
+// The animation bank can outlive a game. Select the wall when ANT builds
+// body 47, after the same rink decision that sets the puck planes. The
+// three arena templates have different component and part orders.
+constexpr uint32_t kPhysicsComponent = 0x8215E6E4;
+constexpr uint32_t kBodyProperty = 0x8215E76C;
+constexpr uint32_t kPartProperty = 0x8215E74C;
+constexpr uint32_t kBoxProperty = 0x8215EF0C;
+constexpr uint32_t kCompoundProperty = 0x8215FF10;
+
+struct Wall {
+  std::array<uint32_t, 10> parts{};
+  std::array<uint32_t, 47> boxes{};
+};
+
+bool FindWall(uint8_t* base, uint32_t arena, Wall& wall) {
+  const auto load = [&](uint32_t p) { return REX_LOAD_U32(p); };
+  const uint32_t components = load(arena + 24);
+  if (!components || load(components + 8) != 8) return false;
+  const uint32_t list = load(components + 12);
+  uint32_t body = 0;
+  for (unsigned i = 0; list && i < 8; ++i) {
+    const uint32_t component = load(list + 4 * i);
+    if (!component || load(component) != kPhysicsComponent) continue;
+    const uint32_t physics = load(component + 8);
+    if (physics) body = load(physics + 12);
+    break;
+  }
+  if (!body || load(body) != kBodyProperty || load(body + 8) != 11) return false;
+  // Part zero is AITrajectory. The remaining ten include the bench
+  // assembly (six boxes plus a non-box shape) and four nine-box corners.
+  const uint32_t parts = load(body + 12);
+  if (!parts) return false;
+  size_t count = 0;
+  auto add = [&](uint32_t box) {
+    if (!box || load(box) != kBoxProperty || count == wall.boxes.size()) return false;
+    wall.boxes[count++] = box;
+    return true;
+  };
+  for (size_t i = 0; i < wall.parts.size(); ++i) {
+    const uint32_t part = load(parts + 4 * (i + 1));
+    if (!part || load(part) != kPartProperty) return false;
+    wall.parts[i] = part;
+    const uint32_t shape = load(part + 76);
+    if (!shape) return false;
+    if (load(shape) != kCompoundProperty) {
+      if (!add(shape)) return false;
+      continue;
+    }
+    const uint32_t begin = load(shape + 112), end = load(shape + 116);
+    if (!begin || (end - begin != 28 && end - begin != 36)) return false;
+    for (uint32_t addr = begin; addr < end; addr += 4) {
+      const uint32_t child = load(addr);
+      if (child && load(child) == 0x8215EF28 && end - begin == 28) continue;
+      if (!add(child)) return false;
+    }
+  }
+  return count == wall.boxes.size();
 }
 
-// The ANT player collision world (body 47 at 83351478) uses authored
-// boxes in anim.cba, independent of both the puck planes and the arena.
-// GD chunks and floats are little-endian. Box half extents and transform
-// translations are in centimetres, with X across the rink and Z along it.
-bool nhl::arcade::ResizePlayerBoards(std::vector<uint8_t>& bytes) {
-  auto word = [&](size_t offset) {
-    uint32_t value;
-    std::memcpy(&value, bytes.data() + offset, sizeof(value));
-    return value;
+// Keep only field values, never guest addresses. Re-read the current
+// template even on rematches, since a new bank can reuse the same memory.
+struct WallValues {
+  struct Part {
+    float inverse[3];
+    bool operator==(const Part&) const = default;
   };
-  auto tag = [&](size_t offset, const char* name) {
-    return std::memcmp(bytes.data() + offset, name, 8) == 0;
+  struct Box {
+    float x, z, hx, hz;
+    bool operator==(const Box&) const = default;
   };
-  if (bytes.size() < 32 || !tag(0, "GD.STRMl") || word(8) != bytes.size() ||
-      !tag(16, "GD.REFLl") || word(24) < 16 || word(24) > bytes.size() - 16) return false;
+  std::array<Part, 10> parts;
+  std::array<Box, 47> boxes;
+  bool operator==(const WallValues&) const = default;
 
-  constexpr float side = kSideInset * 100, end = kEndInset * 100;
-  constexpr uint32_t box = 0x9f64ded9;  // BoxVolumeProperty
-  constexpr uint32_t part = 0x62e41cca;  // PartProperty
-  unsigned changed = 0, parts = 0;
-  for (size_t p = 16 + word(24); p < bytes.size();) {
-    if (bytes.size() - p < 16 || !tag(p, "GD.DATAl")) return false;
-    const size_t size = word(p + 8);
-    if (size < 36 || size > bytes.size() - p) return false;
-    const size_t record = p;
-    p += size;
-    const uint32_t type = word(record + 32);
-    const auto read = [&](size_t offset) { return std::bit_cast<float>(word(record + offset)); };
-    const auto put = [&](size_t offset, float value) {
-      std::memcpy(bytes.data() + record + offset, &value, sizeof(value));
+  void Transfer(uint8_t* base, const Wall& wall, bool write) {
+    auto field = [&](uint32_t addr, float& value) {
+      if (write) WriteFloat(base, addr, value);
+      else value = ReadFloat(base, addr);
     };
-    // Each board part stores the inverse of its bind transform. Translate
-    // that frame with the boxes, including rotated corners and bench doors.
-    if (type == part && size >= 292 && size <= 312 && word(record + 12) == size - 12 &&
-        std::memcmp(bytes.data() + record + 254, "part_board_", 11) == 0) {
-      const auto origin = [&](size_t row) {
-        return -(read(row) * read(96) + read(row + 4) * read(100) + read(row + 8) * read(104));
+    for (size_t i = 0; i < parts.size(); ++i)
+      for (unsigned j = 0; j < 3; ++j) field(wall.parts[i] + 144 + j * 4, parts[i].inverse[j]);
+    for (size_t i = 0; i < boxes.size(); ++i) {
+      const uint32_t box = wall.boxes[i];
+      field(box + 64, boxes[i].x);
+      field(box + 72, boxes[i].z);
+      field(box + 112, boxes[i].hx);
+      field(box + 120, boxes[i].hz);
+    }
+  }
+
+  bool Shrink(uint8_t* base, const Wall& wall) {
+    constexpr float side = kSideInset * 100, end = kEndInset * 100;
+    for (auto& [x, z, hx, hz] : boxes) {
+      if (std::abs(x) < 1 && std::abs(z) > 3144 && std::abs(z) < 3151 &&
+          (hx == 550 || hx == 800) && hz == 100) {
+        hx -= side;
+        z -= std::copysign(end, z);
+        continue;
+      }
+      if (!(std::abs(x) > 630 && std::abs(x) < 1520 && std::abs(z) < 3140)) return false;
+      if (hx == 100 && hz == 2500) {
+        hz -= end;
+      } else if ((hx == 135 && hz == 535) || (hx == 100 && hz == 500)) {
+        hz -= end / 2;
+        z -= std::copysign(end / 2, z);
+      } else if ((hx == 100 || hx == 120) && hz == 100 && std::abs(z) > 2060) {
+        z -= std::copysign(end, z);
+      } else if (!(x < -1300 && std::abs(z) < 1000 &&
+                   (hx == 1 || hx == 80 || (hx == 10 && hz == 1100)))) return false;
+      x -= std::copysign(side, x);
+    }
+    // Project the displacement onto the inverse bind axes of rotated parts.
+    for (size_t i = 0; i < parts.size(); ++i) {
+      const auto axis = [&](int row, int j) { return ReadFloat(base, wall.parts[i] + row + 4 * j); };
+      auto& v = parts[i].inverse;
+      const auto origin = [&](int row) {
+        return -(axis(row, 0) * v[0] + axis(row, 1) * v[1] + axis(row, 2) * v[2]);
       };
-      const float x = origin(48), z = origin(80);
+      const float x = origin(96), z = origin(128);
       const float dx = std::abs(x) > 1 ? std::copysign(side, x) : 0;
       const float dz = std::abs(z) > 2000 ? std::copysign(end, z)
                      : std::abs(z) > 1 ? std::copysign(end / 2, z) : 0;
-      for (size_t i : {0, 4, 8})
-        put(96 + i, read(96 + i) + dx * read(48 + i) + dz * read(80 + i));
-      ++parts;
-      continue;
+      // Preserve the original order of float operations for online play.
+      for (int j = 0; j < 3; ++j) v[j] = v[j] + dx * axis(96, j) + dz * axis(128, j);
     }
-    if (type != box || size != 296 || word(record + 12) != 284) continue;
-    const float x = read(208), z = read(216), hx = read(48), hz = read(56);
-    // The floor, nets and skater volumes share this record type.
-    if (std::abs(x) < 1 && std::abs(z) > 3144 && std::abs(z) < 3151 &&
-        (hx == 550 || hx == 800) && hz == 100) {
-      put(48, hx - side);
-      put(216, z - std::copysign(end, z));
-    } else if (std::abs(x) > 630 && std::abs(x) < 1520 && std::abs(z) < 3140) {
-      if (hx == 100 && hz == 2500) {
-        // Uninterrupted side opposite the bench.
-        put(56, hz - end);
-      } else if ((hx == 135 && hz == 535) || (hx == 100 && hz == 500)) {
-        // Keep the bench doors fixed along the ice. Move only the far end.
-        put(56, hz - end / 2);
-        put(216, z - std::copysign(end / 2, z));
-      } else if ((hx == 100 || hx == 120) && hz == 100 && std::abs(z) > 2060) {
-        // Translate the rotated corner segments as a unit.
-        put(216, z - std::copysign(end, z));
-      } else if (!(x < -1300 && std::abs(z) < 1000 &&
-                   (hx == 1 || hx == 80 || (hx == 10 && hz == 1100)))) {
-        continue;
-      }
-      put(208, x - std::copysign(side, x));
-    } else {
-      continue;
-    }
-    ++changed;
+    return true;
   }
-  // Three sets of 47 pieces. Never serve a partial wall from another layout.
-  if (changed != 3 * 47 || parts != 3 * 10) return false;
-  REXLOG_INFO("[arcade] resized {} player board volumes on {} parts", changed, parts);
-  return true;
+};
+
+void SelectPlayerBoards(uint8_t* base, uint32_t arena) {
+  struct Layout { WallValues original, arcade; };
+  // Standard, standard curved and international.
+  static std::array<Layout, 3> known{};
+  static size_t count = 0;
+  if (!resized && !count) return;
+  Wall wall;
+  if (!FindWall(base, arena, wall)) {
+    REXLOG_WARN("[arcade] unrecognized player wall, leaving it unchanged");
+    return;
+  }
+  WallValues current;
+  current.Transfer(base, wall, false);
+  for (size_t i = 0; i < count; ++i) {
+    auto& layout = known[i];
+    if (current == layout.arcade) {
+      if (!resized) {
+        layout.original.Transfer(base, wall, true);
+        REXLOG_INFO("[arcade] restored original player boards");
+      }
+      return;
+    }
+    if (current == layout.original) {
+      if (resized) layout.arcade.Transfer(base, wall, true);
+      return;
+    }
+  }
+  if (!resized) return;
+  auto adjusted = current;
+  if (count == known.size() || !adjusted.Shrink(base, wall)) {
+    REXLOG_WARN("[arcade] unexpected player board dimensions, leaving them unchanged");
+    return;
+  }
+  known[count++] = {current, adjusted};
+  adjusted.Transfer(base, wall, true);
+  REXLOG_INFO("[arcade] resized 47 player board volumes on 10 parts");
+}
+}  // namespace
+
+REX_EXTERN(__imp__sub_83217D68);
+extern "C" REX_FUNC(sub_83217D68) {
+  if (ctx.lr == 0x833513F8) SelectPlayerBoards(base, ctx.r3.u32);
+  __imp__sub_83217D68(ctx, base);
 }
 
 // Transform the in-memory copy of the venue's RW4 geometry. Positions
