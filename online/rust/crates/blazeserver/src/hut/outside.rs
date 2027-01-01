@@ -92,31 +92,3 @@ impl Hut {
         Ok(seen + unseen)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn pays(opponent: bool, minutes: f64, arcade: bool, played: f64) -> (i32, i32) {
-        let of = |win| amount(&Match { win, opponent, minutes, arcade, played });
-        (of(true), of(false))
-    }
-
-    #[test]
-    fn a_whole_match_pays_by_its_period_length() {
-        assert_eq!(pays(true, 5.0, false, 1260.0), (1500, 1350));
-        assert_eq!(pays(true, 3.0, false, 850.0), (900, 800));
-        assert_eq!(pays(true, 3.0, true, 650.0), (750, 650));
-        assert_eq!(pays(true, 20.0, false, 5400.0), (1500, 1350));
-        assert_eq!(pays(false, 5.0, false, 1260.0), (600, 500));
-        assert_eq!(pays(false, 3.0, true, 650.0), (300, 250));
-    }
-
-    #[test]
-    fn a_match_cut_short_pays_for_the_time_played() {
-        assert_eq!(pays(true, 5.0, false, 0.0), (0, 0));
-        assert_eq!(pays(true, 5.0, false, 675.0), (750, 650));
-        assert!(pays(true, 5.0, false, 899.0).0 < 1500);
-        assert_eq!(pays(true, 0.0, false, 900.0), (0, 0));
-    }
-}

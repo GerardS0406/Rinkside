@@ -124,7 +124,8 @@ try {
     for ($i = 0; $i -lt 60; $i++) { & (Join-Path $PgBin "pg_isready.exe") -h 127.0.0.1 -p $PgPort *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Milliseconds 500 }
     & (Join-Path $PgBin "createdb.exe") -h 127.0.0.1 -p $PgPort -U postgres rinkside
     $env:RINKSIDE_SERVERS = "rust"; $env:NHL_TEST_LIGHT = "1"; $env:NHL_MUTE = "1"; $env:NHL_APT_TRACE = "1"
-    $env:NHL_TEST_EVENTS = "60:goal:home;3600:end"
+    # Goals enough to win whatever the CPU scores: nobody ends a shootout here.
+    $env:NHL_TEST_EVENTS = "60:goal:home;2400:goal:home;2900:goal:home;3400:goal:home;3600:end"
     $env:RINKSIDE_RIG_ARGS = "--window_width 640 --window_height 360 --audio_mute"
     Remove-Item $log -ErrorAction SilentlyContinue
     & (Join-Path $PSScriptRoot "online_test.ps1") @start *> (Join-Path $Out "start1.log")

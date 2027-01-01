@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 779 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 782 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -284,7 +284,10 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `829E0028` | Writes a 556-byte player over a roster player (r3 team table, r4 player, r5 roster index, r6 position byte, r7 1). | called / referenced in code | online/client/spectating/midjoin_pro.cpp | sim |
 | `829EC9B8` | Online overlay update (r3 pause, r4 ms): runs the countdown (data `+112`) and calls the movie's `UpdateCountdown`; a late overlay on a spectator or joiner counts from the relay's clock. | hooked | online/client/spectating/overlay_clock.cpp | spectator and joined copies |
 | `829EF0F8` | The FE leaves an intermission or a pause (sub-state 3) only once its own entry shows 0x4 and then every valid one does (sub_829EF0F8: | named in comments only | online/observer_alias.cpp | spectator copy only |
+| `829F7368` | Adds the End Of Game Bonus total (r3 +8) to the balance in the profile, up to its limit; once a match, at Game Awards. | hooked | mode_coins.cpp | UI only (frontend) |
 | `829F9E18` | Native profile's byte-valued setting getter. Slot 28 is proven by the provider's caller and by observing Anaheim=0 and Toronto=27 in separate menus. | hooked | favorite_team_probe.cpp | UI only (frontend) |
+| `829FE888` | Loads the End Of Game Bonus's rates and limit (object r3, +12 -> u32 balance, u32 limit). | hooked | mode_coins.cpp | UI only (frontend) |
+| `82A05B58` | Works out the End Of Game Bonus for Game Awards (r3: +4 the user's side, +8 the total, +32 / +44 its parts, +48 their sum). | hooked | mode_coins.cpp | UI only (frontend) |
 | `82A07D88` | -> game database owner (+8 = database) | called / referenced in code | shared/rosters/guest_roster.cpp | net + session setup (UI thread and net pump |
 | `82A08100` | (manager, out, size): roster version string | called / referenced in code | online/client/match/roster_sync.cpp, shared/rosters/guest_roster.cpp | net + session setup (UI thread and net pump |
 | `82A08410` | (manager): after a roster load | called / referenced in code | online/client/match/roster_sync.cpp, shared/rosters/guest_roster.cpp | net + session setup (UI thread and net pump |
