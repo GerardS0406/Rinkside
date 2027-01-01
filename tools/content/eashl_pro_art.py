@@ -1,5 +1,5 @@
 """The pictures of My Pro for the website, the launcher and the F1 menu, from the game's own files: each piece of equipment, head and
-color in eashl-pro.json, the Hockey Shop's equipment and boost badges, and the editor's tab icons.
+color in eashl-pro.json, the Hockey Shop's equipment, boost badges and boost packs, and the editor's tab icons.
 
 The game's tiles show the top left of each 256x128 picture; the rest is smeared padding.
 
@@ -30,7 +30,10 @@ def wanted():
         yield "proshop", f"proshop{slot['pic']}", f"shop/{slot['pic']}", TILE
     for n in (2, 3, 4, *range(5, 9), *range(10, 14), 9):
         yield "boost_applied", f"boost_applied{n}", f"boost/{n}", BADGE
-    for n in (0, 1, 2, 3, 5):
+    # Every skater's pack has one picture, every goalie's another.
+    yield "max", "max0", "pack/1", TILE
+    yield "max", "max10", "pack/2", TILE
+    for n in range(6):
         yield "cp_roottoggle", f"icon_{n}", f"icon/{n}", ICON
 
 
