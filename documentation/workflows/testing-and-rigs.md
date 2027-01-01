@@ -313,7 +313,7 @@ Only one rig may have game windows up at a time (windows, GPU, focus, shared fix
 retrying every 15 s while it exists and throwing after a deadline (2 h; `language_test.ps1` and `ps_button_icons.ps1`
 30 min), and deletes it in `finally` after the games and servers are
 stopped (`otp_match.ps1` frees it before post-processing). `-Lock ""` disables it. Rigs that take it:
-`otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `room_format_label.ps1`, `otp_card.ps1`, `club_3v3.ps1`, `language_test.ps1`, `save_guard_test.ps1`.
+`otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `room_format_label.ps1`, `otp_card.ps1`, `club_3v3.ps1`, `language_test.ps1`, `save_guard_test.ps1`, `eashl_pro_sync.ps1`.
 Rigs that do NOT take it (so do not run them while another rig is up): `bench_playnow.ps1`, `launch_time.ps1`,
 `menu_bench.ps1`, `menu_online_bench.ps1`, `music_check.ps1`, `verified_badge_test.ps1`, `rink_shots.ps1`,
 `winter_rink_test.ps1`, `present_probe.ps1`. A stale lock after a crashed rig must be deleted by hand

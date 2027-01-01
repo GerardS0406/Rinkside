@@ -19,9 +19,11 @@ param(
     [string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$PgBin = $env:PG_BIN,
-    [int]$PgPort = 55449
+    [int]$PgPort = 55449,
+    [string]$Lock  # one rig with game windows at a time; "" = none
 )
 $ErrorActionPreference = "Stop"
+if (-not $PSBoundParameters.ContainsKey("Lock")) { $Lock = & "$PSScriptRoot\rig\default_lock.ps1" }
 $PgBin = & "$PSScriptRoot\..\tests\postgres_bin.ps1" -PgBin $PgBin
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $copy = Join-Path $repo "out\online-local\p1"
@@ -128,10 +130,21 @@ function Mouse([uint32]$message, [int]$x, [int]$y, [int]$down = 0) {
 }
 function Click([int]$x, [int]$y) { Mouse 0x200 $x $y; Mouse 0x201 $x $y 1; Mouse 0x202 $x $y; Start-Sleep -Milliseconds 700 }
 
-$other = @(Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -notlike "$repo\*" })
-if ($other) { throw "a game is open ($($other[0].Path)): close it first" }
-if (Get-NetTCPConnection -State Listen -LocalPort 8470 -ErrorAction SilentlyContinue) { throw "another match server has port 8470 (another rig?): stop it first" }
+if ($Lock) {
+    $end = (Get-Date).AddHours(2)
+    while ($true) {
+        try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
+        catch { if ((Get-Date) -gt $end) { throw "lock $Lock held for 2 h" }; Start-Sleep -Seconds 15 }
+    }
+}
 try {
+    for ($i = 0; ; $i++) {  # the last rig's may still be closing
+        $other = @(Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -notlike "$repo\*" })
+        $port = @(Get-NetTCPConnection -State Listen -LocalPort 8470 -ErrorAction SilentlyContinue)
+        if (-not $other -and -not $port) { break }
+        if ($i -ge 30) { throw $(if ($other) { "a game is open ($($other[0].Path)): close it first" } else { "another match server has port 8470: stop it first" }) }
+        Start-Sleep 2
+    }
     if (Test-Path $pg) { throw "$pg exists: give an empty -Out" }
     & (Join-Path $PgBin "initdb.exe") -D $pg -U postgres -A trust -E UTF8 --no-sync *> (Join-Path $Out "initdb.log")
     Start-Process (Join-Path $PgBin "pg_ctl.exe") -WindowStyle Hidden -ArgumentList "start -D `"$pg`" -l `"$Out\pg.log`" -o `"-p $PgPort -h 127.0.0.1 -F`""
@@ -213,6 +226,7 @@ try {
     Keep-Logs "last"
     & (Join-Path $PSScriptRoot "online_test.ps1") -Stop *> $null
     if (Test-Path $pg) { & (Join-Path $PgBin "pg_ctl.exe") stop -D $pg -m immediate *> $null }
+    if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
 }
 Say $(if ($failed) { "FAILED: $failed" } else { "ALL PASS" })
 exit [int]($failed -gt 0)
