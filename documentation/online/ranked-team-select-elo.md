@@ -82,6 +82,13 @@ gamertags (`online/client/profile/name_tag_hooks.cpp`) never get it. End-to-end 
 `tools\e2e\verified_badge_test.ps1 -GameRoot <game> -Dir <run dir>` (server flags, then a
 menu screenshot with the overlay in `<run dir>\verified-window.png`).
 
+### Dev badge
+
+The RinkSide mark, in blue, beside the gamertag of everyone with the `dev` role (`--set-role <username> dev`);
+nothing else to grant. `/api/online` carries `"dev"`. It follows the verified badge's rules (menus only,
+never in a match or on the ice) and sits between that badge and the name when a dev has both. Same
+end-to-end check.
+
 The team-select names are set by `_UpdateUserDisplay`, rewritten in the same
 archive with dictionary opcodes (its original behavior kept, including the
 waiting label, guest counts and the `OPPONENT_USERNAME` reset). For each panel it

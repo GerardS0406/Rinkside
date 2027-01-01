@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <cmath>
 #include <string>
 #include <unordered_map>
 
@@ -131,6 +132,30 @@ void DrawVerifiedBadge(ImDrawList* draw, ImVec2 center, float diameter, float al
   draw->AddPolyline(points, 3, check, ImDrawFlags_None, std::max(1.0f, r * 0.24f));
 }
 
+// The RinkSide mark in the dark palette's blue (rinkside_style.h), drawn from rinkside-white.svg's
+// numbers (a 336-unit box): two rings split by
+// the centre line, and the faceoff dot. As shapes, so it stays sharp at a badge's 15-40 pixels.
+void DrawDevBadge(ImDrawList* draw, ImVec2 center, float diameter, float alpha) {
+  constexpr float kPi = 3.14159265f;
+  const ImU32 blue = IM_COL32(84, 130, 255, int(255 * std::clamp(alpha, 0.0f, 1.0f)));
+  const float u = diameter / 336.0f;
+  struct Ring {
+    float radius, width, gap;  // the middle of its band; the half gap at the centre line
+  };
+  constexpr Ring kRings[] = {{138, 28, 20}, {103, 26, 24}};
+  for (const Ring& ring : kRings) {
+    const float cut = std::asin(ring.gap / ring.radius);
+    for (const float side : {-kPi / 2, kPi / 2}) {  // the right half, then the left
+      draw->PathArcTo(center, ring.radius * u, side + cut, side + kPi - cut, 24);
+      draw->PathStroke(blue, ImDrawFlags_None, ring.width * u);
+    }
+  }
+  draw->PathLineTo(ImVec2(center.x, center.y - 166 * u));
+  draw->PathLineTo(ImVec2(center.x, center.y + 166 * u));
+  draw->PathStroke(blue, ImDrawFlags_None, 22 * u);
+  draw->AddCircleFilled(center, 26 * u, blue, 16);
+}
+
 NhlLobbyPictures::NhlLobbyPictures(rex::ui::ImGuiDrawer* drawer)
     : rex::ui::ImGuiDialog(drawer), drawer_(drawer) {}
 
@@ -215,6 +240,10 @@ void NhlLobbyPictures::OnDraw(ImGuiIO& io) {
     if (label.verified && label.badge_size > 0) {
       const float bd = label.badge_size * scale;
       DrawVerifiedBadge(draw, ImVec2(origin.x + label.badge_x * scale + bd / 2, center.y), bd, label.alpha);
+    }
+    if (label.dev && label.dev_size > 0) {
+      const float bd = label.dev_size * scale;
+      DrawDevBadge(draw, ImVec2(origin.x + label.dev_x * scale + bd / 2, center.y), bd, label.alpha);
     }
   }
 }

@@ -35,6 +35,9 @@ void DrawNameHalo(ImDrawList* draw, ImFont* font, float size, ImVec2 at, uint32_
 // The verified badge (a blue seal with a white check), `diameter` across.
 void DrawVerifiedBadge(ImDrawList* draw, ImVec2 center, float diameter, float alpha = 1.0f);
 
+// The dev badge: the RinkSide mark (shared/assets/branding/rinkside-white.svg) in blue, `diameter` across.
+void DrawDevBadge(ImDrawList* draw, ImVec2 center, float diameter, float alpha = 1.0f);
+
 class NhlLobbyPictures : public rex::ui::ImGuiDialog {
  public:
   explicit NhlLobbyPictures(rex::ui::ImGuiDrawer* drawer);

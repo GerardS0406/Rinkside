@@ -544,6 +544,15 @@ impl Accounts {
             .collect())
     }
 
+    /// The lower-cased usernames among `names` with the dev role (the RinkSide logo badge).
+    pub fn dev_names(&self, names: &[String]) -> Result<HashSet<String>> {
+        Ok(self
+            .by_names(names, "SELECT username, '' FROM users WHERE role = 'dev' AND username IN (%s)")?
+            .into_iter()
+            .map(|(n, _)| py::lower(&n))
+            .collect())
+    }
+
     /// Those of these accounts that picked a colour for their name (lower case).
     pub fn picked_color(&self, names: &[String]) -> Result<HashSet<String>> {
         Ok(self

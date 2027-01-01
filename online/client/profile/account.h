@@ -97,12 +97,13 @@ struct UpdateNotice {
 std::optional<UpdateNotice> FetchUpdateNotice(const std::string& version, const std::string& platform);
 
 // Every active player's Discord picture address (/api/online), by username as
-// spelled ("" without one), and whether they have the verified badge; nothing when
+// spelled ("" without one), and whether they have the verified badge and the dev role; nothing when
 // the server can't be reached. Blocks: for the lobby pictures' own thread
 // (online/client/lobby/lobby_pictures.h).
 struct OnlinePicture {
   std::string name, avatar;
   bool verified = false;
+  bool dev = false;  // the dev role: the RinkSide logo badge
 };
 struct OnlinePlayers {
   std::vector<OnlinePicture> players;

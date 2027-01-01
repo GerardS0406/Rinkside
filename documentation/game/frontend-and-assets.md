@@ -476,7 +476,7 @@ The player's RinkSide account on the match server ([../servers/matchserver.md](.
 | `RefreshFriends`, `GetFriends`, `AddFriend`, `RemoveFriend`, `LastAction`, `Busy` | `GET /api/friends` plus `GET /api/online` -> `Friends{friends, incoming, outgoing, online[]}`; add = `POST /api/friends {username}`, remove = `DELETE /api/friends/<name>` |
 | `FetchGlobalChat(after)`, `SendGlobalChat(text)` | `GET /api/chat?after=N`, `POST /api/chat {text}` (not through `Call`, so chat polls never replace the menu's last error) |
 | `FetchUpdateNotice(version, platform)` | `GET /api/release?version=..&platform=..` -> `{title, notice}` |
-| `FetchOnlinePictures()` | `GET /api/online` -> `{name, avatar, verified}` list |
+| `FetchOnlinePictures()` | `GET /api/online` -> `{name, avatar, verified, dev}` list |
 | `PostLiveScore(json)` | `POST /api/live` |
 | `UploadDesyncTrace(data)` | `POST /api/desync` (60 s timeout) |
 | `PostNetstats(json)` | `POST /api/netstats` |
@@ -553,7 +553,7 @@ Env: `NHL_NAME_TAG_GLOW=0` (no halo), `NHL_NAME_TAG_PROBE=1` (log labels and tex
 
 ## 9. `online/client/lobby/lobby_pictures.h/.cpp` (`nhl::lobby_pictures`)
 
-Draws players' Discord pictures (or their first letter) beside a name wherever the menus draw a label that is exactly an online RinkSide player's name (or `name [ELO: ...]`); verified players also get a badge on menus (not in a match). The drawing itself is `online/client/ui/nhl_lobby_pictures.cpp`, reading `Current()`.
+Draws players' Discord pictures (or their first letter) beside a name wherever the menus draw a label that is exactly an online RinkSide player's name (or `name [ELO: ...]`); verified players also get a badge, and devs (the `dev` role) the RinkSide logo, on menus (not in a match). The drawing itself is `online/client/ui/nhl_lobby_pictures.cpp`, reading `Current()`.
 
 Guest hooks (UI only):
 

@@ -69,7 +69,7 @@ The renderer applies changes between frames. Turning the crew off clears the cac
 | Chat box, pop-ups, voice pills, update notice | `shared/renderer/core/nhl_chat_overlay.{h,cpp}`: `NhlChatDialog`, `DrawUpdateNotice` |
 | Post-game rating card | `online/client/ui/nhl_rating_card.{h,cpp}`: `NhlRatingCard`, `DrawRankIcon`, `DecodePngResource`; `nhl_rank_card.{h,cpp}`: `DrawRankCard` |
 | EASHL scorer banner | `online/client/ui/nhl_scorer_banner.{h,cpp}`: `NhlScorerBanner`; the card `nhl_scorer_card.{h,cpp}`: `DrawScorerCard`; backgrounds `nhl_scorer_backgrounds.{h,cpp}`; state, goal detection and scorer position `online/client/match/scorer_banner.{h,cpp}` |
-| Discord pictures beside gamertags, verified badge | `shared/renderer/core/nhl_lobby_pictures.{h,cpp}`: `NhlLobbyPictures`, `DrawPicture`, `DrawPerson`, `DrawVerifiedBadge` |
+| Discord pictures beside gamertags, verified and dev badges | `shared/renderer/core/nhl_lobby_pictures.{h,cpp}`: `NhlLobbyPictures`, `DrawPicture`, `DrawPerson`, `DrawVerifiedBadge`, `DrawDevBadge` |
 | Block the game's pad while a menu or chat is open | `shared/renderer/core/nhl_input_gate.h` (`g_block_guest_input`, `g_chat_typing`), consumed in `shared/input/input_block.cpp` (`NhlXamInputGetState`) |
 | Engine tunables store interface | `shared/renderer/core/nhl_tunable_store.h` (`ITunableStore`), impl `shared/gameplay/tunable_runtime.h` |
 | Color-grade compute shader | `shared/renderer/shaders/nhl_grade.comp`, compiled blob `shared/renderer/shaders/nhl_grade_cs.h` |
@@ -1069,7 +1069,7 @@ Ranks: names, lower bounds and colours in `nhl_rank_card.cpp` `kRanks` (Rookie 0
 
 * `NhlLobbyPictures::OnDraw` draws what `online/client/lobby/lobby_pictures.h` (`nhl::lobby_pictures::Current()`) reports: a round Discord
   picture or the first letter beside each gamertag on the game's menus, in the 1280x720 game space scaled to the window (letterboxed
-  at the presenter's scale), on the background draw list, no input. Verified badge via `DrawVerifiedBadge`.
+  at the presenter's scale), on the background draw list, no input. Verified badge via `DrawVerifiedBadge`, the devs' RinkSide logo via `DrawDevBadge`.
 * Player card backgrounds: on the online player cards (the Team Play lobby's own card and the selected member's) `OnDraw`
   first draws the card's player's card background (`scorer_backgrounds::ForGamertag`, as on their scorer card; clipped to
   the card, over black) over the whole card `lobby_pictures::Cards()` reports: EA's avatar placeholder (the SportsWorld

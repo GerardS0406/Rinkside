@@ -623,10 +623,12 @@ std::optional<OnlinePlayers> FetchOnlinePictures() {
     for (const Json& e : *it) {
       if (!e.is_object()) continue;
       std::string name = StringOr(e, "username");
-      const auto verified = e.find("verified");
+      const auto flag = [&e](const char* key) {
+        const auto it = e.find(key);
+        return it != e.end() && it->is_boolean() && it->get<bool>();
+      };
       if (!name.empty())
-        out.players.push_back({std::move(name), StringOr(e, "avatar"),
-                       verified != e.end() && verified->is_boolean() && verified->get<bool>()});
+        out.players.push_back({std::move(name), StringOr(e, "avatar"), flag("verified"), flag("dev")});
     }
   }
   if (auto it = r.body.find("leaders"); it != r.body.end() && it->is_object()) {
