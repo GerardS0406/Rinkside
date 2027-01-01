@@ -72,8 +72,9 @@
 #   -Afk 2|3         Player2 or Player3 lets go of the controller once play is live, the others play on
 #                    (online/client/match/afk_kick.h; -AfkSeconds <s>, default 30, is the limit players have 120 s of):
 #                    only that player is warned, then taken out, and told why; the others are told, stay in the match and
-#                    stay identical. -AfkBoxed (with -Afk 2): Player2, the home LW (not the first home player, whom alone the
-#                    game's own "local pro" names), first sits out a minor with the controller down: no warning and no
+#                    stay identical. -AfkBoxed (with -Afk 2): Player2, the away LW (not the first player there, whom alone the
+#                    game's own "local pro" names), plays until a minor and lets go of the controller in the box (20 s: a minor is
+#                    some 21 s of play, as the clock runs fast): no warning and no
 #                    removal until he is out of the box, then both. -Database <conn>: PostgreSQL for Blaze; tools\e2e\afk_kick.ps1 checks the loss there.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
@@ -329,7 +330,7 @@ try {
     if ($AfkBoxed) {
         if ($Afk -ne 2) { throw "-AfkBoxed goes with -Afk 2" }
         $env:NHL_3V3_TEST_LIVE = "1"; $env:NHL_3V3_TEST_DELAYED = "1"; $env:NHL_3V3_TEST_GAP = "60"
-        $env:NHL_3V3_TEST_PENALTIES = "0:0"   # home, roster slot 0: the first line's LW
+        $env:NHL_3V3_TEST_PENALTIES = "1:0"   # away (the left side Player1 and Player2 take), roster slot 0: the first line's LW
         $env:NHL_3V3_TRACE = "1"              # "ice: ... box 0:<time left>", whatever afk_kick.cpp thinks
     }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot -Tunnel:$Private -Database $Database | Out-Null
@@ -594,11 +595,13 @@ try {
         $liveFrom = @{ 1 = (LogSize 1); 2 = (LogSize 2); 3 = (LogSize 3) }
         if ($Waiting) { $playEnd = [Math]::Max($playEnd, $clock.Elapsed.TotalSeconds + 240) }
         $afkMove = 0; $afkOut = $false; $afkWarned = $false
-        if ($Afk -and $live) { $playEnd = $clock.Elapsed.TotalSeconds + $AfkSeconds + 150; Say "Player$Afk lets go of the controller" }
+        if ($Afk -and $live) { $playEnd = $clock.Elapsed.TotalSeconds + $AfkSeconds + $(if ($AfkBoxed) { 330 } else { 150 }); if (-not $AfkBoxed) { Say "Player$Afk lets go of the controller" } }
+        $inBox = -not $AfkBoxed
         while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) {
             if ($Afk -and $clock.Elapsed.TotalSeconds - $afkMove -ge 5) {
                 $afkMove = $clock.Elapsed.TotalSeconds
-                foreach ($n in 1..3) { if ($n -ne $Afk) { Send $n @("LX 24000 700", "LY 24000 700", "LX -24000 700", "LY -24000 700") } }
+                if (-not $inBox -and (LogFrom $Afk $liveFrom[$Afk]) -match "; team 1 \(\d\): ice [^;]* box[^;]* 0:\d") { $inBox = $true; Say "Player$Afk is in the box and lets go of the controller" }
+                foreach ($n in 1..3) { if ($n -ne $Afk -or -not $inBox) { Send $n @("LX 24000 700", "LY 24000 700", "LX -24000 700", "LY -24000 700") } }
             }
             if ($Afk -and -not $afkWarned -and (LogFrom $Afk $liveFrom[$Afk]) -match "\[match-notice\] Are you still there") { $afkWarned = $true; WindowShots "afk_warned" }
             if ($Afk -and -not $afkOut -and (LogFrom $Afk $liveFrom[$Afk]) -match "\[afk\] server: out") {
@@ -662,8 +665,8 @@ try {
             if ($AfkBoxed) {
                 # The box from the match's own state (TraceIce), the warning from the notice the player sees.
                 $lines = (LogFrom 2 $liveFrom[2]) -split "`r?`n"
-                $boxed = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "\] ice: team 0 \(\d\): ice [^;]* box 0:\d" })
-                $free = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "\] ice: team 0 \(\d\): ice [^;]* box(;| [1-9])" })
+                $boxed = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "; team 1 \(\d\): ice [^;]* box[^;]* 0:\d" })
+                $free = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "; team 1 \(\d\): ice" -and $lines[$_] -notmatch "; team 1 .* box.* 0:\d" })
                 $in = if ($boxed.Count) { $boxed[0] } else { -1 }
                 $outOfBox = @($free | Where-Object { $_ -gt $in }) | Select-Object -First 1
                 $told = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "Are you still there|\[afk\] server: out" }) | Select-Object -First 1
@@ -942,6 +945,9 @@ try {
             $coverage = $liveText | Select-String 'common ticks: (\d+)' | Select-Object -First 1
             $liveSame = $coverage -and [int]$coverage.Matches[0].Groups[1].Value -ge 30 -and
                 [bool]($liveText -match 'identical on every common tick')
+            # The copy taken out is cut off inside its last tick: that one alone may differ.
+            if ($n -eq $Afk -and $liveText -match 'differing ticks from kickoff: 1$' -and
+                "$liveText" -match 'index range: \d+\.\.(\d+);.*first differing tick: index (\d+) ' -and $Matches[1] -eq $Matches[2]) { $liveSame = $true }
             Verdict "Player1 and Player$n identical at live game times ($(Split-Path $liveFile -Leaf))" $liveSame
         }
     } elseif ($ok) { Verdict "every copy wrote probe digests" $false }
