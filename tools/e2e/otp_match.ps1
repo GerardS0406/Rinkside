@@ -1112,7 +1112,7 @@ try {
     # The game appends to its log across runs: a check would match an earlier run's lines (run r13:
     # Player4's "choosing a position" from a past run made the rig press A before its chooser opened).
     foreach ($n in $copyList) { Remove-Item (Join-Path $ol "p$n\nhllegacy_p$n*.log") -ErrorAction SilentlyContinue }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:($Versus -and -not $PeerTunnel) -Tunnel:$Tunnel -Count $copyList.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database -BlazeApi:$BlazeApi | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:(($Versus -and -not $PeerTunnel) -or $Churn -match "\bversus\b") -Tunnel:$Tunnel -Count $copyList.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database -BlazeApi:$BlazeApi | Out-Null
     Say "started"
     if ($JoinerInvite -or $FriendsOnly) {   # Player2 (-FriendsOnly: Player1) and Player3 friends (a request each way makes them friends)
         $api = "http://127.0.0.1:8470"
@@ -1839,7 +1839,8 @@ try {
             $logs = @(Get-ChildItem (Join-Path $Out "nhllegacy_p*.log"))
             $all = @($logs | Select-String -Pattern "\[teams\] (this match|from the players): (.*)" | ForEach-Object { $_.Matches[0].Groups[2].Value })
             $kinds = @($all | Sort-Object -Unique)
-            Verdict "every copy played the same two teams and jerseys ([teams])" ($all.Count -ge 3 -and $kinds.Count -eq 1) "$($all.Count) copies: $($kinds -join ' / ')"
+            $two = $Churn -match "\bversus\b"   # a second match, with other teams
+            if (-not $two) { Verdict "every copy played the same two teams and jerseys ([teams])" ($all.Count -ge 3 -and $kinds.Count -eq 1) "$($all.Count) copies: $($kinds -join ' / ')" }
             # The first line tells two teams' data apart; a hand-over logs the lines the club's players made instead.
             $data = @($logs | Select-String -Pattern "team (\d first line from its team data: .*)" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Where-Object { $_ -notmatch "C 1 RW 2 LW 0 RD 13 LD 12" })
             Verdict "every copy played with the same team data" ($data.Count -ge 6 -and @($data | Sort-Object -Unique).Count -eq 2) (@($data | Sort-Object -Unique) -join ' / ')
@@ -1852,7 +1853,7 @@ try {
             }
             $other = @(); $mine = $files["nhllegacy_p1"]
             foreach ($name in $files.Keys) { if ($files[$name].Count) { $other += @(Compare-Object $mine $files[$name] | ForEach-Object { "$name $($_.SideIndicator) $($_.InputObject)" }) } }
-            Verdict "every copy loaded the same jerseys, logos and arena" ($mine.Count -ge 50 -and $other.Count -eq 0) "$($mine.Count) files; $(($other | Select-Object -First 4) -join ', ')"
+            if (-not $two) { Verdict "every copy loaded the same jerseys, logos and arena" ($mine.Count -ge 50 -and $other.Count -eq 0) "$($mine.Count) files; $(($other | Select-Object -First 4) -join ', ')" }
             $taken = @($logs | Select-String -Pattern "team \d entry \d had owner")
             Verdict "nobody was given a position a human was playing" ($taken.Count -eq 0) "$($taken.Count) line(s)"
             # The match runs on each human's control settings (midjoin_controls.cpp): a joiner's are his own on every copy.
@@ -2093,15 +2094,16 @@ try {
         $built = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[pro\] skater \d+'s model rebuilt in (\d+) ms" -ErrorAction SilentlyContinue)
         Verdict "every copy rebuilt the joiners' models" ($built.Count -ge $seated.Count -and -not $late) "$($built.Count) of $($seated.Count), slowest $(($built | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Maximum).Maximum) ms"
     }
-    # The build goes to the player the joiner controls: a goalie's always, a skater's in 3 on 3 (in 5 on 5 he gets his
-    # position's first-line player back at a whistle). A team that starts goalie 19: -Env "NHL_TEST_TEAM_GOALIE==19".
+    # The build goes to the player the joiner controls: a goalie's always, a skater's in 3 on 3 unless it is on his
+    # position's first-line player, whom he gets back at a whistle (as in 5 on 5). A team that starts goalie 19: -Env "NHL_TEST_TEAM_GOALIE==19".
     $other = @()
     foreach ($log in Get-ChildItem (Join-Path $Out "nhllegacy_p*.log") -ErrorAction SilentlyContinue) {
         $controls = -1
         foreach ($m in Select-String -Path $log.FullName -Pattern "the joiner's entry controls roster skater (\d+)|\[pro\] record \d+: \d:(\d):(\S+) plays team \d skater (\d+)") {
             $g = $m.Matches[0].Groups
             if ($g[1].Success) { $controls = [int]$g[1].Value }
-            elseif (($g[2].Value -eq "5" -or $ThreeOnThree -or $ArcadeThrees) -and [int]$g[4].Value -ne $controls) { $other += "$($log.Name): $($g[3].Value) controls $controls, his build is on $($g[4].Value)" }
+            elseif (($g[2].Value -eq "5" -or $ThreeOnThree -or $ArcadeThrees) -and [int]$g[4].Value -ne $controls -and
+                -not ($ThreeOnThree -and [int]$g[2].Value -lt 5 -and [int]$g[4].Value -eq @(1, 2, 0, 13, 12)[[int]$g[2].Value])) { $other += "$($log.Name): $($g[3].Value) controls $controls, his build is on $($g[4].Value)" }
         }
     }
     if ($seated.Count) { Verdict "every goalie and 3 on 3 joiner plays with their own build" (-not $other) ($other -join "; ") }

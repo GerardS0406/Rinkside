@@ -31,6 +31,9 @@
 #   room <n> row|watch|full|drop [<seat>]   in the game's own menus: the Team Play Lobby, Player1 in the match >
 #                                      Spectate Game Session (row), or Join Game Session and its question
 #                                      (full: the question of a full match, whose first answer is Spectate)
+#   versus <a> <b>                    both, back in the menus after a match, play a Ranked Quick Match of Online Versus, <b> at home: no
+#                                      camera of a match joined before may show in it (have <a> join a home position first)
+#   benched                            nobody may have sat on the bench for 10 s of play so far
 #   won <n>                            every opponent left: the win card with the XP, closed with A
 #   wait <seconds>
 #   finish <seconds>                   plays the match to its end, then photographs every window for that long (XP cards);
@@ -225,6 +228,42 @@ function ChurnRoom([int]$n, [string]$how, [string]$seat, [int]$i) {
         if ((LogFrom $n $from) -match "\[seat\] choosing") { throw "Player$n asked to watch and was shown the position chooser" }
     }
 }
+function ChurnVersus([int]$a, [int]$b) {
+    $until = $clock.Elapsed.TotalSeconds + 8   # the main menu still comes up
+    while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
+    foreach ($n in $a, $b) {   # a player who started the match comes back to the Team Play room: out of it
+        $menus = [regex]::Matches((LogFrom $n 0), "\[asset-open\] \S*\\(mainmenuitems|lobby\\room)\.big")
+        if (-not $menus.Count -or $menus[$menus.Count - 1].Value -notmatch "room") { continue }
+        Go "main menu on Player$n" $n @("B", "wait 3000", "B") "\[asset-open\] \S*\\mainmenuitems\.big" 20
+    }
+    Start-Sleep 4
+    $from = @{ $a = (LogSize $a); $b = (LogSize $b) }
+    $down = @("DOWN 150", "wait 1500")
+    Go "Online Versus Play on Player$a and Player$b" $a, $b (@("A 150", "wait 2500") + $down * 3 + @("A 150", "wait 2500") + $down + @("A 150")) "\[asset-open\] \S*\\matchmakingscreen\.big[\s\S]*onAnimateInComplete" 50
+    Start-Sleep 4
+    Send $b @("A")   # the first to search hosts, at home
+    ChurnUntil "search by Player$b" 20 { Blaze "Player$($b): searching" }
+    Send $a @("A")
+    $loading = { param($n) (LogFrom $n $from[$n]) -match "\[asset-open\] \S*\\loadingscreenhub\.big" }
+    Start-Sleep 8
+    for ($try = 1; -not ((& $loading $a) -and (& $loading $b)); $try++) {   # Select Teams, Select Jerseys
+        if ($try -gt 30) { foreach ($n in $a, $b) { WindowShot $n "stuck" }; throw "the Versus match never loaded" }
+        foreach ($n in $a, $b) { if (-not (& $loading $n)) { Send $n @("A 150") } }
+        Start-Sleep 3
+    }
+    $script:churnTap = 0
+    ChurnUntil "play in the Versus match" 150 {
+        if ($clock.Elapsed.TotalSeconds -ge $churnTap) { foreach ($n in $a, $b) { Send $n @("A") }; $script:churnTap = $clock.Elapsed.TotalSeconds + 2 }
+        @($a, $b | Where-Object { (LogFrom $_ $from[$_]) -notmatch "SITCOM 3 -> 4 |\[test-events\] record \d+: play is live" }).Count -eq 0
+    }
+    foreach ($n in $a, $b) { WindowShot $n "versus" }
+    $side = [regex]::Matches((LogFrom $a $from[$a]), "\[camera-side\] .* side (\d)")
+    if (-not $side.Count -or $side[$side.Count - 1].Groups[1].Value -ne "4") { throw "Player$a is not the away player: this shows nothing" }
+    foreach ($n in $a, $b) {
+        if ((LogFrom $n $from[$n]) -match "\[observer\] camera: side [^\r\n]*") { throw "Player$n's Versus camera was turned for the match joined before: $($Matches[0])" }
+    }
+    Say "Player$a and Player$b look from their own ends"
+}
 function Churn {
     $script:churnIn = @{ 1 = $true; 2 = $true }; $script:churnHold = @{}
     $script:churnFrom = @{}; $script:churnLook = 0
@@ -390,6 +429,13 @@ function Churn {
                 }
                 $until = $clock.Elapsed.TotalSeconds + 8
                 while ($clock.Elapsed.TotalSeconds -lt $until) { ChurnTick; Start-Sleep -Milliseconds 250 }
+            }
+            "versus" { $a, $b = $rest -split "\s+"; ChurnVersus ([int]$a) ([int]$b) }
+            "benched" {
+                foreach ($n in $copyList) {
+                    if ((LogFrom $n 0) -match "\[lines\] a human sat on the bench[^\r\n]*") { throw "on Player$($n)'s copy: $($Matches[0])" }
+                }
+                Say "no human sat on the bench"
             }
             "repause" { ChurnRepause ([int]$rest) }
             "finish" {
