@@ -57,6 +57,12 @@ h4 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.02em; }
 .sums { margin-top: 10px; font-size: 15px; } .sums div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--rule); } .sums div:first-child { border-top: 0; }
 .sums dt { color: var(--ink-2); } .sums dd { font-weight: 800; font-variant-numeric: tabular-nums; } .sums b { color: var(--good); } .sums small { font-weight: 500; font-size: 13px; color: var(--ink-3); }
 
+.boost-packs { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.boost-pack { display: flex; align-items: center; gap: 14px; padding: 14px 20px 14px 14px; border-radius: 22px; background: var(--ground-2); text-align: left; }
+.boost-pack:hover { background: var(--ground-3); } .boost-pack[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--ink); } .boost-pack img { width: 104px; }
+.boost-pack span { flex: 1; font-weight: 700; line-height: 1.25; } .boost-pack small { display: block; font-size: 13px; font-weight: 500; color: var(--ink-3); } .boost-pack b { font-size: 28px; font-weight: 800; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.pack-on { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin: 16px 0; padding: 14px 20px; border-radius: 18px; background: var(--ground-2); } .pack-on p { flex: 1 1 260px; }
+.side h5 { margin: 16px 0 0; font-size: 13px; font-weight: 700; color: var(--ink-3); } .side h5 + .sums { margin-top: 2px; } .edit-tabs ~ .shop { margin-top: 16px; } .edit-tabs + .fine { margin-top: 14px; }
 .edit-tabs button { padding: 0 18px 0 8px; gap: 8px; } .edit-tabs img { width: 32px; }
 .for { margin: 30px 0 12px; }
 .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-top: 18px; }

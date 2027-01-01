@@ -4,7 +4,7 @@ window.EashlPro = (() => {
   "use strict";
   const { esc } = window.HutCards, R = window.EashlRules, P = window.EashlParts;
   const SECTIONS = [["shop", "Hockey Shop"], ["edit", "Edit Pro"], ["attributes", "Edit Attributes"]];
-  let api = null, data = null, slot = 0, section = "shop", sub = "equipment", busy = false, note = null;
+  let api = null, data = null, slot = 0, section = "shop", sub = "equipment", shelf = "boosts", busy = false, note = null;
   const chosen = {}; // position -> the build looked at
   const drafts = new Map(); // a build's id, or "shared" -> { rev, base, now }
   const $ = (s) => api.view.querySelector(s), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -12,7 +12,7 @@ window.EashlPro = (() => {
   const buildsAt = (s) => data.positions.find((p) => p.slot === s).builds;
   const activeAt = (s) => buildsAt(s).find((b) => b.active);
   const build = () => buildsAt(slot).find((b) => b.id === chosen[slot]) || activeAt(slot);
-  const plain = (b) => ({ type: b.type, ratings: b.ratings, boosts: b.boosts, view: b.settings });
+  const plain = (b) => ({ type: b.type, ratings: b.ratings, boosts: b.boosts, pack: b.pack, view: b.settings });
   const now = (b) => drafts.get(b.id)?.now || plain(b);
   const looks = () => drafts.get("shared")?.now || data.shared;
   const behind = (key, rev) => drafts.has(key) && drafts.get(key).rev !== rev;
@@ -58,7 +58,7 @@ window.EashlPro = (() => {
     for (const [id, x] of [...drafts]) {
       if (no || id === "shared") continue;
       const trained = x.now.type !== x.base.type || !same(x.now.ratings, x.base.ratings);
-      no = await send({ do: "save", id, rev: x.rev, set: differs(x.now.view, x.base.view), ...(trained ? { type: x.now.type, ratings: x.now.ratings } : {}), ...(same(x.now.boosts, x.base.boosts) ? {} : { boosts: x.now.boosts }) });
+      no = await send({ do: "save", id, rev: x.rev, set: differs(x.now.view, x.base.view), ...(trained ? { type: x.now.type, ratings: x.now.ratings } : {}), ...(same(x.now.boosts, x.base.boosts) ? {} : { boosts: x.now.boosts }), ...(x.now.pack === x.base.pack ? {} : { pack: x.now.pack }) });
       if (!no) drafts.delete(id);
     }
     busy = false;
@@ -87,13 +87,13 @@ window.EashlPro = (() => {
     const b = build(), d = now(b), p = R.position(slot), list = buildsAt(slot);
     chosen[slot] = b.id;
     const plays = (at, x) => R.overall(at, R.played(at, now(x)));
-    const card = (x) => { const n = now(x); return `<button type="button" class="build" data-build="${x.id}" data-key="build${x.id}" aria-pressed="${x === b}"><b>${plays(slot, x)}</b><span>${esc(x.name)}<small>${esc(R.type(slot, n.type).name)}${drafts.has(x.id) ? ", not saved" : ""}</small></span>${x.active ? `<i class="on-ice">Active</i>` : ""}</button>`; };
+    const card = (x) => { const n = now(x), pack = R.pack(n.pack); return `<button type="button" class="build" data-build="${x.id}" data-key="build${x.id}" aria-pressed="${x === b}"><b>${plays(slot, x)}</b><span>${esc(x.name)}<small>${esc(pack ? `${pack.name} pack` : R.type(slot, n.type).name)}${drafts.has(x.id) ? ", not saved" : ""}</small></span>${x.active ? `<i class="on-ice">Active</i>` : ""}</button>`; };
     api.body(`<div class="positions" role="group" aria-label="Position">${R.catalog.positions.map((x) => { const a = activeAt(x.slot); return `<button type="button" data-at="${x.slot}" data-key="at${x.slot}" aria-pressed="${x.slot === slot}"><b>${x.code}</b><span>${esc(x.name)}</span><i>${plays(x.slot, a)}</i></button>`; }).join("")}</div>
       <div class="builds">${list.map(card).join("")}${list.length < data.most ? `<button type="button" class="build add" data-new data-key="new"><b>+</b><span>New build</span></button>` : ""}</div>
       <div class="build-do"><p>${b.active ? `<b>${esc(b.name)}</b> is the ${esc(p.name.toLowerCase())} you play with.` : `You play with <b>${esc(activeAt(slot).name)}</b> now.`}</p>
         ${b.active ? "" : `<button type="button" class="pill" data-use data-key="use">Set ${esc(b.name)} active</button>`}<button type="button" class="pill line" data-rename data-key="rename">Rename</button>${list.length < data.most ? `<button type="button" class="pill line" data-copy data-key="copy">Duplicate</button>` : ""}${b.active ? "" : `<button type="button" class="pill line" data-delete data-key="delete">Delete</button>`}</div>
       <div class="picks tabs sections" role="group" aria-label="My Pro">${SECTIONS.map(([k, n]) => `<button type="button" data-section="${k}" data-key="section-${k}" aria-pressed="${k === section}">${n}</button>`).join("")}</div>
-      <div data-section-body>${section === "shop" ? P.shop(slot, d) : section === "attributes" ? P.attributes(slot, d) : P.edit(slot, sub, { ...looks(), ...d.view })}</div>`);
+      <div data-section-body>${section === "shop" ? P.shop(slot, d, shelf) : section === "attributes" ? P.attributes(slot, d) : P.edit(slot, sub, { ...looks(), ...d.view })}</div>`);
     if (section === "attributes") P.numbers(api.view, slot, d);
     bar();
   }
@@ -111,8 +111,8 @@ window.EashlPro = (() => {
   const nameForm = (title, value, extra, button) => `<h3>${title}</h3><form class="names" data-form><label>Name<input name="name" value="${esc(value)}" maxlength="24" required autocomplete="off"></label>${extra}<p class="said" data-said hidden></p><button class="pill wide">${button}</button></form>`;
   function make(copy) {
     const b = build(), d = now(b), start = R.catalog.start;
-    const zero = { type: d.type, ratings: d.ratings.map((_, a) => (a ? start : d.ratings[0])), boosts: d.boosts.map(() => -1) };
-    const mine = { type: d.type, ratings: d.ratings, boosts: d.boosts, set: differs(d.view, b.settings) };
+    const zero = { type: d.type, ratings: d.ratings.map((_, a) => (a ? start : d.ratings[0])), boosts: d.boosts.map(() => -1), pack: -1 };
+    const mine = { type: d.type, ratings: d.ratings, boosts: d.boosts, pack: d.pack, set: differs(d.view, b.settings) };
     const trained = (x) => (x.type === b.type && same(x.ratings, b.ratings) ? { ...x, type: undefined, ratings: undefined } : x);
     api.popup(nameForm(copy ? "Duplicate this build" : `New ${esc(R.position(slot).name.toLowerCase())} build`, copy ? b.name : "", `${copy ? "" : `<fieldset class="ways"><legend>Start from</legend><label><input type="radio" name="from" value="zero" checked>Zero: all XP to spend, no boosts</label><label><input type="radio" name="from" value="copy">A copy of ${esc(b.name)}</label></fieldset>`}<label class="tick"><input type="checkbox" name="use">Set it active</label>`, copy ? "Duplicate" : "Create"), async (f, x) => {
       if (!x) return;
@@ -125,7 +125,8 @@ window.EashlPro = (() => {
     });
   }
   const PRESS = {
-    at: (v) => { slot = +v; }, build: (v) => { chosen[slot] = +v; }, section: (v) => { section = v; }, sub: (v) => { sub = v; },
+    at: (v) => { slot = +v; }, build: (v) => { chosen[slot] = +v; }, section: (v) => { section = v; }, sub: (v) => { sub = v; }, shelf: (v) => { shelf = v; },
+    pack: (v) => change({ pack: +v === now(build()).pack ? -1 : +v }),
     slot: (v) => api.popup(P.boostPicker(slot, now(build()), +v), (b) => { if (b.dataset.item == null) return; const boosts = now(build()).boosts.slice(); boosts[+v] = +b.dataset.item; change({ boosts }); api.sheet.close(); draw(); }, true),
     noBoosts: () => change({ boosts: now(build()).boosts.map(() => -1) }),
     choose: (id) => api.popup(P.optionPicker(R.setting(id), { ...looks(), ...now(build()).view }), (b) => { if (!b.dataset.option) return; put(id, +b.dataset.option.split("/")[1]); api.sheet.close(); draw(); }, true),

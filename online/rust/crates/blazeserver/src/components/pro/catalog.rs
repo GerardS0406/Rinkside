@@ -47,6 +47,16 @@ pub struct Boost {
     pub fits: usize,
 }
 
+/// A whole set of ratings that is played with instead of the build's own.
+#[derive(Deserialize)]
+pub struct Pack {
+    pub id: i32,
+    #[serde(rename = "for")]
+    pub group: String,
+    /// By attribute; 0 leaves the build's own.
+    pub ratings: Vec<i32>,
+}
+
 #[derive(Deserialize)]
 pub struct Slot {
     #[serde(rename = "type")]
@@ -124,6 +134,7 @@ pub struct Catalog {
     pub goalie_overall: Vec<Vec<i32>>,
     pub boost_slots: Vec<Slot>,
     pub boosts: Vec<Boost>,
+    pub packs: Vec<Pack>,
     /// What a boost's three items add: `id`, `id + 1`, `id + 2`.
     pub boost_amounts: Vec<i32>,
     pub settings: Vec<Setting>,

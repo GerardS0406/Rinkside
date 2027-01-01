@@ -113,10 +113,31 @@ std::map<int, int> Added(const Json& c, const Json& boosts) {
     if (const Json* b = i.is_number() ? Boost(c, i.get<int>()) : nullptr) out[Int(*b, "attr")] += Amount(c, i.get<int>());
   return out;
 }
-Ratings Played(const Json& c, int slot, int type, Ratings r, const Json& boosts) {
+Ratings Boosted(const Json& c, int slot, int type, Ratings r, const Json& boosts) {
   for (const auto& [attribute, n] : Added(c, boosts)) r[size_t(attribute)] += n;
   const Json& cap = List(Type(c, slot, type), "cap");
   for (size_t a = 0; a < std::min(r.size(), cap.size()); ++a) r[a] = std::min(r[a], Num(cap, a));
+  return r;
+}
+
+std::vector<const Json*> Packs(const Json& c, int slot) {
+  std::vector<const Json*> out;
+  const std::string group = Text(Position(c, slot), "types");
+  for (const Json& p : List(c, "packs"))
+    if (Text(p, "for") == group) out.push_back(&p);
+  return out;
+}
+const Json* Pack(const Json& c, int id) {
+  for (const Json& p : List(c, "packs"))
+    if (Int(p, "id") == id) return &p;
+  return nullptr;
+}
+Ratings Packed(const Json& c, Ratings r, int pack) {
+  if (const Json* p = Pack(c, pack)) {
+    const Json& own = List(*p, "ratings");
+    for (size_t a = 0; a < r.size(); ++a)
+      if (const int v = Num(own, a)) r[a] = v;
+  }
   return r;
 }
 

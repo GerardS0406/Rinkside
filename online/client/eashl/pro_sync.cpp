@@ -44,7 +44,7 @@ constexpr uint32_t kOffline = 8;
 constexpr uint32_t kRecord = 604, kPlayer = 568;   // a record; the part of it both copies share
 constexpr uint32_t kBoosts = 0x10000 - 15708, kBoostBlock = 344;
 constexpr uint32_t kItems = 27;                    // the block's boosts; -1 is an empty place
-constexpr uint32_t kPacks = 108;                   // then its two boost packs
+constexpr uint32_t kSkaterPack = 108, kGoaliePack = 112;  // then its boost pack, a place for each kind of player; -1 is none
 constexpr uint32_t kSkaterSums = 116, kGoalieSums = 248;  // then what they add to each rating
 constexpr std::array<uint32_t, 5> kSlots = {0, 1, 2, 3, 5};  // C, LW, RW, D, G; 4 is right defense, which plays with 3
 constexpr uint32_t kGoalie = 5;
@@ -52,6 +52,7 @@ constexpr uint32_t kGoalie = 5;
 // The shop's boosts, 32 bytes each: u32 rating, tier, amount, …
 constexpr uint32_t kSkaterItems = 0x83A0BA28, kGoalieItems = 0x83A08E38;
 constexpr int32_t kFirstGoalieItem = 72, kEndItems = 123;
+constexpr int32_t kFirstPack = 150, kFirstGoaliePack = 160, kEndPacks = 163;
 
 // ION_SaveLoad.ProgressSaveFlow (sub_826EDDC8): the message it sends. The save group is the profile's.
 constexpr uint32_t kSaves = 0x83D940B0, kSaveMessage = 0x8217F420, kProgressSave = 0x10AD0005;
@@ -62,6 +63,7 @@ struct Known {
   int64_t rev = 0;      // the server's builds the game last had
   uint32_t local = 0;   // the hash of the game's right after
   uint32_t before = 0;  // and before the server's were written: what a profile that wasn't saved goes back to
+  bool packs = true;    // the server has been told of the boost packs here; a game before 0.43.0 took them off and never did
 };
 
 struct Answer {
@@ -85,7 +87,7 @@ uint32_t Local(uint8_t* base, uint32_t profile) {
   uint32_t h = 2166136261u;
   for (const uint32_t slot : kSlots) {
     h = Hash(h, REX_RAW_ADDR(profile + kRecords + kRecord * slot), kRecord);
-    h = Hash(h, REX_RAW_ADDR(profile + kBoosts + kBoostBlock * slot), 4 * kItems);
+    h = Hash(h, REX_RAW_ADDR(profile + kBoosts + kBoostBlock * slot), kSkaterSums);  // the boosts and the packs
   }
   return h;
 }
@@ -95,18 +97,20 @@ Known Load(const std::string& account) {
   const Json j = Json::parse(f, nullptr, false);
   const auto it = j.is_object() ? j.find(account) : j.end();
   if (!j.is_object() || it == j.end() || !it->is_object()) return {};
-  return {it->value("rev", int64_t(0)), it->value("local", 0u), it->value("before", 0u)};
+  return {it->value("rev", int64_t(0)), it->value("local", 0u), it->value("before", 0u), it->value("packs", false)};
 }
 
 void Keep(const std::string& account, const Known& k) {
   Json j;
   if (std::ifstream f(g_file); f) j = Json::parse(f, nullptr, false);
   if (!j.is_object()) j = Json::object();
-  j[account] = {{"rev", k.rev}, {"local", k.local}, {"before", k.before}};
+  j[account] = {{"rev", k.rev}, {"local", k.local}, {"before", k.before}, {"packs", true}};
   std::ofstream(g_file, std::ios::trunc) << j.dump(1);
 }
 
-Json Builds(uint8_t* base, uint32_t profile) {
+uint32_t PackPlace(uint32_t profile, uint32_t slot) { return profile + kBoosts + kBoostBlock * slot + (slot == kGoalie ? kGoaliePack : kSkaterPack); }
+
+Json Builds(uint8_t* base, uint32_t profile, bool packs) {
   static constexpr char kHex[] = "0123456789abcdef";
   Json out = Json::object();
   for (const uint32_t slot : kSlots) {
@@ -116,14 +120,14 @@ Json Builds(uint8_t* base, uint32_t profile) {
     Json boosts = Json::array();
     for (uint32_t i = 0; i < kItems; ++i) boosts.push_back(int32_t(REX_LOAD_U32(profile + kBoosts + kBoostBlock * slot + 4 * i)));
     out[std::to_string(slot)] = {{"rec", std::move(hex)}, {"boosts", std::move(boosts)}};
+    if (packs) out[std::to_string(slot)]["pack"] = int32_t(REX_LOAD_U32(PackPlace(profile, slot)));
   }
   return out;
 }
 
-// What a position's boosts add up to, as the shop keeps it beside them; and no boost pack, which the shop no longer has.
+// What a position's boosts add up to, as the shop keeps it beside them.
 void AddUp(uint8_t* base, uint32_t profile, uint32_t slot) {
   const uint32_t block = profile + kBoosts + kBoostBlock * slot;
-  for (uint32_t at = kPacks; at < kSkaterSums; at += 4) REX_STORE_U32(block + at, ~0u);
   for (uint32_t at = kSkaterSums; at < kBoostBlock; at += 4) REX_STORE_U32(block + at, 0);
   for (uint32_t i = 0; i < kItems; ++i) {
     const int32_t item = int32_t(REX_LOAD_U32(block + 4 * i));
@@ -133,13 +137,6 @@ void AddUp(uint8_t* base, uint32_t profile, uint32_t slot) {
     const uint32_t sum = block + (goalie ? kGoalieSums : kSkaterSums) + 4 * REX_LOAD_U32(row);
     REX_STORE_U32(sum, REX_LOAD_U32(sum) + REX_LOAD_U32(row + 8));
   }
-}
-
-bool HasPack(uint8_t* base, uint32_t profile) {
-  for (const uint32_t slot : kSlots)
-    for (uint32_t at = kPacks; at < kSkaterSums; at += 4)
-      if (int32_t(REX_LOAD_U32(profile + kBoosts + kBoostBlock * slot + at)) != -1) return true;
-  return false;
 }
 
 // The boosts of the build being played are a copy: read again. Then the profile is saved, as the game's editor does.
@@ -189,9 +186,13 @@ bool WriteBuild(uint8_t* base, uint32_t profile, uint32_t slot, const Json& buil
   if (boosts.size() != kItems) return false;
   for (const Json& b : boosts)
     if (!b.is_number_integer() || b < -1 || b >= kEndItems) return false;
+  // A server from before the packs says nothing of them.
+  const int32_t pack = build.value("pack", int32_t(REX_LOAD_U32(PackPlace(profile, slot))));
+  if (pack != -1 && (pack < (slot == kGoalie ? kFirstGoaliePack : kFirstPack) || pack >= (slot == kGoalie ? kEndPacks : kFirstGoaliePack))) return false;
   std::memcpy(mine, record.data(), kRecord);
   std::memcpy(REX_RAW_ADDR(profile + kOffline + kRecord * slot), mine, kPlayer);
   for (uint32_t i = 0; i < kItems; ++i) REX_STORE_U32(profile + kBoosts + kBoostBlock * slot + 4 * i, uint32_t(boosts[i].get<int32_t>()));
+  REX_STORE_U32(PackPlace(profile, slot), uint32_t(pack));
   AddUp(base, profile, slot);
   return true;
 }
@@ -231,11 +232,6 @@ void Step(PPCContext& ctx, uint8_t* base) {
   }
 
   const bool editing = g_editing.load(std::memory_order_relaxed);
-  if (!editing && HasPack(base, profile)) {
-    for (const uint32_t slot : kSlots) AddUp(base, profile, slot);
-    Finish(ctx, base, profile);
-    REXLOG_INFO("[eashl] took the boost packs off");
-  }
   const uint32_t local = Local(base, profile);
 
   if (asking) {
@@ -264,7 +260,7 @@ void Step(PPCContext& ctx, uint8_t* base) {
       return;
     }
     const Json set = a->body.value("set", Json::object());
-    Known next{a->body.value("rev", int64_t(0)), local, 0};
+    Known next{a->body.value("rev", int64_t(0)), local, 0, true};
     if (!set.empty()) {
       for (const uint32_t slot : kSlots)
         if (const auto it = set.find(std::to_string(slot)); it != set.end() && !WriteBuild(base, profile, slot, *it))
@@ -293,7 +289,7 @@ void Step(PPCContext& ctx, uint8_t* base) {
   else {
     question["seen"] = known.rev;
     if (changed) {
-      question["builds"] = Builds(base, profile);
+      question["builds"] = Builds(base, profile, known.packs);
       if (!started) question["start"] = true;  // a new profile's builds now mean its save was lost: the server's are played
     }
   }

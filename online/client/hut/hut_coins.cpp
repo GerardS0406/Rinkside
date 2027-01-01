@@ -40,6 +40,7 @@
 #include <rex/logging.h>
 #include <rex/types.h>
 
+#include "online/client/hut/hut_coins.h"
 #include "online/client/match/match_rules.h"
 #include "online/client/social/chat.h"
 #include "shared/input/pad_activity.h"
@@ -62,8 +63,6 @@ constexpr uint32_t kTeamStatsSize = 1876;
 constexpr uint32_t kStatShots = 15, kStatPassAttempts = 28;
 constexpr uint32_t kFanSlot = 138;
 constexpr int kMinPlays = 5;          // passes tried + shots, the user's team
-constexpr uint32_t kMinActions = 30;  // pad_activity: a press or push unlike the one before
-constexpr float kMaxRepeated = 0.5f;  // pad_activity Repeated: a loop's share is near 1
 std::atomic<bool> g_offline{false};
 std::atomic<uint32_t> g_actions_at_start{0};
 thread_local bool t_no_coins = false;  // while an AFK game's total is worked out: every rate is 0
@@ -88,6 +87,22 @@ uint32_t Config(PPCContext& ctx, uint8_t* base) {
   return first ? VirtualCall(ctx, base, first, 488) : 0;
 }
 }  // namespace
+
+namespace nhl::hut_coins {
+Activity MatchActivity(uint8_t* base, bool home, uint32_t from) {
+  Activity a;
+  if (const uint32_t stats = REX_LOAD_U32(kTeamStats)) {
+    const uint32_t team = stats + (home ? 0 : kTeamStatsSize);
+    a.passes = static_cast<int16_t>(REX_LOAD_U16(team + 2 * kStatPassAttempts));
+    a.shots = static_cast<int16_t>(REX_LOAD_U16(team + 2 * kStatShots));
+  }
+  a.actions = nhl::pad_activity::Count() - from;
+  a.repeated = nhl::pad_activity::Repeated(from);
+  a.macro = a.repeated > kMaxRepeated;
+  a.afk = a.passes + a.shots < kMinPlays || a.actions < kMinActions || a.macro;
+  return a;
+}
+}  // namespace nhl::hut_coins
 
 REX_EXTERN(__imp__sub_82FEB640);
 REX_EXTERN(__imp__sub_82FA7F80);
@@ -135,15 +150,9 @@ extern "C" REX_FUNC(sub_82FDFC50) {
 // The Game Awards total (r3 the manager), worked out once at a game's end for the user's own team:
 // side 0 home, 1 away, from the byte at +16 as the game itself picks it.
 extern "C" REX_FUNC(sub_82FEB190) {
-  const uint32_t stats = REX_LOAD_U32(kTeamStats);
-  if (!g_offline.load() || !stats) return __imp__sub_82FEB190(ctx, base);
-  const uint32_t team = stats + (REX_LOAD_U8(ctx.r3.u32 + 16) ? 0 : kTeamStatsSize);
-  const int passes = static_cast<int16_t>(REX_LOAD_U16(team + 2 * kStatPassAttempts));
-  const int shots = static_cast<int16_t>(REX_LOAD_U16(team + 2 * kStatShots));
-  const uint32_t actions = nhl::pad_activity::Count() - g_actions_at_start.load();
-  const float repeated = nhl::pad_activity::Repeated(g_actions_at_start);
-  const bool macro = repeated > kMaxRepeated;
-  const bool afk = passes + shots < kMinPlays || actions < kMinActions || macro;
+  if (!g_offline.load() || !REX_LOAD_U32(kTeamStats)) return __imp__sub_82FEB190(ctx, base);
+  const auto [passes, shots, actions, repeated, macro, afk] =
+      nhl::hut_coins::MatchActivity(base, REX_LOAD_U8(ctx.r3.u32 + 16) != 0, g_actions_at_start);
   const uint32_t config = afk ? Config(ctx, base) : 0;
   const uint32_t fan = config + 8 * kFanSlot;
   const uint64_t fan_base = config ? REX_LOAD_U64(fan) : 0;

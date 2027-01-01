@@ -45,7 +45,7 @@ fn named(j: &Json) -> Result<String, String> {
     Ok(n)
 }
 
-/// The page's build over `b`: its settings, player type and attributes, and boosts; what it leaves out stays.
+/// The page's build over `b`: its settings, player type and attributes, boosts and boost pack; what it leaves out stays.
 fn change(b: &mut Build, slot: usize, j: &Json) -> Result<(), String> {
     if let Some(set) = j["set"].as_object() {
         build::set(&mut b.rec, slot, false, set)?;
@@ -58,6 +58,9 @@ fn change(b: &mut Build, slot: usize, j: &Json) -> Result<(), String> {
     if let Some(want) = j["boosts"].as_array() {
         let want: Vec<i64> = want.iter().map(|v| v.as_i64().unwrap_or(-1)).collect();
         b.boosts = build::fill(slot, &want)?;
+    }
+    if let Some(want) = j.get("pack") {
+        b.pack = build::equip(slot, want)?;
     }
     Ok(())
 }

@@ -41,11 +41,17 @@ window.EashlRules = (() => {
     for (const i of boosts) if (i >= 0) sum[boost(i).attr] = (sum[boost(i).attr] || 0) + amount(i);
     return sum;
   }
-  /** The ratings `d` is played with, as the game's: its own and its boosts, up to the player type's caps. */
-  function played(slot, d) {
+  /** `d`'s own ratings with its boosts, up to the player type's caps, as the game's. */
+  function boosted(slot, d) {
     const sum = added(d.boosts), { cap } = type(slot, d.type);
     return d.ratings.map((r, a) => Math.min(cap[a], r + (sum[a] || 0)));
   }
+
+  // A boost pack is a whole set of ratings: while one is equipped the game plays with it, and with none of the build's own or its boosts.
+  const packs = (slot) => C.packs.filter((p) => p.for === position(slot).types);
+  const pack = (id) => C.packs.find((p) => p.id === id);
+  /** The ratings `d` is played with. */
+  const played = (slot, d) => { const p = pack(d.pack); return p ? d.ratings.map((r, a) => p.ratings[a] || r) : boosted(slot, d); };
 
   const GENERIC = "234,96";
   const named = (id, v) => setting(id).options.findIndex((o) => String(o.v) === String(v));
@@ -78,6 +84,6 @@ window.EashlRules = (() => {
   /** The game's letter for a grade of 0 to 100. */
   const letter = (grade) => LETTERS[Math.min(12, Math.floor((1 - grade / 100) * 13))];
 
-  return { setup, position, goalie, types, type, categories, settings, setting, cost, spent, reach, overall, places, boost, amount, fitting, added, played, put, shut, absent, options, letter,
+  return { setup, position, goalie, types, type, categories, settings, setting, cost, spent, reach, overall, places, boost, amount, fitting, added, boosted, packs, pack, played, put, shut, absent, options, letter,
     get catalog() { return C; } };
 })();

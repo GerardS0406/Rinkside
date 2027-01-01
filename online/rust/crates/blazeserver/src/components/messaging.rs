@@ -204,6 +204,14 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         }
         return Ok(response);
     }
+    // A player who uses the controller in an online match (mode_coins.rs): for the server only too.
+    if r.r#type == crate::components::mode_coins::COINS_TYPE {
+        if !observer {
+            let text = attrs.iter().find(|(k, _)| *k == TEXT).map(|(_, v)| v.as_str());
+            crate::components::mode_coins::received(srv, &sender, text);
+        }
+        return Ok(response);
+    }
     let me = sender.id();
     if r.r#type == CHAT && srv.is_chat_muted(&sender.name) {
         let now = Instant::now();

@@ -45,6 +45,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.ahl_rights", run: ahl_rights, covers: t!("test_ahl_rights") },
         Check { name: "gmc.free_agents", run: free_agents, covers: t!("test_free_agents", "test_free_agents_position_and_status") },
         Check { name: "gmc.released_free_agents", run: released_free_agents, covers: t!("test_released_players_become_free_agents") },
+        Check { name: "gmc.released_contracts", run: released_contracts, covers: &[] },
         Check { name: "gmc.cpu_trade", run: cpu_trade, covers: t!("test_cpu_trade_goes_through_at_the_next_advance") },
         Check { name: "gmc.trade_mailbox", run: trade_mailbox, covers: t!("test_trade_reaches_the_recipients_mailbox") },
         Check { name: "gmc.waiver_mail", run: waiver_mail, covers: t!("test_waiver_reaches_a_mailbox") },
@@ -1199,6 +1200,88 @@ fn released_free_agents(c: &Ctx) -> R {
     let now = pool(&g)?;
     eq!(now.keys().copied().collect::<Vec<_>>(), vec![10, 100, 101, 102, 103, 104]);
     eq!(now[&100].get("availableStatus").cloned().unwrap_or(json!(0)), json!(0));
+    Ok(())
+}
+
+/// A release keeps the old deal. The generic pool row can price an entry deal above the limit and
+/// veto its two-way offer. A repair must survive restore, leave signed/RFA rows and offers alone,
+/// and never turn an ordinary two-way player into an entry-only player.
+fn released_contracts(c: &Ctx) -> R {
+    let mut g = Gm::start(c, &template())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    let pool = |g: &Gm| -> R<std::collections::BTreeMap<i64, Value>> {
+        Ok(arr(&g.lg(&u, l, "freeagent/list", None)?["freeagent"]).into_iter().map(|f| (int(&f["playerId"]), f)).collect())
+    };
+    // Only the release fields arrive on the second update.
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [
+        {"bio": {"playerId": 20, "contNeedsEntryLevel": 1, "contCurrVal": 195, "contCurrLen": 2, "contCurr2Way": 1}},
+        {"bio": {"playerId": 30, "contCurrLen": 2, "contCurr2Way": 1}}
+    ]})))?;
+    let released = [20, 30].map(|id| json!({"bio": {"playerId": id, "teamID": -1, "proTeamID": -1, "contStatus": -1}}));
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": released})))?;
+    let now = pool(&g)?;
+    let check = |f: &Value| -> R {
+        eq!((int(&f["entryLevelOnly"]), int(&f["expectedYears"]), int(&f["expectedCash"])), (1, 3, 185));
+        eq!((0..8).map(|n| int(&f[format!("importanceFactors{n}")])).collect::<Vec<_>>(), vec![4, 4, 4, 4, 1, 4, 4, 4]);
+        Ok(())
+    };
+    check(&now[&20])?;
+    eq!(now[&30]["importanceFactors7"], json!(4));
+    ensure!(now[&30].get("entryLevelOnly").is_none() && now[&30]["expectedYears"] == 1, "ordinary two-way deal");
+    ensure!(now[&100].get("importanceFactors7").is_none(), "ordinary UFA");
+    // Simulate a league with the old pool, already repriced by the game, and a pending advance.
+    let mut old = now[&20].clone();
+    old["expectedYears"] = json!(1);
+    old["expectedCash"] = json!(480);
+    old["hasNonQualifyingOffer"] = json!(1);
+    old["responseReviewDate"] = json!(123);
+    old["entryLevelOnly"] = json!(0);
+    for n in 0..8 {
+        old[format!("importanceFactors{n}")] = json!(0);
+    }
+    let mut signed = old.clone();
+    signed["playerId"] = json!(101);
+    signed["signedTeamId"] = json!(0);
+    signed["availableStatus"] = json!(0);
+    let mut rfa = old.clone();
+    rfa["playerId"] = json!(102);
+    rfa["restrictedStatus"] = json!(2);
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [
+        {"bio": {"playerId": 101, "contNeedsEntryLevel": 1}}, {"bio": {"playerId": 102, "contNeedsEntryLevel": 1}}
+    ]})))?;
+    let two_way = json!({"playerId": 30, "importanceFactors7": 0});
+    g.lg(&u, l, "freeagent/update", Some(json!({"freeagent": [old, signed, rfa, two_way]})))?;
+    let offers = [0, 1].map(|team| json!({"playerId": 20, "teamId": team, "isQualifying": false, "rejectAcceptStatus": 0}));
+    g.lg(&u, l, "contractoffers/addupdate", Some(json!({"contractoffers": offers})))?;
+    let before = pool(&g)?;
+    ensure!(before[&20].get("entryLevelOnly").is_none() && before[&30].get("importanceFactors7").is_none());
+    g.lg(&u, l, "tickprocessing/start", None)?;
+    g.s.stop();
+    g.db()?.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'releasedcontracts'", [l])?;
+    g.s.restart()?;
+    g.lg(&u, l, "tickprocessing/restore", None)?;
+    let fixed = pool(&g)?;
+    check(&fixed[&20])?;
+    for k in ["sortPosition", "responseReviewDate", "hasNonQualifyingOffer", "salary"] {
+        eq!(&fixed[&20][k], &before[&20][k]);
+    }
+    eq!(&fixed[&30], &now[&30]);
+    for id in [100, 101, 102] {
+        eq!(&fixed[&id], &before[&id]);
+    }
+    eq!(g.lg(&u, l, "player/20/info", None)?["bio"]["contCurrVal"], json!(195));
+    eq!(g.lg(&u, l, "contractoffers/list", None)?["contractoffers"], json!(offers));
+    // Later seasons use the league's current minimum and maximum.
+    g.lg(&u, l, "states/update", Some(json!({"states": [
+        {"type": 15, "tier": 0, "value": 625000}, {"type": 17, "tier": 0, "value": 960000}
+    ]})))?;
+    g.lg(&u, l, "player/update/goalies", Some(json!({"players": [
+        {"bio": {"playerId": 21, "teamID": -1, "proTeamID": -1, "contStatus": -1, "contNeedsEntryLevel": 1, "contCurrVal": 0}},
+        {"bio": {"playerId": 31, "teamID": -1, "proTeamID": -1, "contStatus": -1, "contNeedsEntryLevel": 1}}
+    ]})))?;
+    let later = pool(&g)?;
+    eq!((int(&later[&21]["expectedCash"]), int(&later[&31]["expectedCash"])), (125, 192));
     Ok(())
 }
 

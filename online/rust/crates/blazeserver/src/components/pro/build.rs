@@ -1,4 +1,4 @@
-//! One build: the game's 604-byte record of a position and its 27 boost places, read and changed by the game's rules.
+//! One build: the game's 604-byte record of a position and its 27 boost places and its boost pack, read and changed by the game's rules.
 //!
 //! What could be got wrong here, each checked by `rinkside-blaze-harness eashlsite`: a rating above its cap or bought with more
 //! XP than the category has, a boost on equipment it isn't made for or used twice, bytes changed that the page
@@ -10,6 +10,8 @@ use super::catalog::{Setting, CATALOG, OVERALL};
 
 pub const RECORD: usize = 604;
 pub const BOOSTS: usize = 27;
+/// No boost pack equipped.
+pub const NO_PACK: i32 = -1;
 /// Items from here on are a goalie's; the last is 122.
 const GOALIE_ITEMS: i32 = 72;
 const RATINGS: usize = 130;
@@ -24,6 +26,8 @@ const GENERIC_HEAD: [u8; 2] = [234, 96];
 pub struct Build {
     pub rec: Vec<u8>,
     pub boosts: [i32; BOOSTS],
+    /// While one is equipped the game plays with its ratings; the build's own and its boosts wait.
+    pub pack: i32,
 }
 
 fn goalie(slot: usize) -> bool {
@@ -184,10 +188,14 @@ fn ratings(rec: &[u8], slot: usize) -> Vec<i32> {
     (0..=if goalie(slot) { 19 } else { 25 }).map(|a| shown(rec, a)).collect()
 }
 
-/// The ratings the build is played with, as the game's (`sub_8295D2E0`, goalies `sub_8295D390`): its own and its boosts, up to the
-/// player type's caps.
+/// The ratings the build is played with, as the game's (`sub_8295D2E0`, goalies `sub_8295D390`): its boost pack's, or its own and
+/// its boosts, up to the player type's caps.
 fn played(b: &Build, slot: usize) -> Vec<i32> {
     let mut r = ratings(&b.rec, slot);
+    if let Some(p) = CATALOG.packs.iter().find(|p| p.id == b.pack) {
+        r.iter_mut().zip(&p.ratings).filter(|(_, v)| **v > 0).for_each(|(r, v)| *r = *v);
+        return r;
+    }
     for item in b.boosts {
         if let Some(x) = CATALOG.boosts.iter().find(|x| (x.id..x.id + 3).contains(&item)) {
             // The game's own block is taken as it is: a skater's boost may be at a goalie's.
@@ -267,6 +275,16 @@ pub fn fill(slot: usize, want: &[i64]) -> Result<[i32; BOOSTS], String> {
     Ok(out)
 }
 
+/// The boost pack as the page has it: one of the position's, or -1.
+pub fn equip(slot: usize, want: &Json) -> Result<i32, String> {
+    let group = CATALOG.position(slot).map_or("", |p| p.types.as_str());
+    let id = want.as_i64().unwrap_or(0);
+    if id == NO_PACK as i64 {
+        return Ok(NO_PACK);
+    }
+    CATALOG.packs.iter().find(|p| p.id as i64 == id && p.group == group).map(|p| p.id).ok_or_else(|| "That boost pack isn't for this position.".into())
+}
+
 /// What an attribute of a new profile's build is.
 fn fresh(slot: usize, attribute: usize) -> i32 {
     match (goalie(slot), attribute) {
@@ -278,9 +296,9 @@ fn fresh(slot: usize, attribute: usize) -> i32 {
 
 /// Nothing bought and nothing equipped: a new profile's.
 pub fn untouched(b: &Build, slot: usize) -> bool {
-    b.boosts.iter().all(|i| *i < 0) && ratings(&b.rec, slot).iter().enumerate().skip(1).all(|(a, r)| *r <= fresh(slot, a) || *r > TOP)
+    b.pack == NO_PACK && b.boosts.iter().all(|i| *i < 0) && ratings(&b.rec, slot).iter().enumerate().skip(1).all(|(a, r)| *r <= fresh(slot, a) || *r > TOP)
 }
 
 pub fn json(b: &Build, slot: usize) -> Json {
-    json!({"type": b.rec[type_at(slot)], "ratings": ratings(&b.rec, slot), "overall": overall(&played(b, slot), slot), "boosts": b.boosts, "settings": settings(&b.rec, slot, false)})
+    json!({"type": b.rec[type_at(slot)], "ratings": ratings(&b.rec, slot), "overall": overall(&played(b, slot), slot), "boosts": b.boosts, "pack": b.pack, "settings": settings(&b.rec, slot, false)})
 }

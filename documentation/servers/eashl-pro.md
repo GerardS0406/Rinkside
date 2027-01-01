@@ -8,7 +8,7 @@ Rust servers only. Hockey Ultimate Team's page works the same way: [zamboni-hut.
 
 | Concept or task | File and symbol |
 |---|---|
-| Every option, attribute, price, cap and boost of My Pro | `tools/content/eashl-pro.json` (built into the Blaze server: `components/pro/catalog.rs`; the pages ask for it: `GET /api/eashl/catalog`) |
+| Every option, attribute, price, cap, boost and boost pack of My Pro | `tools/content/eashl-pro.json` (built into the Blaze server: `components/pro/catalog.rs`; the pages ask for it: `GET /api/eashl/catalog`) |
 | The pictures | `online/matchserver/web/pro/`, made by `tools/content/eashl_pro_art.py` from the game's files |
 | A build's bytes, what is allowed, the overall | `online/rust/crates/blazeserver/src/components/pro/build.rs` |
 | Presets, the active one, revisions, tables | `components/pro/store.rs` |
@@ -17,7 +17,6 @@ Rust servers only. Hockey Ultimate Team's page works the same way: [zamboni-hut.
 | The website's page | `online/matchserver/web/eashl.html`: `eashl.js` (tabs), `eashl-board.js`, `eashl-pro.js` (state), `eashl-parts.js` (Hockey Shop, Edit Pro, Edit Attributes), `eashl-rules.js`, `eashl-club.js` |
 | The launcher's tab | the same page in a frame ([../launcher-and-release.md](../launcher-and-release.md)) |
 | The F1 menu's page | `shared/renderer/core/nhl_overlay_eashl*.cpp`; its requests `online/client/eashl/eashl_site.*`, `eashl_rules.*` (the C++ twin of `eashl-rules.js`: change both) |
-| The game's shop without the Boost Packs tab | `tools/content/ui_patch.py` `patch_pro_helpers` (in the roster pack) |
 
 ## Builds and presets
 
@@ -26,8 +25,15 @@ Rust servers only. Hockey Ultimate Team's page works the same way: [zamboni-hut.
 - The game's rules hold on the server, whoever asks: 2,500 XP for each category, 65 to begin with, each player type's caps and prices, 3
   boosts on each piece of equipment that fit it, each boost once. Everything is unlocked, as in the game. A refusal is a 409 with the
   sentence to show.
+- **Boost packs** (`packs` in the catalog, the shop's second tab): 13 ready-made sets of ratings, 4 for defensemen, 6 for forwards, 3 for goalies.
+  A build has one or none (`pack`, -1). While it is on the game plays with the pack's ratings (`sub_8295D2E0`, goalies `sub_8295D390`; the table is at
+  `0x8202BE90`, 33 bytes for each from item 150 on, shown 36 higher) and with none of the build's own attributes, player type caps or boosts. Those are kept and
+  count again once it is off. The pages show the overall the build is played at, so the pack's. A new build from zero has none, a copy has the same.
+- Be A Pro's shop has the packs too, but there each attribute is the higher of the pack's and the pro's own. Its pro is a player of its own,
+  which isn't synced.
 - The overall shown is the one the game's screens show: each rating with its boosts, up to the player type's cap (`sub_8295D2E0`, goalies
-  `sub_8295D390`), then the formula. The record's own overall (byte 130) is without the boosts, as the game adds them itself.
+  `sub_8295D390`), then the formula. With a pack on it is the pack's ratings instead, with no boosts and no cap. The record's own
+  overall (byte 130) is without the boosts, as the game adds them itself.
 - Name, birthday, city, face and hair are one player's: changed once, for all builds (`shared`).
 - `eashl_pros` has a `rev` that goes up with each change; each build has the one it last changed at. A page saves with the `rev` it was
   made on, and an older one is refused with nothing changed, so two open pages never undo each other. The F1 menu and the website then
@@ -35,7 +41,7 @@ Rust servers only. Hockey Ultimate Team's page works the same way: [zamboni-hut.
 
 ## The sync with the game
 
-The profile has a record of 604 bytes and a block of 27 boosts for each position (addresses: `pro_sync.cpp`). In the menus the game reads
+The profile has a record of 604 bytes and a block of 27 boosts and a boost pack for each position (addresses: `pro_sync.cpp`). In the menus the game reads
 them once a second. When they changed it sends all five, else it asks every 30 s, and at once after a change in the F1 menu. The answer
 holds only the bytes the game is to write (`[[offset, hex], ...]`): what a byte nobody here knows means stays the game's business.
 
@@ -51,7 +57,8 @@ holds only the bytes the game is to write (`[[offset, hex], ...]`): what a byte 
 - **When the game writes**: on the menus' own thread, never in a lobby or a match (the others were told of the build that plays), and never
   while its editor is open, which holds a copy of its own. The editor's three screens have a background of their own
   (`fe/ion/game/background/nhlcreationzone.big`); any other screen's background means it was left (`OnAssetOpen`).
-- **Boost packs** are taken off: the shop has no tab for them any more.
+- **Games before 0.43.0** took the packs off and say nothing of them: the server keeps the build's pack for them, and sends it when the
+  updated game first asks (`packs` in `eashl-pro.json`).
 - A server without this answers 404; the game tries again a minute later and leaves everything as it is.
 - `[eashl]` in the game's log tells each build taken, `[EASHL]` in Blaze's log each change.
 
