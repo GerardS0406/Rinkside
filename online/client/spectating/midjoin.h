@@ -132,7 +132,7 @@ uint32_t ScoutedUser(uint8_t* base, uint32_t slot);
 void WatchOnly();
 std::string SeatText(int index);  // 11 -> "H:RW"
 void ResetSeats();     // the spectator role starts: nothing of the last match's choice stays
-void ForgetHumans();   // nor of its teams (TeamHumans, SeatNames), until this copy has loaded the match
+void ForgetMatch();    // nor of a match joined before, nor of its teams (TeamHumans, SeatNames)
 
 // The gamertags over the humans, once somebody joined (midjoin_tags.cpp). Render thread.
 void RefreshTags(PPCContext& ctx, uint8_t* base);

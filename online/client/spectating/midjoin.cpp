@@ -764,7 +764,10 @@ std::vector<uint8_t> RepeatHandOvers(PPCContext& ctx, uint8_t* base, const std::
 
 bool Playing() { return g_playing; }
 
-int OwnTeam() { return g_playing ? g_own_team.load() : -1; }
+// Only while the joined match is on. g_playing stays up until the next match's StartMatch prep (QmInput and the feed need
+// it while the match is taken down), which comes after that match's camera director starts: a player who had joined
+// an EASHL match at home, then played HUT away, looked from the home end all match (a player's report, 2026-12-31).
+int OwnTeam() { return g_playing && nhl::observer::On() ? g_own_team.load() : -1; }
 
 std::array<std::string, 12> SeatNames() {
   std::lock_guard lock(g_names_mutex);
@@ -774,7 +777,9 @@ std::array<std::string, 12> SeatNames() {
 std::array<int, 2> TeamHumans() { return {g_team_humans[0].load(), g_team_humans[1].load()}; }
 bool AnyJoined() { return g_any_joined; }
 
-void ForgetHumans() {
+void ForgetMatch() {
+  g_playing = false;
+  g_own_team = -1;
   g_team_humans[0] = g_team_humans[1] = 0;
   std::lock_guard lock(g_names_mutex);
   g_seat_names = {};
@@ -1283,7 +1288,7 @@ void nhl::midjoin::DrawArrows(PPCContext& ctx, uint8_t* base, void (*draw)(PPCCo
       REXLOG_INFO("[midjoin] arrows (skater:colour, 31 unset){}{}", text, g_playing ? " (joined copy)" : "");
     }
   }
-  const int team = g_playing.load(std::memory_order_relaxed) ? g_own_team.load(std::memory_order_relaxed) : -1;
+  const int team = nhl::midjoin::OwnTeam();
   if (team < 0) return draw(ctx, base);
   // The draw greys an arrow whose skater's team (objects 0-19 home) is not the HUD's own team
   // (sub_83612ED8: *(*(*(hud + 144) + 116) + 6744), tested at 0x83665FD4 when the indicator

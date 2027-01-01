@@ -339,7 +339,7 @@ void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
   CameraRefreshBody(ctx, base);  // the game's, with the replay collection check (shared/runtime/guard_patches.cpp)
   // A spectator who took a position (midjoin) gets the profile's camera back, as a player has.
   if (!nhl::observer::On() || nhl::midjoin::Playing()) {
-    if (nhl::midjoin::Playing()) {
+    if (nhl::midjoin::OwnTeam() >= 0) {
       OwnEnd(ctx, base);
       OwnSkater(ctx, base);
     }
