@@ -286,13 +286,20 @@ chooser, the rewritten row labels).
 - **Joining during one.** At the hand-over the players already stand at the dots. If the position's skater
   is on the bench or a human's, the joiner takes a CPU on the ice, one at his end of the rink first
   (`midjoin.cpp` `Give`), and his own position's player again at the next whistle (`HoldFirstLine`,
-  `online/client/match/team_play_lines.cpp`).
+  `online/client/match/team_play_lines.cpp`), unless either of the two is in the box. In 3 on 3 too since 2026-12-31: a
+  LD who came back while skaters 0 and 12 served fighting majors was given 14, and sat on the bench from the next whistle
+  on, when 12 was back. A 3 on 3 wing or D keeps the other hand's first-line player: he is always on
+  (`PositionPlayer`). Rig: `-ThreeOnThree -Copies 3 -Churn "join 3 H:LD; wait 150; benched"` with
+  `-Env "NHL_JOIN_SKATER=14"`.
 - **Camera end.** The camera director keeps the side this copy looks from (`+440`: 3 home, 4 away). A
   spectator's is 4, and only a player number above 0 hid that, so a home LW (player 0) attacked down the
   screen. The hand-over sets it (`observer_camera.cpp` `OwnEnd`).
   The game works the end out only as it changes cameras, and the pad's byte 9 is the camera's yaw, which the sim
   steers by. `OwnEnd` logs both as play starts and turns a team camera that faces the wrong end. Run cam1 (3 on 3,
   joined between periods): right in both periods, before and after the teams change ends.
+  Only while the joined match is on (`midjoin::OwnTeam`): the next match's director starts before its StartMatch prep
+  clears the join, and a home joiner who then played HUT away attacked down the screen until he changed the camera
+  option (2026-12-31). Rig: `-Copies 3 -Churn "join 3 H:LW; leave 3; over; leave 2; versus 3 2"`.
 - **A goalie's camera.** Goalies have their own camera settings (ids 12 and 13), which the game changes to at a few
   events (`sub_83454EE8`) if the player is a goalie by then. A joiner can get his goalie after the event and kept his
   skater camera until the next one: `OwnSkater` asks for the goalie camera once he has his goalie.
@@ -513,7 +520,7 @@ and face, as if they had been in the lobby (`midjoin_pro.cpp`). Until 2026-12-21
    answers once the joiner is live, and counts the copy as ready when it says it holds it (`K`). Spectators get it
    on the stream (frame type 6, `PRO`, right before the slot's `OWNER`).
 3. At the hand-over, on the same record everywhere, `SeatPro` writes it over the position's first-line player (a
-   goalie's or a 3 on 3 joiner's over the player he controls, `midjoin.cpp` `ProPlace`: a team can start goalie 18 or
+   goalie's over the player he controls, `midjoin.cpp` `ProPlace`: a team can start goalie 18 or
    19, and until 2026-12-26 a joiner in front of 19 had his build on 18) as `sub_832170E0` does, in both of the
    match's team tables, and loads the skater's ratings again. It draws no
    random number. It also sets the hand he shoots with (`+0x130` of the skater's object, from the player's record

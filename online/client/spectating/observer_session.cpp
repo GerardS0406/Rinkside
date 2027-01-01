@@ -179,7 +179,7 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
       g_ended_at.store(0);
       ResetRole();
       nhl::midjoin::ResetSeats();
-      nhl::midjoin::ForgetHumans();
+      nhl::midjoin::ForgetMatch();
       StartInput();
       g_from_watch.store(from_watch);
       g_mode = mode;

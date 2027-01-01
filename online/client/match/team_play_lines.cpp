@@ -254,23 +254,37 @@ void WatchBench(uint8_t* base) {
   }
 }
 
+// His position's first-line player. 3 on 3 has one wing and one D a side: a joiner who has the other hand's keeps him.
+// Arcade Threes' opening unit never changes.
+uint32_t PositionPlayer(uint32_t entry, uint32_t held) {
+  constexpr uint32_t kFirstLine[5] = {1, 2, 0, 13, 12};  // lineup entries C, RW, LW, RD, LD
+  if (entry >= 5 || nhl::online::ArcadeThrees()) return held;
+  const bool wing = entry == 1 || entry == 2, defence = entry >= 3;
+  if (nhl::online::ThreeOnThree() && ((wing && (held == 0 || held == 2)) || (defence && (held == 12 || held == 13))))
+    return held;
+  return kFirstLine[entry];
+}
+
 // OTP Club Rules on: a mid-match joiner may have been given whichever CPU was on the ice in his
 // position or, on a penalty kill, anywhere (midjoin.cpp Give). At the whistle he holds his position's
 // first-line player again; the game gives him that player at the faceoff, and the lines keep a human
-// on (overtime.cpp HumansFirst).
+// on (overtime.cpp HumansFirst, KeepSlots). In 3 on 3 too: the lines are the first line's players, so one who
+// came in for a boxed one watched from the bench once that one was back (player report, 2026-12-31).
 void HoldFirstLine(uint8_t* base) {
-  if (nhl::online::ThreeOnThree() || nhl::online::LobbySessionClubRules() != 1 || !nhl::midjoin::AnyJoined()) return;
+  if (nhl::online::LobbySessionClubRules() != 1 || !nhl::midjoin::AnyJoined()) return;
   if (ReadPlayState(base).sitcom != 5) return;
-  constexpr uint32_t kFirstLine[5] = {1, 2, 0, 13, 12};  // lineup entries C, RW, LW, RD, LD
   const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
   for (uint32_t team = 0; gd && team < 2; ++team) {
     const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team);
     for (uint32_t e = 0; lineup && e < 5; ++e) {
       const uint32_t at = lineup + 48 * e, held = REX_LOAD_U32(at + 0x28);
-      if (REX_LOAD_U32(at) == 0xFFFFFFFFu || held >= 20 || held == kFirstLine[e]) continue;
-      if (REX_LOAD_U8(Penalty(int(team), int(held)) + 2)) continue;  // in the box as that player: until it ends
-      REX_STORE_U32(at + 0x28, kFirstLine[e]);
-      REXLOG_INFO("[lines] whistle: team {} entry {} holds roster {} again (was {})", team, e, kFirstLine[e], held);
+      if (REX_LOAD_U32(at) == 0xFFFFFFFFu || held >= 20) continue;
+      const uint32_t own = PositionPlayer(e, held);
+      if (held == own) continue;
+      // Either in the box: until it ends.
+      if (REX_LOAD_U8(Penalty(int(team), int(held)) + 2) || REX_LOAD_U8(Penalty(int(team), int(own)) + 2)) continue;
+      REX_STORE_U32(at + 0x28, own);
+      REXLOG_INFO("[lines] whistle: team {} entry {} holds roster {} again (was {})", team, e, own, held);
     }
   }
 }
