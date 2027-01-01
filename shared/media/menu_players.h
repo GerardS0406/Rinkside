@@ -1,6 +1,6 @@
 // The main menu's animated players (menu_players.cpp): paint and ice spray moving around a
 // still skater. BuildArena places a picture of the first player in the scene as one Apt quad;
-// the Vulkan backend gives that quad's texture the decoded frames, so the game itself draws
+// the renderer gives that quad's texture the decoded frames, so the game itself draws
 // them in depth, below its text, boxes and popups.
 #pragma once
 
@@ -19,8 +19,8 @@ constexpr size_t kBytes = size_t(kWidth) * kHeight * 4;
 constexpr uint8_t kMark[16] = {0, 'R', 'S', 'P', 0, 'L', 'A', 'Y', 0, 'E', 'R', 'S', 0, 'M', 'N', 'U'};
 constexpr uint8_t kPlaying = 'V', kHidden = 'H';
 
-// Unpacks the clip beside `cache` and starts decoding at a random player. Without the clip or
-// ffmpeg.exe the still picture stays. NHL_MENU_PLAYERS=0 turns the animation off.
+// Decode from a random player. Windows unpacks the clip beside `cache` and macOS reads
+// the bundle. NHL_MENU_PLAYERS=0 or an unavailable decoder keeps the still picture.
 void Start(const std::filesystem::path& cache);
 
 // Command processor thread, for each draw of the quad: `texels` is its texture, which the draw

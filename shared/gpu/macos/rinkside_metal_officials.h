@@ -15,6 +15,12 @@ namespace rex::graphics::metal {
 
 bool MetalCommandProcessor::IssueDraw(xenos::PrimitiveType type, uint32_t count, IndexBuffer* indices,
                                       bool major) {
+  if (active_pixel_shader_ && shared_memory_) {
+    if (auto address = AnimateMenuPlayer(register_file_->GetTextureFetch(0))) {
+      shared_memory_->InvalidateByHostWrite({address, nhl::menu_players::kBytes}, true,
+                                           rex::gpu::SharedMemory::WatchScope::kAll);
+    }
+  }
   if (officials_swap_ != swap_count_) {
     officials_swap_ = swap_count_;
     const auto* host = officials_host.load(std::memory_order_acquire);

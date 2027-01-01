@@ -1088,9 +1088,7 @@ void StartWelcomeFetch() {
 void PrepareAssets(const std::filesystem::path &root,
                    const std::filesystem::path &cache) {
   g_menu_root = root;
-#ifndef __APPLE__
   if (NativeMenuThemeEnabled()) nhl::menu_players::Start(cache);
-#endif
   auto stamp_path = cache;
   stamp_path += ".inputs";
   std::string stored;

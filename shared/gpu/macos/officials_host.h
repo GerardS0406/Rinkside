@@ -13,6 +13,7 @@ struct OfficialsHost {
   uint32_t (*goals)();
   int (*shadow_puck)();
   bool (*announcement)();
+  bool (*menu_player)(uint8_t* texels);
 };
 
 extern "C" __attribute__((visibility("default"))) void RinkSideInstallOfficials(const OfficialsHost* host);
