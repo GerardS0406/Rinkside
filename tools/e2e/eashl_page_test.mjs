@@ -89,7 +89,7 @@ try {
   check("signed in: every tab", (await tabs()) === "players,pro,club,tracker,clubs", await tabs());
   const before = active(await pro(), 2);
   await click('[data-at="2"]'); await until(`document.querySelector('[data-at="2"]').getAttribute("aria-pressed") === "true"`);
-  check("the Hockey Shop: four pieces with three slots each, no boost packs", await run(`document.querySelectorAll(".gear-card").length === 4 && document.querySelectorAll("[data-slot]").length === 12 && !/pack/i.test(document.querySelector("#view").innerText)`), await text("#view"));
+  check("the Hockey Shop: four pieces with three slots each, the packs on a tab beside them", await run(`document.querySelectorAll(".gear-card").length === 4 && document.querySelectorAll("[data-slot]").length === 12 && !!document.querySelector('[data-shelf="packs"]') && !document.querySelector(".boost-pack")`), await text("#view"));
   await shot("shop-light", true);
   await click('[data-slot="0"]'); await until(`document.querySelector("#sheet").open`);
   check("a skate slot takes speed, not shot power", /Speed/.test(await text("#sheet")) && !/Shot/.test(await text("#sheet")), await text("#sheet"));
@@ -145,6 +145,23 @@ try {
   await click(`[data-build="${first.id}"]`); await until(`!!document.querySelector("[data-delete]")`); await click("[data-delete]"); await until(`document.querySelector("#sheet").open`); await click("#sheet [data-yes]"); await closed();
   check("deleted after a question", (await pro()).positions.find((x) => x.slot === 2).builds.every((x) => x.id !== first.id));
 
+  // ---- boost packs ----
+  await click('[data-section="shop"]'); await click('[data-shelf="packs"]');
+  check("a forward has six packs, each with its picture and overall", await until(`document.querySelectorAll(".boost-pack").length === 6 && [...document.querySelectorAll(".boost-pack")].every((p) => p.querySelector("img").naturalWidth > 0 && +p.querySelector("b").innerText > 60 && p.offsetHeight < 130 && p.querySelector("span").offsetWidth > 80)`), await text("#view"));
+  const plain = await text('.build[aria-pressed="true"] b'), sniper = await text('[data-pack="156"] b');
+  await click('.boost-pack[data-pack="156"]');
+  check("the Sniper pack: its ratings beside the build's own, its overall on the build", await until(`document.querySelector('.boost-pack[data-pack="156"]').getAttribute("aria-pressed") === "true"`) && /Wrist Shot Accuracy yours 65 82/.test(await text(".side")) && (await text('.build[aria-pressed="true"] b')) === sniper && /Sniper pack/.test(await text('.build[aria-pressed="true"]')), await text(".side"));
+  await shot("packs-light", true);
+  await click("[data-save]"); await until(`/^Saved/.test(document.querySelector("[data-bar]").innerText)`); b = active(await pro(), 2);
+  check("saved: the pack, its overall, the build's own ratings as they were", b.pack === 156 && `${b.overall}` === sniper && b.ratings[24] === 65, b);
+  await click('[data-section="attributes"]'); check("the attributes say that the pack is played", await until(`/You play with the Sniper pack/.test(document.querySelector("#view").innerText)`)); await shot("attributes-pack", true);
+  await click('[data-section="shop"]'); await click('[data-shelf="boosts"]'); check("so do the boosts", await until(`/You play with the Sniper pack/.test(document.querySelector(".pack-on")?.innerText || "")`)); await shot("boosts-pack", true);
+  await click("[data-copy]"); await until(`document.querySelector("#sheet").open`); await form({ name: "With pack" }); await closed();
+  check("a duplicate has the pack too", await until(`/With pack Sniper pack/.test(document.querySelector('.build[aria-pressed="true"]').innerText.replace(/\\s+/g, " "))`), await text(".builds"));
+  await click("[data-delete]"); await until(`document.querySelector("#sheet").open`); await click("#sheet [data-yes]"); await closed();
+  await click(".pack-on [data-pack]"); await click("[data-save]"); await until(`/^Saved/.test(document.querySelector("[data-bar]").innerText)`);
+  check("taken off: the build is as it was", active(await pro(), 2).pack === -1 && (await text('.build[aria-pressed="true"] b')) === plain);
+
   // ---- changed on both sides ----
   await click('[data-section="edit"]'); await click('[data-sub="info"]'); await until(`!!document.querySelector('[data-number="number"]')`);
   await set('[data-number="number"]', "44", "change");
@@ -159,6 +176,7 @@ try {
   // ---- the goalie ----
   await click('[data-at="5"]'); await click('[data-section="shop"]');
   check("a goalie's shop has five pieces", await until(`document.querySelectorAll(".gear-card").length === 5`)); await shot("goalie-shop", true);
+  await click('[data-shelf="packs"]'); check("and three packs", await until(`document.querySelectorAll(".boost-pack").length === 3`)); await shot("goalie-packs", true);
   await click('[data-section="edit"]'); await click('[data-sub="equipment"]'); await until(`!!document.querySelector("[data-zone]")`);
   await set('[data-zone="pads_colors/0"]', "#c8102e", "change"); await click('[data-one-color="pads_colors"]'); await shot("goalie-equipment", true); await click("[data-save]"); await until(`/^Saved/.test(document.querySelector("[data-bar]").innerText)`);
   check("the pads are red all over", active(await pro(), 5).settings.pads_colors.every((c) => c === "#c8102e"));
@@ -186,9 +204,10 @@ try {
   await click('[data-tab="tracker"]');
   check("the tracker has every position", await until(`document.querySelectorAll("[data-spot]").length === 6`)); await click('[data-spot="0"]');
   check("a position without games says so", /No EASHL games/.test(await text("#view")), await text("#view")); await shot("tracker");
-  await click('#theme [data-v="dark"]'); await click('[data-tab="pro"]'); await until(`!!document.querySelector(".positions")`); await click('[data-at="0"]'); await click('[data-section="shop"]'); await shot("shop-dark", true); await click('[data-section="attributes"]'); await shot("attributes-dark", true);
+  await click('#theme [data-v="dark"]'); await click('[data-tab="pro"]'); await until(`!!document.querySelector(".positions")`); await click('[data-at="0"]'); await click('[data-section="shop"]'); await shot("packs-dark", true); await click('[data-shelf="boosts"]'); await shot("shop-dark", true); await click('[data-section="attributes"]'); await shot("attributes-dark", true);
   await narrow(390, 844); await sleep(300);
   for (const s of ["shop", "attributes", "edit"]) { await click(`[data-section="${s}"]`); await sleep(200); check(`phone: ${s} fits the width`, await run(`document.documentElement.scrollWidth <= innerWidth`), await run(`document.documentElement.scrollWidth`)); await shot(`phone-${s}`, true); }
+  await click('[data-section="shop"]'); await click('[data-shelf="packs"]'); await sleep(200); check("phone: the packs fit the width", await run(`document.documentElement.scrollWidth <= innerWidth`)); await shot("phone-packs", true);
   await click('#theme [data-v="light"]'); await click('[data-tab="players"]'); await sleep(400); check("phone: the leaderboard fits the width", await run(`document.documentElement.scrollWidth <= innerWidth`)); await shot("phone-board", true);
   check("no script errors, nothing missing", errors.length === 0, errors.slice(0, 5));
 } catch (e) { check("the run went to its end", false, e.stack); }

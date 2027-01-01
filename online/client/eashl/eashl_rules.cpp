@@ -114,6 +114,27 @@ std::map<int, int> Added(const Json& c, const Json& boosts) {
   return out;
 }
 
+std::vector<const Json*> Packs(const Json& c, int slot) {
+  std::vector<const Json*> out;
+  const std::string group = Text(Position(c, slot), "types");
+  for (const Json& p : List(c, "packs"))
+    if (Text(p, "for") == group) out.push_back(&p);
+  return out;
+}
+const Json* Pack(const Json& c, int id) {
+  for (const Json& p : List(c, "packs"))
+    if (Int(p, "id") == id) return &p;
+  return nullptr;
+}
+Ratings Played(const Json& c, Ratings r, int pack) {
+  if (const Json* p = Pack(c, pack)) {
+    const Json& own = List(*p, "ratings");
+    for (size_t a = 0; a < r.size(); ++a)
+      if (const int v = Num(own, a)) r[a] = v;
+  }
+  return r;
+}
+
 Json Put(const Json& c, const Json& view, const Json& base, const std::string& id, const Json& v) {
   Json next = view;
   next[id] = v;

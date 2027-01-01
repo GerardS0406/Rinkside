@@ -13,6 +13,7 @@
 #include <rex/logging.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/hut/mode_coins.h"
 #include "online/client/profile/account.h"
 #ifdef _WIN32
 #include "online/client/social/discord_presence.h"
@@ -181,6 +182,7 @@ extern "C" REX_FUNC(sub_829B3D70) {
   // Keep overlay_0 loaded for the scoring animation, including cutaways.
   if (nhl::online::ArcadeThrees() && nhl::arcade::ScoreClock(base, ctx.r3.u8 != 0))
     ctx.r3.u64 = 0;
+  if (bug && REX_LOAD_U8(bug + 524)) nhl::mode_coins::Tick(ctx, base);
   if (!bug || !nhl::live_score::Wanted() || !REX_LOAD_U8(bug + 524)) return;
   const auto text = [&](uint32_t offset, uint32_t size) {
     std::string s;

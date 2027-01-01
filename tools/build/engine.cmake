@@ -104,6 +104,7 @@ list(APPEND RINKSIDE_GAME_SOURCES
     online/client/hut/hut_goalie.cpp
     online/client/hut/hut_legacy.cpp
     online/client/hut/hut_store.cpp
+    online/client/hut/mode_coins.cpp
     online/client/hut/online_lineup.cpp
     online/client/hut/uniforms.cpp
 

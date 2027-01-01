@@ -31,7 +31,6 @@ const TOP_FREE_AGENTS: usize = 20;
 /// What a game before the 2026-12 client fix reads of `player/<id>/info`.
 const PLAYER_BUFFER: usize = 5120;
 const NO_PLAYER: i64 = 65535;
-const ENTRY_LEVEL_SEASONS: i64 = 3;
 const DRAFT_GOALIES: i64 = 1;
 const ORG_GOALIES: i64 = 5;
 // The waiver the game posts at the end of a tick (waiver/add) is of the type the game's own processtick lists.
@@ -388,6 +387,7 @@ impl GmConnected {
         fix_free_agents(db, league)?;
         fix_free_agent_kinds(db, league)?;
         fix_released_free_agents(db, league)?;
+        fix_released_contracts(db, league)?;
         fix_draftable(db, league)?;
         fix_junior_teams(db, league)?;
         let mut info = Inner::parse(&info_s)?;
@@ -1141,7 +1141,8 @@ fn fix_free_agents(db: &mut Inner, league: i64) -> R<()> {
         let pool = rules::by_overall(pool)?;
         let n = pool.len();
         let year = season_year(db, league)?;
-        let recs = pool.iter().enumerate().map(|(i, p)| rules::free_agent_record(p, league, i, year)).collect::<R<_>>()?;
+        let limits = entry_limits(db, league)?;
+        let recs = pool.iter().enumerate().map(|(i, p)| rules::free_agent_record(p, league, i, year, limits)).collect::<R<_>>()?;
         db.put(league, "freeagent", recs)?;
         info!("gmc: league {league}: {n} free agents");
     }
@@ -1179,8 +1180,9 @@ pub(super) fn add_free_agents<T: AsRef<J>>(db: &mut Inner, league: i64, players:
         return Ok(0);
     }
     let year = season_year(db, league)?;
+    let limits = entry_limits(db, league)?;
     let recs = rules::by_overall(new)?.iter().enumerate()
-        .map(|(i, p)| rules::free_agent_record(p.as_ref(), league, have.len() + i, year)).collect::<R<_>>()?;
+        .map(|(i, p)| rules::free_agent_record(p.as_ref(), league, have.len() + i, year, limits)).collect::<R<_>>()?;
     db.put(league, "freeagent", recs)?;
     Ok(n)
 }
@@ -1196,6 +1198,56 @@ fn fix_released_free_agents(db: &mut Inner, league: i64) -> R<()> {
         info!("gmc: league {league}: {n} released players added to the free agent pool");
     }
     mark(db, league, "releasedfreeagents")
+}
+
+/// NHL minimum and entry maximum in contract units.
+fn entry_limits(db: &Inner, league: i64) -> R<(i64, i64)> {
+    let mut st = db.conn.prepare_cached("SELECT value FROM gmc_states WHERE league = ? AND tier = 0 AND type = ?")?;
+    let mut value = |kind: i64, fallback: i64| -> R<i64> {
+        let mut rows = st.query([league, kind])?;
+        Ok(match rows.next()? {
+            Some(row) => col(row.get_ref(0)?).int_like().unwrap_or(0),
+            None => fallback,
+        })
+    };
+    let (low, high) = (value(15, rules::MIN_SALARY)?, value(17, rules::MAX_ENTRY_SALARY)?);
+    if low < rules::MONEY_UNIT || low > high {
+        return Ok((rules::MIN_CONTRACT_UNITS, rules::MAX_ENTRY_SALARY / rules::MONEY_UNIT));
+    }
+    Ok((low / rules::MONEY_UNIT, high / rules::MONEY_UNIT))
+}
+
+/// Fix the old pool once, after any snapshot that could restore it has gone.
+fn fix_released_contracts(db: &mut Inner, league: i64) -> R<()> {
+    if fixed(db, league, "releasedcontracts")? || db.has_copy(league)? {
+        return Ok(());
+    }
+    let limits = entry_limits(db, league)?;
+    db.doc_map(league, "players")?;
+    let mut out = Vec::new();
+    for rec in db.docs(league, "freeagent")? {
+        if !eq_i(rec.g("availableStatus"), 1) || !eq_i(rec.g("signedTeamId"), -1)
+            || !eq_i(rec.g("restrictedStatus"), rules::UNSIGNED) || rec.g("entryLevelOnly").truthy()
+        {
+            continue;
+        }
+        let Some(p) = db.doc(league, "players", &str_of(rec.g("playerId")))? else { continue };
+        let b = bio(&p)?;
+        if !eq_i(b.g("contStatus"), rules::UNSIGNED) || !rules::signable(b) {
+            continue;
+        }
+        let terms = rules::free_agent_terms(&rec, b, limits);
+        if !terms.is_empty() {
+            out.push(merged(&rec, &terms)?);
+        }
+    }
+    let n = out.len();
+    db.put(league, "freeagent", out)?;
+    mark(db, league, "releasedcontracts")?;
+    if n > 0 {
+        info!("gmc: league {league}: {n} released players' contract terms fixed");
+    }
+    Ok(())
 }
 
 fn fix_free_agent_kinds(db: &mut Inner, league: i64) -> R<()> {
@@ -2460,7 +2512,7 @@ fn run_draft(db: &mut Inner, league: i64, year: &J) -> R<()> {
                 ("draftPosition", addi(pick.gd("pickOverAll", &zero), 1)?),
                 ("isDraftable", J::Int(0)),
                 ("contStatus", J::Int(0)),
-                ("contCurrLen", J::Int(ENTRY_LEVEL_SEASONS)),
+                ("contCurrLen", J::Int(rules::ENTRY_LEVEL_SEASONS)),
                 ("contCurrVal", max2(b.gd("contCurrVal", &zero), &J::Int(rules::MIN_CONTRACT_UNITS))?.clone()),
                 ("contCurr2Way", J::Int(1)),
                 ("wiYearFirstSigned", json::sub(year, &J::Int(1))?),

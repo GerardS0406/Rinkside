@@ -13,8 +13,8 @@ pub const DEFAULT_STATES: &[((i64, i64), i64)] = &[
     ((5, 1), 50462976), ((6, 0), 117835012), ((6, 1), 117835012), ((7, 0), 185207048), ((7, 1), 185207048),
     ((8, 0), 252579084), ((8, 1), 252579084), ((9, 0), 84148480), ((9, 1), 84148480), ((10, 0), 218892552),
     ((10, 1), 218892552), ((11, 0), 201851904), ((11, 1), 201851904), ((12, 0), 2048), ((12, 1), 2048), ((13, 0), 2015),
-    ((14, 0), 0), ((14, 1), 0), ((15, 0), 575000), ((15, 1), 575000), ((16, 0), 14280000), ((16, 1), 14280000),
-    ((17, 0), 925000), ((17, 1), 925000), ((18, 0), 52800000), ((18, 1), 52800000), ((19, 0), 71400000),
+    ((14, 0), 0), ((14, 1), 0), ((15, 0), MIN_SALARY), ((15, 1), MIN_SALARY), ((16, 0), 14280000), ((16, 1), 14280000),
+    ((17, 0), MAX_ENTRY_SALARY), ((17, 1), MAX_ENTRY_SALARY), ((18, 0), 52800000), ((18, 1), 52800000), ((19, 0), 71400000),
     ((19, 1), 71400000), ((20, 0), 30), ((20, 1), 30), ((21, 0), 0), ((21, 1), 30), ((23, 0), 78), ((23, 1), 72),
     ((24, 0), 78), ((24, 1), 72), ((25, 0), 0), ((25, 1), 0), ((26, 0), 3), ((26, 1), 3), ((27, 0), 8), ((27, 1), 9),
     ((28, 0), 0), ((28, 1), 0), ((29, 0), 0), ((29, 1), 0), ((30, 0), 0), ((30, 1), 0), ((31, 0), 3), ((31, 1), 3), ((32, 0), 3),
@@ -471,12 +471,15 @@ pub fn pick_years(d: &mut J) -> bool {
 
 pub const UNSIGNED: i64 = -1;
 const RATING_BASE: i64 = 36;
-const MONEY_UNIT: i64 = 5000;
+pub const MONEY_UNIT: i64 = 5000;
+pub const ENTRY_LEVEL_SEASONS: i64 = 3;
 const SALARY_CAP: i64 = 71_400_000;
 pub const GOALIE: i64 = 4;
 const DEFENSE: i64 = 3;
 const RIGHT_WING: i64 = 2;
-pub const MIN_CONTRACT_UNITS: i64 = 575_000 / 5000;
+pub const MIN_SALARY: i64 = 575_000;
+pub const MAX_ENTRY_SALARY: i64 = 925_000;
+pub const MIN_CONTRACT_UNITS: i64 = MIN_SALARY / MONEY_UNIT;
 pub const SEASON_YEAR: i64 = 2015;
 const NHL_TEAM_COUNT: i64 = 30;
 pub const DRAFT_CLASS_BYTES: usize = 7900;
@@ -627,8 +630,29 @@ pub fn free_agent_kind(b: &J) -> Obj {
     ])
 }
 
-/// `free_agent_record(p, league, rank, year)`: his age is that of the season beginning in `year`
-pub fn free_agent_record(p: &J, league: i64, rank: usize, year: i64) -> R<J> {
+/// The game's entry offer (sub_82B642A8, sub_82B6E120). A value of 4 ignores a factor.
+/// sub_83195A08 skips twoWayInterest. Factor 7 controls two-way UFA offers.
+pub fn free_agent_terms(rec: &J, b: &J, limits: (i64, i64)) -> Obj {
+    let mut terms = Obj::default();
+    if eq_i(b.g("contNeedsEntryLevel"), 1) {
+        let cash = b.g("contCurrVal").int_like().unwrap_or(0).clamp(limits.0, limits.1);
+        terms.set("entryLevelOnly", J::Int(1));
+        terms.set("expectedYears", J::Int(ENTRY_LEVEL_SEASONS));
+        terms.set("expectedCash", J::Int(cash));
+        for n in 0..8 {
+            terms.set(&format!("importanceFactors{n}"), J::Int(if n == 4 { 1 } else { 4 }));
+        }
+    } else if eq_i(b.g("contCurr2Way"), 1) && b.g("contCurrLen").int_like().unwrap_or(0) > 0
+        && eq_i(rec.g("originalTeamId"), -1) && !rec.g("importanceFactors7").truthy()
+    {
+        // A released two-way player can take another two-way offer without being entry-only.
+        terms.set("importanceFactors7", J::Int(4));
+    }
+    terms
+}
+
+/// A free agent's age is that of the season beginning in `year`.
+pub fn free_agent_record(p: &J, league: i64, rank: usize, year: i64, limits: (i64, i64)) -> R<J> {
     let b = bio(p)?;
     let asking = max2(b.gd("contCurrVal", &J::Int(0)), &J::Int(MIN_CONTRACT_UNITS))?.clone();
     let age = sub(&J::Int(year - GAME_YEAR_BASE), &record_year(b.gd("birthYear", &J::Int(year - GAME_YEAR_BASE - 25))))?;
@@ -644,6 +668,9 @@ pub fn free_agent_record(p: &J, league: i64, rank: usize, year: i64) -> R<J> {
     }
     for n in 0..8 {
         rec.set(&format!("importanceFactors{n}"), J::Int(0));
+    }
+    for (k, v) in free_agent_terms(&rec, b, limits) {
+        rec.set(&k, v);
     }
     for n in 0..NHL_TEAM_COUNT {
         rec.set(&format!("playerInterestRank{n}"), J::Int(n));

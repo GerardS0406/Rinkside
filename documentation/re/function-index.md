@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `offline/`, `online/client/` and `shared/`, `shared/renderer/` and `shared/gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**The table lists 832 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
+**The table lists 844 unique function addresses.** An asterisk marks addresses that appear only as a macro argument.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -284,11 +284,14 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `829E0028` | Writes a 556-byte player over a roster player (r3 team table, r4 player, r5 roster index, r6 position byte, r7 1). | called / referenced in code | online/client/spectating/midjoin_pro.cpp | sim |
 | `829EC9B8` | Online overlay update (r3 pause, r4 ms): runs the countdown (data `+112`) and calls the movie's `UpdateCountdown`; a late overlay on a spectator or joiner counts from the relay's clock. | hooked | online/client/spectating/overlay_clock.cpp | spectator and joined copies |
 | `829EF0F8` | The FE leaves an intermission or a pause (sub-state 3) only once its own entry shows 0x4 and then every valid one does (sub_829EF0F8: | named in comments only | online/observer_alias.cpp | spectator copy only |
+| `829F7368` | Adds the End Of Game Bonus total (r3 +8) to the balance in the profile, up to its limit; once a match, at Game Awards. | hooked | mode_coins.cpp | UI only (frontend) |
 | `829F9E18` | Native profile's byte-valued setting getter. Slot 28 is proven by the provider's caller and by observing Anaheim=0 and Toronto=27 in separate menus. | hooked | favorite_team_probe.cpp | UI only (frontend) |
+| `829FE888` | Loads the End Of Game Bonus's rates and limit (object r3, +12 -> u32 balance, u32 limit). | hooked | mode_coins.cpp | UI only (frontend) |
+| `82A05B58` | Works out the End Of Game Bonus for Game Awards (r3: +4 the user's side, +8 the total, +32 / +44 its parts, +48 their sum). | hooked | mode_coins.cpp | UI only (frontend) |
 | `82A07D88` | -> game database owner (+8 = database) | called / referenced in code | shared/rosters/guest_roster.cpp | net + session setup (UI thread and net pump |
 | `82A08100` | (manager, out, size): roster version string | called / referenced in code | online/client/match/roster_sync.cpp, shared/rosters/guest_roster.cpp | net + session setup (UI thread and net pump |
 | `82A08410` | (manager): after a roster load | called / referenced in code | online/client/match/roster_sync.cpp, shared/rosters/guest_roster.cpp | net + session setup (UI thread and net pump |
-| `82A0DA68` | Rebuilds the league player cache at *0x83BD7188, including the index-to-slot map at +16. | named in comments only | offline/franchise/be_a_pro.cpp | offline career load |
+| `82A0DA68` | Rebuilds the league player cache at *0x83BD7188, including the index-to-slot map at +16. | called / referenced in code | offline/franchise/be_a_pro.cpp | offline career load |
 | `82A0DB08` | Scopes season schedule creation to one calendar load | hooked | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82A14F40` | what sub_82A14F40 sets up (sub_82BB6F98) | hooked | online/client/match/roster_sync.cpp | net + session setup (UI thread and net pump |
 | `82A150B8` | The game sets the roster up once at boot (the call returning to 0x829CD73C) and after every roster load (sub_82A150B8, sub_82A15228, ...); the boot one leaves the built-in roster before the player can change it. | called / referenced in code | online/client/match/roster_sync.cpp, shared/rosters/guest_roster.cpp | net + session setup (UI thread and net pump |
@@ -332,7 +335,9 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82AF8BF0` | the league calendar (sub_82AF8BF0) | hooked | online/gmc_fixes.cpp, online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82AF8E80` | Adds a career's two Top Prospects teams (exhibition teams 214 / 215, via sub_82AF0618) and writes their keys to league states 57 / 58; r3 unused. 32-team careers: stage Z and the old-save repair. | called | online/bagm32.cpp, online/gmc32_patched.gen.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82AFD518` | cleanup 82AFD518 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
+| `82AFF878` | Applies a custom face override to a league player. | named in comments only | offline/franchise/be_a_pro.cpp | offline career |
 | `82AFFF70` | sub_82AFFF70(r3 = list loader, r4 = organisation, r5 = first, r6 = count): one page of team/<org>/players. | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
+| `82B027F0` | Inserts a custom face. Skips redundant default roster faces in offline 32-team leagues. | hooked | offline/franchise/be_a_pro.cpp | offline career |
 | `82B08600` | Its caller (sub_82B08600) tries three times, then shows error 2. | named in comments only | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B0DBA8` | Constructs the roster loader for draft prospects. | called / referenced in code | online/client/gm-connected/gmc_fixes.cpp | league UI/service |
 | `82B0DC20` | Releases the prospect roster loader. | called / referenced in code | online/client/gm-connected/gmc_fixes.cpp | league UI/service |
@@ -342,12 +347,16 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82B1EC20` | Adds the Prospects Game (round 5) to the league's games from states 57 / 58 (read into unset stack words). | hooked | online/bagm32.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B1ED28` | Fills a season calendar's Prospects Game (28-byte game) from states 57 / 58; called by sub_82B3B028. | hooked | online/bagm32.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B1FAC8` | A player's overall: sub_82B1FAC8(r3 = player record, r4 = mode) works it out from the record's first rating set (+130: overall and 32 ratings) and the rating weights of the player's position and style (sub_82A66610 ... | hooked | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
+| `82B229C0` | Reads a league bio and sets default face values before overrides. | named in comments only | offline/franchise/be_a_pro.cpp | offline career |
+| `82B27270` | Initializes the league player writer. | called / referenced in code | offline/franchise/be_a_pro.cpp | offline career |
+| `82B272D0` | Releases the league player writer. | called / referenced in code | offline/franchise/be_a_pro.cpp | offline career |
 | `82B28010` | Team has a GM (r3 calendar, r4 team, r5 zero). | called / referenced in code | online/client/gm-connected/gmc_roster.h | league UI/service |
 | `82B28FB0` | ...end opens another mode, and when an offline league is set up (its NHL and farm lists are written in code, sub_82B28FB0 / sub_82B3DFC8, which GM Connected never runs).... | named in comments only | online/gmc32.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B2C268` | One GM Connected players page into the loader (r3 = loader, r4 = reply, r5 = &count, r6 = &organisation); sets the organisation only from a player of the page. | hooked (empty page: the asked organisation) | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B2E6E8` | sub_82B2E6E8: the player list loader's reply handler (r3 = loader + 4). | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B347B0` | Loads an organization in pages, including unowned players for team -1. | called / referenced in code | online/client/gm-connected/gmc_fixes.cpp | league UI/service |
 | `82B36C30` | A player's league record made from a roster link (r4 = 0) or player id (sub_82B34898). | named in comments only | online/bagm32.cpp | league UI/service (offline sim of league games, not the live match) |
+| `82B37120` | Registers a player at a specified league key, including the link, face, bio, AI and equipment. | called / referenced in code | offline/franchise/be_a_pro.cpp | offline career |
 | `82B3A230` | New league set-up after a fantasy draft: copies each team's drafted skaters (block +0, room 45) and goalies (+4, room 12) into the team. | hooked (rig block check) | online/fantasy_draft_check.cpp | front end / league |
 | `82B3DFC8` | ...er mode, and when an offline league is set up (its NHL and farm lists are written in code, sub_82B28FB0 / sub_82B3DFC8, which GM Connected never runs).... | named in comments only | online/gmc32.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B40530` | A new league's free-agent pass: adds the roster's free-agent list's players the clubs' set-ups did not; with the prospects patch also the roster players with NHL rights and no club (kept rights, status 1). | named in comments only | online/bagm32.cpp | league UI/service (offline sim of league games, not the live match) |
