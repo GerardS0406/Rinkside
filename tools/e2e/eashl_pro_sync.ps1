@@ -130,6 +130,7 @@ function Click([int]$x, [int]$y) { Mouse 0x200 $x $y; Mouse 0x201 $x $y 1; Mouse
 
 $other = @(Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -notlike "$repo\*" })
 if ($other) { throw "a game is open ($($other[0].Path)): close it first" }
+if (Get-NetTCPConnection -State Listen -LocalPort 8470 -ErrorAction SilentlyContinue) { throw "another match server has port 8470 (another rig?): stop it first" }
 try {
     if (Test-Path $pg) { throw "$pg exists: give an empty -Out" }
     & (Join-Path $PgBin "initdb.exe") -D $pg -U postgres -A trust -E UTF8 --no-sync *> (Join-Path $Out "initdb.log")

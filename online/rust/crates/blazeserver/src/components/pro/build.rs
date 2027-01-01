@@ -248,9 +248,18 @@ pub fn fill(slot: usize, want: &[i64]) -> Result<[i32; BOOSTS], String> {
     Ok(out)
 }
 
+/// What an attribute of a new profile's build is.
+fn fresh(slot: usize, attribute: usize) -> i32 {
+    match (goalie(slot), attribute) {
+        (false, 16) | (true, 11) => 76,
+        (true, 13) => 75,
+        _ => CATALOG.start,
+    }
+}
+
 /// Nothing bought and nothing equipped: a new profile's.
 pub fn untouched(b: &Build, slot: usize) -> bool {
-    b.boosts.iter().all(|i| *i < 0) && ratings(&b.rec, slot).iter().skip(1).all(|r| *r <= CATALOG.start || *r == 76 || *r > TOP)
+    b.boosts.iter().all(|i| *i < 0) && ratings(&b.rec, slot).iter().enumerate().skip(1).all(|(a, r)| *r <= fresh(slot, a) || *r > TOP)
 }
 
 pub fn json(b: &Build, slot: usize) -> Json {

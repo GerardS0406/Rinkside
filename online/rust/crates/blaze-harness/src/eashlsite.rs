@@ -79,6 +79,9 @@ impl Game {
             r[131..156].fill(29);
             r[if slot == 5 { 153 } else { 162 }] = kind;
             r[if slot == 5 { 141 } else { 146 }] = 40;
+            if slot == 5 {
+                r[143] = 39;
+            }
             for c in 0..3 {
                 r[568 + 4 * c + 2..568 + 4 * c + 4].copy_from_slice(&2500u16.to_be_bytes());
             }
