@@ -29,7 +29,7 @@ constexpr const char* kPosition[6] = {"G", "LD", "RD", "LW", "C", "RW"};
 constexpr int kListed[6] = {4, 5, 3, 2, 1, 0};
 
 constexpr ImU32 kWhite = IM_COL32(248, 248, 246, 255), kText = IM_COL32(206, 206, 206, 255), kDim = IM_COL32(128, 128, 130, 255),
-                kNavy = IM_COL32(66, 92, 130, 255), kRed = IM_COL32(200, 16, 46, 255);
+                kSelector = IM_COL32(8, 100, 190, 255), kLine = IM_COL32(130, 140, 158, 255);
 
 ImFont* Font(bool bold) {
   const auto& f = rinkside::GetFonts();
@@ -129,12 +129,12 @@ void DrawJoinChooser(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO&
   d->AddRectFilled({0, 0}, io.DisplaySize, IM_COL32(0, 0, 0, 200));
 
   // The page and its header.
-  p.Box(210, 47, 1677, 113, IM_COL32(250, 250, 248, 255));
-  p.Box(210, 113, 1677, 116, kRed);
-  p.Box(210, 116, 1677, 888, IM_COL32(12, 12, 14, 247));
-  p.Box(210, 885, 1677, 890, IM_COL32(74, 74, 78, 255));
-  const float crumb = p.Text(273, 83, 34, IM_COL32(128, 134, 146, 255), "JOIN MATCH /");
-  p.Text(273 + crumb + 8, 82, 41, kNavy, "SIDE SELECT", true);
+  p.Box(210, 47, 1677, 113, IM_COL32(26, 30, 47, 250));
+  p.Box(210, 113, 1677, 116, kLine);
+  p.Box(210, 116, 1677, 888, IM_COL32(8, 12, 30, 247));
+  p.Box(210, 885, 1677, 890, IM_COL32(52, 60, 84, 255));
+  const float crumb = p.Text(273, 83, 34, IM_COL32(90, 174, 245, 255), "JOIN MATCH /");
+  p.Text(273 + crumb + 8, 82, 41, kWhite, "SIDE SELECT", true);
 
   // Away on the left, home on the right, as the scoreboard has them.
   const int picked = c.pick;
@@ -151,18 +151,18 @@ void DrawJoinChooser(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO&
 
     // The six positions over the team's logo.
     const float x0 = right ? 1218.f : 251.f, x1 = x0 + 420, y0 = 284, row = 97;
-    p.Box(x0, y0, x1, y0 + 6 * row, IM_COL32(52, 52, 55, 255));
+    p.Box(x0, y0, x1, y0 + 6 * row, IM_COL32(26, 33, 58, 255));
     d->PushClipRect(p.At(x0, y0), p.At(x1, y0 + 6 * row), true);
     p.Picture(logo, (x0 + x1) / 2, y0 + 3 * row, 760, 120);
     d->PopClipRect();
-    d->AddRectFilledMultiColor(p.At(x0, y0), p.At(x1, y0 + 6 * row), IM_COL32(20, 20, 22, 70), IM_COL32(20, 20, 22, 70),
-                               IM_COL32(20, 20, 22, 190), IM_COL32(20, 20, 22, 190));
+    d->AddRectFilledMultiColor(p.At(x0, y0), p.At(x1, y0 + 6 * row), IM_COL32(8, 12, 30, 70), IM_COL32(8, 12, 30, 70),
+                               IM_COL32(8, 12, 30, 190), IM_COL32(8, 12, 30, 190));
     for (int i = 0; i < 6; ++i) {
       const int index = team * 6 + kListed[i];
       const float top = y0 + i * row, y = top + 60;
       const bool mine = index == picked;
-      if (mine) p.Box(x0, top + 1, x1, top + row - 1, IM_COL32(200, 16, 46, 215));
-      if (i) p.Box(x0, top - 1, x1, top + 1, IM_COL32(8, 8, 10, 255));
+      if (mine) p.Box(x0, top + 1, x1, top + row - 1, kSelector);
+      if (i) p.Box(x0, top - 1, x1, top + 1, IM_COL32(6, 9, 22, 255));
       const float label = right ? x0 + 32 : x1 - 34;
       p.Text(label, y, 32, c.open[index] ? kWhite : kDim, kPosition[kListed[i]], true, right ? -1 : 1);
       // Who has it: this player while choosing it, the one who plays there, or a joiner on the way.
@@ -188,7 +188,7 @@ void DrawJoinChooser(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO&
   // The middle column: this player, between the two sides.
   for (int i = 0; i < 12; ++i) {
     const float y = 327 + i * 45;
-    p.Box(707, y, 1176, y + 40, i ? IM_COL32(28, 28, 31, 235) : IM_COL32(80, 82, 82, 255));
+    p.Box(707, y, 1176, y + 40, i ? IM_COL32(18, 23, 44, 235) : kSelector);
   }
   p.Arrow(727, 347, -1);
   p.Picture("external/ion_sports07/platform/proxy/art/controllers.big", 768, 347, 46, 255, sony);
@@ -200,8 +200,8 @@ void DrawJoinChooser(ImDrawList* d, rex::ui::ImGuiDrawer* drawer, const ImGuiIO&
   if (catching) p.Text(941, 392, 25, kText, catching, false, 0, 450);
 
   // The button strip.
-  d->AddRectFilled({0, p.At(0, 893).y}, {io.DisplaySize.x, p.At(0, 948).y}, IM_COL32(20, 20, 22, 255));
-  d->AddRectFilled({0, p.At(0, 948).y}, {io.DisplaySize.x, p.At(0, 950).y}, IM_COL32(60, 60, 64, 255));
+  d->AddRectFilled({0, p.At(0, 893).y}, {io.DisplaySize.x, p.At(0, 948).y}, IM_COL32(6, 9, 22, 255));
+  d->AddRectFilled({0, p.At(0, 948).y}, {io.DisplaySize.x, p.At(0, 950).y}, IM_COL32(52, 60, 84, 255));
   float x = 150;
   for (const auto& [icon, caption] : {std::pair{"dpad_lr", "Team"}, std::pair{"dpad_ud", "Position"}, std::pair{"a", "Join"}, std::pair{"b", "Cancel"}}) {
     // Switch: the pad's own labels (bottom B, right A), so the swapped pictures.

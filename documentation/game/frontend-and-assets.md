@@ -22,25 +22,36 @@ To refresh the exports, make `@resvg/resvg-js@2.6.2` available to Node and run
 `node tools/content/export_menu_logos.cjs`. Commit both the white SVGs and the PNG
 textures exported from the red vector originals. The client embeds the PNGs and
 needs no SVG runtime. `DrawSlotLogo` uses the alpha of these exports to render
-black logos on the boot splash and Play Now loading panels. The boot splash uses
+black logos on the boot splash. The boot splash uses
 center-ice markings scaled to screen height. Direct startup keeps the ice behind the title.
-The optional interactive Press Start screen uses the main menu arena
+The optional interactive Press Start screen uses the main menu rink
 in entry 2 of `03_pressstart.big`, shaded behind the native prompt. Its logo,
 the sidebar logo and the footer stay white.
 
 [native_menu_theme.inc](../../shared/frontend/native_menu_theme.inc) updates ION archives in
-the generated cache during branding. It uses the website and launcher palette for the main menu,
-arena backdrops and ticker. The game still draws its own menus. The theme does not enable or
+the generated cache during branding. It is a dark blue design: navy glass panels, a blue focus bar
+with a slanted grey end, white labels and light blue headings. The colors are the constants at the
+top of that file, sampled from the design's 1918×1078 layers (0.667 stage units per pixel); the
+artwork is in `shared/assets/branding/dark/`. The game still draws its own menus. The theme does not enable or
 require the full-screen overlay, change navigation or adjust the game's render resolution.
 
-The main menu uses [RinkSide Arena](../../shared/assets/branding/rinkside-arena.png), an original
-static rink scene. [BuildArena](../../shared/frontend/native_menu_arena.inc) replaces the decorative
-glow in `fe/ion/game/background/nhlmainmenubackground.big` with a continuous 1792×1008 image.
-Entry 57 holds the texture, 58 the two triangles and 0 the display list and shape bounds.
-The live TV sits at depth 147 above the rink at depth 146. The old scenery
-remains available to the movie's scripts with its drawing alpha zeroed. The game fonts stay
-unchanged. To check a replacement, inspect the stage edges, logo, matchup and footer at
-Play and in its submenu, then enter team selection and return to the main menu.
+The main menu's scene is `main-rink.png` (resource 10250), the blue rink wall with the logo's glow.
+[BuildArena](../../shared/frontend/native_menu_arena.inc) puts it in
+`fe/ion/game/background/nhlmainmenubackground.big` as one continuous image that reaches past the
+stage edges, with the player quad in front. The live TV and the old scenery stay available to the
+movie's scripts with their drawing alpha zeroed, so the TV's scheduled matchup, network pictures and
+ad videos are not shown in this theme. The game fonts stay unchanged. To check a replacement, inspect
+the stage edges, logo and footer at Play and in its submenu, then enter team selection and return.
+
+The four players are animated by [menu_players.cpp](../../shared/media/menu_players.cpp): 12 s each,
+30 fps, 0.5 s dissolves, starting at a random one. `main-player.png` (10251) is the still picture in
+the quad; its first texels mark the texture, and the Vulkan backend copies the decoded frames into
+that texture, so the game draws them below its own text and popups. `menu-players.webm` (10252) is
+unpacked to `<cache>/generated.players.webm` and decoded by the packaged `ffmpeg.exe` through
+[vp6_bridge](../../shared/media/vp6_bridge.cpp); the decoder closes 20 s after leaving the menu and
+resumes at the same frame. The player
+is hidden while a full screen (Controller Settings) covers the menu. Without ffmpeg, on macOS or with `NHL_MENU_PLAYERS=0` the still stays.
+`tools/content/menu_players.py` rebuilds the clip and the still from the source clips.
 
 [BuildMatchup](../../shared/frontend/native_menu_matchup.inc) changes the native
 `game/components/nhlbackgroundmovieplayer.big` under `fe/ion`. Entries 5 and 6 form the
@@ -49,15 +60,38 @@ behind a scheduled matchup. The script still sets each crest, localized separato
 date. The reflected date has zero opacity. The original video placeholder stays intact.
 
 [Native navigation](../../shared/frontend/native_menu_navigation.inc) styles the menu rows,
-section headings, ticker and message center. The sidebar uses one continuous charcoal
+section headings, ticker and message center. The sidebar uses one continuous navy
 gradient in texture 107, fading into the arena near the logo and darkening behind the
 lower labels. Shape 108 maps the gradient across the original rail. The other two
 overlapping strips are transparent so their boundaries stay invisible.
+`StyleTicker` replaces the eight tiled pieces of `nhltickerbackground` with one quad holding
+`bottom-fade.png` (stage y 579 to 720), the torn dark edge and blue bar under every menu.
+`BuildBackdrop` draws `inner-background.png` in `nhlbluebackgroundcomponents`, the backdrop of
+every inner screen, and hides its vignette and dimmer. Both images repeat their edges for 32 units
+outside the stage.
 
 [Native panel artwork](../../shared/frontend/native_menu_panels.inc) replaces the glass
 and metallic highlights in `nhlmainframe`, `nhlmainframetitle` and `stdcontrols`.
 The room browser and Team Play share these controls with other native menus.
-The focus row uses separate end caps so the red rail stays the same width as the row stretches.
+The panel body, header and line are translucent; pieces that overlapped on the original opaque
+panel are hidden so they do not darken it twice. The list focus (`StyleListFocus`) stretches one
+column of texture 210. Its right cap reaches 17 units back over the bar, which keeps the slanted
+grey end and arrow in proportion at any row width.
+
+The scripts color a focused label black (`textColor = 0`), which a blue bar would hide.
+[menu_text_color.cpp](../../shared/frontend/menu_text_color.cpp) hooks the text field property
+setter `sub_82474C58` and stores white instead while the theme is on. A script that needs black
+text on a light plate sets 1. The theme makes that change in `nhlhockeycard`, `cardsmain`,
+`nhlcalendarcell` and `seasons/horizontalbargraph`.
+
+[native_menu_screens.inc](../../shared/frontend/native_menu_screens.inc) covers single screens in two
+passes. `PrepareScreens` runs with the shared theme: soft lights at double size (Ultimate Team hub),
+the drop-down list, the team color fade beside the crests (`TeamGlow`), submenu titles, and the
+screens that bring their own copy of shared art. Those need `HeaderBar` (a white panel header),
+`SelectorPlate` (a light highlight bar) or `Relabel` (a text field with a dark color in the archive);
+look for them first when a screen still shows white bars or dark text.
+`FinishScreens` runs last in `Generate()`, on archives that other steps also rewrite (side select,
+room, team select), and starts from their generated copies so it keeps those edits.
 The [lobby guide](../online/community-lobby.md#native-lobbies-and-lobby-setup) uses Apt fields
 and the same controller detection as the footer.
 
@@ -72,7 +106,7 @@ provides Leaderboards, Lobby and the custom Featured list. The runtime's direct 
 shortcut alone does not install those rows into a stock game.
 
 In `game/components/menu.big` under `fe/ion`, entries 33 and 37 hold the selection bar and arrow.
-The 512×64 bar has rounded corners and a red end behind the 64×64 white chevron. The arrow stays
+The 512×64 bar is blue with a slanted grey end behind the 64×64 white chevron. The arrow stays
 in its own movie so the original menu can control its visibility. The fill transforms in shapes 34 and 38 scale with them,
 leaving the original vertices, text and input targets in place. The theme runs after logo replacement
 so the generated title in entry 118 survives. The native theme also redraws the footer wordmark and controller face buttons at 4×

@@ -1639,7 +1639,7 @@ void NhlEnhancementsDialog::DrawInviteCard(ImGuiIO& io, const std::string& from,
   if (!compact) c.d->AddRectFilled({}, io.DisplaySize, IM_COL32(9,12,21,95));
   c.raised(x, y, w, h+65);
   c.banner(from, x, y, w, h, false);
-  c.box(x,y,6,h,c.red);
+  c.box(x,y,6,h,IM_COL32(8,100,190,255));
   const float avatar = compact ? 58 : 84;
   DrawPerson(c.d, c.art.drawer, from, c.at(x+23+avatar/2,y+h/2), avatar*c.s, 1,
              c.ink, c.white, g_menu_bold);
@@ -1651,7 +1651,7 @@ void NhlEnhancementsDialog::DrawInviteCard(ImGuiIO& io, const std::string& from,
   c.box(x,y+h,w,65,c.white);
   if (league) {
     c.label(x+w/2,y+h+20,17,c.ink,"Find the league at the top of GM Connected > Search Leagues",w-32,true);
-    c.label(x+w/2,y+h+44,18,c.red,compact ? "F3 / F4   Dismiss" : "A / B   or   Enter / Esc   Dismiss",w-32,true,g_menu_bold);
+    c.label(x+w/2,y+h+44,18,IM_COL32(8,100,190,255),compact ? "F3 / F4   Dismiss" : "A / B   or   Enter / Esc   Dismiss",w-32,true,g_menu_bold);
   } else if (compact) {
     c.label(x+19,y+h+20,18,c.ink,"F3   Accept and leave this game",w-38,false,g_menu_bold);
     c.label(x+19,y+h+44,17,c.muted,"F4   Decline       F1   Friends",w-38);
@@ -1817,8 +1817,8 @@ void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
   const float x0 = (io.DisplaySize.x - w) * 0.5f, y0 = (io.DisplaySize.y - h) * 0.5f;
   const float x1 = x0 + w, y1 = y0 + h;
   dl->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 140));
-  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(8, 10, 12, 245));
-  dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(205, 205, 205, 255), 0.0f, 0, 1.5f * s);
+  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(8, 12, 30, 245));
+  dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(130, 140, 158, 255), 0.0f, 0, 1.5f * s);
 
   dl->AddText(bold, 22.0f * s, ImVec2(x0 + pad, y0 + 18.0f * s), white, "INVITE FRIENDS");
   dl->AddText(font, note, ImVec2(x0 + pad, y0 + 46.0f * s), grey,
@@ -1859,17 +1859,15 @@ void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
     const bool on = i == selected;
     const float ty = y + (row - text) * 0.5f;
     if (on) {
-      dl->AddRectFilledMultiColor(ImVec2(bar0, y + 2.0f * s), ImVec2(bar1, y + row - 2.0f * s),
-                                  IM_COL32(238, 240, 242, 255), IM_COL32(238, 240, 242, 255),
-                                  IM_COL32(196, 200, 204, 255), IM_COL32(196, 200, 204, 255));
+      dl->AddRectFilled(ImVec2(bar0, y + 2.0f * s), ImVec2(bar1, y + row - 2.0f * s), IM_COL32(8, 100, 190, 255));
       button(ImVec2(x0 + pad + 8.0f * s, y + row * 0.5f), IM_COL32(96, 168, 48, 255), 'A');
     }
-    const ImU32 ink = on ? IM_COL32(16, 16, 16, 255) : f.online ? white : grey;
+    const ImU32 ink = on || f.online ? white : grey;
     dl->AddText(bold, text, ImVec2(name_x, ty), ink, f.name.c_str());
     const char* status = f.online ? kInvite[std::clamp(f.invite, 0, 4)] : "Offline";
-    const ImU32 status_ink = f.online && f.invite == 2 ? (on ? IM_COL32(40, 120, 20, 255)
+    const ImU32 status_ink = f.online && f.invite == 2 ? (on ? IM_COL32(190, 240, 160, 255)
                                                              : IM_COL32(120, 200, 80, 255))
-                                                       : on ? IM_COL32(70, 74, 78, 255) : grey;
+                                                       : on ? IM_COL32(214, 226, 242, 255) : grey;
     const float sw = font->CalcTextSizeA(note, FLT_MAX, 0.0f, status).x;
     dl->AddText(font, note, ImVec2(status_x - sw, y + (row - note) * 0.5f), status_ink, status);
   }

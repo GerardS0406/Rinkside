@@ -116,7 +116,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 408 | getStaffBonus | `GetStaffBonusAsync` | all zero |
 | 409 | applySalaryCap | `ApplySalaryCapAsync` | set a player's salary cap value |
 | 410 | setSpecialReward | `SetSpecialRewardAsync` | `COIN` = the coins paid. Extras > Redeem Coin Reward sends it with `RWRD` 4096 (NHL Moments Live, gone: 0), then 512 and `PARM` = the coins the game's other modes earned (`HutOutsideCoins.Pay`, see Key flows). Extras > Returning User Reward sends 1024 after `getPersistenceInfo` (no earlier HUT here: 0) |
-| 411 | removeCard | `RemoveCardAsync` | take the C or an A off a player (`ATYP`, `CID`, `UID`); answers with the player's card |
+| 411 | removeCard | `RemoveCardAsync` | take the C or an A off a player (`CID`, `RCT`, `UID`); answers with the player's card |
 | 701 | ISStart | `ISStartAsync` | list a card: `HutTradeManager.InsertTrade`; a start or buy-out (0 = none) over the card's `PriceCeiling` is listed at the ceiling (see Key flows: auction coin transfers) |
 | 702 | ISSearch | `ISSearchAsync` | `SearchTradesAsync` |
 | 703 | ISViewTrade | `ISViewTradeAsync` | `ViewTradeAsync`; `REM` 1 clears a finished trade of the caller's (as seller or bidder) from the trade pile (`HardDeleteTrade`) |
@@ -186,7 +186,8 @@ Enums (in `Structs/`; several ids are marked unconfirmed in code): `DeckType` (`
 (1 bronze, 2 silver, 3 gold; picks the background art), `INJG`/`INJT` injury, `JERS` jersey number, `MORL`,
 `OWNR`, `POSI`, `PRIC` discard price, `RARE`, `RTNG`, `SCAP` salary cap, `STAT` (**6 slots**, `HutHelper.StatSlots`:
 NHL Legacy's record copies STAT without a bound, so more would overwrite the jersey numbers), `SUB`, `TIME`,
-`TMID`, `TRNG`, `USRE` (uses remaining).
+`TMID`, `TRDR`/`TRNG`/`TRUD` training (games, boosts, cards used), `USRE` (uses remaining). The game's own table of them is built by
+`sub_837C4FF8` at `0x83A62FE8` (tag, type, offset); it also has `AIAT`, `ARTI`, `CAID`, `CDTP`, `HAND`, `JERO`, `PTID` and `STYL`, not sent.
 
 ## Key flows
 
@@ -334,11 +335,11 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   - **Words = `STRD[0]`**: the face is `"+%d %s"` of `STAT[3]` and `STRD[0]`, a localization key; a key the game has not shows nothing, plain
     words too. Sent: `HIGH_ABBR3` LOW `QUICKNESS_ABBR3` `POSITIONING_ABBR3` `ReboundControl_abbr3` for goalies, `SKATING_ABBR3`
     SHOOTING HANDS `Checking_abbr3` `Defense_abbr3` for skaters (HGH, SKT, ...), `TXT_ALL` for all, spelled as in the
-    text files (`fcc_trainingcards.description` is not always). The game has no text for how long it lasts, so the client
-    adds ", 1 GAME" (`uniforms.cpp`, the `sub_82FE5670` hook; `+3 SKT, 1 GAME`); an older client shows `+3 SKT`. Its own keys (`TrainingCardBio_AllPlayers`,
+    text files (`fcc_trainingcards.description` is not always). EA's card set has nothing about games here either: how long it lasts is on
+    the trained player's card (below). Its own keys (`TrainingCardBio_AllPlayers`,
     `GKTrainingCardBio_1Player`) are not in its text files. Position cards take their label from the sub type.
-  - Seen in the game on 2026-12-31: every picture, New Items, an assistant and a captain card applied. **Not yet seen**: the
-    words with these keys and ", 1 GAME" (compiled only), a captain replaced, a third assistant.
+  - Seen in the game on 2026-12-31: every picture, the words with these keys ("+3 SKT", "+3 RBC", "+2 All"), New Items, an
+    assistant and a captain card applied, a captain replaced, a third assistant, a trained player ("Training 1/1, Duration 1" and the flame on his card).
 - **Captain and assistant captain cards** (2026-12-31; `hut/captain.rs`, `HutCaptain.cs`): sub types 79 and 80,
   `fcc_trainingcards` 5003097 (+2) and 5003098-5003099 (+1), rare, from packs.
   - **The letter** is `hut_cards.captaincy`, sent as `CTCY` in the owner's CardData: 0 none, 1 captain, 2 assistant. It stays
@@ -348,7 +349,7 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
     add it to `TRNG` as the card is sent. It is not in `list_training_cards`, which a game's end clears.
   - **Limits** (`sub_82FBDD48`): one captain, two assistants a club. `applyCard` with a captain card moves the C: the answer has
     the new captain first, then the old one. A third assistant is refused: the menu asks whom to replace and sends `removeCard`
-    (411: `ATYP` 1 captain / 2 assistant, `CID`, `UID`) first. An assistant's answer must hold only his card: the game counts
+    (411: `CID`, `RCT` 1 captain / 2 assistant, `UID`; the captain's 1 is the default and is not sent) first. An assistant's answer must hold only his card: the game counts
     one more assistant for every card in it. An assistant made captain leaves an A free.
   - `NMAT`, the number of assistants, goes in the squad (`SQAD` of 711) and at the top level of the 707 answer; `CTCY` 2 in
     a My Collection search (`stickerBookSearch`) asks for the assistants.
@@ -356,6 +357,11 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
 - **Training lasts one game** (the game's tutorial: "These training boosts only last one game by default"; the card set
   has no Training Duration items): `playGame` ENDING clears `list_training_cards` of the cards the club played with
   (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
+  - **How many games, and how many cards**: the player's card has a Training view (right stick sideways in Active Roster: "Training
+    1/2, Duration 1"), from CardData: `TRUD` (the training cards on him, u8), `MORL` (how many he can have) and `TRDR` (games, u8;
+    the menus show 0 as 1). The servers did not send `TRUD` and `TRDR` before 2026-12-31, so it always said 0/N. `TRUD` is
+    `hut_cards.training_used`, counted by `applyCard` and only valid while the card has training (at least 1); `TRDR` is 1 with training.
+  - **The limit**: with `TRUD` the game refuses a training card on a player who has `MORL` of them (`sub_82F7DCA8`); most have 1.
 - **Favourite team gear** (2026-11-28, as EA's HUT: "Starter Pack includes favorite team logo, home/away jerseys"):
   a club owns one logo and one pair of jerseys, its owner's favourite team's. The game shows that team on the create-club
   screen but never sent it; `online/client/hut/hut_favorite.cpp` tags every createPack with DCID `0x7F000000 | team` (team

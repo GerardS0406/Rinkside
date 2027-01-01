@@ -42,7 +42,7 @@ public static class HutHelper
 
     // What the game draws a training card from beyond its amount (STAT[3], HutCardFactory.TrainingFaceStat): its picture
     // STAT[4] (sub_82F98F10, ASSET_ID) and the text after "+N" STRD[0] (sub_82FE5670), a text key; one the game
-    // has not shows nothing. How long it lasts is the client's to add (online/client/hut/uniforms.cpp). The picture needs both development/development_N
+    // has not shows nothing. How long it lasts is on the trained player's card (SetTrainingUsed). The picture needs both development/development_N
     // and development_backgrounds/*_N_*, or New Items hangs: a position card's own (3, fcc_trainingcards.cardassetid)
     // has no background, so it gets the skater's. Worked out from the sub type, so older cards are right too.
     private static void FillTraining(ref CardData card)
@@ -102,6 +102,8 @@ public static class HutHelper
             mListTrainingCards = reader.GetFieldValue<int[]>(reader.GetOrdinal("list_training_cards")).ToList(),
             mUsesRemaining = (byte)reader.GetInt16(reader.GetOrdinal("uses_remaining"))
         };
+        SetTrainingUsed(ref cardData, cardData.mListTrainingCards.Count == 0
+            ? 0 : Math.Max((int)reader.GetInt16(reader.GetOrdinal("training_used")), 1));
         cardData.mGrade = Grade(cardData.mRating, cardData.mRareFlag);
         Complete(ref cardData);
         if (cardData.mDiscardPrice <= 0 || IsFreeCard(cardData)) cardData.mDiscardPrice = QuickSellPrice(cardData);
@@ -110,6 +112,14 @@ public static class HutHelper
         if ((viewer ?? owner) == owner) cardData.mCaptaincy = (byte)reader.GetInt16(reader.GetOrdinal("captaincy"));
         HutCaptain.AddTo(ref cardData);
         return cardData;
+    }
+
+    // The training cards on a player card (hut_cards.training_used, which only counts while it has training: at least
+    // one, also for training from before it was counted). They last one game.
+    public static void SetTrainingUsed(ref CardData card, int used)
+    {
+        card.mTrainingUsed = (byte)Math.Min(used, byte.MaxValue);
+        card.mTrainingDuration = (byte)(used > 0 ? 1 : 0);
     }
 
     // What quick selling a card pays (the game shows it, and sends it back with discardCard):

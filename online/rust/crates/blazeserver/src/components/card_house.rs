@@ -579,6 +579,8 @@ impl Ctx<'_> {
             };
             let own = hut::coach::train(&h.training(card.card_id, self.user).await?, slot, amount);
             card.list_training_cards = Some(own.clone());
+            let used = card.training_used.saturating_add(1);
+            hut::set_training_used(&mut card, used);
             if let Some(coach) = h.coaches.lock().unwrap().get(&self.user) {
                 hut::coach::add_to(&mut card, coach);
             }
@@ -632,7 +634,8 @@ impl Ctx<'_> {
     /// an assistant to be replaced. The answer's cards go into the game's card cache.
     async fn remove_card(&self, q: RemoveCardRequest) -> A {
         let letter = match q.remove_card_type {
-            RemoveCardType::REMOVE_CARD_CAPTAIN => hut::captain::CAPTAIN,
+            // Not sent (0): the game's default, the captain.
+            RemoveCardType::REMOVE_CARD_CAPTAIN | RemoveCardType(0) => hut::captain::CAPTAIN,
             RemoveCardType::REMOVE_CARD_ASSISTANT => hut::captain::ASSISTANT,
             _ => return code(hut::ERR_UNKNOWN),
         };

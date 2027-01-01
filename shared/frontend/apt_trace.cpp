@@ -6,6 +6,7 @@
 #include "online/client/profile/level_card.h"
 #include "online/client/spectating/midjoin.h"
 #include "shared/input/menu_kbm.h"
+#include "shared/media/menu_players.h"
 #include <cstdlib>
 #include <cstring>
 #include <rex/hook.h>
@@ -33,6 +34,7 @@ REX_HOOK_RAW(sub_833FBEA0) {
     nhl::midjoin::OnAptTrace(std::string_view(t, strnlen(t, 400)));  // the screen a joiner has up
     nhl::level_card::OnAptTrace(std::string_view(t, strnlen(t, 400)));  // the post-match level card
     nhl::menu_kbm::OnMenuTrace(std::string_view(t, strnlen(t, 400)));
+    nhl::menu_players::OnMenuTrace(std::string_view(t, strnlen(t, 400)));
   }
   if (on && ctx.r3.u32 == 0x8232FA64 && ctx.r4.u32) {
     const uint8_t* s = base + ctx.r4.u32 + REX_PHYS_HOST_OFFSET(ctx.r4.u32);

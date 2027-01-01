@@ -1,0 +1,34 @@
+wait 3000
+A
+wait 5000
+A
+wait 11000
+RIGHT
+wait 1500
+A
+wait 8000
+A
+wait 6000
+shot after_jerseys
+A
+wait 6000
+shot loading
+wait 30000
+shot intro
+A
+wait 6000
+A
+wait 6000
+A
+wait 6000
+START
+wait 5000
+shot pause
+DOWN
+wait 1000
+DOWN
+wait 1000
+shot pause_row
+A
+wait 6000
+shot pause_open

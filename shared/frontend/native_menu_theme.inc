@@ -13,6 +13,19 @@ Entry &Find(std::vector<Entry> &entries, std::string_view id) {
   throw std::runtime_error("missing menu entry " + std::string(id));
 }
 
+// The dark blue menu design, sampled from its artwork (1918 x 1078 layers).
+constexpr uint32_t kSelector = 0x0864BE, kSelectorEnd = 0xA8AFBC, kPanel = 0x080C1E,
+                   kPanelHeader = 0x1A1E2F, kPanelLine = 0x828C9E, kMessage = 0x080B1C,
+                   kHeading = 0x5AAEF5, kLabel = 0xF0F2F8, kDisabled = 0x9AA6C0;
+constexpr unsigned kPanelAlpha = 168, kHeaderAlpha = 173, kBackingAlpha = 170;
+constexpr unsigned kInnerBackground = 10280, kBottomFade = 10281;
+
+void Paint(uint8_t *p, uint32_t rgb) {
+  p[0] = uint8_t(rgb >> 16);
+  p[1] = uint8_t(rgb >> 8);
+  p[2] = uint8_t(rgb);
+}
+
 #include "native_menu_detail.inc"
 
 bool Enabled() {
@@ -74,7 +87,7 @@ void PrepareTicker(const std::filesystem::path &root, const std::filesystem::pat
     auto badge = Decode(tex, l);
     for (size_t i = 0; i < badge.rgba.size(); i += 4) {
       auto p = badge.rgba.data() + i;
-      p[0] = 192; p[1] = 19; p[2] = 46;
+      Paint(p, kSelector);
       p[3] = uint8_t(std::clamp(3 * int(p[3]) - 480, 0, 255));
     }
     StoreLossless(tex, l, std::move(badge));
@@ -96,18 +109,15 @@ void DrawFocusPixel(uint8_t *p, float x, float y, bool arrow) {
     return;
   }
 
-  // A light face for native dark labels, with the launcher's angled red accent.
-  const float v = std::clamp(y / 62.f, 0.f, 1.f);
-  const float edge = std::hypot(std::max(0.f, std::abs(x - 249.f) - 239.f),
-                                std::max(0.f, std::abs(y - 31.f) - 21.f)) - 10.f;
-  const float cut = x + 0.42f * (y - 31.f);
-  const float red = std::max(coverage(x - 5.f), coverage(444.f - cut));
-  const float stripe = coverage(std::abs(cut - 435.f) - 2.f);
-  const float paper = 255.f - 5.f * v - 18.f * stripe;
-  p[0] = uint8_t(std::lerp(paper, 227.f - 39.f * v, red));
-  p[1] = uint8_t(std::lerp(paper, 32.f - 20.f * v, red));
-  p[2] = uint8_t(std::lerp(paper - 3.f * v, 61.f - 20.f * v, red));
-  p[3] = uint8_t(255 * coverage(edge));
+  // Square blue bar with a slanted grey end behind the arrow.
+  const float cut = x + 0.28f * (y - 31.f);
+  const float end = coverage(449.f - cut);
+  const uint32_t a = kSelector, b = kSelectorEnd;
+  for (unsigned c = 0; c < 3; ++c) {
+    const unsigned shift = 16 - 8 * c;
+    p[c] = uint8_t(std::lerp(float((a >> shift) & 255), float((b >> shift) & 255), end) + .5f);
+  }
+  p[3] = uint8_t(255 * coverage(std::abs(x - 249.f) - 249.f) * coverage(std::abs(y - 31.f) - 28.f));
 }
 
 // Like the press-start art, these shapes address texels, not normalized UVs.
@@ -143,13 +153,16 @@ void DrawFocus(std::vector<Entry> &entries, Bytes &texture, Layout layout, bool 
 void Tint(uint8_t *p, Surface surface) {
   const int light = (p[0] * 54 + p[1] * 183 + p[2] * 19) >> 8;
   if (surface == Surface::Accent) {
-    p[0] = 227; p[1] = 32; p[2] = 61;
+    Paint(p, kSelector);
   } else if (surface == Surface::Arena) {
-    // Retain a hint of rink blue in the light falling on the ice.
-    const int v = (light * 3 + p[2]) / 4;
-    p[0] = uint8_t(v); p[1] = uint8_t(v); p[2] = uint8_t(v + (p[2] - v) / 5);
+    // The backdrop's ramp, from its shadows to the light on the ice.
+    p[0] = uint8_t(6 + light * 58 / 255);
+    p[1] = uint8_t(14 + light * 136 / 255);
+    p[2] = uint8_t(52 + light * 203 / 255);
   } else {
-    p[0] = p[1] = p[2] = uint8_t(23 + light / 6);
+    p[0] = uint8_t(8 + light / 10);
+    p[1] = uint8_t(12 + light / 9);
+    p[2] = uint8_t(30 + light / 7);
   }
 }
 
@@ -177,8 +190,9 @@ void TintDxt5(Bytes &texture, const Layout &layout, Surface surface) {
 #include "native_menu_navigation.inc"
 
 #include "native_menu_panels.inc"
+#include "native_menu_screens.inc"
 
-enum class Detail { None, Frame, FrameTitle, Boot, Menu, Ticker, Arena, Matchup, Controls, Shapes };
+enum class Detail { None, Frame, FrameTitle, Boot, Menu, Ticker, Arena, Matchup, Controls, Shapes, Backdrop, Rows };
 Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail detail = Detail::None) {
   auto entries = Parse(original);
   for (auto [id, surface] : parts) {
@@ -211,6 +225,15 @@ Bytes Reskin(const Bytes &original, std::initializer_list<Part> parts, Detail de
     BootBackground(entry);
   } else if (detail == Detail::Ticker) {
     StyleTicker(entries);
+  } else if (detail == Detail::Backdrop) {
+    BuildBackdrop(entries);
+  } else if (detail == Detail::Rows) {
+    auto &movie = Find(entries, "0");
+    auto data = Unpack(movie.bytes);
+    if (data.at(0xd368) != 0xb5 || data.at(0xd369) != 80 || data.at(0xd36a) != 0x4f)
+      throw std::runtime_error("unexpected menu options");
+    data[0xd369] = 100;
+    movie.bytes = std::move(data);
   } else if (detail == Detail::Menu) {
     StyleNavigation(entries);
     for (unsigned id : {7, 10, 13, 44, 47, 50, 53, 66, 94, 101, 122, 126})
@@ -356,10 +379,13 @@ bool Prepare(const std::filesystem::path &root, const std::filesystem::path &cac
   patch("fe/ion/game/components/nhlmainframe.big", {}, Detail::Frame);
   patch("fe/ion/game/components/nhlmainframetitle.big", {}, Detail::FrameTitle);
   patch("fe/ion/external/ion_sports07/components/stdcontrols.big", {}, Detail::Controls);
-  patch("fe/ion/game/background/nhlbluebackgroundcomponents.big", {{"2", Arena}});
+  patch("fe/ion/game/background/nhlbluebackgroundcomponents.big", {}, Detail::Backdrop);
   patch("fe/ion/game/background/nhlbackgroundcompressedcomponents.big",
         {{"5", Arena}, {"6", Arena}, {"7", Arena}, {"8", Arena}, {"15", Arena}, {"16", Arena}});
   patch("fe/ion/game/components/nhltickerbackground.big", {}, Detail::Ticker);
+  // Unfocused menu rows: 80% opaque in the shared menu options.
+  patch("fe/ion/external/ion_sports07/fw/commonloader.big", {}, Detail::Rows);
+  PrepareScreens(root, cache, complete);
   return complete;
 }
 } // namespace native_menu

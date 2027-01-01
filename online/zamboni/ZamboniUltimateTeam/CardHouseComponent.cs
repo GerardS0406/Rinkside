@@ -1118,6 +1118,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 training = HutHelper.Train(await HutManager.GetTraining(updated.mCardId), trainingCard.AttributeSlot,
                     trainingCard.Amount);
                 updated.mListTrainingCards = training;
+                HutHelper.SetTrainingUsed(ref updated, updated.mTrainingUsed + 1);
                 HutCoach.AddTo(ref updated, userId);
                 HutCaptain.AddTo(ref updated);
                 break;
@@ -1185,10 +1186,12 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     public override async Task<RemoveCardResponse> RemoveCardAsync(RemoveCardRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
-        if (request.mRemoveCardType is not (RemoveCardType.REMOVE_CARD_CAPTAIN or RemoveCardType.REMOVE_CARD_ASSISTANT))
+        // Not sent (0): the game's default, the captain.
+        var type = request.mRemoveCardType == 0 ? RemoveCardType.REMOVE_CARD_CAPTAIN : request.mRemoveCardType;
+        if (type is not (RemoveCardType.REMOVE_CARD_CAPTAIN or RemoveCardType.REMOVE_CARD_ASSISTANT))
             throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
         await GetOwnedCard(request.mCardId, userId);
-        await HutCaptain.Take(userId, request.mCardId, (byte)request.mRemoveCardType);
+        await HutCaptain.Take(userId, request.mCardId, (byte)type);
         return new RemoveCardResponse
         {
             mCardDataList = await HutManager.GetCards(new[] { request.mCardId }, userId), mUserId = 0

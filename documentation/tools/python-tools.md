@@ -25,6 +25,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Player card backgrounds drawn without the game: checks, contact sheet, the launcher's pictures | `tools/content/card_previews/card_previews.py` (`check`, `launcher`, `sheet`) -> documentation/renderer.md |
 | Art/audio picture packs and `index.json` | `tools/content/art_pack.py` |
 | Menu photos/logos (XPR2) for Xbox | `tools/content/art_x360.py`, `tools/content/xpr2.py` |
+| Main menu animated players (clip and still) | `tools/content/menu_players.py` |
 | Player photos that sit wrong (too big, floating) drawn again | `tools/content/portrait_reframe.py` |
 | 3D textures (`.rx2`) read/write | `tools/content/rx2.py` |
 | Utah/Seattle/Vegas looks, 2026-27 jerseys | `tools/content/looks_x360.py`, `tools/content/jerseys_x360.py` |
@@ -314,6 +315,7 @@ These parse logs/CSVs that the game and rigs produce. Details of the rigs themse
 | Script | Input -> output, CLI | Called by |
 |---|---|---|
 | `bench_fps.py` | game log -> avg fps, 1%/5% low seconds, median, seconds with a frame over 1000/144 ms, per-frame p50/p99/jank, hitches. `python tools/analysis/bench_fps.py <log> [--min-draws 1000] [--after-mark ingame]`. Parses `[nhl-vk-fps] fps= frame_ms= max_ms= draws/frame=`, `frames_total= p50_ms= p99_ms= jank=`, `cp_cpu_ms=`, `[nhl-vk-hitch]`. | `tools/e2e/bench_playnow.ps1` |
+| `shot_sheet.py` | `shot_sheet.py <run dir> <out.png> [shot ...]`: a rig run's screenshots on one labelled sheet (`menu_theme_tour.ps1`). Needs Pillow |
 | `bench_pair.py` | probe digest CSV(s) (`NHL_PROBE=1`, `probe_digest_<pid>.csv`) -> sim CPU per live-play tick (`a_us` = AI0+AI1+Physics wall). `bench_pair.py run.csv`, `r1 r2 ...` (spread), `a1 a2 --vs b1 b2` (build B vs A, Welch t on run means; only live ticks whose full state hash `all` is equal in every run). `--ticks N`. Functions `window`, `load`, `same_match`, `compare`. documentation/workflows/test-speed-bench.md. | `tools/e2e/bench_playnow.ps1`; test `test_bench_pair.py` (CI) |
 | `probe_ticks.py` | log -> n-weighted means of the `[probe] last 300 A ticks:` windows (A ms, B ms, pass ms, frames/pass), p95/p99 as median and worst window. `<log> [--after-mark ingame] [--until-mark done] [--skip 1]`. | `bench_playnow.ps1`; test (CI) |
 | `penalty_check.py` | EASHL 3 on 3 penalties in game logs with `NHL_3V3_TRACE=1` (`[3v3] ice:`, penalty lines, `[observer] SITCOM`): one skater off per penalty and back per release, full strength with nobody boxed at every puck drop (SITCOM 3 -> 4), a released skater on the ice within 3 s, nobody short in live play for over 3 s, the same penalties on every copy; at every faceoff (`[faceoff-state] kind=team`, the players each team lines up and where) its strength with nobody from the box, someone at C, every skater within 16 m of the dot, every unboxed human lined up (`--humans 12,0,21`: global players, team * 20 + roster index). `py tools/analysis/penalty_check.py [--humans ...] p1.log p2.log p3.log`; PASS/FAIL per log, exit 1 on a FAIL | `tools/e2e/three_on_three_penalties.ps1` |
