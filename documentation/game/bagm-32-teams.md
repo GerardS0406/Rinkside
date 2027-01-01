@@ -311,6 +311,37 @@ league's 556-byte player record. It may lack profile-only customizations.
 Otherwise the repair touches only the index and any missing head ID.
 The normal save flow persists the result. No files are rewritten at startup.
 
+### Full custom face table
+
+On the expansion roster, the 181 rows in `leaguecustomfacetable` can fill
+during initial league creation. The game writes the custom player link first.
+If the face insert fails, it skips the bio, AI and equipment. Both the profile
+and tracker still point at the reserved key. The first save already lacks the
+pro, and Career Statistics can display an unrelated player after loading.
+
+For offline 32-team leagues the face writer skips roster faces identical to
+the defaults initialized by the bio reader. The created pro still gets a
+face row. This keeps the existing save layout and leaves GM Connected alone.
+
+For an affected save, recovery requires matching profile and tracker keys,
+an intact created pro, a final orphan link, a dense league ending immediately
+before that key, no conflicting rows and a live lineup matching the junior
+team. The full face table must contain an exact default row to reclaim.
+The loader removes that redundant row and the orphan link in a copy, then
+registers a scratch copy of the pro with the native writer at the same key.
+It checks the rebuilt cache and restores the original league if registration
+or verification fails. Save in a new slot to keep the result.
+
+To exercise this case, use a separate profile with a custom skater and the
+expansion roster. Choose Live the Life → Start in the CHL. Save, quit to
+the main menu, load and open My Pro → Career Statistics and Edit Pro.
+With the affected roster the old build wrote 4,781 bios for keys 0–4780
+and a link at 4781. Keep that payload for the recovery run. On the patched
+build check both a fresh career and a new slot saved after recovery with
+`python3 tools/e2e/be_a_pro_load.py "$new_save" --meta "$game/_mods/db/nhlng-meta.xml"`.
+For the recovery run add `--original "$broken_save"` to compare the profile.
+Reload the new slot and check for unchanged stats and no second repair.
+
 ### Reproduce with a throwaway profile
 
 1. Save a created CHL pro. Record the team, name, appearance and statistics.
