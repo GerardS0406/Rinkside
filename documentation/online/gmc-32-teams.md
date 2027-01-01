@@ -75,6 +75,11 @@ Found by reading the code (2026-12-21; compiled, not yet run in the game):
   than its buffer is an error after three tries. Both are heap blocks for the one request, and the same helper
   (0x82B08B40) takes far larger ones for other lists. `retirement/list` asks for 100 records a page (about 17 KB of
   30 KB) and `awards/player/list` holds about 550 records (102,400 bytes); both are as they were.
+- Stage `roster` gives human GMs one period to resolve new roster excesses (see
+  [GM Connected, section 1.7](gm-connected.md#roster-decisions-after-an-advance)). The advance passes a
+  32-bit team mask in the unused r5 of the cleanup call at 0x8317532C. Only that caller supplies the mask.
+  `NHL_GMC32_PROBE=1` logs `note 83173710` with the team and mask when the game saves without rebuilding.
+  The pregame check at 0x831A3448 uses the same human GM flag as stage LINES.
 - Stage LINES (#448): the clean-up kept a club's lines only when nothing in its roster changed and the lines state
   (0x82B7D9E8) was 6; else the CPU made new ones, for a GM's club too. A GM's club with no roster problem now keeps
   them in state 5 or 6, the states the check before a game (0x831A3360) accepts: every slot holds a dressed, healthy

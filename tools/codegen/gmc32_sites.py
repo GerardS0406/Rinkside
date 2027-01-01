@@ -542,6 +542,47 @@ STAGE_ADV = [
 STAGES["ADV"] = STAGE_ADV
 
 
+# Stash the pre-transaction check in the advance's frame. Only the call at 8317532C passes it
+# in r5 (unused by the original two-argument cleanup). Setup and league load also call cleanup.
+# Keep the minimum-strength call-ups and the normal roster save. The automatic line builder
+# also moves players, so a deferred team takes the save-only branch used for valid lines.
+STAGES["roster"] = [
+    before(0x831746E0, "mflr r12", "uint32_t rosterGrace = 0;", "local to one advance"),
+    before(0x83174ACC, "addi r4,r1,80", "rosterGrace = nhl::gmc::RosterGrace(ctx, base);",
+           "members and rosters loaded, before transactions"),
+    before(0x8317532C, "bl 0x831726f8", "ctx.r5.u64 = rosterGrace;", "pass eligible teams to cleanup"),
+    before(0x831726F8, "mflr r12",
+           "const uint32_t rosterGrace = ctx.lr == 0x83175330 ? ctx.r5.u32 : 0;\n"
+           "bool protect = false, deferred = false;", "only the advance supplies a roster check"),
+    before(0x8317323C, "cmplwi cr6,r27,0",
+           "protect = ctx.r27.u8 && !REX_LOAD_U8(ctx.r29.u32 + 96) && (rosterGrace & (1u << ctx.r23.u32));\n"
+           "deferred = protect && REX_LOAD_U8(ctx.r26.u32 + 48 + ctx.r23.u32);",
+           "a changed GM roster must also avoid the line builder's send-downs"),
+    before(0x831732AC, "addi r7,r1,80",
+           "if (protect) { deferred = true; goto loc_831732EC; }", "let the GM choose the extra goalie"),
+    before(0x8317336C, "addi r7,r1,80",
+           "if (protect) { deferred = true; goto loc_831733C0; }", "defer excess skaters"),
+    before(0x83173438, "addi r7,r1,80",
+           "if (protect) { deferred = true; goto loc_8317348C; }", "defer cuts to 23"),
+    before(0x83173614, "cmpwi r3,0",
+           "if (protect && ctx.r3.u32 == 1) { deferred = true; goto loc_83173650; }",
+           "defer a new salary cap overage"),
+    before(0x83173710, "lbz r11,96(r28)",
+           "if (deferred) {\n"
+           "  nhl_gmc32_note(0x83173710, ctx.r23.u32, rosterGrace);\n"
+           "  goto loc_83173788;\n"
+           "}", "save the transaction without another automatic roster change"),
+    # The game's roster warning already covers shortages and cap issues. Also check the healthy
+    # totals it just computed, before accepting a lineup at the next game.
+    before(0x831A3448, "cmpwi cr6,r25,0",
+           "if (nhl_gmc32 && !nhl_gmc32_offline && REX_LOAD_U8(ctx.r1.u32 + 80 + 452) &&\n"
+           "    (ctx.r11.s32 > 2 || ctx.r29.s32 - ctx.r28.s32 + ctx.r11.s32 > 23)) {\n"
+           "  sub_82975100(ctx, base);\n"
+           "  if (ctx.r3.u8) goto loc_831A3470;\n"
+           "}", "rosters on: resolve excess players in Roster Moves before playing"),
+]
+
+
 # --- Stage LINES (#448): the advance's clean-up keeps a club's lines only when nothing in its roster changed and the
 # lines state (sub_82B7D9E8) is 6; anything else has the CPU build new ones (sub_82B9AAC0), a GM's club included.
 # State 5 is 6 with other letters than one C and two As, which the check before a GM's game (sub_831A3360) accepts too.

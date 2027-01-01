@@ -4,6 +4,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/gm-connected/gmc32.h"
 #include "online/client/gm-connected/gmc_perf.h"
+#include "online/client/gm-connected/gmc_roster.h"
 #include "shared/performance/roster_query.h"
 #include "offline/mods/mods.h"
 
@@ -55219,6 +55220,9 @@ extern "C" REX_FUNC(gmc32_sub_831726F8) {
 	REX_FUNC_PROLOGUE();
 	PPCRegister temp{};
 	uint32_t ea{};
+	// [gmc32] only the advance supplies a roster check
+	const uint32_t rosterGrace = ctx.lr == 0x83175330 ? ctx.r5.u32 : 0;
+	bool protect = false, deferred = false;
 	// mflr r12
 	ctx.r12.u64 = ctx.lr;
 	// bl 0x8289d880
@@ -56828,6 +56832,9 @@ loc_83173238:
 	// li r25,0
 	ctx.r25.s64 = 0;
 loc_8317323C:
+	// [gmc32] a changed GM roster must also avoid the line builder's send-downs
+	protect = ctx.r27.u8 && !REX_LOAD_U8(ctx.r29.u32 + 96) && (rosterGrace & (1u << ctx.r23.u32));
+	deferred = protect && REX_LOAD_U8(ctx.r26.u32 + 48 + ctx.r23.u32);
 	// cmplwi cr6,r27,0
 	ctx.cr6.compare<uint32_t>(ctx.r27.u32, 0, ctx.xer);
 	// beq cr6,0x83173490
@@ -56891,6 +56898,8 @@ loc_831732A4:
 	ctx.cr6.compare<int32_t>(ctx.r28.s32, 2, ctx.xer);
 	// ble cr6,0x831732ec
 	if (!ctx.cr6.gt) goto loc_831732EC;
+	// [gmc32] let the GM choose the extra goalie
+	if (protect) { deferred = true; goto loc_831732EC; }
 	// addi r7,r1,80
 	ctx.r7.s64 = ctx.r1.s64 + 80;
 	// stw r21,80(r1)
@@ -56997,6 +57006,8 @@ loc_83173364:
 	ctx.cr6.compare<int32_t>(ctx.r29.s32, 35, ctx.xer);
 	// ble cr6,0x831733c0
 	if (!ctx.cr6.gt) goto loc_831733C0;
+	// [gmc32] defer excess skaters
+	if (protect) { deferred = true; goto loc_831733C0; }
 	// addi r7,r1,80
 	ctx.r7.s64 = ctx.r1.s64 + 80;
 	// stw r21,80(r1)
@@ -57109,6 +57120,8 @@ loc_83173430:
 	ctx.cr6.compare<int32_t>(ctx.r29.s32, 23, ctx.xer);
 	// ble cr6,0x8317348c
 	if (!ctx.cr6.gt) goto loc_8317348C;
+	// [gmc32] defer cuts to 23
+	if (protect) { deferred = true; goto loc_8317348C; }
 	// addi r7,r1,80
 	ctx.r7.s64 = ctx.r1.s64 + 80;
 	// stw r21,80(r1)
@@ -57379,6 +57392,8 @@ loc_831735E4:
 	// bl 0x82b5f9b0
 	ctx.lr = 0x83173614;
 	sub_82B5F9B0(ctx, base);
+	// [gmc32] defer a new salary cap overage
+	if (protect && ctx.r3.u32 == 1) { deferred = true; goto loc_83173650; }
 	// cmpwi r3,0
 	ctx.cr0.compare<int32_t>(ctx.r3.s32, 0, ctx.xer);
 	// beq 0x83173650
@@ -57529,6 +57544,11 @@ loc_831736EC:
 	ctx.cr0.compare<int32_t>(ctx.r31.s32, 0, ctx.xer);
 	// beq 0x83173788
 	if (ctx.cr0.eq) goto loc_83173788;
+	// [gmc32] save the transaction without another automatic roster change
+	if (deferred) {
+	  nhl_gmc32_note(0x83173710, ctx.r23.u32, rosterGrace);
+	  goto loc_83173788;
+	}
 	// lbz r11,96(r28)
 	ctx.r11.u64 = REX_LOAD_U8(ctx.r28.u32 + 96);
 	// cmplwi r11,0
@@ -58178,6 +58198,8 @@ extern "C" REX_FUNC(gmc32_sub_831746E0) {
 	REX_FUNC_PROLOGUE();
 	PPCRegister temp{};
 	uint32_t ea{};
+	// [gmc32] local to one advance
+	uint32_t rosterGrace = 0;
 	// mflr r12
 	ctx.r12.u64 = ctx.lr;
 	// bl 0x8289d884
@@ -58769,6 +58791,8 @@ loc_83174AAC:
 	ctx.cr0.compare<int32_t>(ctx.r11.s32, 0, ctx.xer);
 	// beq 0x83174ae4
 	if (ctx.cr0.eq) goto loc_83174AE4;
+	// [gmc32] members and rosters loaded, before transactions
+	rosterGrace = nhl::gmc::RosterGrace(ctx, base);
 	// addi r4,r1,80
 	ctx.r4.s64 = ctx.r1.s64 + 80;
 	// addi r3,r1,304
@@ -59992,6 +60016,8 @@ loc_831752AC:
 	ctx.r4.s64 = 0;
 	// mr r3,r25
 	ctx.r3.u64 = ctx.r25.u64;
+	// [gmc32] pass eligible teams to cleanup
+	ctx.r5.u64 = rosterGrace;
 	// bl 0x831726f8
 	ctx.lr = 0x83175330;
 	sub_831726F8(ctx, base);
@@ -61344,6 +61370,186 @@ loc_83193BF8:
 	ctx.r1.s64 = ctx.r1.s64 + 128;
 	// b 0x8289d90c
 	__restgprlr_29(ctx, base);
+	return;
+}
+
+extern "C" REX_FUNC(sub_831A3360) {
+	REX_FUNC_PROLOGUE();
+	uint32_t ea{};
+	// mflr r12
+	ctx.r12.u64 = ctx.lr;
+	// bl 0x8289d8ac
+	ctx.lr = 0x831A3368;
+	__savegprlr_25(ctx, base);
+	// stwu r1,-608(r1)
+	ea = -608 + ctx.r1.u32;
+	REX_STORE_U32(ea, ctx.r1.u32);
+	ctx.r1.u32 = ea;
+	// lis r11,-32248
+	ctx.r11.s64 = -2113404928;
+	// mr r30,r4
+	ctx.r30.u64 = ctx.r4.u64;
+	// li r8,0
+	ctx.r8.s64 = 0;
+	// addi r5,r11,4496
+	ctx.r5.s64 = ctx.r11.s64 + 4496;
+	// li r7,16
+	ctx.r7.s64 = 16;
+	// li r6,0
+	ctx.r6.s64 = 0;
+	// li r4,9
+	ctx.r4.s64 = 9;
+	// li r3,28
+	ctx.r3.s64 = 28;
+	// bl 0x82e53e80
+	ctx.lr = 0x831A3390;
+	sub_82E53E80(ctx, base);
+	// cmplwi r3,0
+	ctx.cr0.compare<uint32_t>(ctx.r3.u32, 0, ctx.xer);
+	// beq 0x831a33b4
+	if (ctx.cr0.eq) goto loc_831A33B4;
+	// li r7,0
+	ctx.r7.s64 = 0;
+	// li r6,0
+	ctx.r6.s64 = 0;
+	// li r5,37
+	ctx.r5.s64 = 37;
+	// mr r4,r30
+	ctx.r4.u64 = ctx.r30.u64;
+	// bl 0x82b93c58
+	ctx.lr = 0x831A33AC;
+	sub_82B93C58(ctx, base);
+	// mr r31,r3
+	ctx.r31.u64 = ctx.r3.u64;
+	// b 0x831a33b8
+	goto loc_831A33B8;
+loc_831A33B4:
+	// li r31,0
+	ctx.r31.s64 = 0;
+loc_831A33B8:
+	// mr r3,r31
+	ctx.r3.u64 = ctx.r31.u64;
+	// bl 0x82b93e88
+	ctx.lr = 0x831A33C0;
+	sub_82B93E88(ctx, base);
+	// mr r29,r3
+	ctx.r29.u64 = ctx.r3.u64;
+	// mr r3,r31
+	ctx.r3.u64 = ctx.r31.u64;
+	// bl 0x82b94050
+	ctx.lr = 0x831A33CC;
+	sub_82B94050(ctx, base);
+	// mr r28,r3
+	ctx.r28.u64 = ctx.r3.u64;
+	// mr r3,r31
+	ctx.r3.u64 = ctx.r31.u64;
+	// bl 0x82b93ee8
+	ctx.lr = 0x831A33D8;
+	sub_82B93EE8(ctx, base);
+	// mr r27,r3
+	ctx.r27.u64 = ctx.r3.u64;
+	// mr r3,r31
+	ctx.r3.u64 = ctx.r31.u64;
+	// bl 0x82b940b0
+	ctx.lr = 0x831A33E4;
+	sub_82B940B0(ctx, base);
+	// lis r11,-31810
+	ctx.r11.s64 = -2084700160;
+	// mr r4,r30
+	ctx.r4.u64 = ctx.r30.u64;
+	// mr r26,r3
+	ctx.r26.u64 = ctx.r3.u64;
+	// lwz r3,-15340(r11)
+	ctx.r3.u64 = REX_LOAD_U32(ctx.r11.u32 + -15340);
+	// bl 0x82b5f9b0
+	ctx.lr = 0x831A33F8;
+	sub_82B5F9B0(ctx, base);
+	// mr r25,r3
+	ctx.r25.u64 = ctx.r3.u64;
+	// li r5,192
+	ctx.r5.s64 = 192;
+	// mr r4,r30
+	ctx.r4.u64 = ctx.r30.u64;
+	// addi r3,r1,80
+	ctx.r3.s64 = ctx.r1.s64 + 80;
+	// bl 0x82b87538
+	ctx.lr = 0x831A340C;
+	sub_82B87538(ctx, base);
+	// addi r3,r1,80
+	ctx.r3.s64 = ctx.r1.s64 + 80;
+	// bl 0x82b7d9e8
+	ctx.lr = 0x831A3414;
+	sub_82B7D9E8(ctx, base);
+	// mr r30,r3
+	ctx.r30.u64 = ctx.r3.u64;
+	// cmplwi cr6,r31,0
+	ctx.cr6.compare<uint32_t>(ctx.r31.u32, 0, ctx.xer);
+	// beq cr6,0x831a3430
+	if (ctx.cr6.eq) goto loc_831A3430;
+	// mr r3,r31
+	ctx.r3.u64 = ctx.r31.u64;
+	// bl 0x82b8c780
+	ctx.lr = 0x831A3428;
+	sub_82B8C780(ctx, base);
+	// mr r3,r31
+	ctx.r3.u64 = ctx.r31.u64;
+	// bl 0x828a3478
+	ctx.lr = 0x831A3430;
+	sub_828A3478(ctx, base);
+loc_831A3430:
+	// subf r11,r28,r29
+	ctx.r11.u64 = ctx.r29.u64 - ctx.r28.u64;
+	// cmpwi cr6,r11,18
+	ctx.cr6.compare<int32_t>(ctx.r11.s32, 18, ctx.xer);
+	// blt cr6,0x831a3470
+	if (ctx.cr6.lt) goto loc_831A3470;
+	// subf r11,r26,r27
+	ctx.r11.u64 = ctx.r27.u64 - ctx.r26.u64;
+	// cmpwi cr6,r11,2
+	ctx.cr6.compare<int32_t>(ctx.r11.s32, 2, ctx.xer);
+	// blt cr6,0x831a3470
+	if (ctx.cr6.lt) goto loc_831A3470;
+	// [gmc32] rosters on: resolve excess players in Roster Moves before playing
+	if (nhl_gmc32 && !nhl_gmc32_offline && REX_LOAD_U8(ctx.r1.u32 + 80 + 452) &&
+	    (ctx.r11.s32 > 2 || ctx.r29.s32 - ctx.r28.s32 + ctx.r11.s32 > 23)) {
+	  sub_82975100(ctx, base);
+	  if (ctx.r3.u8) goto loc_831A3470;
+	}
+	// cmpwi cr6,r25,0
+	ctx.cr6.compare<int32_t>(ctx.r25.s32, 0, ctx.xer);
+	// bne cr6,0x831a3470
+	if (!ctx.cr6.eq) goto loc_831A3470;
+	// cmpwi cr6,r30,6
+	ctx.cr6.compare<int32_t>(ctx.r30.s32, 6, ctx.xer);
+	// beq cr6,0x831a3460
+	if (ctx.cr6.eq) goto loc_831A3460;
+	// cmpwi cr6,r30,5
+	ctx.cr6.compare<int32_t>(ctx.r30.s32, 5, ctx.xer);
+	// bne cr6,0x831a3470
+	if (!ctx.cr6.eq) goto loc_831A3470;
+loc_831A3460:
+	// addi r3,r1,80
+	ctx.r3.s64 = ctx.r1.s64 + 80;
+	// bl 0x82b87870
+	ctx.lr = 0x831A3468;
+	sub_82B87870(ctx, base);
+	// li r3,1
+	ctx.r3.s64 = 1;
+	// b 0x831a347c
+	goto loc_831A347C;
+loc_831A3470:
+	// addi r3,r1,80
+	ctx.r3.s64 = ctx.r1.s64 + 80;
+	// bl 0x82b87870
+	ctx.lr = 0x831A3478;
+	sub_82B87870(ctx, base);
+	// li r3,0
+	ctx.r3.s64 = 0;
+loc_831A347C:
+	// addi r1,r1,608
+	ctx.r1.s64 = ctx.r1.s64 + 608;
+	// b 0x8289d8fc
+	__restgprlr_25(ctx, base);
 	return;
 }
 
